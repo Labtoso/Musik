@@ -46,6 +46,16 @@ class PlaybackService : MediaSessionService() {
     /** Songs left to skip after errors in a row, fixed at the first error from the queue size, so a queue
      *  where nothing plays is not skipped through forever (repeat all). -1 = no error streak. */
     private var skipBudget = -1
+    /** Keeps the CPU awake while a retry waits (the player lets go of its own lock after an error). */
+    private val retryLock by lazy {
+        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "streyn:retry")
+            .apply { setReferenceCounted(false) }
+    }
+    private fun cancelRetry() {
+        ui.removeCallbacks(retry)
+        if (retryLock.isHeld) retryLock.release()
+    }
     /** Crossfade: songs fade out at their end and in at their start (only when one runs into the next). */
     private val fadeTick = object : Runnable {
         override fun run() {
@@ -182,7 +192,7 @@ class PlaybackService : MediaSessionService() {
                 fadeIn = reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 // another song picked while the last one waited for its retry: load this one instead
                 if (player.playerError != null) {
-                    ui.removeCallbacks(retry)
+                    cancelRetry()
                     player.prepare()
                 }
                 saveSpot()
@@ -258,12 +268,15 @@ class PlaybackService : MediaSessionService() {
         if (item !== errItem) {
             errItem = item
             errTries = 0
-            ui.removeCallbacks(retry)
+            cancelRetry()
         }
         val network = error.errorCode in 2000..2999
         if (network && errTries < 3) {
             errTries++
-            ui.postDelayed(retry, 1_500L * errTries)
+            val wait = 1_500L * errTries
+            // with the screen off the wait would otherwise stop until the phone wakes up
+            retryLock.acquire(wait + 10_000)
+            ui.postDelayed(retry, wait)
             return
         }
         if (skipBudget < 0) skipBudget = p.mediaItemCount - 1
@@ -277,6 +290,7 @@ class PlaybackService : MediaSessionService() {
 
     /** Loads the current song again where it stopped (prepare keeps song and position, also a seek made meanwhile). */
     private val retry = Runnable {
+        if (retryLock.isHeld) retryLock.release()
         val p = PlaybackService.player ?: return@Runnable
         if (p.playerError != null && p.currentMediaItem === errItem) p.prepare()
     }
@@ -377,6 +391,7 @@ class PlaybackService : MediaSessionService() {
         ui.removeCallbacks(fadeTick)
         // nothing waiting may touch the player once it is released (a retry after an error)
         ui.removeCallbacksAndMessages(null)
+        if (retryLock.isHeld) retryLock.release()
         runCatching { dyn?.release() }
         eq = null
         session?.run {
