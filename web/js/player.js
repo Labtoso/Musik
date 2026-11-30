@@ -1121,6 +1121,8 @@ export class Player extends EventTarget {
     }
     this.skipHint = null;
     this.index = index;
+    // the queue ran out: songs autoplay finds now start playing at once
+    this.queueEnded = reason === 'end';
     // like the Msik bot: the next songs are looked up on YouTube while this one plays
     const next = this.queue.slice(index + 1, index + 4).filter(streams);
     if (next.length)
@@ -1142,7 +1144,8 @@ export class Player extends EventTarget {
   async #maybeExtend() {
     if (this.current?.pod) return;
     if (!this.autoplay || this.repeat !== 'off' || this.fetchingMore || !this.current) return;
-    if (this.queue.length - this.index - 1 >= 2) return;
+    // a few songs ahead, so the music goes on even if the phone holds this page back for a while
+    if (this.queue.length - this.index - 1 >= 5) return;
     this.fetchingMore = true;
     const seq = this.queueSeq;
     try {
@@ -1159,7 +1162,14 @@ export class Player extends EventTarget {
       }
       // the queue was replaced (or autoplay switched off) while the server was asked
       if (seq !== this.queueSeq || !this.autoplay) return;
-      if (more.length) this.add(more, false);
+      if (more.length) {
+        const at = this.queue.length;
+        this.add(more, false);
+        if (this.queueEnded && !this.playing) {
+          this.queueEnded = false;
+          this.jump(at);
+        }
+      }
     } catch {
     } finally {
       this.fetchingMore = false;
