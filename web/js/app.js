@@ -2007,8 +2007,9 @@ async function reloadHome() {
   // like a web page that loads again: the old page stays, dims while the new one is fetched, then the new one fades in
   v.classList.add('reloading');
   try {
-    const html = keepHome(await buildHome())?.html;
-    if (html == null) return;
+    const kept = keepHome(await buildHome());
+    if (!kept) return;
+    const html = useHome(kept);
     if (state.route === 'home') {
       v.innerHTML = html;
       tintAll(v);
@@ -2116,24 +2117,31 @@ function dropHome() {
 }
 views.home = async () => {
   if (homeKept && homeKept.lang === getLang() && homeKept.user === conn.user?.id) {
-    state.homeMix = homeKept.mix;
+    const html = useHome(homeKept);
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
       buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
     }
-    return homeKept.html;
+    return html;
   }
   const r = await buildHome();
   // a newer build (pull to refresh) finished first: show that one instead of this outdated page
-  return (keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r)).html;
+  return useHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
 };
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
 let homeGen = 0;
-function keepHome({ html, gen, user, lang }) {
+function keepHome({ html, gen, user, lang, lists, mix, mixExt }) {
   if (gen !== homeGen || user !== conn.user?.id || lang !== getLang()) return null;
   for (const [id, part] of laterDone) html = html.replace(`<div id="${id}"></div>`, part);
-  return (homeKept = { html, mix: state.homeMix, at: Date.now(), lang, user });
+  return (homeKept = { html, lists, mix, mixExt, at: Date.now(), lang, user });
+}
+/** puts the songs that belong to a built page back in place and gives its html */
+function useHome(k) {
+  state.lists = Object.assign(state.lists || {}, k.lists);
+  state.homeMix = k.mix;
+  state.homeMixExt = k.mixExt;
+  return k.html;
 }
 // only used when the outside catalog takes longer than HOME_WAIT: the page shows without it and it slides in when ready
 function laterSection(make) {
@@ -2214,8 +2222,12 @@ function preloadCovers(html, max = 18, ms = 1600) {
 async function buildHome() {
   const gen = ++homeGen, user = conn.user?.id, lang = getLang();
   const html = await buildHomeHtml();
+  // the song lists and the mix behind this page, taken right when it was built, so a later or older build can't swap them
+  const lists = {};
+  for (const m of html.matchAll(/data-(?:list|cards)="([^"]+)"/g)) if (state.lists?.[m[1]]) lists[m[1]] = state.lists[m[1]];
+  const mix = state.homeMix, mixExt = state.homeMixExt;
   await preloadCovers(html);
-  return { html, gen, user, lang };
+  return { html, gen, user, lang, lists, mix, mixExt };
 }
 async function buildHomeHtml() {
   fyLoad = null;
