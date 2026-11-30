@@ -2007,7 +2007,8 @@ async function reloadHome() {
   // like a web page that loads again: the old page stays, dims while the new one is fetched, then the new one fades in
   v.classList.add('reloading');
   try {
-    const html = keepHome(await buildHome()).html;
+    const html = keepHome(await buildHome())?.html;
+    if (html == null) return;
     if (state.route === 'home') {
       v.innerHTML = html;
       tintAll(v);
@@ -2118,16 +2119,20 @@ views.home = async () => {
     state.homeMix = homeKept.mix;
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
-      buildHome().then((html) => keepHome(html)).catch(() => homeKept && (homeKept.busy = false));
+      buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
     }
     return homeKept.html;
   }
-  return keepHome(await buildHome()).html;
+  const r = await buildHome();
+  return (keepHome(r) || r).html;
 };
 const laterDone = new Map();
-function keepHome(html) {
+// every build gets a number and remembers whose page it is: an older build or one for another account is never kept
+let homeGen = 0;
+function keepHome({ html, gen, user, lang }) {
+  if (gen !== homeGen || user !== conn.user?.id || lang !== getLang()) return null;
   for (const [id, part] of laterDone) html = html.replace(`<div id="${id}"></div>`, part);
-  return (homeKept = { html, mix: state.homeMix, at: Date.now(), lang: getLang(), user: conn.user?.id });
+  return (homeKept = { html, mix: state.homeMix, at: Date.now(), lang, user });
 }
 // only used when the outside catalog takes longer than HOME_WAIT: the page shows without it and it slides in when ready
 function laterSection(make) {
@@ -2189,7 +2194,9 @@ async function allOrLate(makers) {
   const got = await Promise.race([Promise.all(ps), late]);
   clearTimeout(timer);
   if (got !== HOME_LATE) return got;
-  return ps.map((p) => laterSection(() => p));
+  const out = ps.map((p) => laterSection(() => p));
+  out.all = Promise.all(ps);
+  return out;
 }
 /** waits until the first pictures of the page are loaded (at most ms), so the page appears with its covers */
 function preloadCovers(html, max = 18, ms = 1600) {
@@ -2204,30 +2211,34 @@ function preloadCovers(html, max = 18, ms = 1600) {
   return Promise.race([Promise.all(urls.map(one)), new Promise((r) => setTimeout(r, ms))]);
 }
 async function buildHome() {
+  const gen = ++homeGen, user = conn.user?.id, lang = getLang();
   const html = await buildHomeHtml();
   await preloadCovers(html);
-  return html;
+  return { html, gen, user, lang };
 }
 async function buildHomeHtml() {
   fyLoad = null;
   topLoad = null;
   // everything that does not need the answer of /api/home starts right away, side by side
-  const tops = loadTopSongs();
+  loadTopSongs();
   const pinsP = pinnedTiles().catch(() => '');
   const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
   const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
   const recentExt = extHistory().slice(0, 12).map(histTrack);
   if (!lib.tracks) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
-    const [pins, [mixPart, fy]] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null), () => tops.then(() => forYouSections(null))])]);
+    const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null), () => forYouSections(null)])]);
+    const [mixPart, fy] = parts;
     let html = pageHead(greeting(), homeReloadBtn());
     html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
     if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
+    const empty = `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
+    // catalog too slow: its slots fill in later, and the empty state follows only if both stay empty
+    if (parts.all) return html + fy + laterSection(() => parts.all.then(([m, f]) => (m || f ? '' : empty)));
     if (mixPart && !fy) return html;
-    html += fy || `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
-    return html;
+    return html + (fy || empty);
   }
   state.homeMix = h.mix;
   state.homeMixExt = null;
@@ -2236,7 +2247,7 @@ async function buildHomeHtml() {
   // own server (fast) and the outside catalog (slower) are waited for together
   const [[pinHtml, all], [mixPart, fyPart]] = await Promise.all([
     Promise.all([pinsP, h.topArtists.length ? artistsP : []]),
-    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h)), () => tops.then(() => forYouSections(h))])
+    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h)), () => forYouSections(h)])
   ]);
   // quick tiles: the mix plus albums played lately and new ones
   const quick = [];
