@@ -47,6 +47,8 @@ class FocusKeeper(
     private var base = Counts(0, 0, 0)
     private val retakes = ArrayDeque<Long>()
     private var decide: Runnable? = null
+    /** Whether the loss that [decide] waits on was a short one. */
+    private var decideTransient = false
     private var stopped = false
     /** Audio outputs our own player has open right now; they are taken out of every count. */
     private var ownTracks = 0
@@ -64,7 +66,18 @@ class FocusKeeper(
 
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-            if (!watching || !player.playWhenReady || System.currentTimeMillis() < graceUntil) return
+            if (stopped || !player.playWhenReady || System.currentTimeMillis() < graceUntil) return
+            // still waiting after a focus loss: decide the moment the other app's sound shows up, so a game
+            // does not leave the music muted (Android 12+) for the whole wait
+            if (decide != null) {
+                val now = count(configs)
+                if (now.media > base.media || now.game > base.game) {
+                    cancelDecide()
+                    judge(decideTransient)
+                }
+                return
+            }
+            if (!watching) return
             // a music, video or podcast app started after all: give way to it
             if (foreign(count(configs))) pauseFor(watchTransient)
         }
@@ -186,6 +199,7 @@ class FocusKeeper(
             }
         }
         decide = r
+        decideTransient = transient
         // the other app usually opens its audio a moment after it asked for focus;
         // and if our own output just changed, wait until the system's list has caught up
         val wait = maxOf(if (transient) 350L else 900L, graceUntil - System.currentTimeMillis())

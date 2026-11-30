@@ -53,6 +53,12 @@ class MainActivity : ComponentActivity() {
         @Volatile var proc: Process? = null
     }
     private lateinit var web: WebView
+    /** The page's renderer died (the system took its memory): the activity is rebuilt, this WebView is gone. */
+    private var pageGone = false
+    /** The address the page came from when its renderer died: the rebuilt page opens the same one again. */
+    private var goneOrigin: String? = null
+    /** The visualizer was on when the app went into the background: switch it back on when it comes back. */
+    private var vizWasOn = false
     private lateinit var controllerFuture: ListenableFuture<MediaController>
     private var controller: MediaController? = null
     private val pending = ArrayList<(MediaController) -> Unit>()
@@ -70,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            if (pageGone) return
             controller?.let { if (it.isPlaying) emitTime(it) }
             main.postDelayed(this, 500)
         }
@@ -82,6 +89,9 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = Color.parseColor("#111214")
 
         web = WebView(this)
+        // the page runs the queue (autoplay adds the next songs): it must stay alive while the music plays
+        // in the background or with the screen off, so the system may not take its renderer first
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.setBackgroundColor(Color.parseColor("#111214"))
         // a WebView ignores its own padding, so the frame around it keeps the page clear of the
         // status bar, the navigation bar and the keyboard
@@ -139,6 +149,19 @@ class MainActivity : ComponentActivity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame && !request.url.toString().startsWith("file:")) openBest()
             }
+
+            // the system took the page's renderer away: without this the whole app (and the music) would end.
+            // The music plays on in the service; the page is built again and takes the queue back from it.
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (view !== web || pageGone) return true
+                pageGone = true
+                goneOrigin = view.url?.let { Uri.parse(it) }?.takeIf { (it.scheme == "http" || it.scheme == "https") && isTrusted(it) }?.let { "${it.scheme}://${it.authority}" }
+                main.removeCallbacks(ticker)
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                view.destroy()
+                main.post { if (!isFinishing && !isDestroyed) recreate() }
+                return true
+            }
         }
         web.webChromeClient = object : WebChromeClient() {
             // Spotify's player needs protected media (Widevine); nothing else is granted
@@ -179,8 +202,20 @@ class MainActivity : ComponentActivity() {
         }
 
         val server = prefs.getString("server", null)
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        else if (server == null) showConnect("") else openBest()
+        // after a lost renderer nothing was saved: the page loads fresh and takes the queue back
+        val restored = savedInstanceState != null && web.restoreState(savedInstanceState) != null
+        // after a lost renderer: the same address as before (the offline server too), not a new pick,
+        // so the page matches the queue the service still plays
+        // only while it is still one of our addresses (the settings may have changed meanwhile)
+        val before = savedInstanceState?.getString("goneOrigin")?.takeIf { isTrusted(Uri.parse(it)) }
+        if (!restored) {
+            when {
+                before == LOCAL -> openLocal()
+                before != null -> web.loadUrl("$before/")
+                server == null -> showConnect("")
+                else -> openBest()
+            }
+        }
 
         connectController()
         main.post(ticker)
@@ -188,7 +223,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web.saveState(outState)
+        if (!pageGone) web.saveState(outState)
+        else goneOrigin?.let { outState.putString("goneOrigin", it) }
     }
 
     /** Whether the page shown in the main frame is one of ours; set when a page starts loading. */
@@ -348,12 +384,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Automatic skips left after errors in a row, fixed at the first error from the queue size then
-     *  (tracks added later do not raise it), so a queue where nothing plays is not skipped through
-     *  forever (repeat all). -1 = no error streak. Only touched on the main thread; reset when
-     *  something plays or a new queue starts. */
-    private var errorBudget = -1
-
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
@@ -367,7 +397,6 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) errorBudget = -1
             emit(JSONObject().put("type", "playing").put("playing", isPlaying))
         }
 
@@ -382,15 +411,8 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // the service tries again or moves on by itself (also while this screen is gone); only tell the page
             emit(JSONObject().put("type", "error").put("message", error.errorCodeName))
-            val c = controller ?: return
-            if (errorBudget < 0) errorBudget = c.mediaItemCount - 1
-            if (errorBudget > 0 && c.hasNextMediaItem()) {
-                errorBudget--
-                c.seekToNextMediaItem()
-                c.prepare()
-                c.play()
-            }
         }
     }
 
@@ -483,7 +505,7 @@ class MainActivity : ComponentActivity() {
 
     private fun emit(o: JSONObject) {
         val js = "window.__musikNative && window.__musikNative(${JSONObject.quote(o.toString())})"
-        main.post { web.evaluateJavascript(js, null) }
+        main.post { if (!pageGone) web.evaluateJavascript(js, null) }
     }
 
     /** The queue from the page; invalid JSON gives null. Every entry is kept, so indices stay the
@@ -545,7 +567,6 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
             val items = toItems(json) ?: return
             withController { c ->
-                errorBudget = -1
                 c.setMediaItems(items, index.coerceIn(0, maxOf(0, items.size - 1)), posMs)
                 c.prepare()
                 c.playWhenReady = autoplay
@@ -814,13 +835,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
-        private fun tell() { web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }
+        private fun tell() { if (!pageGone) web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }
         override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) = tell()
         override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
             val picked = prefs.getInt("outputId", 0)
             if (picked != 0 && removed.any { it.id == picked }) prefs.edit().putInt("outputId", 0).apply()
             tell()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (vizWasOn) VizTap.wanted = true
+        vizWasOn = false
+    }
+
+    override fun onStop() {
+        // nobody sees the bars now: the audio thread stops copying the sound for them
+        vizWasOn = VizTap.wanted
+        VizTap.wanted = false
+        super.onStop()
     }
 
     override fun onDestroy() {
