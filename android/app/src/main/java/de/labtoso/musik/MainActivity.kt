@@ -206,7 +206,8 @@ class MainActivity : ComponentActivity() {
         val restored = savedInstanceState != null && web.restoreState(savedInstanceState) != null
         // after a lost renderer: the same address as before (the offline server too), not a new pick,
         // so the page matches the queue the service still plays
-        val before = savedInstanceState?.getString("goneOrigin")
+        // only while it is still one of our addresses (the settings may have changed meanwhile)
+        val before = savedInstanceState?.getString("goneOrigin")?.takeIf { isTrusted(Uri.parse(it)) }
         if (!restored) {
             when {
                 before == LOCAL -> openLocal()
