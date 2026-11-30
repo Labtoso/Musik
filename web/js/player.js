@@ -957,6 +957,8 @@ export class Player extends EventTarget {
     }));
     e.addEventListener('playing', mine((ev) => {
       this.playing = ev.detail.playing;
+      // playing again (also from the lock screen): a later autoplay answer must not jump anywhere
+      if (this.playing) this.queueEnded = false;
       this.#emit('state');
     }));
     e.addEventListener('buffering', mine((ev) => {
@@ -1121,6 +1123,8 @@ export class Player extends EventTarget {
     }
     this.skipHint = null;
     this.index = index;
+    // the queue ran out: songs autoplay finds now start playing at once
+    this.queueEnded = reason === 'end';
     // like the Msik bot: the next songs are looked up on YouTube while this one plays
     const next = this.queue.slice(index + 1, index + 4).filter(streams);
     if (next.length)
@@ -1142,7 +1146,8 @@ export class Player extends EventTarget {
   async #maybeExtend() {
     if (this.current?.pod) return;
     if (!this.autoplay || this.repeat !== 'off' || this.fetchingMore || !this.current) return;
-    if (this.queue.length - this.index - 1 >= 2) return;
+    // a few songs ahead, so the music goes on even if the phone holds this page back for a while
+    if (this.queue.length - this.index - 1 >= 5) return;
     this.fetchingMore = true;
     const seq = this.queueSeq;
     try {
@@ -1159,7 +1164,14 @@ export class Player extends EventTarget {
       }
       // the queue was replaced (or autoplay switched off) while the server was asked
       if (seq !== this.queueSeq || !this.autoplay) return;
-      if (more.length) this.add(more, false);
+      if (more.length) {
+        this.add(more, false);
+        // the next song after the one that ended: songs added by hand meanwhile come first
+        if (this.queueEnded && !this.playing && this.repeat === 'off' && this.index + 1 < this.queue.length) {
+          this.queueEnded = false;
+          this.jump(this.index + 1);
+        }
+      }
     } catch {
     } finally {
       this.fetchingMore = false;
@@ -1362,13 +1374,16 @@ export class Player extends EventTarget {
     this.engine.jump(i);
   }
   toggle() {
+    this.queueEnded = false;
     if (this.playing) this.engine.pause();
     else this.engine.play();
   }
   play() {
+    this.queueEnded = false;
     this.engine.play();
   }
   pause() {
+    this.queueEnded = false;
     this.engine.pause();
   }
   next() {
