@@ -2104,6 +2104,12 @@ document.addEventListener('click', async (e) => {
   document.addEventListener('touchend', end);
   document.addEventListener('touchcancel', end);
 })();
+/** grey stand-in of the start page while it is built, so it appears in one piece instead of bit by bit */
+function homeSkeleton() {
+  const card = (round) => `<div class="sk-card"><div class="sk sk-cover${round ? ' round' : ''}"></div><div class="sk sk-line"></div><div class="sk sk-line short"></div></div>`;
+  const row = (n, round) => `<div class="sk-row">${card(round).repeat(n)}</div>`;
+  return `<div class="home-sk" aria-busy="true"><div class="sk sk-title"></div><div class="quick">${'<div class="qt sk-qt"><div class="sk sk-qcover"></div><div class="sk sk-line"></div></div>'.repeat(6)}</div><div class="sk sk-h"></div>${row(6)}<div class="sk sk-h"></div>${row(6, true)}</div>`;
+}
 function dropHome() {
   homeKept = null;
 }
@@ -2123,7 +2129,7 @@ function keepHome(html) {
   for (const [id, part] of laterDone) html = html.replace(`<div id="${id}"></div>`, part);
   return (homeKept = { html, mix: state.homeMix, at: Date.now(), lang: getLang(), user: conn.user?.id });
 }
-// the suggestions come from an outside catalog and take longest: the page shows without them and they slide in when ready
+// only used when the outside catalog takes longer than HOME_WAIT: the page shows without it and it slides in when ready
 function laterSection(make) {
   const id = 'later' + Math.random().toString(36).slice(2, 8);
   make()
@@ -2171,20 +2177,54 @@ async function pinnedTiles() {
 }
 // always first on the start page, like Spotify: the liked songs
 const likedTile = () => `<a class="qt" href="#/likes"><div class="cover liked">${icon('heartFill')}</div><span>${t('likes')}</span></a>`;
+// The start page is built in one go: everything is fetched at the same time and the page only appears once all of it
+// is there (plus the pictures of the first screen), so nothing pops in afterwards. Only when the outside catalog is
+// unusually slow does the page show without it after HOME_WAIT, and the suggestions then slide in when they arrive.
+const HOME_WAIT = 8000;
+const HOME_LATE = Symbol('late');
+async function allOrLate(makers) {
+  const ps = makers.map((make) => make().catch(() => ''));
+  let timer = 0;
+  const late = new Promise((r) => (timer = setTimeout(() => r(HOME_LATE), HOME_WAIT)));
+  const got = await Promise.race([Promise.all(ps), late]);
+  clearTimeout(timer);
+  if (got !== HOME_LATE) return got;
+  return ps.map((p) => laterSection(() => p));
+}
+/** waits until the first pictures of the page are loaded (at most ms), so the page appears with its covers */
+function preloadCovers(html, max = 18, ms = 1600) {
+  const urls = [...new Set([...html.matchAll(/<img [^>]*?src="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')))].slice(0, max);
+  if (!urls.length) return Promise.resolve();
+  const one = (u) =>
+    new Promise((r) => {
+      const im = new Image();
+      im.onload = im.onerror = () => r();
+      im.src = u;
+    });
+  return Promise.race([Promise.all(urls.map(one)), new Promise((r) => setTimeout(r, ms))]);
+}
 async function buildHome() {
+  const html = await buildHomeHtml();
+  await preloadCovers(html);
+  return html;
+}
+async function buildHomeHtml() {
   fyLoad = null;
   topLoad = null;
+  // everything that does not need the answer of /api/home starts right away, side by side
+  const tops = loadTopSongs();
+  const pinsP = pinnedTiles().catch(() => '');
+  const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
   const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
   const recentExt = extHistory().slice(0, 12).map(histTrack);
   if (!lib.tracks) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
+    const [pins, [mixPart, fy]] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null), () => tops.then(() => forYouSections(null))])]);
     let html = pageHead(greeting(), homeReloadBtn());
-    html += `<div class="quick">${likedTile()}${await pinnedTiles()}</div>`;
-    const mixPart = await catalogMixSection(null);
+    html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
     if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
-    const fy = (await forYouSections(null)) + '';
     if (mixPart && !fy) return html;
     html += fy || `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
     return html;
@@ -2193,6 +2233,11 @@ async function buildHome() {
   state.homeMixExt = null;
   // too few own songs for a real mix (e.g. mostly Spotify listening): the mix comes from the catalog instead, never an empty list
   const ownMix = h.mix.length >= 8;
+  // own server (fast) and the outside catalog (slower) are waited for together
+  const [[pinHtml, all], [mixPart, fyPart]] = await Promise.all([
+    Promise.all([pinsP, h.topArtists.length ? artistsP : []]),
+    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h)), () => tops.then(() => forYouSections(h))])
+  ]);
   // quick tiles: the mix plus albums played lately and new ones
   const quick = [];
   const seenAlb = new Set();
@@ -2203,7 +2248,6 @@ async function buildHome() {
     quick.push(x);
   }
   let html = pageHead(greeting(), homeReloadBtn());
-  const pinHtml = await pinnedTiles();
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -2214,16 +2258,15 @@ async function buildHome() {
     <button class="btn primary" data-playmix>${icon('play')}${t('playAll')}</button></div>`;
   html += ownMix
     ? `<section class="sec home-mix"><div class="sec-head m-only"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(h.mix, { reasons: true })}</section>`
-    : laterSection(() => catalogMixSection(h));
+    : mixPart;
   const recentAll = [...h.recent, ...recentExt].slice(0, 14);
   if (recentAll.length) html += section(t('recent'), trackCards(recentAll, 'recent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
   if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
-  html += laterSection(() => forYouSections(h));
+  html += fyPart;
   if (h.rediscover.length) html += section(t('rediscover'), trackCards(h.rediscover, 'rediscover'));
   if (h.newAlbums.length) html += section(t('newAlbums'), albumCards(h.newAlbums));
   if (h.topArtists.length) {
-    const all = await cached('artists', () => get('/api/artists')).catch(() => []);
-    const cov = Object.fromEntries(all.map((a) => [a.name, a.cover_id]));
+    const cov = Object.fromEntries((Array.isArray(all) ? all : []).map((a) => [a.name, a.cover_id]));
     html += section(
       t('yourArtists'),
       `<div class="cards">${h.topArtists
@@ -4975,7 +5018,7 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = '<div class="loading"></div>';
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading"></div>';
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
