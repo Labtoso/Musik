@@ -136,7 +136,7 @@ document.addEventListener('click', async (e) => {
     const r = await put('/api/public-url', { url: url || '-' });
     toast(t(r.public ? 'saved' : 'publicOffSaved'));
   } catch (err) {
-    toast(t(err.code === 'bad_url' ? 'remoteBad' : 'error'));
+    toast(t(err.code === 'bad_url' ? 'remoteBad' : 'error'), 'err');
   }
 });
 document.addEventListener('click', async (e) => {
@@ -147,7 +147,7 @@ document.addEventListener('click', async (e) => {
     window.MusikAndroid?.setRemote?.(url);
     toast(t('saved'));
   } catch (err) {
-    toast(t(err.code === 'bad_url' ? 'remoteBad' : 'error'));
+    toast(t(err.code === 'bad_url' ? 'remoteBad' : 'error'), 'err');
   }
 });
 document.addEventListener('click', (e) => {
@@ -953,16 +953,37 @@ function songCount(n) {
   return n === 1 ? t('song') : t('songs', { n });
 }
 
-let toastTimer;
-function toast(msg) {
+// ---------- in-app messages: three presets, each with its own entrance and exit (settings → General) ----------
+const TOAST_STYLES = ['pop', 'slide', 'island'];
+const toastStyle = () => (TOAST_STYLES.includes(prefs.toastStyle) ? prefs.toastStyle : 'pop');
+const TOAST_ICON = { ok: 'check', err: 'alert', info: 'info', pod: 'mic' };
+let toastTimer, toastOutTimer, lastErrText = '';
+/** Show a short message. kind: ok (default), err, info or pod; errors from errorText() are found on their own. */
+function toast(msg, kind) {
   const el = $('#toast');
-  el.textContent = msg;
-  el.classList.add('show');
+  if (!el) return;
+  if (!kind) kind = msg && (msg === lastErrText || msg === t('error')) ? 'err' : 'ok';
+  lastErrText = '';
+  const ms = kind === 'err' ? 3600 : kind === 'pod' ? 3200 : 2400;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  clearTimeout(toastOutTimer);
+  el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
+  el.dataset.style = toastStyle();
+  el.style.setProperty('--toast-ms', ms + 'ms');
+  el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-msg">${esc(msg)}</span><i class="t-bar"></i>`;
+  el.classList.remove('show', 'out');
+  void el.offsetWidth; // restart the entrance when a second message follows right away
+  el.classList.add('show');
+  toastTimer = setTimeout(() => {
+    el.classList.add('out');
+    toastOutTimer = setTimeout(() => el.classList.remove('show', 'out'), 420);
+  }, ms);
 }
 
 function errorText(e) {
+  return (lastErrText = errorTextOf(e));
+}
+function errorTextOf(e) {
   if (e instanceof ApiError) {
     if (e.code === 'offline') return t('serverUnreachable');
     const k = t(e.code);
@@ -1193,6 +1214,7 @@ async function setTasteExcluded(tr, on) {
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
+  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteList().length));
 }
 const tasteListHtml = () => {
   const l = tasteList();
@@ -1389,7 +1411,7 @@ document.addEventListener('click', (e) => {
   if (!tracks) return;
   const i = Number(row.dataset.i);
   const tr = tracks[i];
-  if (tr._off) return toast(t('notAvailable', { src: t('src_' + tr._src) }));
+  if (tr._off) return toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
   if (e.target.closest('.like')) return toggleLike(tr);
   if (e.target.closest('.addpl')) {
     const b = e.target.closest('.addpl');
@@ -2240,7 +2262,7 @@ document.addEventListener('click', async (e) => {
     try {
       if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) await catalogMixSection(fyLoad?.h ?? null);
       const mix = state.homeMixExt?.length ? state.homeMixExt : await blendedMix();
-      if (!mix.length) return toast(t('coldHint'));
+      if (!mix.length) return toast(t('coldHint'), 'info');
       player.playList(mix, 0);
       markSource('mix');
     } catch (err) {
@@ -3356,7 +3378,7 @@ document.addEventListener('click', async (e) => {
     savePreloaded();
     pre.classList.add('on');
     pre.title = t('preload');
-    toast(n ? t('preloaded', { n }) : t('preloadNothing'));
+    toast(n ? t('preloaded', { n }) : t('preloadNothing'), n ? 'ok' : 'info');
     return;
   }
   const add = e.target.closest('[data-pladd]');
@@ -4901,7 +4923,7 @@ async function podPulse() {
     localStorage.setItem('musik.podPulse', String(p.date));
   } catch {}
   if (first) return;
-  toast(t('podNewEp', { show: p.showTitle || t('podcast'), title: p.title || '' }));
+  toast(t('podNewEp', { show: p.showTitle || t('podcast'), title: p.title || '' }), 'pod');
   await loadPodSubs(true);
   renderSidebarPlaylists();
   if (['podcasts', 'podcast'].includes(state.route) || (state.route === 'library' && /tab=podcasts/.test(location.hash))) render();
@@ -5282,7 +5304,7 @@ function bindPlayer() {
   document.addEventListener('visibilitychange', miniVizSync);
   player.addEventListener('time', renderTime);
   player.addEventListener('time', syncLyrics);
-  player.addEventListener('error', () => toast(player.lastError && t(player.lastError) !== player.lastError ? t(player.lastError) : t('error')));
+  player.addEventListener('error', () => toast(player.lastError && t(player.lastError) !== player.lastError ? t(player.lastError) : t('error'), 'err'));
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select')) return;
     if (e.code === 'Space') {
@@ -5293,7 +5315,7 @@ function bindPlayer() {
     else if (e.key === 'Escape') {
       closeMenu();
       openFs(false);
-      closeSettings();
+      if (!closeSetSub()) closeSettings();
     }
   });
 }
@@ -5686,7 +5708,7 @@ window.musikBack = () => {
     return true;
   }
   if ($('.menu:not(.lg-ghost)')) return closeMenu(), true;
-  if ($('#settings').classList.contains('open')) return closeSettings(), true;
+  if ($('#settings').classList.contains('open')) return (closeSetSub() || closeSettings()), true;
   if ($('#fs').classList.contains('open')) return openFs(false), true;
   if (location.hash && location.hash !== '#/home') return history.back(), true;
   return false;
@@ -6574,6 +6596,7 @@ document.addEventListener('click', (e) => {
 });
 let settingsOpener = null;
 function openSettings(section = '') {
+  closeSetSub();
   const q = $('#setq');
   if (q) q.value = '';
   const done = renderSettings();
@@ -6584,9 +6607,36 @@ function openSettings(section = '') {
   if (section) Promise.resolve(done).then(() => setTimeout(() => $('#set-' + section)?.scrollIntoView({ block: 'start' }), 50));
 }
 const openSettingsPage = openSettings;
+// ---------- settings submenus: a page inside settings with its own back arrow (excluded songs) ----------
+const SET_SUBS = {
+  taste: () => ({ title: t('tasteExcludedList'), hint: t('tasteExcludedHint'), body: `<div id="tastelist" class="tastelist">${tasteListHtml()}</div>` })
+};
+function openSetSub(id) {
+  const box = $('#setsub'), sub = SET_SUBS[id]?.();
+  if (!box || !sub) return;
+  box.innerHTML = `<div class="set-top"><div class="set-head"><button class="icon-btn" data-setsubback title="${t('back')}">${icon('back')}</button><h2>${esc(sub.title)}</h2></div><p class="muted small set-sub-hint">${sub.hint}</p></div><div class="set-sub-body"><div class="set-cards">${sub.body}</div></div>`;
+  box.hidden = false;
+  $('#settings').classList.add('sub');
+  box.querySelector('[data-setsubback]')?.focus();
+}
+function closeSetSub() {
+  const box = $('#setsub');
+  if (!box || box.hidden) return false;
+  box.hidden = true;
+  box.innerHTML = '';
+  $('#settings').classList.remove('sub');
+  $('[data-setsub]')?.focus();
+  return true;
+}
+document.addEventListener('click', (e) => {
+  const o = e.target.closest('[data-setsub]');
+  if (o) return openSetSub(o.dataset.setsub);
+  if (e.target.closest('[data-setsubback]')) closeSetSub();
+});
 function closeSettings() {
   // hidden by opacity only: inert keeps its buttons out of the Tab order while closed
   const box = $('#settings');
+  closeSetSub();
   box.classList.remove('open');
   box.inert = true;
   $('#scrim').classList.remove('show');
@@ -6977,6 +7027,7 @@ function prefChanged(k) {
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
+  if (k === 'toastStyle') toast(t('toastPreview'), 'info');
 }
 const playOptions = () => ({ crossfade: Number(prefs.crossfade || 0), normalize: !!prefs.normalize, streamQ: prefs.streamQ || 'auto' });
 document.addEventListener('input', (e) => {
@@ -7092,6 +7143,7 @@ async function renderSettings() {
       setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker', wide: true }) +
       setRow(t('dynColor'), sw('dyncolor', prefs.dynamic), { hint: t('dynColorHint'), keys: t('look') }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
+      setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true })),
     setCard('playback', 'play', t('playback'),
@@ -7119,8 +7171,7 @@ async function renderSettings() {
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
-      setRow(t('tasteExcludedList'), '', { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile', wide: true }) +
-      `<div id="tastelist" class="tastelist">${tasteListHtml()}</div>`) +
+      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteList().length}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs', cls: 'sub-row' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
     setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
@@ -8469,7 +8520,7 @@ function buildShell() {
     <div id="fs-lyrics" class="fs-queue fs-lyrics"><div class="lyrbody"></div></div>
   </div>
   <div id="scrim" class="scrim"></div>
-  <aside id="settings" class="settings" role="dialog" aria-label="${t('settings')}" inert><div class="set-top"><div class="set-head"><button class="icon-btn" data-closesettings title="${t('close')}">${icon('back')}</button><h2>${t('settings')}</h2></div><div class="searchbar set-search">${icon('search')}<input id="setq" type="search" placeholder="${t('settingsSearch')}" autocomplete="off"></div><nav id="setnav" class="setnav"></nav></div><div id="settings-body"></div></aside>`;
+  <aside id="settings" class="settings" role="dialog" aria-label="${t('settings')}" inert><div class="set-top"><div class="set-head"><button class="icon-btn" data-closesettings title="${t('close')}">${icon('back')}</button><h2>${t('settings')}</h2></div><div class="searchbar set-search">${icon('search')}<input id="setq" type="search" placeholder="${t('settingsSearch')}" autocomplete="off"></div><nav id="setnav" class="setnav"></nav></div><div id="settings-body"></div><div id="setsub" class="set-sub" hidden></div></aside>`;
   if (player) {
     renderPlayer();
     renderState();
