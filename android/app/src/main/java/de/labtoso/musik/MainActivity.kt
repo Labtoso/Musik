@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 if (view !== web || pageGone) return true
                 pageGone = true
-                goneOrigin = view.url?.let { Uri.parse(it) }?.takeIf { isTrusted(it) }?.let { "${it.scheme}://${it.authority}" }
+                goneOrigin = view.url?.let { Uri.parse(it) }?.takeIf { (it.scheme == "http" || it.scheme == "https") && isTrusted(it) }?.let { "${it.scheme}://${it.authority}" }
                 main.removeCallbacks(ticker)
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.destroy()

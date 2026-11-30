@@ -1372,13 +1372,16 @@ export class Player extends EventTarget {
     this.engine.jump(i);
   }
   toggle() {
+    this.queueEnded = false;
     if (this.playing) this.engine.pause();
     else this.engine.play();
   }
   play() {
+    this.queueEnded = false;
     this.engine.play();
   }
   pause() {
+    this.queueEnded = false;
     this.engine.pause();
   }
   next() {
