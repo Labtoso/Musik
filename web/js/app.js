@@ -2124,7 +2124,8 @@ views.home = async () => {
     return homeKept.html;
   }
   const r = await buildHome();
-  return (keepHome(r) || r).html;
+  // a newer build (pull to refresh) finished first: show that one instead of this outdated page
+  return (keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r)).html;
 };
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
