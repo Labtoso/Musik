@@ -180,6 +180,11 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 // a song that runs into the next one, or into itself again (repeat one), fades in
                 fadeIn = reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                // another song picked while the last one waited for its retry: load this one instead
+                if (player.playerError != null) {
+                    ui.removeCallbacks(retry)
+                    player.prepare()
+                }
                 saveSpot()
             }
             override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
@@ -253,6 +258,7 @@ class PlaybackService : MediaSessionService() {
         if (item !== errItem) {
             errItem = item
             errTries = 0
+            ui.removeCallbacks(retry)
         }
         val network = error.errorCode in 2000..2999
         if (network && errTries < 3) {
