@@ -7,6 +7,10 @@ import { YouTubeAdapter, SoundCloudAdapter, SpotifyAdapter, DeezerAdapter, showS
 import { toBands } from './viz.js';
 import { findOnYouTube, spotify } from './sources.js';
 const NQ_KEY = 'musik.nativeQueue';
+// like Spotify: the last queue, song and position, kept on this device so a closed app starts where it was
+const SESSION_KEY = 'musik.session';
+const SPOT_KEY = 'musik.sessionSpot';
+const SESSION_MAX = 500;
 const spotifyReady = () => {
   try {
     return spotify.connected();
@@ -70,17 +74,27 @@ class HtmlEngine extends EventTarget {
       this.fails = 0;
       return this.#emit('playing', { playing: false });
     }
-    setTimeout(() => guard() && this.#advance('error'), ms);
+    // only for the song that failed: the user may have picked another one meanwhile
+    const load = this.loadId;
+    setTimeout(() => load === this.loadId && guard() && this.#advance('error'), ms);
   }
   /** The server could not stream a song: ask it why, then say so or use the YouTube player (hidden) as a last way out. */
   async #streamFailed(cur) {
     const mine = () => this.items[this.index] === cur;
     let code = 'offline';
+    // no answer in time counts as offline
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 15000);
     try {
-      const r = await fetch(cur.url, { headers: { Range: 'bytes=0-0' } });
+      const r = await fetch(cur.url, { headers: { Range: 'bytes=0-0' }, signal: ac.signal });
       code = r.ok ? 'playback' : (await r.json().catch(() => ({}))).error || 'youtube_unreachable';
+      if (ac.signal.aborted) code = 'offline';
       r.body?.cancel?.().catch?.(() => {});
-    } catch {}
+    } catch {
+      code = 'offline';
+    } finally {
+      clearTimeout(timer);
+    }
     if (!mine()) return;
     if (code === 'notfound') {
       this.#emit('error', { message: 'song_not_on_ytm' });
@@ -207,6 +221,8 @@ class HtmlEngine extends EventTarget {
     const it = this.items[i];
     if (!it) return;
     this.index = i;
+    this.loadId = (this.loadId || 0) + 1;
+    this.#dropSeek();
     // fade in only when one song runs into the next, not when the user picks a song
     this.fadeIn = (reason === 'ended' || reason === 'repeat') && !pos && this.opts?.crossfade > 0;
     this.fadeK = this.fadeIn ? 0 : 1;
@@ -265,7 +281,8 @@ class HtmlEngine extends EventTarget {
               this.#emit('playing', { playing: false });
               return;
             }
-            setTimeout(() => mine() && this.#advance('error'), 1200);
+            // counts towards the errors in a row, so a list of songs that are nowhere to be found stops
+            this.#skipAfterError(1200, mine);
           });
       } else ad.load(it.ext.id, pos, autoplay, it.ext.url).catch(() => this.#emit('error', { message: 'playback' }));
       this.#emit('index', { index: i, reason });
@@ -282,13 +299,20 @@ class HtmlEngine extends EventTarget {
     this.audio.playbackRate = rate;
     if (pos) {
       const seek = () => {
+        this.#dropSeek();
         this.audio.currentTime = pos;
-        this.audio.removeEventListener('loadedmetadata', seek);
       };
+      this.pendingSeek = seek;
       this.audio.addEventListener('loadedmetadata', seek);
     }
     if (autoplay) this.audio.play().catch(() => this.#emit('playing', { playing: false }));
     this.#emit('index', { index: i, reason });
+  }
+  /** Forget the start position of a song that is being replaced. */
+  #dropSeek() {
+    if (!this.pendingSeek) return;
+    this.audio.removeEventListener('loadedmetadata', this.pendingSeek);
+    this.pendingSeek = null;
   }
   /** Playback speed of podcast episodes (songs keep 1×). */
   setSpeed(r) {
@@ -303,6 +327,8 @@ class HtmlEngine extends EventTarget {
     if (index >= 0 && index < items.length) this.#load(index, pos, autoplay, 'user');
     else {
       this.index = -1;
+      this.loadId = (this.loadId || 0) + 1;
+      this.#dropSeek();
       this.active?.stop();
       this.active = null;
       showStage('');
@@ -319,7 +345,11 @@ class HtmlEngine extends EventTarget {
     if (i < this.index) this.index--;
     else if (i === this.index) {
       if (this.index < this.items.length) this.#load(this.index, 0, this.playing, 'user');
-      else this.setQueue(this.items, -1);
+      else {
+        this.setQueue(this.items, -1);
+        // the player has to know nothing is loaded any more
+        this.#emit('index', { index: -1, reason: 'user' });
+      }
     }
   }
   move(from, to) {
@@ -529,6 +559,57 @@ function toItem(t) {
   };
 }
 
+/** Holds a restored queue without loading anything: nothing is fetched (and no Spotify device is woken)
+ *  until the user presses play, skips or picks a song. */
+class DormantEngine extends EventTarget {
+  constructor(player, wake) {
+    super();
+    this.p = player;
+    this.wake = wake;
+    this.pos = 0;
+  }
+  setQueue() {}
+  insert() {}
+  remove(i, wasCurrent = false) {
+    // the song that was waiting is gone: the next one (or the last one left) starts at its beginning
+    if (!wasCurrent) return;
+    const p = this.p;
+    if (p.index >= p.queue.length) p.index = p.queue.length - 1;
+    this.pos = 0;
+    p.position = 0;
+    p.duration = p.queue[p.index]?.duration || 0;
+  }
+  move() {}
+  jump(i) {
+    this.wake(i, 0);
+  }
+  play() {
+    this.wake(this.p.index, this.pos);
+  }
+  pause() {}
+  seek(sec) {
+    this.pos = Math.max(0, sec);
+  }
+  next() {
+    const { index, queue, repeat } = this.p;
+    if (index + 1 < queue.length) this.wake(index + 1, 0);
+    else if (repeat === 'all' && queue.length) this.wake(0, 0);
+  }
+  prev() {
+    if (this.p.index > 0) this.wake(this.p.index - 1, 0);
+    else this.seek(0);
+  }
+  setVolume() {}
+  setRepeat() {}
+  setSpeed() {}
+  get position() {
+    return this.pos;
+  }
+  get playing() {
+    return false;
+  }
+}
+
 const EVENTS_KEY = 'musik.pendingEvents';
 
 const warmed = new Set();
@@ -543,23 +624,33 @@ export function warmSongs(tracks) {
     songs: fresh.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
   }).catch(() => fresh.forEach((t) => warmed.delete(String(t.id))));
 }
-/** The "preload" button of a playlist: every song is looked up and its start fetched ahead, 8 at a time. */
+/**
+ * The "preload" button of a playlist: every song is looked up and its start fetched ahead, 8 at a time.
+ * Returns how many songs were preloaded and the ones whose batch failed, so those are tried again later.
+ */
 export async function preloadSongs(tracks, progress = () => {}) {
-  const list = tracks.filter((t) => streams(t)).slice(0, 300);
+  const all = tracks.filter((t) => streams(t));
+  const list = all.slice(0, 300);
+  // failed batches and streaming songs past the limit were not sent
+  const failed = all.slice(300);
+  let n = 0;
   let done = 0;
   progress(0, list.length);
   for (let i = 0; i < list.length; i += 8) {
     const part = list.slice(i, i + 8);
-    await api('POST', '/api/ytprefetch', {
+    const sent = await api('POST', '/api/ytprefetch', {
       wait: true,
       ids: part.filter((t) => viaVideo(t.ext)).map((t) => t.ext.id),
       songs: part.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
-    }, { timeout: 300000 }).catch(() => null);
-    part.forEach((t) => warmed.add(String(t.id)));
+    }, { timeout: 300000 }).then(() => true, () => false);
+    if (sent) {
+      part.forEach((t) => warmed.add(String(t.id)));
+      n += part.length;
+    } else failed.push(...part);
     done += part.length;
     progress(done, list.length);
   }
-  return list.length;
+  return { n, failed };
 }
 export class Player extends EventTarget {
   constructor() {
@@ -602,9 +693,232 @@ export class Player extends EventTarget {
         saveT = setTimeout(() => { try { localStorage.setItem(NQ_KEY, JSON.stringify(this.queue.slice(0, 1000))); } catch {} }, 400);
       });
     }
+    // the queue is written down when it changes, the position every few seconds and when the app goes away
+    this.meta = {};
+    this.sessionReady = false;
+    let qT = 0;
+    let spotAt = 0;
+    this.addEventListener('change', () => {
+      clearTimeout(qT);
+      qT = setTimeout(() => this.#saveSession(), 500);
+    });
+    this.addEventListener('state', () => this.#saveSpot());
+    this.addEventListener('time', () => {
+      const n = Date.now();
+      if (n - spotAt < 4000) return;
+      spotAt = n;
+      this.#saveSpot();
+    });
+    const saveNow = () => {
+      clearTimeout(qT);
+      this.#saveSession();
+    };
+    addEventListener('pagehide', saveNow);
+    document.addEventListener('visibilitychange', () => document.hidden && saveNow());
     setInterval(() => this.flushEvents(), 20000);
     addEventListener('pagehide', () => this.#finishListen('partial', true));
     this.#mediaSession();
+  }
+
+  // ---------- the last session, kept on this device ----------
+  #saveSession() {
+    if (!this.sessionReady) return;
+    try {
+      if (!this.current) {
+        localStorage.removeItem(SESSION_KEY);
+        localStorage.removeItem(SPOT_KEY);
+        return;
+      }
+      // a very long queue keeps the part around the song that plays
+      const start = Math.max(0, Math.min(this.index - 100, this.queue.length - SESSION_MAX));
+      const s = {
+        v: 1,
+        scope: this.sessionScope || '',
+        queue: this.queue.slice(start, start + SESSION_MAX),
+        index: this.index - start,
+        offset: start,
+        shuffled: this.shuffled,
+        original: this.shuffled && this.original ? this.original.slice(0, SESSION_MAX) : null,
+        repeat: this.repeat,
+        meta: (typeof this.sessionMeta === 'function' && this.sessionMeta()) || {},
+        at: Date.now()
+      };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+    } catch {}
+    this.#saveSpot();
+  }
+  #saveSpot() {
+    const cur = this.current;
+    if (!this.sessionReady || !cur) return;
+    try {
+      localStorage.setItem(SPOT_KEY, JSON.stringify({ id: String(cur.id), pos: Math.max(0, Math.round((this.position || 0) * 10) / 10), at: Date.now() }));
+    } catch {}
+  }
+  /** Forgets the kept session (logout), so another account never sees it. */
+  forgetSession() {
+    // nothing more is written down until the next login asks for the session again
+    this.sessionReady = false;
+    this.sessionAsked = false;
+    // the queue of this account goes too, so the next account never finds or saves it
+    this.#finishListen('partial', true);
+    this.queueSeq = (this.queueSeq || 0) + 1;
+    this.shuffleSeq = (this.shuffleSeq || 0) + 1;
+    this.dormant = null;
+    // the browser engine stops too (Android may have used it for a song), so nothing plays on after logout
+    try {
+      this.htmlEngine?.pause();
+      this.htmlEngine?.setQueue([], -1, 0, false);
+    } catch {}
+    this.engine = this.native ? this.nativeEngine : this.#html();
+    try {
+      this.engine.pause();
+      this.engine.setQueue([], -1, 0, false);
+    } catch {}
+    this.queue = [];
+    this.index = -1;
+    this.original = null;
+    this.shuffled = false;
+    this.position = 0;
+    this.duration = 0;
+    this.playing = false;
+    this.listen = null;
+    this.meta = {};
+    try {
+      localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(SPOT_KEY);
+      localStorage.removeItem(NQ_KEY);
+    } catch {}
+    this.#emit('change');
+    this.#emit('state');
+    this.#updateSession();
+  }
+  /**
+   * Brings back the last queue, song and position, paused, like Spotify after the app was closed completely.
+   * `scope` names the server, so a session from another server is not shown. Calls `done(restored)` once.
+   */
+  restoreSession(scope = '', done = () => {}) {
+    if (this.sessionAsked) return;
+    this.sessionAsked = true;
+    this.sessionScope = scope;
+    let finished = false;
+    const finish = (nativeCount = 0) => {
+      if (finished) return;
+      finished = true;
+      let ok = false;
+      // the background player still has songs (it kept playing): that queue wins
+      try {
+        if (!nativeCount) ok = this.#restore(scope);
+        else ok = this.#adoptSettings(scope);
+      } catch {}
+      this.sessionReady = true;
+      done(ok);
+    };
+    if (!this.native) return finish();
+    // Android: first ask the background player what it holds; older app versions do not answer
+    const onReady = (ev) => {
+      this.nativeEngine.removeEventListener('ready', onReady);
+      finish(Number(ev.detail?.count) || 0);
+    };
+    this.nativeEngine.addEventListener('ready', onReady);
+    try {
+      if (window.MusikAndroid.resync) window.MusikAndroid.resync();
+      else setTimeout(() => finish(this.queue.length), 3000);
+    } catch {
+      finish(this.queue.length);
+    }
+    setTimeout(() => finish(this.queue.length), 6000);
+  }
+  /** The background player kept its queue: still take back repeat, shuffle order and source of the kept session. */
+  #adoptSettings(scope) {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (!s || s.v !== 1 || (s.scope || '') !== scope || !Array.isArray(s.queue)) return false;
+    if (['off', 'all', 'one'].includes(s.repeat)) {
+      this.repeat = s.repeat;
+      this.engine.setRepeat(this.repeat);
+    }
+    // shuffle order and source only when the kept queue is the one the background player holds
+    const off = Math.max(0, Number(s.offset) || 0);
+    const same = s.queue.length > 0 && s.queue.every((x, n) => x && this.queue[off + n] && String(this.queue[off + n].id) === String(x.id));
+    if (!same) return false;
+    this.shuffled = !!s.shuffled;
+    this.original = this.shuffled && Array.isArray(s.original) ? s.original : null;
+    if (s.meta && typeof s.meta === 'object') this.meta = s.meta;
+    this.#emit('state');
+    return true;
+  }
+  #restore(scope) {
+    if (this.queue.length) return false;
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (!s || s.v !== 1 || !Array.isArray(s.queue) || !s.queue.length) return false;
+    if ((s.scope || '') !== scope) return false;
+    const queue = s.queue.filter((x) => x && x.id != null);
+    if (queue.length !== s.queue.length) return false;
+    let index = Math.min(Math.max(0, Number(s.index) || 0), queue.length - 1);
+    let pos = 0;
+    const spots = [];
+    try {
+      spots.push(JSON.parse(localStorage.getItem(SPOT_KEY) || 'null'));
+    } catch {}
+    // Android writes down where its background player was (in milliseconds), also while the app view slept
+    try {
+      const n = this.native ? JSON.parse(window.MusikAndroid.lastSpot?.() || 'null') : null;
+      if (n) spots.push({ id: n.id, pos: (Number(n.pos) || 0) / 1000, at: n.at, i: n.i });
+    } catch {}
+    const spot = spots.filter((x) => x && x.id != null).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+    if (spot) {
+      const id = String(spot.id);
+      // the same song, or the background player went on to later songs of the queue
+      // Android's index counts in the whole queue; the kept queue starts at `offset` of it
+      const mapped = Number.isInteger(spot.i) ? spot.i - Math.max(0, Number(s.offset) || 0) : -1;
+      let i = mapped >= 0 && mapped < queue.length && String(queue[mapped].id) === id
+        ? mapped
+        : String(queue[index].id) === id ? index : queue.findIndex((x, n) => n > index && String(x.id) === id);
+      if (i < 0) i = queue.findIndex((x) => String(x.id) === id);
+      if (i >= 0) {
+        index = i;
+        pos = Math.max(0, Number(spot.pos) || 0);
+      }
+    }
+    const cur = queue[index];
+    const dur = Number(cur.duration) || 0;
+    // almost at the end: start the song again instead of a second of it
+    if (dur && pos > dur - 3) pos = 0;
+    this.queue = queue;
+    this.index = index;
+    this.shuffled = !!s.shuffled;
+    this.original = this.shuffled && Array.isArray(s.original) ? s.original : null;
+    if (['off', 'all', 'one'].includes(s.repeat)) this.repeat = s.repeat;
+    this.meta = s.meta && typeof s.meta === 'object' ? s.meta : {};
+    this.position = pos;
+    this.duration = dur;
+    this.playing = false;
+    this.listen = null;
+    this.dormant = new DormantEngine(this, (i, p) => this.#wake(i, p));
+    this.dormant.pos = pos;
+    this.engine = this.dormant;
+    this.#emit('change');
+    this.#emit('time');
+    this.#emit('state');
+    this.#updateSession();
+    return true;
+  }
+  /** The restored queue starts for real: the first press of play, a skip or a picked song. */
+  #wake(i, pos) {
+    if (this.engine !== this.dormant) return;
+    this.dormant = null;
+    this.engine = this.native ? this.nativeEngine : this.#html();
+    this.#pickEngine(this.queue);
+    this.engine.setVolume(this.volume);
+    this.engine.setRepeat(this.repeat);
+    this.#applySpeed(this.queue[i]);
+    this.engine.setQueue(this.queue.map(toItem), i, pos || 0, true);
+  }
+  #leaveDormant() {
+    if (!this.dormant) return;
+    this.dormant = null;
+    this.engine = this.native ? this.nativeEngine : this.#html();
+    this.engine.setVolume(this.volume);
+    this.engine.setRepeat(this.repeat);
   }
 
   #html() {
@@ -623,6 +937,9 @@ export class Player extends EventTarget {
     if (want === this.engine) return;
     this.engine.pause();
     this.engine = want;
+    // the other engine plays on with the chosen volume and repeat mode
+    want.setVolume(this.volume);
+    want.setRepeat(this.repeat);
   }
 
   #bind(e) {
@@ -640,6 +957,8 @@ export class Player extends EventTarget {
     }));
     e.addEventListener('playing', mine((ev) => {
       this.playing = ev.detail.playing;
+      // playing again (also from the lock screen): a later autoplay answer must not jump anywhere
+      if (this.playing) this.queueEnded = false;
       this.#emit('state');
     }));
     e.addEventListener('buffering', mine((ev) => {
@@ -715,7 +1034,13 @@ export class Player extends EventTarget {
         const raw = window.MusikAndroid.vizBands?.();
         if (!raw) return false;
         const v = raw.split(',');
-        for (let i = 0; i < out.length; i++) out[i] = (Number(v[i]) || 0) / 255;
+        // Android sends 64 bands from 40 Hz to 16 kHz: fold them onto as many as asked (the room uses 32)
+        const k = v.length / out.length;
+        for (let i = 0; i < out.length; i++) {
+          let m = 0;
+          for (let j = Math.floor(i * k), e = Math.max(j + 1, Math.floor((i + 1) * k)); j < e && j < v.length; j++) m = Math.max(m, Number(v[j]) || 0);
+          out[i] = m / 255;
+        }
         return true;
       } catch {
         return false;
@@ -723,7 +1048,7 @@ export class Player extends EventTarget {
     }
     return false;
   }
-  /** Android asks for the audio permission its visualizer needs; elsewhere nothing to do. */
+  /** Android: the player starts copying its sound for the visualizer (no permission); elsewhere nothing to do. */
   startViz() {
     if (this.native) {
       try {
@@ -764,13 +1089,24 @@ export class Player extends EventTarget {
       localStorage.setItem(EVENTS_KEY, JSON.stringify(this.pending.slice(-500)));
     } catch {}
   }
+  /** Forgets unsent listening events (logout), so they are never sent with another account's session. */
+  dropEvents() {
+    this.listen = null;
+    this.pending = [];
+    try {
+      localStorage.removeItem(EVENTS_KEY);
+    } catch {}
+  }
   async flushEvents() {
     if (!this.pending.length || this.flushing) return;
     this.flushing = true;
-    const batch = this.pending.slice(0, 200);
+    const queue = this.pending;
+    const batch = queue.slice(0, 200);
     try {
       await post('/api/events', { events: batch });
-      this.pending.splice(0, batch.length);
+      // dropEvents() (logout) replaced the list meanwhile: the new events were not part of this batch
+      if (this.pending !== queue) return;
+      queue.splice(0, batch.length);
       this.#savePending();
     } catch {
       /* retry later */
@@ -781,11 +1117,14 @@ export class Player extends EventTarget {
 
   #onIndex(index, reason) {
     const prev = this.listen;
+    const cont = this.engineSwitch && prev && index === this.index && this.queue[index]?.id === prev.id ? this.engineSwitch : null;
     if (prev && (index !== this.index || reason === 'repeat' || reason === 'end')) {
       this.#finishListen(reason === 'ended' || reason === 'repeat' || reason === 'end' ? 'auto' : this.skipHint || 'skip');
     }
     this.skipHint = null;
     this.index = index;
+    // the queue ran out: songs autoplay finds now start playing at once
+    this.queueEnded = reason === 'end';
     // like the Msik bot: the next songs are looked up on YouTube while this one plays
     const next = this.queue.slice(index + 1, index + 4).filter(streams);
     if (next.length)
@@ -793,11 +1132,12 @@ export class Player extends EventTarget {
         ids: next.filter((t) => viaVideo(t.ext)).map((t) => t.ext.id),
         songs: next.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
       }).catch(() => {});
-    this.position = 0;
+    this.position = cont ? cont.pos : 0;
     const cur = this.current;
     this.duration = cur?.duration || 0;
     if (this.native) this.#applySpeed(cur);
-    if (cur && reason !== 'end') this.listen = { id: cur.id, played: 0, duration: cur.duration || 0, last: 0, song: songOf(cur) };
+    if (cont) this.listen = { ...prev, last: cont.pos };
+    else if (cur && reason !== 'end') this.listen = { id: cur.id, played: 0, duration: cur.duration || 0, last: 0, song: songOf(cur) };
     this.#emit('change');
     this.#updateSession();
     this.#maybeExtend();
@@ -806,8 +1146,10 @@ export class Player extends EventTarget {
   async #maybeExtend() {
     if (this.current?.pod) return;
     if (!this.autoplay || this.repeat !== 'off' || this.fetchingMore || !this.current) return;
-    if (this.queue.length - this.index - 1 >= 2) return;
+    // a few songs ahead, so the music goes on even if the phone holds this page back for a while
+    if (this.queue.length - this.index - 1 >= 5) return;
     this.fetchingMore = true;
+    const seq = this.queueSeq;
     try {
       let more;
       if (this.current.ext) {
@@ -820,10 +1162,21 @@ export class Player extends EventTarget {
         const exclude = this.queue.slice(-200).map((t) => t.id).filter((id) => typeof id === 'number').join(',');
         more = await get(`/api/recommend/radio/${this.current.id}?limit=10&exclude=${exclude}`);
       }
-      if (more.length) this.add(more, false);
+      // the queue was replaced (or autoplay switched off) while the server was asked
+      if (seq !== this.queueSeq || !this.autoplay) return;
+      if (more.length) {
+        this.add(more, false);
+        // the next song after the one that ended: songs added by hand meanwhile come first
+        if (this.queueEnded && !this.playing && this.repeat === 'off' && this.index + 1 < this.queue.length) {
+          this.queueEnded = false;
+          this.jump(this.index + 1);
+        }
+      }
     } catch {
     } finally {
       this.fetchingMore = false;
+      // a new queue started while this answer was on its way: check that one now
+      if (seq !== this.queueSeq) this.#maybeExtend();
     }
   }
 
@@ -831,6 +1184,10 @@ export class Player extends EventTarget {
   playList(tracks, start = 0, { shuffle = false, at = 0 } = {}) {
     if (!tracks.length) return;
     this.#finishListen('skip');
+    // answers (autoplay, smart shuffle) asked for an earlier queue are thrown away
+    this.queueSeq = (this.queueSeq || 0) + 1;
+    this.shuffleSeq = (this.shuffleSeq || 0) + 1;
+    this.#leaveDormant();
     let list = tracks.slice();
     let idx = start;
     this.original = null;
@@ -884,8 +1241,11 @@ export class Player extends EventTarget {
 
   /** Ask the server for a smarter order of the upcoming songs, then reorder in place. */
   async #smartShuffle(ids, fromIndex) {
+    const seq = this.shuffleSeq;
     try {
       const { ids: order } = await post('/api/recommend/shuffle', { ids: ids.slice(fromIndex + 1) });
+      // shuffle was switched off (or on again, or a new list started) meanwhile
+      if (seq !== this.shuffleSeq || !this.shuffled) return;
       const upcoming = this.queue.slice(this.index + 1);
       if (upcoming.length !== order.length) return;
       const byId = new Map(upcoming.map((t) => [t.id, t]));
@@ -904,6 +1264,7 @@ export class Player extends EventTarget {
   }
 
   toggleShuffle() {
+    this.shuffleSeq = (this.shuffleSeq || 0) + 1;
     if (!this.queue.length) {
       this.shuffled = !this.shuffled;
       return this.#emit('change');
@@ -913,12 +1274,30 @@ export class Player extends EventTarget {
       const upcoming = this.#localShuffle(this.queue.slice(this.index + 1));
       this.shuffled = true;
       this.#replaceUpcoming(upcoming);
-      if (!this.queue.some((t) => t.ext)) this.#smartShuffle(this.queue.map((t) => t.id), this.index);
+      if (this.engine !== this.dormant && !this.queue.some((t) => t.ext)) this.#smartShuffle(this.queue.map((t) => t.id), this.index);
     } else {
       this.shuffled = false;
       if (this.original && this.current) {
-        const pos = this.original.findIndex((t) => t.id === this.current.id);
-        if (pos >= 0) this.#replaceUpcoming(this.original.slice(pos + 1));
+        // the songs still to come go back to their old order; songs added while shuffled stay at the end
+        // first every entry that is still the same object keeps its old place, only then the
+        // rest is matched by id (a new copy of a song must not take the place of the original)
+        const used = new Set();
+        const same = new Map();
+        for (const t of this.queue) {
+          const i = this.original.findIndex((o, k) => !used.has(k) && o === t);
+          if (i >= 0) { used.add(i); same.set(t, (same.get(t) || []).concat(i)); }
+        }
+        const rank = (t) => {
+          const own = same.get(t);
+          if (own?.length) return own.shift();
+          const i = this.original.findIndex((o, k) => !used.has(k) && o.id === t.id);
+          if (i < 0) return Infinity;
+          used.add(i);
+          return i;
+        };
+        this.queue.slice(0, this.index + 1).forEach(rank);
+        const upcoming = this.queue.slice(this.index + 1).map((t) => [rank(t), t]);
+        this.#replaceUpcoming(upcoming.sort((a, b) => a[0] - b[0]).map((x) => x[1]));
       }
       this.original = null;
       this.#emit('change');
@@ -927,11 +1306,19 @@ export class Player extends EventTarget {
 
   /** Android: a song from another platform joined a queue that runs in the background service. */
   #moveToHtml() {
-    if (!this.native || this.engine === this.htmlEngine) return false;
+    if (!this.native || this.engine === this.htmlEngine || this.engine === this.dormant) return false;
     const pos = this.position, playing = this.playing;
     this.engine.pause();
     this.engine = this.#html();
-    this.engine.setQueue(this.queue.map(toItem), this.index, pos, playing);
+    this.engine.setVolume(this.volume);
+    this.engine.setRepeat(this.repeat);
+    // the same song goes on in the other engine: its listening session too
+    this.engineSwitch = { pos };
+    try {
+      this.engine.setQueue(this.queue.map(toItem), this.index, pos, playing);
+    } finally {
+      this.engineSwitch = null;
+    }
     return true;
   }
 
@@ -956,10 +1343,11 @@ export class Player extends EventTarget {
 
   removeAt(i) {
     if (i < 0 || i >= this.queue.length) return;
-    if (i === this.index) this.#finishListen('skip');
+    const wasCurrent = i === this.index;
+    if (wasCurrent) this.#finishListen('skip');
     this.queue.splice(i, 1);
     if (i < this.index) this.index--;
-    this.engine.remove(i);
+    this.engine.remove(i, wasCurrent);
     if (!this.queue.length) this.index = -1;
     this.#emit('change');
   }
@@ -986,13 +1374,16 @@ export class Player extends EventTarget {
     this.engine.jump(i);
   }
   toggle() {
+    this.queueEnded = false;
     if (this.playing) this.engine.pause();
     else this.engine.play();
   }
   play() {
+    this.queueEnded = false;
     this.engine.play();
   }
   pause() {
+    this.queueEnded = false;
     this.engine.pause();
   }
   next() {

@@ -173,7 +173,9 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .sec { margin-top: 30px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
-.card { display: block; text-align: left; padding: 10px; border-radius: var(--r-card); transition: background 0.12s; min-width: 0; }
+/* a button centres its content: cards start at the top, so a longer text never pushes the cover up */
+.card { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; text-align: left; padding: 10px; border-radius: var(--r-card); transition: background 0.12s; min-width: 0; }
+.card > .c-title, .card > .c-sub { max-width: 100%; }
 .card:hover { background: var(--surface); }
 .c-title { font-weight: 600; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .c-sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -241,6 +243,8 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .menu span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modal-wrap { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(6px); }
 .modal { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-win); padding: 22px; }
+/* form dialogs (profile, playlist details, prompts) scroll inside when the window is low (landscape phones) */
+.modal-wrap > form.modal { max-height: calc(100dvh - 32px - var(--tb, 0px)); overflow-y: auto; }
 .modal h3 { color: var(--text); font-size: 17px; margin-bottom: 14px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .field { display: block; margin-bottom: 12px; }
@@ -297,6 +301,10 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .switch input:checked + span::after { transform: translateX(18px); }
 .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .set-none { text-align: center; padding: 40px 0; }
+/* legal link at the very end of the settings: quiet, readable, never moves anything above it */
+.set-legal { margin: 8px 0 0; text-align: center; font-size: 12.5px; }
+.set-legal a { color: var(--muted); text-decoration: none; padding: 6px 8px; border-radius: 6px; }
+.set-legal a:hover, .set-legal a:focus-visible { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 760px) {
   .set-top { padding: 10px 16px 0; }
   .set-head h2 { font-size: 22px; }
@@ -447,7 +455,6 @@ code.addr { display: inline-block; padding: 6px 10px; border-radius: 10px; backg
   .m-only { display: flex; }
   .hero { display: none; }
   .home-mix { margin-top: 0; }
-  .home-mix .row:nth-child(n + 6) { display: none; }
   .quick { grid-template-columns: 1fr 1fr; margin-bottom: 22px; }
   .qt { height: 54px; gap: 9px; font-size: 12.5px; }
   .qt .cover { width: 54px; height: 54px; }
@@ -603,8 +610,9 @@ body:has(.fs-queue.open) .ext-stage.in-fs { visibility: hidden; }
 .fs[data-viz='ring'] .fs-cover .cover.huge { transform: scale(calc(0.56 * var(--pulse, 1))); border-radius: 50%; transition: transform 0.08s linear, border-radius 0.35s; }
 .fs[data-viz='bars'] .fs-cover .cover.huge, .fs[data-viz='wave'] .fs-cover .cover.huge { opacity: 0.14; filter: blur(18px) saturate(1.4); transform: scale(0.9); }
 .fs[data-viz='bars'] canvas.viz, .fs[data-viz='wave'] canvas.viz { z-index: 2; }
-.fs-bottom { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; position: relative; z-index: 8; height: 44px; flex: none; }
-.fs-bottom .btn { justify-content: center; min-width: 0; height: 44px; white-space: nowrap; overflow: hidden; }
+/* the buttons share the row evenly and stay centred, also when one is hidden (no lyrics for podcasts) */
+.fs-bottom { display: flex; justify-content: center; gap: 6px; position: relative; z-index: 8; height: 44px; flex: none; }
+.fs-bottom .btn { flex: 1 1 0; max-width: 220px; justify-content: center; min-width: 0; height: 44px; white-space: nowrap; overflow: hidden; }
 .fs-bottom .btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* queue and lyrics lie over cover and visualizer and end above the three buttons, which never move */
 .fs-queue { z-index: 6; bottom: calc(22px + var(--safe-b) + 44px + 10px); border-radius: var(--r-win); border: 1px solid var(--line); left: 10px; right: 10px; visibility: hidden; transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1), visibility 0s 0.22s; }
@@ -907,6 +915,10 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
     radial-gradient(40% 36% at 12% 88%, color-mix(in srgb, var(--dyn-bg, #7b5cff) 40%, transparent), transparent 72%);
   filter: blur(50px) saturate(1.35); opacity: 0.85; animation: lg-drift 36s ease-in-out infinite alternate; transition: opacity 0.8s;
 }
+/* js/wall.js paints these lights once into a small picture (html.lg-wall): same look, no live 50px blur on every frame */
+html.lg-wall[data-theme='glass'] body::before, html.lg-wall[data-theme='glass'][data-mode='light'] body::before { filter: none; }
+/* the page could not keep up with the drift (no graphics acceleration): the lights stay where they are */
+html.lg-still[data-theme='glass'] body::before { animation-play-state: paused; }
 @keyframes lg-drift {
   0% { transform: translate3d(-3%, -2%, 0) rotate(0deg) scale(1); }
   50% { transform: translate3d(4%, 3%, 0) rotate(8deg) scale(1.08); }
@@ -1260,6 +1272,7 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .relchips .chip { white-space: nowrap; font-size: 13px; padding: 6px 14px; }
 .chip.on { background: var(--text); color: var(--bg); }
 .pop.short .row:nth-child(n + 6) { display: none; }
+.mixlist.short .row:nth-child(n + 11 of .row:not(.thead)) { display: none; }
 .morebtn { margin: 8px 0 0 12px; color: var(--muted); font-weight: 700; font-size: 13px; }
 .morebtn:hover { color: var(--text); }
 .cards.relgrid:not(.libgrid-m) { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
@@ -1276,7 +1289,7 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 @media (max-width: 760px) {
   .dh-text h1 .src, .dh-text h1 .src svg { width: 24px; height: 24px; }
   .cards.relgrid { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; flex-direction: initial; }
-  .relgrid .card { display: block; padding: 0; }
+  .relgrid .card { display: flex; padding: 0; }
   .relgrid .card .cover { width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; }
   .relgrid .card .c-title { margin-top: 8px; }
   .dh-over { display: none; }
@@ -1368,6 +1381,7 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .wiz-q .themes { width: 100%; }
 .wiz-sw { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .seg.wiz-wrap { flex-wrap: wrap; }
+.seg button .defbadge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--accent-ink, #fff); font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; vertical-align: 1px; }
 .wiz-genres { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .wiz-genres .chip { height: 40px; padding: 0 16px; transition: background 0.15s, color 0.15s, transform 0.25s cubic-bezier(0.3, 1.5, 0.5, 1); }
 .wiz-genres .chip:active { transform: scale(0.94); }
@@ -1472,6 +1486,15 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .playround { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); flex: none; transition: transform 0.12s; }
 .playround:active { transform: scale(0.94); }
 .playround .ic { width: 22px; height: 22px; }
+.playround.sm { width: 36px; height: 36px; }
+.playround.sm .ic { width: 17px; height: 17px; }
+/* library overview: counts on top, quick tiles, then one row per kind with "Show all" */
+.libstats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 16px; }
+.libstat { color: var(--muted); font-size: 13px; font-weight: 600; transition: color 0.12s; }
+.libstat:hover { color: var(--text); text-decoration: underline; }
+.libsongs .sec-head { justify-content: flex-start; gap: 12px; }
+.libsongs .sec-head h2 { flex: 1; min-width: 0; }
+@media (max-width: 760px) { .libstats { gap: 4px 14px; margin: 0 0 12px; } .libstat { font-size: 12px; } }
 /* playlist header: one play button, quiet icons */
 .icon-btn.lg { width: 42px; height: 42px; }
 .icon-btn.lg .ic { width: 23px; height: 23px; }
@@ -1872,7 +1895,6 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
   :root .player:not([style*='position']) { position: relative; }
   body:has(.wiz) .shell::after { display: none; }
 }
-}
 
 /* the ring visualizer keeps its round cover in every theme (Liquid Glass corners must not square it off) */
 :root .fs[data-viz='ring'] .fs-cover .cover.huge:not(.round) { border-radius: 50%; }
@@ -1928,15 +1950,15 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
   :root .cover.gen.year .gen-ov b { font-size: 30cqw; }
 }
 
-/* 1.27.1: Standard theme on Android phones: the page runs on behind the tab bar and mini player and stays visible there,
+/* 1.27.1 (Liquid Glass too since 1.33.4): Standard and Liquid Glass on Android phones: the page runs on behind the tab bar and mini player and stays visible there,
    but only the bars react to taps (the strip behind them is see-through and catches the taps) */
 @media (max-width: 899px) and (pointer: coarse) {
-  :root:not([data-theme='glass']):not([data-theme='green']) .shell { grid-template-rows: 1fr; grid-template-areas: 'main'; }
-  :root:not([data-theme='glass']):not([data-theme='green']) #content { grid-area: main; }
-  :root:not([data-theme='glass']):not([data-theme='green']) .player { grid-area: main; align-self: end; margin-bottom: calc(88px + var(--safe-b)); }
-  :root:not([data-theme='glass']):not([data-theme='green']) .bottomnav { grid-area: main; align-self: end; }
-  :root:not([data-theme='glass']):not([data-theme='green']) #view { padding-bottom: calc(182px + var(--safe-b)); }
-  :root:not([data-theme='glass']):not([data-theme='green']) .shell::after { background: none !important; }
+  :root:not([data-theme='green']) .shell { grid-template-rows: 1fr; grid-template-areas: 'main'; }
+  :root:not([data-theme='green']) #content { grid-area: main; }
+  :root:not([data-theme='green']) .player { grid-area: main; align-self: end; margin-bottom: calc(88px + var(--safe-b)); }
+  :root:not([data-theme='green']) .bottomnav { grid-area: main; align-self: end; }
+  :root:not([data-theme='green']) #view { padding-bottom: calc(182px + var(--safe-b)); }
+  :root:not([data-theme='green']) .shell::after { background: none !important; }
 }
 /* the Streyn logo is the home button on every device */
 a.home-logo { color: inherit; text-decoration: none; cursor: pointer; border-radius: 10px; transition: opacity 0.15s ease, transform 0.15s ease; -webkit-tap-highlight-color: transparent; }
