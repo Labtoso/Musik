@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     /** The page's renderer died (the system took its memory): the activity is rebuilt, this WebView is gone. */
     private var pageGone = false
+    /** The address the page came from when its renderer died: the rebuilt page opens the same one again. */
+    private var goneOrigin: String? = null
     /** The visualizer was on when the app went into the background: switch it back on when it comes back. */
     private var vizWasOn = false
     private lateinit var controllerFuture: ListenableFuture<MediaController>
@@ -153,6 +155,7 @@ class MainActivity : ComponentActivity() {
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 if (view !== web || pageGone) return true
                 pageGone = true
+                goneOrigin = view.url?.let { Uri.parse(it) }?.takeIf { isTrusted(it) }?.let { "${it.scheme}://${it.authority}" }
                 main.removeCallbacks(ticker)
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.destroy()
@@ -201,8 +204,16 @@ class MainActivity : ComponentActivity() {
         val server = prefs.getString("server", null)
         // after a lost renderer nothing was saved: the page loads fresh and takes the queue back
         val restored = savedInstanceState != null && web.restoreState(savedInstanceState) != null
+        // after a lost renderer: the same address as before (the offline server too), not a new pick,
+        // so the page matches the queue the service still plays
+        val before = savedInstanceState?.getString("goneOrigin")
         if (!restored) {
-            if (server == null) showConnect("") else openBest()
+            when {
+                before == LOCAL -> openLocal()
+                before != null -> web.loadUrl("$before/")
+                server == null -> showConnect("")
+                else -> openBest()
+            }
         }
 
         connectController()
@@ -212,6 +223,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (!pageGone) web.saveState(outState)
+        else goneOrigin?.let { outState.putString("goneOrigin", it) }
     }
 
     /** Whether the page shown in the main frame is one of ours; set when a page starts loading. */

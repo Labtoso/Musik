@@ -228,6 +228,18 @@ class PlaybackService : MediaSessionService() {
                     }.toMutableList()
                     return Futures.immediateFuture(resolved)
                 }
+
+                // a new queue starts a new error streak (adding songs does not)
+                override fun onSetMediaItems(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: MutableList<MediaItem>,
+                    startIndex: Int,
+                    startPositionMs: Long
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    skipBudget = -1
+                    return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                }
             })
             .build()
     }
@@ -238,7 +250,6 @@ class PlaybackService : MediaSessionService() {
      */
     private fun handleError(p: ExoPlayer, error: androidx.media3.common.PlaybackException) {
         val item = p.currentMediaItem
-        val idx = p.currentMediaItemIndex
         if (item !== errItem) {
             errItem = item
             errTries = 0
@@ -246,23 +257,22 @@ class PlaybackService : MediaSessionService() {
         val network = error.errorCode in 2000..2999
         if (network && errTries < 3) {
             errTries++
-            val pos = p.currentPosition
-            ui.postDelayed({
-                // nobody picked another song meanwhile
-                if (p.playerError != null && p.currentMediaItem === item) {
-                    p.seekTo(idx, pos)
-                    p.prepare()
-                }
-            }, 1_500L * errTries)
+            ui.postDelayed(retry, 1_500L * errTries)
             return
         }
         if (skipBudget < 0) skipBudget = p.mediaItemCount - 1
         if (skipBudget > 0 && p.hasNextMediaItem()) {
             skipBudget--
+            // keeps playWhenReady: a pause the user made meanwhile stays a pause
             p.seekToNextMediaItem()
             p.prepare()
-            p.play()
         }
+    }
+
+    /** Loads the current song again where it stopped (prepare keeps song and position, also a seek made meanwhile). */
+    private val retry = Runnable {
+        val p = PlaybackService.player ?: return@Runnable
+        if (p.playerError != null && p.currentMediaItem === errItem) p.prepare()
     }
 
     /** Crossfade and same song volume from the app's settings. */
@@ -359,6 +369,8 @@ class PlaybackService : MediaSessionService() {
         runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(deviceCallback) }
         eq?.release()
         ui.removeCallbacks(fadeTick)
+        // nothing waiting may touch the player once it is released (a retry after an error)
+        ui.removeCallbacksAndMessages(null)
         runCatching { dyn?.release() }
         eq = null
         session?.run {
