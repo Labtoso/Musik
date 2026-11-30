@@ -12,7 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.media.audiofx.Visualizer
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -53,6 +53,12 @@ class MainActivity : ComponentActivity() {
         @Volatile var proc: Process? = null
     }
     private lateinit var web: WebView
+    /** The page's renderer died (the system took its memory): the activity is rebuilt, this WebView is gone. */
+    private var pageGone = false
+    /** The address the page came from when its renderer died: the rebuilt page opens the same one again. */
+    private var goneOrigin: String? = null
+    /** The visualizer was on when the app went into the background: switch it back on when it comes back. */
+    private var vizWasOn = false
     private lateinit var controllerFuture: ListenableFuture<MediaController>
     private var controller: MediaController? = null
     private val pending = ArrayList<(MediaController) -> Unit>()
@@ -70,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            if (pageGone) return
             controller?.let { if (it.isPlaying) emitTime(it) }
             main.postDelayed(this, 500)
         }
@@ -82,6 +89,9 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = Color.parseColor("#111214")
 
         web = WebView(this)
+        // the page runs the queue (autoplay adds the next songs): it must stay alive while the music plays
+        // in the background or with the screen off, so the system may not take its renderer first
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.setBackgroundColor(Color.parseColor("#111214"))
         // a WebView ignores its own padding, so the frame around it keeps the page clear of the
         // status bar, the navigation bar and the keyboard
@@ -119,11 +129,14 @@ class MainActivity : ComponentActivity() {
         web.addJavascriptInterface(Bridge(), "MusikAndroid")
         audio.registerAudioDeviceCallback(deviceCallback, main)
         web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                trustedPage = url != null && isTrusted(Uri.parse(url))
+                // a new page never inherits "screen stays on" from the room of the page before
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url.toString()
-                val server = prefs.getString("server", null)
-                val remote = prefs.getString("remote", null)
-                if (url.startsWith("file:///android_asset/") || url.startsWith(LOCAL) || (server != null && url.startsWith(server)) || (remote != null && url.startsWith(remote))) return false
+                if (isTrusted(request.url)) return false
                 // Spotify sign-in runs inside the app and comes back to the server address
                 val host = request.url.host ?: ""
                 // but a song, album or artist page of Spotify opens in the Spotify app, so this page (and the player) stays
@@ -135,6 +148,19 @@ class MainActivity : ComponentActivity() {
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame && !request.url.toString().startsWith("file:")) openBest()
+            }
+
+            // the system took the page's renderer away: without this the whole app (and the music) would end.
+            // The music plays on in the service; the page is built again and takes the queue back from it.
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (view !== web || pageGone) return true
+                pageGone = true
+                goneOrigin = view.url?.let { Uri.parse(it) }?.takeIf { (it.scheme == "http" || it.scheme == "https") && isTrusted(it) }?.let { "${it.scheme}://${it.authority}" }
+                main.removeCallbacks(ticker)
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                view.destroy()
+                main.post { if (!isFinishing && !isDestroyed) recreate() }
+                return true
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -176,8 +202,20 @@ class MainActivity : ComponentActivity() {
         }
 
         val server = prefs.getString("server", null)
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        else if (server == null) showConnect("") else openBest()
+        // after a lost renderer nothing was saved: the page loads fresh and takes the queue back
+        val restored = savedInstanceState != null && web.restoreState(savedInstanceState) != null
+        // after a lost renderer: the same address as before (the offline server too), not a new pick,
+        // so the page matches the queue the service still plays
+        // only while it is still one of our addresses (the settings may have changed meanwhile)
+        val before = savedInstanceState?.getString("goneOrigin")?.takeIf { isTrusted(Uri.parse(it)) }
+        if (!restored) {
+            when {
+                before == LOCAL -> openLocal()
+                before != null -> web.loadUrl("$before/")
+                server == null -> showConnect("")
+                else -> openBest()
+            }
+        }
 
         connectController()
         main.post(ticker)
@@ -185,8 +223,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web.saveState(outState)
+        if (!pageGone) web.saveState(outState)
+        else goneOrigin?.let { outState.putString("goneOrigin", it) }
     }
+
+    /** Whether the page shown in the main frame is one of ours; set when a page starts loading. */
+    @Volatile private var trustedPage = false
+
+    /** The app's own pages, the server, the address for on the go and the server on the phone. Compared by exact origin, not by prefix. */
+    private fun isTrusted(u: Uri): Boolean {
+        if (u.scheme == "file") return u.path?.startsWith("/android_asset/") == true
+        fun same(base: String?): Boolean {
+            if (base == null) return false
+            val b = Uri.parse(base)
+            return b.scheme.equals(u.scheme, true) && b.host.equals(u.host, true) && portOf(b) == portOf(u)
+        }
+        return same(LOCAL) || same(prefs.getString("server", null)) || same(prefs.getString("remote", null))
+    }
+    private fun portOf(u: Uri): Int = if (u.port != -1) u.port else if (u.scheme.equals("https", true)) 443 else 80
 
     /** Home address first, then the address for on the go (Tailscale) that the server told us about. */
     private var lastOpen = 0L
@@ -267,7 +321,10 @@ class MainActivity : ComponentActivity() {
 
     /** A call to the server on the phone; the app adds the key and looks up the server's address (the server has no DNS on Android). */
     private fun localCall(method: String, path: String, body: String): String {
-        if (!path.startsWith("/api/offline/") || !ensureLocal()) return ""
+        // only the offline API: no "." or ".." segments or backslashes that could lead to another endpoint
+        val segs = runCatching { Uri.parse("$LOCAL$path").pathSegments }.getOrNull() ?: return ""
+        if (!path.startsWith("/api/offline/") || path.contains('\\') || segs.any { it == "." || it == ".." }) return ""
+        if (!ensureLocal()) return ""
         var data = body
         if (path == "/api/offline/add") runCatching {
             val o = JSONObject(body)
@@ -304,12 +361,20 @@ class MainActivity : ComponentActivity() {
             c.addListener(playerListener)
             pending.forEach { it(c) }
             pending.clear()
-            // Tell the page about a session that was already playing (e.g. app reopened).
-            if (c.mediaItemCount > 0) {
-                emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", "restore").put("count", c.mediaItemCount))
-                emit(JSONObject().put("type", "playing").put("playing", c.isPlaying))
-            }
+            announce(c)
         }, MoreExecutors.directExecutor())
+    }
+
+    /** Tells the page what the background player holds: a session that was already playing (app reopened),
+     *  then "ready", after which the page may bring back the last song itself when the player was empty. */
+    private fun announce(c: MediaController) {
+        if (c.mediaItemCount > 0) {
+            emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", "restore").put("count", c.mediaItemCount))
+            emit(JSONObject().put("type", "playing").put("playing", c.isPlaying))
+            // also when paused: the page shows where the song stands, not 0:00
+            emitTime(c)
+        }
+        emit(JSONObject().put("type", "ready").put("count", c.mediaItemCount))
     }
 
     private fun withController(action: (MediaController) -> Unit) {
@@ -346,13 +411,8 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // the service tries again or moves on by itself (also while this screen is gone); only tell the page
             emit(JSONObject().put("type", "error").put("message", error.errorCodeName))
-            val c = controller ?: return
-            if (c.hasNextMediaItem()) {
-                c.seekToNextMediaItem()
-                c.prepare()
-                c.play()
-            }
         }
     }
 
@@ -445,14 +505,20 @@ class MainActivity : ComponentActivity() {
 
     private fun emit(o: JSONObject) {
         val js = "window.__musikNative && window.__musikNative(${JSONObject.quote(o.toString())})"
-        main.post { web.evaluateJavascript(js, null) }
+        main.post { if (!pageGone) web.evaluateJavascript(js, null) }
     }
 
-    private fun toItems(json: String): List<MediaItem> {
-        val arr = JSONArray(json)
+    /** The queue from the page; invalid JSON gives null. Every entry is kept, so indices stay the
+     *  same as in the page's queue; an entry without an address simply fails to play and is skipped. */
+    private fun toItems(json: String): List<MediaItem>? {
+        val arr = runCatching { JSONArray(json) }.getOrElse {
+            emit(JSONObject().put("type", "error").put("message", "BAD_QUEUE"))
+            return null
+        }
         return (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            val uri = Uri.parse(o.getString("url"))
+            val o = arr.optJSONObject(i) ?: JSONObject()
+            val url = o.optString("url")
+            val uri = if (url.isEmpty()) Uri.EMPTY else Uri.parse(url)
             val art = o.optString("artwork")
             val meta = MediaMetadata.Builder()
                 .setTitle(o.optString("title"))
@@ -499,7 +565,7 @@ class MainActivity : ComponentActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
-            val items = toItems(json)
+            val items = toItems(json) ?: return
             withController { c ->
                 c.setMediaItems(items, index.coerceIn(0, maxOf(0, items.size - 1)), posMs)
                 c.prepare()
@@ -507,7 +573,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         @JavascriptInterface fun insert(at: Int, json: String) {
-            val items = toItems(json)
+            val items = toItems(json) ?: return
             withController { c -> c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) }
         }
         @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) c.removeMediaItem(i) }
@@ -532,7 +598,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun prev() = withController { c ->
             if (c.currentMediaItemIndex > 0) c.seekToDefaultPosition(c.currentMediaItemIndex - 1) else c.seekTo(0)
         }
-        @JavascriptInterface fun setVolume(v: Double) = withController { c -> c.volume = v.toFloat().coerceIn(0f, 1f) }
+        @JavascriptInterface fun setVolume(v: Double) {
+            val vol = v.toFloat().coerceIn(0f, 1f)
+            // the service keeps this as the user's volume, also while the music is lowered for another app
+            prefs.edit().putFloat("userVol", vol).apply()
+            withController { c -> c.volume = vol }
+        }
         // podcasts: 0.5x to 3x, the pitch stays (songs always get 1x from the page)
         @JavascriptInterface fun setSpeed(v: Double) = withController { c -> c.setPlaybackSpeed(v.toFloat().coerceIn(0.5f, 3f)) }
         @JavascriptInterface fun setRepeat(mode: String) = withController { c ->
@@ -542,21 +613,21 @@ class MainActivity : ComponentActivity() {
                 else -> Player.REPEAT_MODE_OFF
             }
         }
-        // Visualizer: Android only hands out the spectrum with the record-audio permission (nothing is recorded)
-        @JavascriptInterface fun vizStart() = main.post {
-            vizWanted = true
-            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) attachViz()
-            else if (!prefs.getBoolean("deniedAudio", false)) askAudio.launch(Manifest.permission.RECORD_AUDIO)
-        }
+        // Visualizer: the player hands a copy of the sound it decodes (VizTap), no permission needed
+        @JavascriptInterface fun vizStart() { VizTap.wanted = true }
         /** Settings "ask again": forget every "no" so the app asks once more. */
         @JavascriptInterface fun resetAsks() = main.post {
-            prefs.edit().remove("askedNotif").remove("deniedAudio").remove("askedBt").apply()
+            prefs.edit().remove("askedNotif").remove("askedBt").apply()
             if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 prefs.edit().putBoolean("askedNotif", true).apply()
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
             }
         }
         /** Rough time (ms) from the player to the ear, so the visualizer can wait for Bluetooth. */
+        /** The page has loaded and asks again what the background player holds (the first answer may have come too early). */
+        @JavascriptInterface fun resync() = withController { c -> announce(c) }
+        /** The song and position the player was at last ({id, i, pos, at}), also after the app was closed completely. */
+        @JavascriptInterface fun lastSpot(): String = prefs.getString("lastSpot", "") ?: ""
         @JavascriptInterface fun outLatency(): Int {
             val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
             val outs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
@@ -564,40 +635,8 @@ class MainActivity : ComponentActivity() {
             val wired = outs.any { it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
             return if (bt && !wired) 220 else 0
         }
-        @JavascriptInterface fun vizStop() = main.post { vizWanted = false; releaseViz() }
-        @JavascriptInterface fun vizBands(): String {
-            // a new song can bring a new audio session: follow it while a visualizer is shown
-            if (vizWanted && vizSession != PlaybackService.audioSession && PlaybackService.audioSession != 0 &&
-                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) main.post { attachViz() }
-            val v = viz ?: return ""
-            if (vizSession != PlaybackService.audioSession) return ""
-            return runCatching {
-                if (v.getFft(fft) != Visualizer.SUCCESS) return ""
-                val n = fft.size / 2
-                val rate = v.samplingRate / 1000.0 // mHz -> Hz
-                val hzPerBin = rate / 2 / n
-                val out = IntArray(64)
-                val lo = Math.log(40.0)
-                val hi = Math.log(16000.0)
-                for (i in 0 until 64) {
-                    val f0 = Math.exp(lo + (hi - lo) * i / 64)
-                    val f1 = Math.exp(lo + (hi - lo) * (i + 1) / 64)
-                    val b0 = maxOf(1, (f0 / hzPerBin).toInt())
-                    val b1 = minOf(n - 1, maxOf(b0, Math.ceil(f1 / hzPerBin).toInt()))
-                    var m = 0.0
-                    for (b in b0..b1) {
-                        val re = fft[2 * b].toDouble()
-                        val im = fft[2 * b + 1].toDouble()
-                        val mag = Math.hypot(re, im)
-                        if (mag > m) m = mag
-                    }
-                    // magnitude (0..~181) to a 0..255 level on a dB scale
-                    val db = 20 * Math.log10(m + 1) / 45.0
-                    out[i] = (db.coerceIn(0.0, 1.0) * 255).toInt()
-                }
-                out.joinToString(",")
-            }.getOrDefault("")
-        }
+        @JavascriptInterface fun vizStop() { VizTap.wanted = false }
+        @JavascriptInterface fun vizBands(): String = if (VizTap.wanted) VizTap.bands() else ""
         @JavascriptInterface fun setPlayOptions(json: String) {
             // crossfade and same song volume, picked up by the PlaybackService
             prefs.edit().putString("playopts", json).apply()
@@ -614,8 +653,14 @@ class MainActivity : ComponentActivity() {
             }
             runCatching { startActivity(Intent.createChooser(send, null)) }
         }
+        /** Chillscreen room open: the screen stays on, only while this app is in front (no wake lock permission). */
+        @JavascriptInterface fun keepAwake(on: Boolean) = main.post {
+            if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         @JavascriptInterface fun openExternal(url: String) {
-            if (!url.startsWith("https://")) return
+            val scheme = Uri.parse(url).scheme?.lowercase()
+            if (scheme != "https" && scheme != "http") return
             main.post { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
         }
         /** Settings → Offline → folder button: the downloaded songs in the system's Files app. */
@@ -640,7 +685,7 @@ class MainActivity : ComponentActivity() {
         }
         @JavascriptInterface fun appVersion(): String =
             runCatching { packageManager.getPackageInfo(packageName, 0).versionName ?: "" }.getOrDefault("")
-        @JavascriptInterface fun updateApp() { thread { downloadAndInstall() } }
+        @JavascriptInterface fun updateApp() { if (trustedPage) thread { downloadAndInstall() } }
         // only a language the person picked ("lang" of older versions was set without asking)
         @JavascriptInterface fun getLang(): String = prefs.getString("langChosen", "") ?: ""
         @JavascriptInterface fun setLang(lang: String) {
@@ -688,17 +733,18 @@ class MainActivity : ComponentActivity() {
         }
         @JavascriptInterface fun setOutput(id: Int) = main.post { pickOutput(id) }
         @JavascriptInterface fun openBluetooth() = main.post { runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } }
-        @JavascriptInterface fun getPlayPref(key: String): Boolean = prefs.getBoolean("play_$key", key == "pauseOnDisconnect")
+        @JavascriptInterface fun getPlayPref(key: String): Boolean = prefs.getBoolean("play_$key", key == "pauseOnDisconnect" || key == "keepWithApps")
         @JavascriptInterface fun setPlayPref(key: String, on: Boolean) {
-            if (key == "pauseOnDisconnect" || key == "resumeOnConnect") prefs.edit().putBoolean("play_$key", on).apply()
+            if (key == "pauseOnDisconnect" || key == "resumeOnConnect" || key == "keepWithApps") prefs.edit().putBoolean("play_$key", on).apply()
         }
-        @JavascriptInterface fun offlineCall(method: String, path: String, body: String): String = localCall(method, path, body)
+        @JavascriptInterface fun offlineCall(method: String, path: String, body: String): String = if (trustedPage) localCall(method, path, body) else ""
         @JavascriptInterface fun useOffline() = openLocal()
         @JavascriptInterface fun goOnline() = main.post { lastOpen = 0; openBest() }
         @JavascriptInterface fun canOffline(): Boolean = offBinary().exists()
         @JavascriptInterface fun getServer(): String = prefs.getString("server", "") ?: ""
         @JavascriptInterface fun changeServer() = main.post { showConnect("") }
         @JavascriptInterface fun connect(input: String) {
+            if (!trustedPage) return
             thread {
                 val origin = normalize(input)
                 if (origin != null && origin != prefs.getString("server", null)) prefs.edit().remove("remote").apply()
@@ -789,7 +835,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
-        private fun tell() { web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }
+        private fun tell() { if (!pageGone) web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }
         override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) = tell()
         override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
             val picked = prefs.getInt("outputId", 0)
@@ -798,41 +844,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private var viz: Visualizer? = null
-    private var vizSession = 0
-    private var fft = ByteArray(1024)
-
-    private fun attachViz() {
-        val session = PlaybackService.audioSession
-        if (session == 0) return
-        if (viz != null && vizSession == session) return
-        releaseViz()
-        viz = runCatching {
-            Visualizer(session).apply {
-                setCaptureSize(Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024))
-                // the same picture at every volume: without this the bars grow and shrink with the volume keys
-                runCatching { setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
-                fft = ByteArray(getCaptureSize())
-                setEnabled(true)
-            }
-        }.getOrNull()
-        vizSession = if (viz != null) session else 0
+    override fun onStart() {
+        super.onStart()
+        if (vizWasOn) VizTap.wanted = true
+        vizWasOn = false
     }
 
-    @Volatile private var vizWanted = false
-    private fun releaseViz() {
-        runCatching { viz?.release() }
-        viz = null
-        vizSession = 0
-    }
-
-    private val askAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) attachViz() else prefs.edit().putBoolean("deniedAudio", true).apply()
+    override fun onStop() {
+        // nobody sees the bars now: the audio thread stops copying the sound for them
+        vizWasOn = VizTap.wanted
+        VizTap.wanted = false
+        super.onStop()
     }
 
     override fun onDestroy() {
         runCatching { audio.unregisterAudioDeviceCallback(deviceCallback) }
-        releaseViz()
+        VizTap.wanted = false
         main.removeCallbacks(ticker)
         controller?.removeListener(playerListener)
         MediaController.releaseFuture(controllerFuture)

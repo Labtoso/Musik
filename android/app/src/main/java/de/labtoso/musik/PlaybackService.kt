@@ -29,8 +29,33 @@ class PlaybackService : MediaSessionService() {
     private var crossfade = 0.0
     private var userVol = 1f
     private var lastK = 1f
+    /** The volume this service last gave the player (fade and ducking); anything else came from the app. */
+    private var lastSet = 1f
+    private fun applyVol(p: ExoPlayer) {
+        lastSet = (userVol * lastK * duckK).coerceIn(0f, 1f)
+        p.volume = lastSet
+    }
     private var fadeIn = false
+    /** Lowered while another app plays a short sound (1 = normal). */
+    private var duckK = 1f
+    private var focus: FocusKeeper? = null
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    /** The song that failed last and how often it was tried again (network hiccups). */
+    private var errItem: MediaItem? = null
+    private var errTries = 0
+    /** Songs left to skip after errors in a row, fixed at the first error from the queue size, so a queue
+     *  where nothing plays is not skipped through forever (repeat all). -1 = no error streak. */
+    private var skipBudget = -1
+    /** Keeps the CPU awake while a retry waits (the player lets go of its own lock after an error). */
+    private val retryLock by lazy {
+        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "streyn:retry")
+            .apply { setReferenceCounted(false) }
+    }
+    private fun cancelRetry() {
+        ui.removeCallbacks(retry)
+        if (retryLock.isHeld) retryLock.release()
+    }
     /** Crossfade: songs fade out at their end and in at their start (only when one runs into the next). */
     private val fadeTick = object : Runnable {
         override fun run() {
@@ -44,14 +69,33 @@ class PlaybackService : MediaSessionService() {
             }
             if (kotlin.math.abs(k - lastK) > 0.01f) {
                 lastK = k
-                p.volume = userVol * k
+                applyVol(p)
             }
             if (cf > 0) ui.postDelayed(this, 80)
         }
     }
     private val prefs by lazy { getSharedPreferences("musik", Context.MODE_PRIVATE) }
+    /** Where the music is (song, place in the queue, position), kept so the app finds it again after it was closed completely. */
+    private fun saveSpot() {
+        val p = PlaybackService.player ?: return
+        if (p.mediaItemCount == 0) return
+        val id = p.currentMediaItem?.mediaId ?: return
+        val spot = JSONObject().put("id", id).put("i", p.currentMediaItemIndex).put("pos", p.currentPosition.coerceAtLeast(0)).put("at", System.currentTimeMillis())
+        prefs.edit().putString("lastSpot", spot.toString()).apply()
+    }
+    /** While music plays, the position is written down every ten seconds. */
+    private val spotTick = object : Runnable {
+        override fun run() {
+            saveSpot()
+            if (PlaybackService.player?.isPlaying == true) ui.postDelayed(this, 10_000)
+        }
+    }
     private val eqListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "eq") applyEq()
+        if (key == "userVol") {
+            userVol = prefs.getFloat(key, userVol).coerceIn(0f, 1f)
+            PlaybackService.player?.let { applyVol(it) }
+        }
         if (key == "playopts") applyOpts()
         if (key == "play_pauseOnDisconnect") (session?.player as? ExoPlayer)?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
     }
@@ -71,18 +115,55 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
+        // the visualizer hears a copy of the decoded sound (songs and podcasts), see VizTap
+        val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink? =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(VizProcessor()))
+                    .build()
+        }
+        val player = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
-                true
+                // focus is handled by FocusKeeper: games and app sounds must not stop the music
+                false
             )
             .setHandleAudioBecomingNoisy(prefs.getBoolean("play_pauseOnDisconnect", true))
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // a big buffer: most of a song is loaded ahead, so a slow or briefly lost connection
+            // (screen off, another app busy) is not heard
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(60_000, 240_000, 2_500, 4_000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+            // a failed piece is asked for again several times before playback counts as broken
+            .setMediaSourceFactory(
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+                    .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8))
+            )
             .build()
         PlaybackService.player = player
+        focus = FocusKeeper(this, player, prefs) { k ->
+            if (k != duckK) {
+                duckK = k
+                applyVol(player)
+            }
+        }
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                focus?.ownTrackChanged(+1)
+            }
+            override fun onAudioTrackReleased(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                focus?.ownTrackChanged(-1)
+            }
+        })
         // the output picked in the app (Bluetooth, headphones or the phone itself) survives a restart
         val pick = prefs.getInt("outputId", 0)
         if (pick != 0) (getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == pick }?.let { player.setPreferredAudioDevice(it) }
@@ -96,18 +177,45 @@ class PlaybackService : MediaSessionService() {
         // some devices only allow the equalizer once sound is playing: try again then
         player.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                focus?.onPlayWhenReady(playWhenReady)
                 lostAt = if (!playWhenReady && reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) System.currentTimeMillis() else 0
             }
             override fun onVolumeChanged(volume: Float) {
-                // a change from the app, not from the fade: remember it as the volume to fade from
-                if (kotlin.math.abs(volume - userVol * lastK) > 0.002f && lastK > 0.05f) userVol = (volume / lastK).coerceIn(0f, 1f)
+                // a change from the app, not from the fade or ducking: that is the volume the user wants
+                if (kotlin.math.abs(volume - lastSet) <= 0.002f) return
+                userVol = volume.coerceIn(0f, 1f)
+                lastSet = volume
+                if (lastK * duckK != 1f) PlaybackService.player?.let { applyVol(it) }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 // a song that runs into the next one, or into itself again (repeat one), fades in
                 fadeIn = reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                // a new song gets its own retries (also when the same song comes round again later)
+                errItem = null
+                errTries = 0
+                // another song picked while the last one waited for its retry: load this one instead
+                if (player.playerError != null) {
+                    cancelRetry()
+                    player.prepare()
+                }
+                saveSpot()
             }
+            override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
+                if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK || reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    VizTap.seeked()
+                    saveSpot()
+                }
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) = handleError(player, error)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying) return
+                VizTap.playing(isPlaying)
+                ui.removeCallbacks(spotTick)
+                if (!isPlaying) {
+                    saveSpot()
+                    return
+                }
+                skipBudget = -1
+                ui.postDelayed(spotTick, 10_000)
                 applyOpts()
                 if (eq == null && audioSession > 0) eq = runCatching { Equalizer(1000, audioSession) }.getOrNull()
                 applyEq()
@@ -138,8 +246,57 @@ class PlaybackService : MediaSessionService() {
                     }.toMutableList()
                     return Futures.immediateFuture(resolved)
                 }
+
+                // a new queue starts a new error streak (adding songs does not)
+                override fun onSetMediaItems(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: MutableList<MediaItem>,
+                    startIndex: Int,
+                    startPositionMs: Long
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    skipBudget = -1
+                    return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                }
             })
             .build()
+    }
+
+    /**
+     * Runs here and not in the app's screen, so it also works with the screen off or the app closed:
+     * a network error tries the same song again where it stopped, anything else moves on to the next song.
+     */
+    private fun handleError(p: ExoPlayer, error: androidx.media3.common.PlaybackException) {
+        val item = p.currentMediaItem
+        // only one retry waits at a time (also when the same song failed again meanwhile)
+        cancelRetry()
+        if (item !== errItem) {
+            errItem = item
+            errTries = 0
+        }
+        val network = error.errorCode in 2000..2999
+        if (network && errTries < 3) {
+            errTries++
+            val wait = 1_500L * errTries
+            // with the screen off the wait would otherwise stop until the phone wakes up
+            retryLock.acquire(wait + 10_000)
+            ui.postDelayed(retry, wait)
+            return
+        }
+        if (skipBudget < 0) skipBudget = p.mediaItemCount - 1
+        if (skipBudget > 0 && p.hasNextMediaItem()) {
+            skipBudget--
+            // keeps playWhenReady: a pause the user made meanwhile stays a pause
+            p.seekToNextMediaItem()
+            p.prepare()
+        }
+    }
+
+    /** Loads the current song again where it stopped (prepare keeps song and position, also a seek made meanwhile). */
+    private val retry = Runnable {
+        if (retryLock.isHeld) retryLock.release()
+        val p = PlaybackService.player ?: return@Runnable
+        if (p.playerError != null && p.currentMediaItem === errItem) p.prepare()
     }
 
     /** Crossfade and same song volume from the app's settings. */
@@ -150,7 +307,7 @@ class PlaybackService : MediaSessionService() {
         if (crossfade > 0) ui.post(fadeTick)
         else if (lastK != 1f) {
             lastK = 1f
-            PlaybackService.player?.volume = userVol
+            PlaybackService.player?.let { applyVol(it) }
         }
         val norm = o.optBoolean("normalize", false)
         if (android.os.Build.VERSION.SDK_INT < 28 || audioSession <= 0) return
@@ -213,6 +370,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        saveSpot()
         val p = session?.player
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
     }
@@ -225,12 +383,19 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        saveSpot()
+        ui.removeCallbacks(spotTick)
         audioSession = 0
         player = null
         prefs.unregisterOnSharedPreferenceChangeListener(eqListener)
+        focus?.stop()
+        focus = null
         runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(deviceCallback) }
         eq?.release()
         ui.removeCallbacks(fadeTick)
+        // nothing waiting may touch the player once it is released (a retry after an error)
+        ui.removeCallbacksAndMessages(null)
+        if (retryLock.isHeld) retryLock.release()
         runCatching { dyn?.release() }
         eq = null
         session?.run {
