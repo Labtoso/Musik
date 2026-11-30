@@ -1377,6 +1377,7 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .wiz-q .themes { width: 100%; }
 .wiz-sw { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .seg.wiz-wrap { flex-wrap: wrap; }
+.seg button .defbadge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--accent-ink, #fff); font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; vertical-align: 1px; }
 .wiz-genres { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .wiz-genres .chip { height: 40px; padding: 0 16px; transition: background 0.15s, color 0.15s, transform 0.25s cubic-bezier(0.3, 1.5, 0.5, 1); }
 .wiz-genres .chip:active { transform: scale(0.94); }
