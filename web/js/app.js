@@ -5134,6 +5134,8 @@ function renderTime() {
   document.querySelectorAll('.seek').forEach((s) => {
     if (seeking && document.activeElement === s) return;
     if (fsShut && s.closest('.fs')) return;
+    // right after keyboard steps the slider holds the asked-for spot; an outside player may still report the old one
+    if (Date.now() - (s._kat || 0) < 2500) return;
     const max = d || 1;
     // WebKit (the Linux app) repaints the whole glass bar for it: there the bar moves with the shown second
     const px = LENS_OK ? Math.round((Math.min(p, max) / max) * Math.max(1, s.clientWidth || 1)) : Math.floor(p);
