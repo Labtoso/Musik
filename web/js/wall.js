@@ -80,7 +80,9 @@ function paint() {
   // the layer is one and a half screens (inset: -25%), the picture keeps its shape
   const vw = Math.max(1, innerWidth), vh = Math.max(1, innerHeight);
   const H = Math.max(24, Math.round((W * vh) / vw));
-  const k = [cols.join(), light, H].join('|');
+  // the blur radius in picture pixels depends on the window width, so it belongs in the key as well
+  const sigma = ((light ? 60 : 50) * W) / (vw * 1.5);
+  const k = [cols.join(), light, H, sigma.toFixed(2)].join('|');
   if (k === key && root.classList.contains('lg-wall')) return;
   const cv = document.createElement('canvas');
   cv.width = W;
@@ -109,8 +111,7 @@ function paint() {
     const al = d[i + 3] / 255;
     px[i] = d[i] * al; px[i + 1] = d[i + 1] * al; px[i + 2] = d[i + 2] * al; px[i + 3] = d[i + 3];
   }
-  // blur(50px) saturate(1.35), light mode blur(60px) saturate(1.5) — in the picture's own pixels
-  const sigma = ((light ? 60 : 50) * W) / (vw * 1.5);
+  // blur(50px) saturate(1.35), light mode blur(60px) saturate(1.5) — in the picture's own pixels (sigma above)
   px = blur(px, W, H, sigma);
   const s = light ? 1.5 : 1.35;
   // CSS saturate() matrix (Filter Effects spec), on un-premultiplied colour

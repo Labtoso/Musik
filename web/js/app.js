@@ -5211,6 +5211,17 @@ function bindPlayer() {
       savePrefs();
     }
   });
+  // the bar is only redrawn when it moves on screen, so its stored value can lag behind the song: before the
+  // keyboard steps it (focus, arrow keys), it takes the real position
+  const seekSync = (e) => {
+    const s = e.target;
+    if (!s.classList?.contains('seek') || seeking) return;
+    const d = player.duration || player.current?.duration || 0;
+    s.max = d || 1;
+    s.value = Math.min(player.position, d || player.position);
+  };
+  document.addEventListener('focusin', seekSync);
+  document.addEventListener('keydown', seekSync, true);
   document.addEventListener('change', (e) => {
     if (e.target.classList.contains('seek')) {
       player.seek(Number(e.target.value));
