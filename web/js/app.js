@@ -3803,8 +3803,12 @@ views.welcome = async (params) => {
   }
   if (step === 'sources') return wizFrame(i, `<h1>${t('wizSrcTitle')}</h1><p class="muted lead">${t('welcomeText')}</p>${sourcesBody()}`);
   if (step === 'how') {
-    // YouTube Music is the suggested search; it is picked unless the user already chose something
-    if (!SMODES.includes(prefs.searchIn)) setSearchMode(WIZ_SEARCH_DEFAULT);
+    // YouTube Music is the suggested search; it is picked unless the user already chose something.
+    // Kept on this device only: a failed settings load must never overwrite a choice saved on the server.
+    if (!SMODES.includes(prefs.searchIn)) {
+      prefs.searchIn = WIZ_SEARCH_DEFAULT;
+      savePrefs();
+    }
     const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
     return wizFrame(i, `<h1>${t('wizHowTitle')}</h1><p class="muted lead">${t('wizHowText')}</p>
       ${wizQ(t('autoplayShort'), `<label class="wiz-sw">${sw('autoplay', prefs.autoplay)}<span>${t('wizAutoplayAsk')}</span></label>`)}
