@@ -330,3 +330,71 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
 /* ALWAYS: with the ring visualizer the cover in the big player is a circle, in every theme (Liquid Glass's rounded-corner
    rules for artwork must never win over it, so it is pinned here with the highest priority) */
 .fs[data-viz='ring'] .fs-cover .cover.huge, .fs[data-viz='ring'] .fs-cover .cover.huge img { border-radius: 50% !important; }
+
+/* ---------------------------------------------------------------- in-app messages: three presets (1.38.0)
+   Pop: springs up and bounces, the icon spins in. Slide: glides in from the side, the text follows, a thin bar runs down.
+   Island: grows out of a small dot like a dynamic island, the content fades in, an accent ring ripples out.
+   Entrances use fill backwards only (glass: a filled animation would make the pane a backdrop root). */
+.toast { display: flex; align-items: center; gap: 9px; width: max-content; max-width: min(560px, calc(100vw - 32px)); }
+.toast .t-ic { display: grid; place-items: center; flex: none; }
+.toast .t-ic .ic { width: 18px; height: 18px; stroke-width: 2.1; }
+.toast .t-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.toast[data-kind='ok'] .t-ic, .toast[data-kind='pod'] .t-ic { color: var(--accent); }
+.toast[data-kind='err'] .t-ic { color: #ff5a5f; }
+.toast[data-kind='info'] .t-ic { opacity: 0.8; }
+[data-mode='light'] .toast[data-kind='ok'] .t-ic, [data-theme='green'] .toast[data-kind='ok'] .t-ic { color: color-mix(in srgb, var(--accent) 78%, #000); }
+.toast .t-bar { display: none; position: absolute; left: 16px; right: 16px; bottom: 3px; height: 2px; border-radius: 2px; background: currentColor; opacity: 0.35; transform-origin: left center; }
+
+/* Pop */
+html .toast.show[data-style='pop'] { animation: t-pop-in 0.55s cubic-bezier(0.34, 1.4, 0.5, 1) backwards; }
+html .toast.show[data-style='pop'] .t-ic { animation: t-ic-pop 0.6s cubic-bezier(0.34, 1.6, 0.5, 1) backwards; }
+html .toast.show.out[data-style='pop'] { animation: t-pop-out 0.3s cubic-bezier(0.5, 0, 0.8, 0.4) forwards; }
+@keyframes t-pop-in { 0% { opacity: 0; scale: 0.6; translate: 0 22px; } 55% { opacity: 1; scale: 1.06; translate: 0 -4px; } 80% { scale: 0.985; translate: 0 1px; } 100% { scale: 1; translate: 0 0; } }
+@keyframes t-ic-pop { 0%, 30% { scale: 0; rotate: -100deg; } 75% { scale: 1.3; rotate: 8deg; } 100% { scale: 1; rotate: 0deg; } }
+@keyframes t-pop-out { to { opacity: 0; scale: 0.82; translate: 0 12px; } }
+
+/* Slide */
+html .toast.show[data-style='slide'] { padding-bottom: 12px; animation: t-slide-in 0.5s cubic-bezier(0.2, 1.1, 0.3, 1) backwards; }
+html .toast.show[data-style='slide'] .t-ic { animation: t-slide-part 0.45s 0.08s cubic-bezier(0.2, 1, 0.3, 1) backwards; }
+html .toast.show[data-style='slide'] .t-msg { animation: t-slide-part 0.45s 0.15s cubic-bezier(0.2, 1, 0.3, 1) backwards; }
+html .toast.show[data-style='slide'] .t-bar { display: block; animation: t-bar var(--toast-ms, 2400ms) linear forwards; }
+html .toast.show.out[data-style='slide'] { animation: t-slide-out 0.34s cubic-bezier(0.6, 0, 0.9, 0.5) forwards; }
+@keyframes t-slide-in { from { opacity: 0; translate: -70px 0; } 55% { opacity: 1; } to { translate: 0 0; } }
+@keyframes t-slide-part { from { opacity: 0; translate: -14px 0; } }
+@keyframes t-bar { from { scale: 1 1; } to { scale: 0 1; } }
+@keyframes t-slide-out { to { opacity: 0; translate: 70px 0; } }
+
+/* Island */
+html .toast[data-style='island'] { outline: 2px solid transparent; outline-offset: 0; }
+html .toast.show[data-style='island'] { animation: t-island-in 0.62s cubic-bezier(0.3, 1.25, 0.4, 1) backwards, t-ring 0.9s 0.38s ease-out backwards; }
+html .toast.show[data-style='island'] .t-ic, html .toast.show[data-style='island'] .t-msg { animation: t-island-part 0.35s 0.24s ease-out backwards; }
+html .toast.show[data-style='island'] .t-msg { animation-delay: 0.3s; }
+html .toast.show.out[data-style='island'] { animation: t-island-out 0.38s cubic-bezier(0.5, 0, 0.7, 0.4) forwards; }
+html .toast.show.out[data-style='island'] .t-ic, html .toast.show.out[data-style='island'] .t-msg { animation: t-island-hide 0.14s ease-in forwards; }
+@keyframes t-island-in { 0% { opacity: 0; scale: 0.1 0.45; } 22% { opacity: 1; scale: 0.16 0.9; } 62% { scale: 1.04 1; } 100% { scale: 1 1; } }
+@keyframes t-island-part { from { opacity: 0; translate: 0 7px; scale: 0.9; } }
+@keyframes t-ring { from { outline-color: var(--accent); outline-offset: 0; } to { outline-color: transparent; outline-offset: 12px; } }
+@keyframes t-island-out { 0% { scale: 1 1; } 45% { opacity: 1; scale: 0.16 0.9; } 100% { opacity: 0; scale: 0.1 0.45; } }
+@keyframes t-island-hide { to { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html .toast.show[data-style], html .toast.show[data-style] .t-ic, html .toast.show[data-style] .t-msg { animation: t-fade 0.2s backwards; }
+  html .toast.show.out[data-style] { animation: t-fade-out 0.2s forwards; }
+  html .toast.show[data-style] .t-bar { animation: none; }
+}
+@keyframes t-fade { from { opacity: 0; } }
+@keyframes t-fade-out { to { opacity: 0; } }
+
+/* ---------------------------------------------------------------- settings submenus (excluded songs) */
+.sub-open { gap: 6px; padding: 0 10px 0 14px; }
+.sub-open b { font-variant-numeric: tabular-nums; }
+.ic.fwd { rotate: 180deg; width: 16px; height: 16px; }
+.settings.sub > .set-top, .settings.sub > #settings-body { display: none; }
+.set-sub { flex: 1; display: flex; flex-direction: column; min-height: 0; animation: set-sub-in 0.32s cubic-bezier(0.2, 0.9, 0.2, 1) backwards; }
+.set-sub[hidden] { display: none; }
+.set-sub .set-top { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.set-sub-hint { margin: 0; }
+.set-sub-body { flex: 1; overflow-y: auto; }
+.set-sub .tastelist { max-height: none; margin: 0; gap: 6px; }
+@keyframes set-sub-in { from { opacity: 0; translate: 28px 0; } }
+@media (prefers-reduced-motion: reduce) { .set-sub { animation-duration: 0.01s; } }
