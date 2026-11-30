@@ -190,6 +190,9 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 // a song that runs into the next one, or into itself again (repeat one), fades in
                 fadeIn = reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                // a new song gets its own retries (also when the same song comes round again later)
+                errItem = null
+                errTries = 0
                 // another song picked while the last one waited for its retry: load this one instead
                 if (player.playerError != null) {
                     cancelRetry()
