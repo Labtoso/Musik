@@ -5304,7 +5304,7 @@ function bindPlayer() {
   document.addEventListener('visibilitychange', miniVizSync);
   player.addEventListener('time', renderTime);
   player.addEventListener('time', syncLyrics);
-  player.addEventListener('error', () => toast(player.lastError && t(player.lastError) !== player.lastError ? t(player.lastError) : t('error')));
+  player.addEventListener('error', () => toast(player.lastError && t(player.lastError) !== player.lastError ? t(player.lastError) : t('error'), 'err'));
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select')) return;
     if (e.code === 'Space') {
@@ -7171,7 +7171,7 @@ async function renderSettings() {
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
-      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste"><b data-tastecount>${tasteList().length}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs', cls: 'sub-row' })) +
+      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteList().length}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs', cls: 'sub-row' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
     setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
