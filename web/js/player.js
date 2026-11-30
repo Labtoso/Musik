@@ -957,6 +957,8 @@ export class Player extends EventTarget {
     }));
     e.addEventListener('playing', mine((ev) => {
       this.playing = ev.detail.playing;
+      // playing again (also from the lock screen): a later autoplay answer must not jump anywhere
+      if (this.playing) this.queueEnded = false;
       this.#emit('state');
     }));
     e.addEventListener('buffering', mine((ev) => {
