@@ -3632,7 +3632,7 @@ async function paintOffline() {
     return;
   }
   if (loading) offTimer = setTimeout(paintOffline, 700);
-  else if (set && set.state !== 'ready' && b.dataset.was === 'loading') toast(t('offError'));
+  else if (set && set.state !== 'ready' && b.dataset.was === 'loading') toast(t('offError'), 'err');
   b.dataset.was = set?.state || '';
 }
 document.addEventListener('click', async (e) => {
@@ -3645,7 +3645,7 @@ document.addEventListener('click', async (e) => {
       await offline.remove(b.dataset.key);
     } else {
       const r = await offline.add(b.dataset.offpl, b.dataset.offname, state.detail?.[b.dataset.offlist] || []);
-      if (!r) return toast(t('offError'));
+      if (!r) return toast(t('offError'), 'err');
     }
     return paintOffline();
   }
@@ -5906,7 +5906,7 @@ function cropImage(file) {
   return new Promise((res) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage')), res(null));
+    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage'), 'err'), res(null));
     img.onload = () => {
       const wrap = document.createElement('div');
       wrap.className = 'modal-wrap';
@@ -7105,7 +7105,7 @@ function wallChoose() {
       applyWall();
       wallRefresh();
     };
-    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage')));
+    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage'), 'err'));
     img.src = url;
   };
   inp.click();
@@ -7560,7 +7560,7 @@ function pickUpload() {
         await upload(f, show);
         ok++;
       } catch {
-        toast(t('uploadFailed', { name: f.name }));
+        toast(t('uploadFailed', { name: f.name }), 'err');
       }
     }
     if (box()) box().textContent = '';
