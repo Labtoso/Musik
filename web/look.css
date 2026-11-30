@@ -258,6 +258,9 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.5)), var(--art, none) center / cover, linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg, var(--accent)) 60%, #0b0b0f), #0b0b0f);
   filter: blur(80px) saturate(1.35) brightness(0.45); transform: scale(1.1); animation: lg-art 40s ease-in-out infinite alternate;
 }
+/* closed, the big player only waits below the screen: its breathing artwork stands still, or it keeps the engine
+   re-blurring a hidden layer on every frame while a song plays (the Linux app stuttered from it) */
+[data-theme='glass'] .fs:not(.open)::before { animation-play-state: paused; }
 @keyframes lg-art { from { transform: scale(1.1) rotate(0deg); } to { transform: scale(1.25) rotate(12deg); } }
 [data-theme='glass'][data-mode='light'] .fs::before { filter: blur(80px) saturate(1.35) brightness(0.5); }
 [data-theme='glass'][data-oled] .fs::before { filter: blur(80px) saturate(1.5) brightness(0.45); }
