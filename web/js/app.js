@@ -5135,8 +5135,10 @@ function renderTime() {
     if (seeking && document.activeElement === s) return;
     if (fsShut && s.closest('.fs')) return;
     // right after keyboard steps the slider holds the asked-for spot; an outside player may still report the old one
-    if (Date.now() - (s._kat || 0) < 2500) return;
     const max = d || 1;
+    // a new song (other length) always shows its own position, even right after a key step
+    if (Date.now() - (s._kat || 0) < 2500 && s._max === max) return;
+    if (s._max !== max) s._kat = 0;
     // WebKit (the Linux app) repaints the whole glass bar for it: there the bar moves with the shown second
     const px = LENS_OK ? Math.round((Math.min(p, max) / max) * Math.max(1, s.clientWidth || 1)) : Math.floor(p);
     if (s._px === px && s._max === max) return;
@@ -5221,6 +5223,7 @@ function bindPlayer() {
     // quick key presses in a row step on from the slider itself: a late clock report from an outside player
     // (YouTube, Spotify Connect) must not pull the next step back to the old spot
     if (e.type === 'keydown') {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) return;
       const recent = Date.now() - (s._kat || 0) < 2500;
       s._kat = Date.now();
       if (recent) return;
