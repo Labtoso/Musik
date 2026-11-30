@@ -1163,11 +1163,11 @@ export class Player extends EventTarget {
       // the queue was replaced (or autoplay switched off) while the server was asked
       if (seq !== this.queueSeq || !this.autoplay) return;
       if (more.length) {
-        const at = this.queue.length;
         this.add(more, false);
-        if (this.queueEnded && !this.playing) {
+        // the next song after the one that ended: songs added by hand meanwhile come first
+        if (this.queueEnded && !this.playing && this.repeat === 'off' && this.index + 1 < this.queue.length) {
           this.queueEnded = false;
-          this.jump(at);
+          this.jump(this.index + 1);
         }
       }
     } catch {
