@@ -2150,7 +2150,11 @@ function laterSection(make) {
     .then((html) => {
       laterDone.set(id, html);
       if (laterDone.size > 6) laterDone.delete(laterDone.keys().next().value);
-      if (homeKept?.html.includes(id)) homeKept.html = homeKept.html.replace(`<div id="${id}"></div>`, html);
+      if (homeKept?.html.includes(id)) {
+        homeKept.html = homeKept.html.replace(`<div id="${id}"></div>`, html);
+        // a late catalog mix belongs to this kept page too, so coming back keeps it playable
+        if (state.homeMixExt?.length) homeKept.mixExt = state.homeMixExt;
+      }
       const slot = document.getElementById(id);
       if (slot) {
         slot.outerHTML = html;
