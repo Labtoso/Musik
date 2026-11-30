@@ -265,10 +265,11 @@ class PlaybackService : MediaSessionService() {
      */
     private fun handleError(p: ExoPlayer, error: androidx.media3.common.PlaybackException) {
         val item = p.currentMediaItem
+        // only one retry waits at a time (also when the same song failed again meanwhile)
+        cancelRetry()
         if (item !== errItem) {
             errItem = item
             errTries = 0
-            cancelRetry()
         }
         val network = error.errorCode in 2000..2999
         if (network && errTries < 3) {
