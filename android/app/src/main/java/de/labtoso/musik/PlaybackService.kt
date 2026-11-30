@@ -40,6 +40,12 @@ class PlaybackService : MediaSessionService() {
     private var duckK = 1f
     private var focus: FocusKeeper? = null
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    /** The song that failed last and how often it was tried again (network hiccups). */
+    private var errItem: MediaItem? = null
+    private var errTries = 0
+    /** Songs left to skip after errors in a row, fixed at the first error from the queue size, so a queue
+     *  where nothing plays is not skipped through forever (repeat all). -1 = no error streak. */
+    private var skipBudget = -1
     /** Crossfade: songs fade out at their end and in at their start (only when one runs into the next). */
     private val fadeTick = object : Runnable {
         override fun run() {
@@ -119,6 +125,19 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(prefs.getBoolean("play_pauseOnDisconnect", true))
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // a big buffer: most of a song is loaded ahead, so a slow or briefly lost connection
+            // (screen off, another app busy) is not heard
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(60_000, 240_000, 2_500, 4_000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+            // a failed piece is asked for again several times before playback counts as broken
+            .setMediaSourceFactory(
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+                    .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8))
+            )
             .build()
         PlaybackService.player = player
         focus = FocusKeeper(this, player, prefs) { k ->
@@ -169,6 +188,7 @@ class PlaybackService : MediaSessionService() {
                     saveSpot()
                 }
             }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) = handleError(player, error)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 VizTap.playing(isPlaying)
                 ui.removeCallbacks(spotTick)
@@ -176,6 +196,7 @@ class PlaybackService : MediaSessionService() {
                     saveSpot()
                     return
                 }
+                skipBudget = -1
                 ui.postDelayed(spotTick, 10_000)
                 applyOpts()
                 if (eq == null && audioSession > 0) eq = runCatching { Equalizer(1000, audioSession) }.getOrNull()
@@ -209,6 +230,39 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+    }
+
+    /**
+     * Runs here and not in the app's screen, so it also works with the screen off or the app closed:
+     * a network error tries the same song again where it stopped, anything else moves on to the next song.
+     */
+    private fun handleError(p: ExoPlayer, error: androidx.media3.common.PlaybackException) {
+        val item = p.currentMediaItem
+        val idx = p.currentMediaItemIndex
+        if (item !== errItem) {
+            errItem = item
+            errTries = 0
+        }
+        val network = error.errorCode in 2000..2999
+        if (network && errTries < 3) {
+            errTries++
+            val pos = p.currentPosition
+            ui.postDelayed({
+                // nobody picked another song meanwhile
+                if (p.playerError != null && p.currentMediaItem === item) {
+                    p.seekTo(idx, pos)
+                    p.prepare()
+                }
+            }, 1_500L * errTries)
+            return
+        }
+        if (skipBudget < 0) skipBudget = p.mediaItemCount - 1
+        if (skipBudget > 0 && p.hasNextMediaItem()) {
+            skipBudget--
+            p.seekToNextMediaItem()
+            p.prepare()
+            p.play()
+        }
     }
 
     /** Crossfade and same song volume from the app's settings. */
