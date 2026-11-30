@@ -5216,6 +5216,13 @@ function bindPlayer() {
   const seekSync = (e) => {
     const s = e.target;
     if (!s.classList?.contains('seek') || seeking) return;
+    // quick key presses in a row step on from the slider itself: a late clock report from an outside player
+    // (YouTube, Spotify Connect) must not pull the next step back to the old spot
+    if (e.type === 'keydown') {
+      const recent = Date.now() - (s._kat || 0) < 2500;
+      s._kat = Date.now();
+      if (recent) return;
+    }
     const d = player.duration || player.current?.duration || 0;
     s.max = d || 1;
     s.value = Math.min(player.position, d || player.position);
