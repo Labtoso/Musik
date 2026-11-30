@@ -915,6 +915,10 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
     radial-gradient(40% 36% at 12% 88%, color-mix(in srgb, var(--dyn-bg, #7b5cff) 40%, transparent), transparent 72%);
   filter: blur(50px) saturate(1.35); opacity: 0.85; animation: lg-drift 36s ease-in-out infinite alternate; transition: opacity 0.8s;
 }
+/* js/wall.js paints these lights once into a small picture (html.lg-wall): same look, no live 50px blur on every frame */
+html.lg-wall[data-theme='glass'] body::before, html.lg-wall[data-theme='glass'][data-mode='light'] body::before { filter: none; }
+/* the page could not keep up with the drift (no graphics acceleration): the lights stay where they are */
+html.lg-still[data-theme='glass'] body::before { animation-play-state: paused; }
 @keyframes lg-drift {
   0% { transform: translate3d(-3%, -2%, 0) rotate(0deg) scale(1); }
   50% { transform: translate3d(4%, 3%, 0) rotate(8deg) scale(1.08); }

@@ -8,6 +8,7 @@ import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { colorFromUrl } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut } from './liquid.js';
+import './wall.js';
 
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
@@ -519,8 +520,27 @@ const glassPanes = (() => {
 })();
 // the light on the glass rims turns with the pointer (PC) or with the tilt of the phone, like real glass catching a lamp
 (() => {
-  let raf = 0, ang = 135;
-  const set = (a) => { ang = a; if (!raf) raf = requestAnimationFrame(() => { raf = 0; document.documentElement.style.setProperty('--lg-a', ang.toFixed(1) + 'deg'); }); };
+  // Only the glass panes carry the angle: set on <html> it made the engine restyle every element of the page on every
+  // mouse move (WebKitGTK on Linux dropped to a few frames per second). Whole degrees, and nothing when it did not change.
+  const RIMS = '.player, .bottomnav, .menu, .modal, .toast, .side, .navblob';
+  let raf = 0, ang = 135, shown = '';
+  const apply = () => {
+    raf = 0;
+    const v = Math.round(ang) + 'deg';
+    if (v === shown) return;
+    shown = v;
+    for (const el of document.querySelectorAll(RIMS)) el.style.setProperty('--lg-a', v);
+  };
+  // WebKit (the Linux app, Safari) repaints a whole pane with its glass for every new angle, so there the light
+  // turns once the pointer rests instead of on every frame of the movement
+  let rest = 0;
+  const set = (a) => {
+    ang = a;
+    if (!LENS_OK) return void (clearTimeout(rest), (rest = setTimeout(() => { if (!raf) raf = requestAnimationFrame(apply); }, 140)));
+    if (!raf) raf = requestAnimationFrame(apply);
+  };
+  // panes that open later (menus, dialogs, toasts) take the current angle right away
+  new MutationObserver(() => { if (shown) { const v = shown; shown = ''; ang = parseFloat(v); if (!raf) raf = requestAnimationFrame(apply); } }).observe(document.body, { childList: true });
   const on = () => document.documentElement.dataset.theme === 'glass';
   addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && on()) set(135 + ((e.clientX / innerWidth) - 0.5) * 70 + ((e.clientY / innerHeight) - 0.5) * 30); }, { passive: true });
   addEventListener('deviceorientation', (e) => { if (on() && e.gamma != null) set(135 + Math.max(-40, Math.min(40, e.gamma)) * 1.2 + Math.max(-30, Math.min(30, (e.beta || 45) - 45)) * 0.6); }, { passive: true });
@@ -5107,14 +5127,26 @@ let seeking = false;
 function renderTime() {
   const d = player.duration || player.current?.duration || 0;
   const p = Math.min(player.position, d || player.position);
+  // The clock fires several times a second. Every write repaints the player bar, and with glass under it (WebKitGTK on
+  // Linux) one repaint is expensive, so only what really changes on screen is written: the bar when it moves by a
+  // pixel, the times when the shown second changes, and nothing at all in the big player while it is closed.
+  const fsShut = !$('#fs')?.classList.contains('open');
   document.querySelectorAll('.seek').forEach((s) => {
     if (seeking && document.activeElement === s) return;
-    s.max = d || 1;
+    if (fsShut && s.closest('.fs')) return;
+    const max = d || 1;
+    // WebKit (the Linux app) repaints the whole glass bar for it: there the bar moves with the shown second
+    const px = LENS_OK ? Math.round((Math.min(p, max) / max) * Math.max(1, s.clientWidth || 1)) : Math.floor(p);
+    if (s._px === px && s._max === max) return;
+    s._px = px;
+    s._max = max;
+    s.max = max;
     s.value = p;
     setP(s, d ? (p / d) * 100 + '%' : '0%');
   });
-  document.querySelectorAll('.t-pos').forEach((e) => (e.textContent = fmtTime(p)));
-  document.querySelectorAll('.t-dur').forEach((e) => (e.textContent = fmtTime(d)));
+  const pt = fmtTime(p), dt = fmtTime(d);
+  document.querySelectorAll('.t-pos').forEach((e) => { if (e.textContent !== pt && !(fsShut && e.closest('.fs'))) e.textContent = pt; });
+  document.querySelectorAll('.t-dur').forEach((e) => { if (e.textContent !== dt && !(fsShut && e.closest('.fs'))) e.textContent = dt; });
   const mp = $('#mini-progress i');
   if (mp) mp.style.transform = `scaleX(${d ? Math.min(1, p / d) : 0})`;
 }
@@ -5168,6 +5200,7 @@ function bindPlayer() {
     if (e.target.classList.contains('seek')) {
       seeking = true;
       const s = e.target;
+      s._px = undefined; // drawn by hand now: the next clock tick draws it again
       setP(s, (s.value / s.max) * 100 + '%');
       document.querySelectorAll('.t-pos').forEach((x) => (x.textContent = fmtTime(Number(s.value))));
     }
@@ -5315,6 +5348,8 @@ function watchFsCover() {
 }
 function openFs(open) {
   $('#fs').classList.toggle('open', open);
+  // the big player's bar and times are not kept up to date while it is closed (see renderTime)
+  if (open) renderTime();
   if (open) fitFsCover();
   if (open) playerMarquees();
   vizSync();
