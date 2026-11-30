@@ -1,6 +1,7 @@
 // Streyn desktop: asks once for the server address, then shows the web app served by the server.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dirs;
 mod discord;
 #[cfg(windows)]
 mod win;
@@ -21,8 +22,8 @@ struct Config {
     off_key: Option<String>,
 }
 
-fn config_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("config.json"))
+fn config_path(_app: &AppHandle) -> Option<PathBuf> {
+    Some(dirs::get().prefs.clone())
 }
 
 fn load_config(app: &AppHandle) -> Config {
@@ -32,13 +33,39 @@ fn load_config(app: &AppHandle) -> Config {
         .unwrap_or_default()
 }
 
-fn save_config(app: &AppHandle, cfg: &Config) {
-    if let Some(p) = config_path(app) {
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(p, serde_json::to_string_pretty(cfg).unwrap_or_default());
+/// Written next to the target first and then moved into place, so an interrupted write never
+/// leaves a cut-off config.json behind.
+fn save_config(app: &AppHandle, cfg: &Config) -> std::io::Result<()> {
+    let p = config_path(app).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no config folder"))?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
     }
+    let data = serde_json::to_string_pretty(cfg).map_err(std::io::Error::other)?;
+    // Each save has its own temp file, so two saves at the same time never write into one file.
+    // A leftover file with the same name (crash, reused process id) is never touched: pick the next name.
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let (tmp, mut f) = loop {
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = p.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    // Only the file this save created is cleaned up on failure.
+    let result = {
+        use std::io::Write;
+        f.write_all(data.as_bytes()).and_then(|_| f.sync_all())
+    }
+    .and_then(|_| {
+        drop(f);
+        std::fs::rename(&tmp, &p)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// "192.168.1.50" -> "http://192.168.1.50:8484"
@@ -89,9 +116,18 @@ fn open_server(win: &WebviewWindow, origin: &str) {
 async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> String {
     let Some(origin) = normalize(&server) else { return "offline".into() };
     let o = origin.clone();
-    let (state, remote) = tauri::async_runtime::spawn_blocking(move || probe(&o, 6)).await.unwrap_or(("offline", None));
+    // the check and the config file both block, so neither runs on the async handler itself
+    let state = tauri::async_runtime::spawn_blocking(move || {
+        let (state, remote) = probe(&o, 6);
+        if state == "ok" {
+            // a failed save only means the address is asked again on the next start
+            let _ = save_config(&app, &Config { server: Some(o.clone()), remote, ..load_config(&app) });
+        }
+        state
+    })
+    .await
+    .unwrap_or("offline");
     if state == "ok" {
-        save_config(&app, &Config { server: Some(origin.clone()), remote, ..load_config(&app) });
         open_server(&window, &origin);
     }
     state.into()
@@ -135,7 +171,7 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
     #[cfg(windows)]
     {
         // the official installer from the release page, kept in the app's own folder (not in temp)
-        let dir = app.path().app_local_data_dir().map_err(|_| "write".to_string())?.join("updates");
+        let dir = dirs::get().data.join("updates");
         std::fs::create_dir_all(&dir).map_err(|_| "write".to_string())?;
         let installer = dir.join("Streyn-setup.exe");
         download("https://github.com/Labtoso/Musik/releases/latest/download/Streyn.exe", &installer, win)?;
@@ -186,14 +222,51 @@ fn open_browser(url: &str) {
     }
 }
 
+/// Pages that belong in the app window: its own pages, the offline server and the saved server
+/// addresses (home and on the go). Everything else on the web opens in the system browser.
+fn is_app_page(app: &AppHandle, url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return true;
+    }
+    if url.host_str() == Some("tauri.localhost") {
+        return true;
+    }
+    let origin = url.origin().ascii_serialization();
+    if origin == LOCAL {
+        return true;
+    }
+    let cfg = load_config(app);
+    [cfg.server, cfg.remote].iter().flatten().any(|s| s.trim_end_matches('/') == origin)
+}
+
+/// Shown on top of an outside page if one ever ends up in the app window: one arrow back to Streyn.
+const BACK_BUTTON: &str = r#"(function () {
+  if (document.getElementById('streyn-back')) return;
+  var b = document.createElement('button');
+  b.id = 'streyn-back';
+  b.type = 'button';
+  b.title = 'Back to Streyn';
+  b.setAttribute('aria-label', 'Back to Streyn');
+  b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+  b.style.cssText = 'position:fixed;top:14px;left:14px;z-index:2147483647;width:40px;height:40px;border-radius:50%;border:0;display:grid;place-items:center;background:rgba(18,18,20,.88);color:#fff;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.4);backdrop-filter:blur(8px)';
+  b.onclick = function () { if (history.length > 1) history.back(); else location.href = 'musik-win://home'; };
+  (document.body || document.documentElement).appendChild(b);
+})();"#;
+
 // ---- offline mode: the Streyn server runs on this computer (sidecar "streyn-server") and keeps copies of playlists
 const LOCAL: &str = "http://127.0.0.1:8485";
 static LOCAL_PROC: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 
-fn off_dir(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join("offline"))
+fn off_dir(_app: &AppHandle) -> Option<PathBuf> {
+    Some(dirs::get().storage.clone())
 }
+/// The key is fixed once per run, so the offline server and every call use the same one even if
+/// the config file cannot be written.
 fn off_key(app: &AppHandle) -> String {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| new_or_saved_off_key(app)).clone()
+}
+fn new_or_saved_off_key(app: &AppHandle) -> String {
     let mut cfg = load_config(app);
     if let Some(k) = cfg.off_key.clone().filter(|k| k.len() >= 32) {
         return k;
@@ -207,7 +280,8 @@ fn off_key(app: &AppHandle) -> String {
         k.push_str(&format!("{:016x}", h.finish()));
     }
     cfg.off_key = Some(k.clone());
-    save_config(app, &cfg);
+    // if this fails, the key still holds for this run; the next run makes a new one and restarts the server with it
+    let _ = save_config(app, &cfg);
     k
 }
 /// Settings → Offline → folder button: shows the downloaded songs in Explorer / the file manager.
@@ -275,8 +349,11 @@ fn ensure_local(app: &AppHandle) -> bool {
     }
     let Ok(child) = cmd.spawn() else { return false };
     // the server ends together with this app, even after a crash
+    // If that is not possible, the server is still ended by the exit handler below on a normal exit.
     #[cfg(windows)]
-    win::tie_to_app(&child);
+    if !win::tie_to_app(&child) {
+        eprintln!("offline server could not be tied to the app; it ends with a normal exit only");
+    }
     *guard = Some(child);
     for _ in 0..40 {
         if local_up() {
@@ -287,7 +364,15 @@ fn ensure_local(app: &AppHandle) -> bool {
     false
 }
 fn local_call(app: &AppHandle, method: &str, path: &str, body: &str) -> String {
-    if !path.starts_with("/api/offline/") {
+    // Only the offline API of the local server. The check runs on the URL as it will be sent, after
+    // "." / ".." segments (also percent-encoded ones) are resolved, so no path can reach another endpoint.
+    let Ok(url) = Url::parse(&format!("{LOCAL}{path}")) else { return String::new() };
+    if !path.starts_with("/api/offline/")
+        || path.contains('\\')
+        || url.host_str() != Some("127.0.0.1")
+        || url.port() != Some(8485)
+        || !url.path().starts_with("/api/offline/")
+    {
         return String::new();
     }
     // Nothing downloaded yet: answer without starting the offline server. Only a download
@@ -298,7 +383,7 @@ fn local_call(app: &AppHandle, method: &str, path: &str, body: &str) -> String {
     if !ensure_local(app) {
         return String::new();
     }
-    let req = ureq::request(method, &format!("{LOCAL}{path}")).set("x-musik-key", &off_key(app)).timeout(Duration::from_secs(15));
+    let req = ureq::request(method, url.as_str()).set("x-musik-key", &off_key(app)).timeout(Duration::from_secs(15));
     let res = if body.is_empty() { req.call() } else { req.set("Content-Type", "application/json").send_string(body) };
     match res {
         Ok(r) | Err(ureq::Error::Status(_, r)) => r.into_string().unwrap_or_default(),
@@ -327,7 +412,7 @@ fn open_best(app: AppHandle, win: WebviewWindow) {
         let (state, remote) = probe(&server, 3);
         if state == "ok" {
             if remote.is_some() && remote != cfg.remote {
-                save_config(&app, &Config { server: Some(server.clone()), remote, ..load_config(&app) });
+                let _ = save_config(&app, &Config { server: Some(server.clone()), remote, ..load_config(&app) });
             }
             open_server(&win, &server);
         } else if let Some(r) = cfg.remote.as_deref().filter(|r| check(r) == "ok") {
@@ -368,7 +453,9 @@ fn main() {
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.iter().any(|a| a == "--uninstall") {
-            win::uninstall(args.iter().any(|a| a.eq_ignore_ascii_case("/S")));
+            if !win::uninstall(args.iter().any(|a| a.eq_ignore_ascii_case("/S"))) {
+                std::process::exit(1);
+            }
             return;
         }
         win::clean_leftovers();
@@ -376,10 +463,12 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![connect, saved_server, self_update, open_saved, use_offline, can_offline])
         .setup(|app| {
+            // folders like Spotify's, files of earlier versions moved over before anything reads them
+            dirs::init(app.handle());
             let handle = app.handle().clone();
             // Available on every page, also on the server's web app: switch back to the connect page.
             let init = format!(
-                "window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder'; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline'; }}, discord: function (j) {{ location.href = 'musik-win://discord?d=' + encodeURIComponent(j); }} }};",
+                "window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder'; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline'; }}, discord: function (j) {{ location.href = 'musik-win://discord?d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?u=' + encodeURIComponent(u); }} }};",
                 app.package_info().version.to_string(),
                 home_url(),
                 home_url(),
@@ -390,7 +479,12 @@ fn main() {
                 }
             );
             let wh = app.handle().clone();
-            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            if let Some(b) = dirs::get().browser.clone() {
+                // %LOCALAPPDATA%\Streyn\Browser, like Spotify's Browser folder
+                builder = builder.data_directory(b);
+            }
+            let win = builder
                 .title("Streyn")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(380.0, 560.0)
@@ -428,6 +522,26 @@ fn main() {
                                     let d = query_param(url, "d");
                                     std::thread::spawn(move || discord::update(&d));
                                 }
+                                // Chillscreen room open: the screen stays on (Windows; the call needs the long-lived UI thread)
+                                "awake" => {
+                                    let _on = query_param(url, "on") == "1";
+                                    #[cfg(windows)]
+                                    let _ = wh.run_on_main_thread(move || win::keep_display_on(_on));
+                                }
+                                // outside links (Discord, Impressum, …) always in the system browser
+                                "open" => open_browser(&query_param(url, "u")),
+                                // back arrow on an outside page: to the server, else to the connect page
+                                "home" => {
+                                    let cfg = load_config(&wh);
+                                    match cfg.server {
+                                        Some(s) => open_server(&w, &s),
+                                        None => {
+                                            if let Ok(u) = Url::parse(home_url()) {
+                                                let _ = w.navigate(u);
+                                            }
+                                        }
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -437,7 +551,33 @@ fn main() {
                         open_browser(url.as_str());
                         return false;
                     }
+                    // Windows reports only navigations of the window itself here (frames have their own event),
+                    // so an outside page never replaces Streyn: it opens in the browser. On Linux frames come
+                    // through here too (YouTube, Spotify players), so there the back arrow below is the safety net.
+                    #[cfg(windows)]
+                    if !is_app_page(&wh, url) {
+                        open_browser(url.as_str());
+                        return false;
+                    }
                     true
+                })
+                // links with target=_blank and window.open: the system browser, never a second window
+                .on_new_window(|url, _| {
+                    open_browser(url.as_str());
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .on_page_load({
+                    let ph = app.handle().clone();
+                    move |w, p| {
+                        // a new page never inherits "screen stays on" from the room of the page before (reload, server switch)
+                        #[cfg(windows)]
+                        if matches!(p.event(), tauri::webview::PageLoadEvent::Started) {
+                            let _ = ph.run_on_main_thread(|| win::keep_display_on(false));
+                        }
+                        if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !is_app_page(&ph, p.url()) {
+                            let _ = w.eval(BACK_BUTTON);
+                        }
+                    }
                 })
                 .initialization_script(&init)
                 .build()?;
