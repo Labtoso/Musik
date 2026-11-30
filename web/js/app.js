@@ -2226,6 +2226,8 @@ async function buildHome() {
   const lists = {};
   for (const m of html.matchAll(/data-(?:list|cards)="([^"]+)"/g)) if (state.lists?.[m[1]]) lists[m[1]] = state.lists[m[1]];
   const mix = state.homeMix, mixExt = state.homeMixExt;
+  // the page on screen keeps its own songs: put the kept page's lists straight back until this build is the one shown
+  if (homeKept && homeKept.user === conn.user?.id) useHome(homeKept);
   await preloadCovers(html);
   return { html, gen, user, lang, lists, mix, mixExt };
 }
