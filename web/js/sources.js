@@ -11,29 +11,59 @@ export const settings = settingsDefaults();
 // a save would wipe everything kept there. Changes made meanwhile wait here and are laid over the loaded ones.
 let settingsLoaded = false;
 let unsavedSettings = {};
-export async function loadSettings() {
+// one load at a time: a second caller waits for the same one, so a late answer never wipes changes laid over an earlier one
+let settingsLoading = null;
+// raised on sign-out: a load or save still on its way belongs to the account before and is dropped
+let settingsEpoch = 0;
+// saves go out one after the other, each with the newest settings, so an older one never lands last
+let settingsPuts = Promise.resolve();
+/** Back to the defaults, for sign-out: nothing of this account carries over to the next one. */
+export function resetSettings() {
+  settingsEpoch++;
+  settingsLoading = null;
+  for (const k of Object.keys(settings)) delete settings[k];
+  Object.assign(settings, settingsDefaults());
+  unsavedSettings = {};
   settingsLoaded = false;
-  try {
-    const s = await get('/api/me/settings');
-    // start from the defaults, so nothing of another account that was signed in before stays behind
-    for (const k of Object.keys(settings)) delete settings[k];
-    Object.assign(settings, settingsDefaults(), s && typeof s === 'object' ? s : {}, unsavedSettings);
-    unsavedSettings = {};
-    settingsLoaded = true;
-  } catch {}
-  settings.sources = { local: true, ...(settings.sources || {}) };
-  return settings;
+}
+export function loadSettings() {
+  if (settingsLoading) return settingsLoading;
+  const epoch = settingsEpoch;
+  const p = (async () => {
+    settingsLoaded = false;
+    try {
+      const s = await get('/api/me/settings');
+      if (epoch !== settingsEpoch) return settings;
+      // a cut off or broken answer is no settings object: it must not count as loaded, or the next save
+      // would write the defaults over the account's settings
+      if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('bad_settings');
+      // start from the defaults, so nothing of another account that was signed in before stays behind
+      for (const k of Object.keys(settings)) delete settings[k];
+      Object.assign(settings, settingsDefaults(), s, unsavedSettings);
+      unsavedSettings = {};
+      settingsLoaded = true;
+    } catch {}
+    settings.sources = { local: true, ...(settings.sources || {}) };
+    return settings;
+  })().finally(() => {
+    if (settingsLoading === p) settingsLoading = null;
+  });
+  settingsLoading = p;
+  return p;
 }
 /** True once the account's settings were read from the server (defaults are not the account's choices). */
 export const settingsReady = () => settingsLoaded;
 export async function saveSettings(patch = {}) {
   Object.assign(settings, patch);
-  if (!settingsLoaded) {
+  if (!settingsLoaded || settingsLoading) {
     Object.assign(unsavedSettings, patch);
     await loadSettings();
     if (!settingsLoaded) throw new ApiError(0, 'offline');
   }
-  await put('/api/me/settings', settings);
+  const epoch = settingsEpoch;
+  const run = settingsPuts.then(() => (epoch === settingsEpoch ? put('/api/me/settings', settings) : undefined));
+  settingsPuts = run.catch(() => {});
+  await run;
 }
 export const enabled = (src) => src === 'local' || !!settings.sources?.[src];
 /** Which player plays a source: YouTube Music songs are YouTube videos. */

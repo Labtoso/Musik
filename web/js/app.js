@@ -1,7 +1,7 @@
 import { audioOut, conn, saveConn, normalizeServer, detectSameOrigin, sameInfo, api, get, post, put, del, coverUrl, upload, setUnauthorizedHandler, ApiError, extCovers, keepPodArt } from './api.js';
 import { LOGOS } from './logos.js';
 import { Player, EQ_FREQS, warmSongs, preloadSongs, streams } from './player.js';
-import { settings, loadSettings, saveSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
+import { settings, loadSettings, saveSettings, resetSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
 import { placeStage } from './engines.js';
 import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
@@ -5349,9 +5349,19 @@ function pageToggle(name) {
   const covered = !!($('#settings')?.classList.contains('open') || $('#fs')?.classList.contains('open') || document.querySelector('.profile-wrap'));
   if ($('#settings')?.classList.contains('open')) closeSettings();
   closeProfile();
-  if ($('#fs')?.classList.contains('open')) openFs(false);
-  if (state.route === name && !covered) return go(prevPage && !prevPage.startsWith('#/' + name) ? prevPage : '#/home');
-  go('#/' + name);
+  const nav = () => {
+    if (state.route === name && !covered) return go(prevPage && !prevPage.startsWith('#/' + name) ? prevPage : '#/home');
+    go('#/' + name);
+  };
+  if ($('#fs')?.classList.contains('open')) {
+    // closing goes back in the history first; the page opens once that step is done (like the artist link)
+    const back = !!history.state?.fs;
+    if (back) addEventListener('popstate', () => setTimeout(nav, 0), { once: true });
+    openFs(false);
+    if (!back) nav();
+    return;
+  }
+  nav();
 }
 function bindPlayer() {
   document.addEventListener('click', (e) => {
@@ -7776,6 +7786,8 @@ function logout() {
   conn.user = null;
   saveConn();
   state.cache = {};
+  // the next account starts from the defaults, nothing unsaved of this one goes into it
+  resetSettings();
   if (player) {
     player.pause();
     player.dropEvents();

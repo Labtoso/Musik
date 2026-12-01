@@ -365,6 +365,9 @@ export class SpotifyAdapter extends Adapter {
       await spotify.api('/me/player/play' + dev, { method: 'PUT', body: JSON.stringify({ uris: ['spotify:track:' + id], position_ms: Math.round((pos || 0) * 1000) }) });
       // the start was already sent: a late pause only for this very load, so it never stops a song picked since
       if (!autoplay && mine()) await spotify.api('/me/player/pause' + dev, { method: 'PUT' }).catch(() => {});
+      // stopped while the start was on its way (another engine plays now) and no Spotify song was asked for since:
+      // the song that has just started must not play on
+      if (!mine() && this.stoppedAt === this.loadSeq) await spotify.api('/me/player/pause' + dev, { method: 'PUT' }).catch(() => {});
       if (!mine()) return;
       setTimeout(() => mine() && (this.started = true), 4000);
       this.#poll();
@@ -390,6 +393,7 @@ export class SpotifyAdapter extends Adapter {
   }
   stop() {
     this.loadSeq = (this.loadSeq || 0) + 1;
+    this.stoppedAt = this.loadSeq;
     clearInterval(this.timer);
     if (this.playing) this.pause();
     this.playing = false;
