@@ -3486,7 +3486,8 @@ views.likes = async () => {
 };
 
 // sort of the open playlist (desktop Green, like the original): custom order or by a column, kept for the session
-let plSort = 'custom';
+var plSort = 'custom'; // var: gSync may run before this line during start
+var plOpenId = null;
 const PL_SORTS = ['custom', 'title', 'artist', 'album', 'added', 'duration'];
 const plSortLabel = (k) => (k === 'custom' ? t('plCustom') : k === 'title' ? t('sortTitle') : k === 'duration' ? t('col_duration') : t(k));
 function plSorted(tracks) {
@@ -3503,6 +3504,7 @@ function plSorted(tracks) {
 views.playlist = async (params, id) => {
   const pl = await get(`/api/playlists/${id}`);
   if (!gOn()) plSort = 'custom';
+  plOpenId = id;
   const shown = plSorted(pl.tracks);
   const custom = plSort === 'custom';
   state.detail = { pl: shown };
@@ -3542,7 +3544,14 @@ views.playlist = async (params, id) => {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-plsort]');
   if (!b) return;
-  menu(b, PL_SORTS.map((k) => ({ label: plSortLabel(k), icon: k === plSort ? 'check' : undefined, run: () => { plSort = k; render(); } })));
+  menu(b, PL_SORTS.map((k) => ({ label: plSortLabel(k), icon: k === plSort ? 'check' : undefined, run: async () => {
+    // the search text stays and filters the newly sorted list again
+    const q = $('[data-plfilter]')?.value || '';
+    plSort = k;
+    await render();
+    const inp = $('[data-plfilter]');
+    if (inp && q) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  } })));
 });
 // the search box hides the rows that do not match; the list itself (and play order) stays as it is
 document.addEventListener('input', (e) => {
@@ -6640,7 +6649,8 @@ async function togglePin(ref) {
   toast(t(set.has(ref) ? 'unpinned' : 'pinned'));
 }
 async function refTracks(kind, id) {
-  if (kind === 'playlist') return (await get(`/api/playlists/${id}`)).tracks;
+  // the open playlist keeps the order it is shown in (desktop Green sort), others their saved order
+  if (kind === 'playlist') { const tr = (await get(`/api/playlists/${id}`)).tracks; return String(id) === String(plOpenId) ? plSorted(tr) : tr; }
   if (kind === 'import') return playableItems((await getImport(id)).items).filter(Boolean);
   if (kind === 'album') {
     const [album, artist] = id.split('\u0001');
@@ -8366,6 +8376,8 @@ function gSync() {
   const on = gOn();
   const was = root.classList.contains('gdesk');
   root.classList.toggle('gdesk', on);
+  // the playlist sort belongs to desktop Green: leaving it brings back the custom order
+  if (!on) plSort = 'custom';
   gApplyZoom();
   root.classList.toggle('glib-min', on && !!prefs.gLibMin);
   if (typeof rszApply === 'function') requestAnimationFrame(rszApply);
