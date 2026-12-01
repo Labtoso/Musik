@@ -976,6 +976,8 @@ export class Player extends EventTarget {
       this.#emit('state');
     }));
     e.addEventListener('error', mine((ev) => ((this.lastError = ev.detail?.message), this.#emit('error'))));
+    // Android Auto or a voice assistant ("play … on Streyn") started a queue in the phone's player: the app takes it over
+    if (e === this.nativeEngine) e.addEventListener('adopt', (ev) => this.#adopt(ev.detail));
     e.addEventListener('index', mine((ev) => {
       // the page was reloaded while the phone kept playing: take the queue back so the player bar stays
       if (ev.detail.reason === 'restore' && !this.queue.length) {
@@ -990,6 +992,29 @@ export class Player extends EventTarget {
       this.#onIndex(ev.detail.index, ev.detail.reason);
       if (ev.detail.reason === 'restore') this.#emit('change');
     }));
+  }
+
+  #adopt(d) {
+    const list = (Array.isArray(d?.items) ? d.items : []).filter((t) => t && typeof t === 'object' && t.id != null && t.title != null);
+    if (!list.length) return;
+    for (const t of list) if (t.ext && typeof t.cover === 'string' && /^https:\/\//.test(t.cover)) extCovers.set(t.id, t.cover);
+    this.#finishListen('skip');
+    // answers (autoplay, smart shuffle) asked for the old queue are thrown away
+    this.queueSeq = (this.queueSeq || 0) + 1;
+    this.shuffleSeq = (this.shuffleSeq || 0) + 1;
+    if (this.engine !== this.nativeEngine) {
+      // a song from another platform in the app view stops: the phone's player plays now
+      if (this.engine !== this.dormant) this.engine.pause();
+      this.dormant = null;
+      this.engine = this.nativeEngine;
+    }
+    this.original = null;
+    this.shuffled = false;
+    this.queue = list;
+    this.nativeEngine.items = list.map(toItem);
+    this.index = -1;
+    this.listen = null;
+    this.#onIndex(Math.min(list.length - 1, Math.max(0, Number(d.index) || 0)), 'user');
   }
 
   /** Crossfade, same loudness and quality from the settings, for the browser and the Android player. */
