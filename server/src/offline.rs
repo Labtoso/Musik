@@ -412,34 +412,35 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
         .flatten()
         .filter(|l: &i64| db.query_row("SELECT 1 FROM playlists WHERE id = ?", [l], |r| r.get::<_, i64>(0)).is_ok());
     let now = now_ms();
+    let total: u64 = files.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+    // playlist, songs, files and the link to the set are saved together: a failure leaves no empty playlist behind
+    let tx = db.transaction().map_err(|_| "error_disk")?;
     let lid = match local {
         Some(l) => {
-            db.execute("UPDATE playlists SET name = ?, description = ? WHERE id = ?", params![name, pl["description"].as_str().unwrap_or(""), l]).ok();
+            tx.execute("UPDATE playlists SET name = ?, description = ? WHERE id = ?", params![name, pl["description"].as_str().unwrap_or(""), l]).ok();
             l
         }
         None => {
-            db.execute(
+            tx.execute(
                 "INSERT INTO playlists (user_id, name, description, created, updated) VALUES (?,?,?,?,?)",
                 params![uid, name, pl["description"].as_str().unwrap_or(""), now, now],
             )
             .map_err(|_| "error_disk")?;
-            db.last_insert_rowid()
+            tx.last_insert_rowid()
         }
     };
-    if let Err(e) = crate::api::set_playlist_tracks(&mut db, lid, &ids) {
+    if let Err(e) = crate::api::write_playlist_tracks(&tx, lid, &ids) {
         eprintln!("offline: could not save the playlist: {e}");
         return Err("error_disk");
     }
     if let Some(a) = art {
-        db.execute(
+        tx.execute(
             "INSERT INTO art (user_id, kind, ref_id, data, updated) VALUES (?, 'playlist', ?, ?, ?)
              ON CONFLICT(kind, ref_id) DO UPDATE SET data = excluded.data, updated = excluded.updated",
             params![uid, lid, a, now],
         )
         .ok();
     }
-    let total: u64 = files.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
-    let tx = db.transaction().map_err(|_| "error_disk")?;
     tx.execute("DELETE FROM offline_files WHERE set_key = ?", [key]).map_err(|_| "error_disk")?;
     for (i, p) in files.iter().enumerate() {
         tx.execute("INSERT INTO offline_files (set_key, pos, path) VALUES (?,?,?)", params![key, i as i64, crate::library::path_str(p)])

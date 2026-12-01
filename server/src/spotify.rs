@@ -231,7 +231,7 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
     let r2 = refresh.clone();
     // only a refusal of the refresh token (400/401) means signing in again; network trouble,
     // timeouts and server errors are temporary and keep the stored token
-    let v: Value = tokio::task::spawn_blocking(move || {
+    let res: Result<Value, ApiError> = tokio::task::spawn_blocking(move || {
         match ureq::post("https://accounts.spotify.com/api/token")
             .timeout(Duration::from_secs(15))
             .send_form(&[("grant_type", "refresh_token"), ("refresh_token", &r2), ("client_id", &client)])
@@ -242,13 +242,31 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
         }
     })
     .await
-    .map_err(|_| ApiError::new(500, "internal"))??;
+    .map_err(|_| ApiError::new(500, "internal"))?;
+    let refused = |st: &St| {
+        // the refresh token is dead: forget it, so the status no longer says connected and no
+        // further request tries it again (a sign-in made meanwhile has another token and stays)
+        st.db.lock().unwrap().execute("DELETE FROM spotify_tokens WHERE user_id = ? AND refresh = ?", params![u.id, refresh]).ok();
+        ApiError::new(404, "spotify_login")
+    };
+    let v = match res {
+        Ok(v) => v,
+        Err(ApiError(code, "spotify_login")) if code.as_u16() == 404 => return Err(refused(&st)),
+        Err(e) => return Err(e),
+    };
     let Some(access) = v["access_token"].as_str().map(str::to_string) else {
         return Err(ApiError::new(404, "spotify_login"));
     };
     let exp = now_ms() + (v["expires_in"].as_i64().unwrap_or(3600) - 60) * 1000;
     let refresh = v["refresh_token"].as_str().map(str::to_string).unwrap_or(refresh);
-    st.db.lock().unwrap().execute("UPDATE spotify_tokens SET access = ?, refresh = ?, exp = ? WHERE user_id = ?", params![access, refresh, exp, u.id]).ok();
+    st.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE spotify_tokens SET access = ?, refresh = ?, exp = ? WHERE user_id = ?", params![access, refresh, exp, u.id])
+        .map_err(|e| {
+            eprintln!("spotify: could not save the refreshed token: {e}");
+            ApiError::new(500, "internal")
+        })?;
     Ok(Json(json!({ "access": access, "exp": exp })))
 }
 

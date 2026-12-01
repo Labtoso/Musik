@@ -1,7 +1,7 @@
 //! Other platforms: per-user source settings, imported playlists (matched against the
 //! local library), fetching public playlist data, and share links.
 use crate::api::{
-    body_json, nf, serve_cover, serve_track, set_playlist_tracks, tracks_by_ids,
+    body_json, nf, serve_cover, serve_track, set_playlist_tracks, tracks_by_ids, write_playlist_tracks,
     with_likes, ApiError, Auth, AuthQ, St, R, TRACK_COLS,
 };
 use crate::db::now_ms;
@@ -172,19 +172,24 @@ async fn put_settings(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R
     let Value::Object(incoming) = v else {
         return Err(ApiError::new(400, "bad_json"));
     };
-    let db = st.db.lock().unwrap();
-    let stored: Option<String> = db
-        .query_row("SELECT data FROM user_settings WHERE user_id = ?", [u.id], |r| r.get(0))
-        .optional()
-        .map_err(crate::api::db_err)?;
-    let merged = merge_settings(stored.and_then(|d| serde_json::from_str(&d).ok()), incoming);
-    let text = merged.to_string();
-    if text.len() > 64 * 1024 {
-        return Err(ApiError::new(413, "too_large"));
-    }
-    db.execute("INSERT INTO user_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data", params![u.id, text])
-        .map_err(crate::api::db_err)?;
-    Ok(Json(merged))
+    // read, merge and write under one lock, off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let db = st.db.lock().unwrap();
+        let stored: Option<String> = db
+            .query_row("SELECT data FROM user_settings WHERE user_id = ?", [u.id], |r| r.get(0))
+            .optional()
+            .map_err(crate::api::db_err)?;
+        let merged = merge_settings(stored.and_then(|d| serde_json::from_str(&d).ok()), incoming);
+        let text = merged.to_string();
+        if text.len() > 64 * 1024 {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        db.execute("INSERT INTO user_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data", params![u.id, text])
+            .map_err(crate::api::db_err)?;
+        Ok(Json(merged))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 /// The sent keys are laid over the stored settings, so keys the app did not send (for example
 /// because loading the settings failed and it only knew its defaults) are kept. "sources" is
@@ -482,8 +487,13 @@ fn own_import(db: &Connection, uid: i64, id: i64) -> Result<(), ApiError> {
 
 /// Replaces the items of an import. On any error nothing changes (the transaction rolls back).
 fn write_items(db: &mut Connection, id: i64, source: &str, items: &[ItemIn]) -> Result<(), ApiError> {
-    let m = Matcher::new(db);
     let tx = db.transaction().map_err(crate::api::db_err)?;
+    write_items_in(&tx, id, source, items)?;
+    tx.commit().map_err(crate::api::db_err)
+}
+/// The writing part of [`write_items`], for a caller that already holds a transaction.
+fn write_items_in(tx: &Connection, id: i64, source: &str, items: &[ItemIn]) -> Result<(), ApiError> {
+    let m = Matcher::new(tx);
     tx.execute("DELETE FROM import_items WHERE import_id = ?", [id])
         .map_err(crate::api::db_err)?;
     for (i, it) in items.iter().take(10000).enumerate() {
@@ -508,7 +518,7 @@ fn write_items(db: &mut Connection, id: i64, source: &str, items: &[ItemIn]) -> 
         params![now_ms(), id],
     )
     .map_err(crate::api::db_err)?;
-    tx.commit().map_err(crate::api::db_err)
+    Ok(())
 }
 
 async fn create_import(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
@@ -536,13 +546,16 @@ async fn create_import(State(st): State<St>, Auth(u, _): Auth, req: Request) -> 
             return Ok(Json(json!({ "id": id, "existing": true })));
         }
     }
-    db.execute(
+    // the new import and its songs are saved together: a failure leaves no empty import behind
+    let tx = db.transaction().map_err(crate::api::db_err)?;
+    tx.execute(
         "INSERT INTO imports (user_id, source, name, url, cover, created, updated, meta) VALUES (?,?,?,?,?,?,?,?)",
         params![u.id, clip(&b.source, 20), name, clip(&b.url, 1000), clip(&b.cover, 1000), now, now, meta_text(&b.meta)],
     )
     .map_err(crate::api::db_err)?;
-    let id = db.last_insert_rowid();
-    write_items(&mut db, id, &b.source, &b.items)?;
+    let id = tx.last_insert_rowid();
+    write_items_in(&tx, id, &b.source, &b.items)?;
+    tx.commit().map_err(crate::api::db_err)?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1938,16 +1951,16 @@ fn lrclib_checked(title: &str, artist: &str, album: &str, duration: f64) -> Opti
     }
     let got = match http_get(&url) {
         Ok(v) => Some(v),
-        Err(first) => {
+        Err(_) => {
             let list = match http_get(&format!(
                 "https://lrclib.net/api/search?track_name={}&artist_name={}",
                 enc(title),
                 enc(artist)
             )) {
                 Ok(l) => l,
-                // neither lookup got an answer: unreachable, not "no lyrics"
-                Err(_) if first.0 != axum::http::StatusCode::NOT_FOUND => return None,
-                Err(_) => Value::Null,
+                // the search failed: unreachable, not "no lyrics", even when the exact lookup said 404
+                // (the search is looser and might still have found it), so nothing is cached as a miss
+                Err(_) => return None,
             };
             list.as_array()
                 .and_then(|a| a.iter().find(|v| duration <= 0.0 || (v["duration"].as_f64().unwrap_or(0.0) - duration).abs() < 8.0))
@@ -2402,13 +2415,15 @@ async fn save_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<St
     }
     if ext.is_empty() {
         let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
-        db.execute(
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        tx.execute(
             "INSERT INTO playlists (user_id, name, created, updated) VALUES (?,?,?,?)",
             params![u.id, clip(&title, 120), now, now],
         )
         .map_err(crate::api::db_err)?;
-        let pid = db.last_insert_rowid();
-        set_playlist_tracks(&mut db, pid, &ids).map_err(crate::api::db_err)?;
+        let pid = tx.last_insert_rowid();
+        write_playlist_tracks(&tx, pid, &ids).map_err(crate::api::db_err)?;
+        tx.commit().map_err(crate::api::db_err)?;
         return Ok(Json(
             json!({ "kind": "playlist", "id": pid, "name": title, "tracks": ids.len() }),
         ));
@@ -2437,13 +2452,15 @@ async fn save_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<St
         cover: s(&e["cover"]),
         url: s(&e["url"]),
     }));
-    db.execute(
+    let tx = db.transaction().map_err(crate::api::db_err)?;
+    tx.execute(
         "INSERT INTO imports (user_id, source, name, url, cover, created, updated) VALUES (?,?,?,?,?,?,?)",
         params![u.id, "share", clip(&title, 120), format!("/s/{token}"), "", now, now],
     )
     .map_err(crate::api::db_err)?;
-    let id = db.last_insert_rowid();
-    write_items(&mut db, id, "share", &items)?;
+    let id = tx.last_insert_rowid();
+    write_items_in(&tx, id, "share", &items)?;
+    tx.commit().map_err(crate::api::db_err)?;
     Ok(Json(
         json!({ "kind": "import", "id": id, "name": title, "tracks": items.len() }),
     ))
