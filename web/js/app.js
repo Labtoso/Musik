@@ -2552,7 +2552,7 @@ function drawSearch(box, loading, done = false) {
       ? `<div class="noresult"><h3>${t(d.note)}</h3><div class="stack"><a class="btn primary" href="#/sources">${t('spotifyConnect')}</a></div></div>`
       : loading || !done
         ? `<p class="muted small">${t('searching')}</p>`
-        : `<div class="noresult"><h3>${t('noResultsFor', { q: d.q })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
+        : `<div class="noresult"><h3>${t('noResultsFor', { q: esc(d.q) })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
     return;
   }
   let html = chips;
@@ -2586,8 +2586,8 @@ function drawSearch(box, loading, done = false) {
     const order = best?.kind === 'show' ? ['show', 'episode', 'artist', 'album', 'playlist'] : best?.kind === 'playlist' ? ['playlist', 'artist', 'album', 'show', 'episode'] : best?.kind === 'album' ? ['album', 'artist', 'show', 'playlist', 'episode'] : ['artist', 'album', 'show', 'playlist', 'episode'];
     for (const k of order) html += secs[k]();
   } else if (f === 'songs') html += trackList(songs);
-  else if (f === 'podcasts') html += pods.shows.length ? plainAlbumCards(pods.shows) : done ? `<p class="muted empty">${t('noResultsFor', { q: d.q })}</p>` : '';
-  else if (f === 'episodes') html += pods.episodes.length ? episodeList(pods.episodes, { showName: true }) : done ? `<p class="muted empty">${t('noResultsFor', { q: d.q })}</p>` : '';
+  else if (f === 'podcasts') html += pods.shows.length ? plainAlbumCards(pods.shows) : done ? `<p class="muted empty">${t('noResultsFor', { q: esc(d.q) })}</p>` : '';
+  else if (f === 'episodes') html += pods.episodes.length ? episodeList(pods.episodes, { showName: true }) : done ? `<p class="muted empty">${t('noResultsFor', { q: esc(d.q) })}</p>` : '';
   else if (f === 'artists') html += artistCards(artists);
   else if (f === 'albums') html += plainAlbumCards(albums);
   else html += plainAlbumCards(playlists);
@@ -2683,9 +2683,11 @@ async function spCategoryPlaylists(id, name) {
     // categories Spotify no longer hands out to apps: its search finds the same playlists by name
     for (const q of [name, name + ' spotify']) {
       if (out.length >= 60) break;
-      for (const off of [0, 50]) {
+      // Spotify's search gives at most 10 hits a page to apps like this one (a larger limit fails as a whole)
+      for (const off of [0, 10, 20, 30, 40, 50]) {
+        if (out.length >= 60) break;
         try {
-          const j = await spotify.api(`/search?type=playlist&limit=50&offset=${off}&market=from_token&q=${encodeURIComponent(q)}`);
+          const j = await spotify.api(`/search?type=playlist&limit=10&offset=${off}&market=from_token&q=${encodeURIComponent(q)}`);
           add(j?.playlists?.items || []);
         } catch {
           break;
@@ -2693,7 +2695,8 @@ async function spCategoryPlaylists(id, name) {
       }
     }
     const isSp = (p) => /^spotify$/i.test(p.owner);
-    return { src: 'spotify', list: [...out.filter(isSp), ...out.filter((p) => !isSp(p))] };
+    if (out.length) return { src: 'spotify', list: [...out.filter(isSp), ...out.filter((p) => !isSp(p))] };
+    // nothing usable from Spotify: the public catalog fills the category instead of an empty page
   }
   const r = await get('/api/catalog/playlists?q=' + encodeURIComponent(name)).catch(() => []);
   return { src: 'deezer', list: r };
@@ -2913,10 +2916,12 @@ views.calbum = async (params) => {
   const tracks = (r.items || []).map(extTrack);
   const cid = 'dzalbum:' + params.get('id');
   if (r.cover) extCovers.set(cid, r.cover);
-  state.detail = { calbum: tracks };
   const url = 'https://www.deezer.com/album/' + params.get('id');
+  // asked before the songs are published: a page's songs and save data are set together, right before it is shown
+  const saveBtn = tracks.length ? await albumSaveBtn(url) : '';
+  state.detail = { calbum: tracks };
   state.spPending = { source: 'deezer', name: r.name, cover: r.cover || '', items: r.items || [], url, album: true, meta: { kind: 'album', artist: tracks[0]?.artist || '' } };
-  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${esc(tracks[0]?.artist || '')} · ${songCount(tracks.length)}`, actions: tracks.length ? listActions('calbum') + (await albumSaveBtn(url)) : '' });
+  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${esc(tracks[0]?.artist || '')} · ${songCount(tracks.length)}`, actions: tracks.length ? listActions('calbum') + saveBtn : '' });
   html += section(t('tracks'), trackList(tracks));
   return html;
 };
@@ -4095,10 +4100,16 @@ function importStatus(text, pct) {
   el.querySelector('.bar i').style.width = Math.max(3, Math.min(100, pct || 0)) + '%';
   el.classList.add('show');
 }
+let importSeq = 0;
 async function previewImport(job) {
   const box = $('#importprev');
   if (!box) return;
+  // only the import started last may show its progress and its preview (a slow link must not replace a file picked later)
+  const my = ++importSeq;
+  const mine = () => my === importSeq;
+  state.pendingImport = null;
   const progress = (n, total) => {
+    if (!mine()) return;
     const pct = total ? (n / total) * 100 : null;
     importStatus(t('importLoading', { n, total: total || '…' }), pct);
     const b = $('#importprev');
@@ -4108,6 +4119,7 @@ async function previewImport(job) {
   importStatus(t('importing'));
   try {
     const data = await job(progress);
+    if (!mine()) return;
     if (!data.items?.length) throw new Error('empty_import');
     importStatus(null);
     state.pendingImport = data;
@@ -4121,6 +4133,7 @@ async function previewImport(job) {
       <div class="stack"><button class="btn primary" data-impsave>${icon('check')}${t('importSave')}</button></div>
       <ol class="implist">${data.items.slice(0, 30).map((x) => `<li><b>${esc(x.title)}</b> <span class="muted">${esc(x.artist || '')}</span></li>`).join('')}${data.items.length > 30 ? '<li class="muted">…</li>' : ''}</ol></div>`;
   } catch (err) {
+    if (!mine()) return;
     importStatus(null);
     const b = $('#importprev') || box;
     b.innerHTML = `<p class="err">${esc(errorText(err))}</p>`;
@@ -4516,9 +4529,11 @@ function podLeft(e) {
   return left >= 3600 ? t('podLeftH', { h: Math.floor(left / 3600), m: Math.round((left % 3600) / 60) }) : t('podLeft', { m: Math.max(1, Math.round(left / 60)) });
 }
 /** Live state of an episode: what the player knows beats what the page was drawn with. */
+// episodes marked as played by hand while they play: that stays true until they are marked unplayed or started again
+const podMarked = new Set();
 function epNow(e) {
   const cur = player?.current;
-  if (cur?.pod && cur.pod.ep === e.id && Number(cur.pod.show) === Number(e.show)) return { ...e, pos: player.position || e.pos, duration: player.duration || e.duration, done: false };
+  if (cur?.pod && cur.pod.ep === e.id && Number(cur.pod.show) === Number(e.show)) return { ...e, pos: player.position || e.pos, duration: player.duration || e.duration, done: podMarked.has(`${Number(e.show)}:${e.id}`) };
   const m = podMemo.get(`${e.show}:${e.id}`);
   return m ? { ...e, ...m } : e;
 }
@@ -4572,6 +4587,7 @@ function playEpisode(list, i, show) {
   const e = list[i];
   if (!e) return;
   if (isCurrentEp(e)) return player.toggle();
+  podMarked.delete(`${Number(e.show)}:${e.id}`);
   const x = epNow(e);
   const sameShow = list.filter((y) => Number(y.show) === Number(e.show));
   const after = show ? sameShow.filter((y) => y.date > e.date && !epNow(y).done).sort((a, b) => a.date - b.date).slice(0, 10) : [];
@@ -4629,7 +4645,9 @@ function epMenu(anchor, e, show) {
   ]);
 }
 async function markEpisode(e, done) {
-  podMemo.set(`${e.show}:${e.id}`, { done, pos: done ? 0 : 0 });
+  podMemo.set(`${e.show}:${e.id}`, { done, pos: 0 });
+  if (done) podMarked.add(`${Number(e.show)}:${e.id}`);
+  else podMarked.delete(`${Number(e.show)}:${e.id}`);
   paintEpisodes();
   await put('/api/podcasts/progress', { show: Number(e.show), ep: e.id, pos: 0, dur: e.duration || 0, done, meta: epMetaFor(e) });
   toast(t(done ? 'podMarkedPlayed' : 'podMarkedUnplayed'));
@@ -4861,7 +4879,8 @@ let podSavedAt = 0;
 let sleepTimer = { id: 0, end: false, at: 0 };
 function savePodPos(tr, pos, dur, keepalive = false) {
   if (!tr?.pod || !conn.token) return;
-  const done = dur > 0 && pos >= dur - Math.min(30, dur * 0.1); // short episodes: the last tenth
+  // marked as played by hand: the regular saves while it plays must not undo that
+  const done = podMarked.has(`${Number(tr.pod.show)}:${tr.pod.ep}`) || (dur > 0 && pos >= dur - Math.min(30, dur * 0.1)); // short episodes: the last tenth
   podMemo.set(`${tr.pod.show}:${tr.pod.ep}`, { pos: done ? 0 : pos, duration: dur, done });
   const body = { show: tr.pod.show, ep: tr.pod.ep, pos, dur, done, meta: { title: tr.title, showTitle: tr.pod.showTitle, author: tr.pod.author, cover: tr.pod.cover, date: tr.pod.date, desc: String(tr.pod.desc || '').slice(0, 300) } };
   if (keepalive) {
@@ -4979,7 +4998,7 @@ function go(hash) {
 }
 const TABS = ['home', 'search', 'library'];
 let renderSeq = 0;
-let shownRender = { seq: 0, detail: undefined }; // the render on screen and the song lists its buttons use
+let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
   closeMenu();
   const hash = location.hash || '#/home';
@@ -5005,12 +5024,13 @@ async function render() {
   try {
     const html = await view(params, id);
     if (seq !== renderSeq) {
-      // a slow page that lost the race must not leave its songs behind the buttons of the newer page on screen;
-      // only while that page is the newest one, so a render still on its way keeps the songs it set
-      if (shownRender.seq === renderSeq) state.detail = shownRender.detail;
+      // a slow page that lost the race must not leave its songs (or its save data) behind the buttons of the page on screen.
+      // Views set them only after their last wait, right before they return, so a newer render still on its way has not set its own yet
+      state.detail = shownRender.detail;
+      state.spPending = shownRender.spPending;
       return;
     }
-    shownRender = { seq, detail: state.detail };
+    shownRender = { seq, detail: state.detail, spPending: state.spPending };
     main.innerHTML = html;
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
@@ -6980,12 +7000,19 @@ async function devSheet() {
 async function pickDevice(id) {
   const A = window.MusikAndroid;
   if (A?.setOutput) A.setOutput(Number(id) || 0);
-  else {
-    prefs.sink = id === 'default' ? '' : id;
-    savePrefs();
-    await audioOut.set(prefs.sink);
-  }
+  else await setSink(id);
   redrawDevices();
+}
+/** The browser output: kept only once every player really switched (a device that just went away refuses). */
+async function setSink(id) {
+  const sink = id === 'default' ? '' : id;
+  try {
+    await audioOut.set(sink);
+    prefs.sink = sink;
+    savePrefs();
+  } catch {
+    toast(t('error'), 'err');
+  }
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', () => loadOutputs(false).then(redrawDevices));
 document.addEventListener('click', async (e) => {
@@ -7001,9 +7028,7 @@ document.addEventListener('click', async (e) => {
   if (pk) return pickDevice(pk.dataset.pickdev);
   const s = e.target.closest('[data-sink]');
   if (s) {
-    prefs.sink = s.dataset.sink === 'default' ? '' : s.dataset.sink;
-    savePrefs();
-    await audioOut.set(prefs.sink);
+    await setSink(s.dataset.sink);
     redrawDevices();
   }
 });
@@ -8667,6 +8692,7 @@ async function boot() {
 
 // the loading animation of index.html fades once the app (or the sign-in) stands
 boot().finally(() => {
+  window.__streynUp = true;
   const b = document.getElementById('boot');
   if (!b) return;
   b.classList.add('out');
