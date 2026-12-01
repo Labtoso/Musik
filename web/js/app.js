@@ -4562,6 +4562,8 @@ document.addEventListener('drop', (e) => {
   const row = e.target.closest?.('.queue-view .row');
   if (dragFrom == null || !row) return;
   e.preventDefault();
+  // the queue of another device cannot be reordered from here
+  if (ctl) return void (dragFrom = null);
   const to = Number(row.dataset.q);
   if (to > player.index) player.move(dragFrom, to);
   dragFrom = null;
@@ -7221,11 +7223,26 @@ function applyPresence(r) {
   const listSig = remoteDevs.map((d) => [d.device, d.name, d.playing, d._q[0]?.id].join('|')).join(',') + '#' + ctl;
   if (listSig !== devListSig) {
     devListSig = listSig;
-    const focused = document.activeElement?.closest?.('[data-connect]')?.dataset.connect;
-    if ($('.devsheet')) fillDevSheet();
-    if (focused) document.querySelector(`[data-connect="${CSS.escape(focused)}"]`)?.focus();
+    const sheet = $('.devsheet');
+    if (sheet) keepFocus(sheet, fillDevSheet);
   }
-  if ($('#gpanel[data-mode="friends"] .gp-friends')) $('#gpanel .gp-friends').innerHTML = accountDevicesHtml();
+  const fr = $('#gpanel[data-mode="friends"] .gp-friends');
+  if (fr) {
+    // rebuilt only when something shows differently, so a row reached with Tab keeps its focus
+    const html = accountDevicesHtml();
+    if (fr.dataset.sig !== html) keepFocus(fr, () => ((fr.innerHTML = html), (fr.dataset.sig = html)));
+  }
+}
+/** Redraws a list of device rows and puts the focus back on the same action, or on the first one left. */
+function keepFocus(box, redraw) {
+  const a = document.activeElement;
+  const inside = a && box.contains(a);
+  const key = inside && ['connect', 'bringhere', 'takeover', 'remcmd'].find((k) => a.closest(`[data-${k}]`));
+  const val = key && a.closest(`[data-${key}]`).dataset[key];
+  redraw();
+  if (!inside) return;
+  const back = key && box.querySelector(`[data-${key}="${CSS.escape(val)}"]`);
+  (back || box.querySelector('[data-connect],[data-bringhere],[data-takeover],[data-remcmd],button'))?.focus();
 }
 async function presenceTick() {
   const p = localPlayer;
@@ -7339,7 +7356,11 @@ async function takeOver(id, again = true) {
   const list = await resolveItems([d.track, ...(d.track.next || [])]);
   // the other device moved on to another song meanwhile: take that one
   const now = remoteDevs.find((x) => x.device === id);
-  if (again && now?._q[0] && now._q[0].id !== song) return takeOver(id, false);
+  if (now?._q[0] && now._q[0].id !== song) {
+    // it moved on once more while looking up: rather nothing than pausing one song and starting another
+    if (!again) return toast(t('devFailed', { name: d.name }), 'err');
+    return takeOver(id, false);
+  }
   if (!list.length) return toast(t('error'), 'err');
   const playing = d.playing;
   if (playing) {
