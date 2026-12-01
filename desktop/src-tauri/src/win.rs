@@ -136,9 +136,9 @@ pub fn is_install_dir(dir: &Path) -> bool {
 /// `Streyn.exe --uninstall [/S]`, run from "Installed apps". Removes exactly what the setup wrote:
 /// the program files, the shortcuts and the "Installed apps" entry. Settings (%APPDATA%\Streyn\prefs)
 /// and offline downloads (%LOCALAPPDATA%\Streyn\Storage) stay, like with Spotify.
-/// The running Streyn.exe cannot delete itself, so it is moved to %TEMP%, where Windows' own
-/// cleanup removes it (if %TEMP% is on another drive, it is left next to the install folder).
-/// Nothing is started for that: no copy, no shell, no scheduled task.
+/// The running Streyn.exe cannot delete itself, so it is renamed inside the install folder to
+/// `Streyn.exe.old-<pid>`; the setup removes such leftovers on a new install. Nothing is started
+/// for that and nothing is moved elsewhere: no copy, no shell, no scheduled task.
 /// Returns false only if the removal failed.
 pub fn uninstall(silent: bool) -> bool {
     let Some(exe) = std::env::current_exe().ok() else { return false };
@@ -154,14 +154,9 @@ pub fn uninstall(silent: bool) -> bool {
     }
     // The program file goes first: if it cannot be moved, nothing else is changed, so Streyn stays
     // complete and keeps its "Installed apps" entry.
-    // %TEMP% is tried first; a move cannot cross drives, so if %TEMP% is on another drive the file
-    // goes next to the install folder (%LOCALAPPDATA%), which is always on the same drive.
-    let name = format!("streyn-removed-{}.tmp", std::process::id());
-    let moved = std::fs::rename(&exe, std::env::temp_dir().join(&name)).or_else(|e| match dir.parent() {
-        Some(parent) => std::fs::rename(&exe, parent.join(&name)),
-        None => Err(e),
-    });
-    if let Err(e) = moved {
+    // renamed in its own folder (the folder stays anyway: the settings live there)
+    let renamed = dir.join(format!("Streyn.exe.old-{}", std::process::id()));
+    if let Err(e) = std::fs::rename(&exe, &renamed) {
         if !silent {
             uninstall::tell(&format!("Streyn could not be removed.\n\n{}: {e}", exe.display()));
         }
@@ -183,10 +178,10 @@ pub fn uninstall(silent: bool) -> bool {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_ascii_lowercase();
             let ours = n == "streyn-server.exe" || n == "uninstall.exe" || n.starts_with("streyn.exe.") || n.starts_with("streyn-server.exe.");
-            if ours && e.path() != exe {
-                // a running offline server is renamed out of the way instead
-                if std::fs::remove_file(e.path()).is_err() {
-                    let _ = std::fs::rename(e.path(), std::env::temp_dir().join(format!("streyn-removed-{}-{n}", std::process::id())));
+            if ours && e.path() != exe && e.path() != renamed {
+                // a running offline server is renamed out of the way instead, in the same folder
+                if std::fs::remove_file(e.path()).is_err() && !n.contains(".old-") {
+                    let _ = std::fs::rename(e.path(), dir.join(format!("{n}.old-{}", std::process::id())));
                 }
             }
         }

@@ -27,10 +27,38 @@ fn config_path(_app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn load_config(app: &AppHandle) -> Config {
-    config_path(app)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    read_config(app).unwrap_or_default()
+}
+
+/// The saved settings. A missing file is a fresh start; a damaged one is kept as `<name>.bak` and
+/// counts as a fresh start too. A file that exists but cannot be read is an error, so nothing
+/// overwrites it with empty settings.
+fn read_config(app: &AppHandle) -> std::io::Result<Config> {
+    let p = config_path(app).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no config folder"))?;
+    match std::fs::read_to_string(&p) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(c) => Ok(c),
+            Err(_) => {
+                let mut bak = p.clone().into_os_string();
+                bak.push(".bak");
+                std::fs::rename(&p, PathBuf::from(bak))?;
+                Ok(Config::default())
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Every change of the settings goes through here: read, change and write under one lock, so two
+/// changes at the same time never undo each other, and nothing is written when reading failed.
+fn update_config<R>(app: &AppHandle, f: impl FnOnce(&mut Config) -> R) -> std::io::Result<R> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = read_config(app)?;
+    let r = f(&mut cfg);
+    save_config(app, &cfg)?;
+    Ok(r)
 }
 
 /// Written next to the target first and then moved into place, so an interrupted write never
@@ -121,7 +149,10 @@ async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> Strin
         let (state, remote) = probe(&o, 6);
         if state == "ok" {
             // a failed save only means the address is asked again on the next start
-            let _ = save_config(&app, &Config { server: Some(o.clone()), remote, ..load_config(&app) });
+            let _ = update_config(&app, |c| {
+                c.server = Some(o.clone());
+                c.remote = remote;
+            });
         }
         state
     })
@@ -140,9 +171,19 @@ fn saved_server(app: AppHandle) -> String {
 
 // ---- self-update: download the latest build from the release page and swap it in
 fn download(url: &str, dest: &std::path::Path, win: &WebviewWindow) -> Result<(), String> {
-    use std::io::{Read, Write};
     let res = ureq::get(url).set("User-Agent", "Streyn-Desktop").timeout(Duration::from_secs(600)).call().map_err(|_| "offline".to_string())?;
-    let total: u64 = res.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    // the length is only comparable when the body arrives as sent (not unpacked on the way)
+    let total: u64 = if res.header("Content-Encoding").is_none() { res.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0) } else { 0 };
+    let result = write_body(res, total, dest, win);
+    if result.is_err() {
+        // a cut-off file is never run or swapped in
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+fn write_body(res: ureq::Response, total: u64, dest: &std::path::Path, win: &WebviewWindow) -> Result<(), String> {
+    use std::io::{Read, Write};
     let mut r = res.into_reader();
     let mut f = std::fs::File::create(dest).map_err(|_| "write".to_string())?;
     let (mut done, mut last, mut buf) = (0u64, -1i64, vec![0u8; 64 * 1024]);
@@ -161,9 +202,10 @@ fn download(url: &str, dest: &std::path::Path, win: &WebviewWindow) -> Result<()
             }
         }
     }
-    if done < 1_000_000 {
+    if done < 1_000_000 || (total > 0 && done != total) {
         return Err("offline".into());
     }
+    f.sync_all().map_err(|_| "write".to_string())?;
     Ok(())
 }
 
@@ -204,7 +246,16 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 async fn self_update(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || do_update(&app, &window)).await.map_err(|_| "write".to_string())?
+    // one update at a time: a reloaded update page must not write into the file the first one downloads
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
+    let r = tauri::async_runtime::spawn_blocking(move || do_update(&app, &window)).await.map_err(|_| "write".to_string()).and_then(|r| r);
+    if r.is_err() {
+        RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    r
 }
 
 /// Back from the update page to the server.
@@ -267,10 +318,22 @@ fn off_key(app: &AppHandle) -> String {
     KEY.get_or_init(|| new_or_saved_off_key(app)).clone()
 }
 fn new_or_saved_off_key(app: &AppHandle) -> String {
-    let mut cfg = load_config(app);
-    if let Some(k) = cfg.off_key.clone().filter(|k| k.len() >= 32) {
+    if let Some(k) = load_config(app).off_key.filter(|k| k.len() >= 32) {
         return k;
     }
+    let fresh = make_key();
+    // if this fails, the key still holds for this run; the next run makes a new one and restarts the server with it.
+    // A key saved by another start meanwhile wins, so both use the same one.
+    update_config(app, |c| match c.off_key.clone().filter(|k| k.len() >= 32) {
+        Some(k) => k,
+        None => {
+            c.off_key = Some(fresh.clone());
+            fresh.clone()
+        }
+    })
+    .unwrap_or(fresh)
+}
+fn make_key() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut k = String::new();
     for i in 0..4u64 {
@@ -279,9 +342,6 @@ fn new_or_saved_off_key(app: &AppHandle) -> String {
         h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
         k.push_str(&format!("{:016x}", h.finish()));
     }
-    cfg.off_key = Some(k.clone());
-    // if this fails, the key still holds for this run; the next run makes a new one and restarts the server with it
-    let _ = save_config(app, &cfg);
     k
 }
 /// Settings → Offline → folder button: shows the downloaded songs in Explorer / the file manager.
@@ -319,7 +379,7 @@ fn local_up() -> bool {
         .unwrap_or(false)
 }
 fn ensure_local(app: &AppHandle) -> bool {
-    let mut guard = LOCAL_PROC.lock().unwrap();
+    let mut guard = LOCAL_PROC.lock().unwrap_or_else(|e| e.into_inner());
     if local_up() {
         return true;
     }
@@ -406,13 +466,22 @@ fn open_best(app: AppHandle, win: WebviewWindow) {
         if has_offline(&app) {
             return open_local(app, win);
         }
+        // no server saved: the connect page, so "go online" never does nothing
+        if let Ok(u) = Url::parse(home_url()) {
+            let _ = win.navigate(u);
+        }
         return;
     };
     std::thread::spawn(move || {
         let (state, remote) = probe(&server, 3);
         if state == "ok" {
             if remote.is_some() && remote != cfg.remote {
-                let _ = save_config(&app, &Config { server: Some(server.clone()), remote, ..load_config(&app) });
+                // only while this is still the saved server (another address may have been picked meanwhile)
+                let _ = update_config(&app, |c| {
+                    if c.server.as_deref() == Some(server.as_str()) {
+                        c.remote = remote;
+                    }
+                });
             }
             open_server(&win, &server);
         } else if let Some(r) = cfg.remote.as_deref().filter(|r| check(r) == "ok") {
@@ -498,7 +567,14 @@ fn main() {
                     // window buttons of the web app's own title bar
                     if url.scheme() == "musik-win" {
                         if let Some(w) = wh.get_webview_window("main") {
-                            match url.host_str().unwrap_or("") {
+                            let cmd = url.host_str().unwrap_or("");
+                            // only Streyn's own pages may use the app's functions; an outside page (or a frame of
+                            // one) gets the window buttons and the way back, nothing else
+                            let own = w.url().map(|u| is_app_page(&wh, &u)).unwrap_or(false);
+                            if !own && !matches!(cmd, "min" | "max" | "close" | "drag" | "home") {
+                                return false;
+                            }
+                            match cmd {
                                 "min" => { let _ = w.minimize(); }
                                 "max" => {
                                     if w.is_maximized().unwrap_or(false) { let _ = w.unmaximize(); } else { let _ = w.maximize(); }
@@ -518,10 +594,8 @@ fn main() {
                                 }
                                 "folder" => open_off_folder(&wh),
                                 "goonline" => open_best(wh.clone(), w.clone()),
-                                "discord" => {
-                                    let d = query_param(url, "d");
-                                    std::thread::spawn(move || discord::update(&d));
-                                }
+                                // handed to the one Discord worker; the newest state wins
+                                "discord" => discord::update(&query_param(url, "d")),
                                 // Chillscreen room open: the screen stays on (Windows; the call needs the long-lived UI thread)
                                 "awake" => {
                                     let _on = query_param(url, "on") == "1";
@@ -591,7 +665,7 @@ fn main() {
         .run(|_, ev| {
             // the offline server ends with the app
             if let tauri::RunEvent::Exit = ev {
-                if let Some(mut c) = LOCAL_PROC.lock().unwrap().take() {
+                if let Some(mut c) = LOCAL_PROC.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = c.kill();
                     let _ = c.wait();
                 }
