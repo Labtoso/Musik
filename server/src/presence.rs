@@ -106,7 +106,7 @@ fn answer(acc: &mut Acc, dev: &str, now: i64) -> Value {
     json!({ "devices": others, "commands": cmds, "v": ver, "now": now, "seq": seq })
 }
 
-/// Heartbeat: { device, name, kind, playing, position, duration, volume, shuffle, repeat, track: {..., next: [...]} }.
+/// Heartbeat: { device, name, kind, playing, position, duration, volume, shuffle, repeat, display, viz, track: {..., next: [...]} }.
 /// Answers with the other devices of this account and the commands waiting for this one.
 async fn report(Auth(u, _): Auth, req: Request) -> R {
     let b: Value = body_json(req).await?;
@@ -128,6 +128,9 @@ async fn report(Auth(u, _): Auth, req: Request) -> R {
             "shuffle": b["shuffle"].as_bool().unwrap_or(false),
             "repeat": repeat,
             "track": track_of(&b["track"]),
+            // a big screen used as a speaker (Echo Show, TV): the others may pick what it shows
+            "display": b["display"].as_bool().unwrap_or(false),
+            "viz": viz_mode(&b["viz"]),
             "at": now,
         });
         let d = acc.devs.entry(dev.clone()).or_default();
@@ -221,6 +224,17 @@ fn repeat_mode(v: &Value) -> &'static str {
     }
 }
 
+/// What a display device shows while it plays: one of the app's visualizers or the room, anything else counts as off.
+fn viz_mode(v: &Value) -> &'static str {
+    match v.as_str() {
+        Some("bars") => "bars",
+        Some("ring") => "ring",
+        Some("wave") => "wave",
+        Some("room") => "room",
+        _ => "off",
+    }
+}
+
 /// Checks a list of songs sent along with a command: objects only, at most MAX_ITEMS.
 fn items(v: &Value) -> Option<Vec<Value>> {
     let list = v.as_array()?;
@@ -237,6 +251,7 @@ fn parse_cmd(b: &Value, now: i64) -> Option<Value> {
         "seek" => json!({ "cmd": cmd, "pos": num("pos")?.max(0.0) }),
         "volume" => json!({ "cmd": cmd, "vol": num("vol")?.clamp(0.0, 1.0) }),
         "shuffle" => json!({ "cmd": cmd, "on": b["on"].as_bool()? }),
+        "viz" => json!({ "cmd": cmd, "mode": match b["mode"].as_str()? { m @ ("off" | "bars" | "ring" | "wave" | "room") => m, _ => return None } }),
         "repeat" => json!({ "cmd": cmd, "mode": match b["mode"].as_str()? { m @ ("off" | "all" | "one") => m, _ => return None } }),
         // a song further down the queue of the target: 1 = the next one
         "jump" | "qremove" => json!({ "cmd": cmd, "ahead": b["ahead"].as_u64().filter(|n| (1..=1000).contains(n))? }),
@@ -319,5 +334,9 @@ mod tests {
         assert!(track_of(&json!({ "id": 1, "next": [{ "title": long }] }))["next"].is_null());
         assert!(track_of(&json!({ "id": 1, "title": long })).is_null());
         assert_eq!(track_of(&json!({ "id": 1 }))["id"], 1);
+        assert_eq!(parse_cmd(&json!({ "cmd": "viz", "mode": "room" }), 1).unwrap()["mode"], "room");
+        assert!(parse_cmd(&json!({ "cmd": "viz", "mode": "<script>" }), 1).is_none());
+        assert_eq!(viz_mode(&json!("ring")), "ring");
+        assert_eq!(viz_mode(&json!(5)), "off");
     }
 }

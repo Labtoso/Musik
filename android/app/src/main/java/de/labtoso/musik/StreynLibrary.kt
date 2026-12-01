@@ -1,0 +1,234 @@
+package de.labtoso.musik
+
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * The music for Android Auto and voice assistants (Gemini, Google Assistant): browse lists and search,
+ * read from the Streyn server with the account the app is signed in with. Works without the app's screen,
+ * so the car and "Hey Google, play … on Streyn" also work while the app is closed.
+ * Songs get the same addresses the app gives them (own files, YouTube sound, songs found by name).
+ */
+class StreynLibrary(private val ctx: Context) {
+    private val prefs = ctx.getSharedPreferences("musik", Context.MODE_PRIVATE)
+
+    private val origin get() = prefs.getString("carServer", "")?.trimEnd('/') ?: ""
+    private val token get() = prefs.getString("carToken", "") ?: ""
+    private val quality get() = prefs.getString("carQ", "auto")?.takeIf { it.matches(Regex("^[a-z]{1,8}$")) } ?: "auto"
+
+    /** Signed in: the app has handed over its server and session. */
+    fun ready(): Boolean = origin.isNotEmpty() && token.isNotEmpty()
+
+    /** The lists of a browse node; null when the server can't be reached. Ids: see [children]. */
+    private fun get(path: String): Any? = runCatching {
+        val c = URL(origin + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 6000
+        c.readTimeout = 15000
+        c.setRequestProperty("Authorization", "Bearer $token")
+        c.setRequestProperty("Accept", "application/json")
+        try {
+            if (c.responseCode !in 200..299) return@runCatching null
+            val text = c.inputStream.bufferedReader().use { it.readText() }
+            val t = text.trimStart()
+            if (t.startsWith("[")) JSONArray(t) else JSONObject(t)
+        } finally {
+            c.disconnect()
+        }
+    }.getOrNull()
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    /** Whether the server streams sound from other platforms itself (yt-dlp); asked once per minute at most. */
+    @Volatile private var streamsAt = 0L
+    @Volatile private var streams = true
+    private fun serverStreams(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - streamsAt > 60_000) {
+            (get("/api/info") as? JSONObject)?.let { streams = it.optBoolean("ytdlp", true) }
+            streamsAt = now
+        }
+        return streams
+    }
+
+    // ---- browse tree ----
+
+    fun root(): MediaItem = folder(ROOT, ctx.getString(R.string.app_name))
+
+    /** Folders of the start: recently played, liked songs, own playlists and imported playlists. */
+    fun children(parent: String): List<MediaItem> {
+        // not signed in yet: the car says what to do instead of showing an empty screen
+        if (!ready()) return if (parent == ROOT) listOf(folder("signin", ctx.getString(R.string.car_signin))) else emptyList()
+        return when {
+            parent == ROOT -> listOf(
+                folder(RECENT, ctx.getString(R.string.car_recent)),
+                folder(LIKES, ctx.getString(R.string.car_likes)),
+                folder(PLAYLISTS, ctx.getString(R.string.car_playlists)),
+            )
+            parent == RECENT -> remember(parent, recent())
+            parent == LIKES -> remember(parent, likes())
+            parent == PLAYLISTS -> playlists()
+            parent.startsWith("pl:") -> remember(parent, playlist(parent.removePrefix("pl:")))
+            parent.startsWith("im:") -> remember(parent, import(parent.removePrefix("im:")))
+            else -> emptyList()
+        }
+    }
+
+    /** Songs the voice assistant or the car asked for by name: own songs first, then the catalogue. */
+    fun search(query: String): List<MediaItem> {
+        if (!ready()) return emptyList()
+        val q = query.trim()
+        if (q.isEmpty()) return remember(SEARCH, recent().ifEmpty { likes() }.take(50))
+        val own = (get("/api/tracks?limit=10&q=${enc(q)}") as? JSONObject)?.optJSONArray("items").objects()
+        val cat = (get("/api/catalog/search?q=${enc(q)}") as? JSONObject)?.optJSONArray("tracks").objects().map(::extOf)
+        // the catalogue knows best what was meant ("Song by Artist"); own files with the same title come first
+        return remember(SEARCH, (own.take(3) + cat + own.drop(3)).mapNotNull(::itemOf).take(40))
+    }
+
+    /** A song tapped in the car: the whole list it was in plays from there on, like Spotify. */
+    fun listFor(mediaId: String): Pair<List<MediaItem>, Int>? {
+        val list = synchronized(lists) { lists.values.firstOrNull { l -> l.any { it.mediaId == mediaId } } } ?: return null
+        val i = list.indexOfFirst { it.mediaId == mediaId }
+        return if (i < 0) null else list to i
+    }
+
+    fun item(mediaId: String): MediaItem? = synchronized(lists) { lists.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.mediaId == mediaId } } }
+
+    // the last lists shown, so a tapped song brings its list along (a few only, they hold no sound)
+    private val lists = object : LinkedHashMap<String, List<MediaItem>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaItem>>?) = size > 12
+    }
+    private fun remember(parent: String, items: List<MediaItem>): List<MediaItem> {
+        // the same song can be in a list twice: the place in the list makes each id unique
+        val unique = items.mapIndexed { i, it -> it.buildUpon().setMediaId("$parent|$i|${it.mediaId}").build() }
+        synchronized(lists) { lists[parent] = unique }
+        return unique
+    }
+
+    private fun recent(): List<MediaItem> {
+        val seen = HashSet<String>()
+        return (get("/api/history?limit=150") as? JSONArray).objects()
+            .mapNotNull { it.optJSONObject("track") }
+            .filter { seen.add(it.optString("id")) }
+            .mapNotNull(::itemOf).take(60)
+    }
+
+    private fun likes(): List<MediaItem> {
+        val ext = (get("/api/extlikes") as? JSONArray).objects().sortedByDescending { it.optLong("liked_at") }
+        val own = (get("/api/likes") as? JSONArray).objects()
+        return (ext + own).mapNotNull(::itemOf).take(300)
+    }
+
+    private fun playlists(): List<MediaItem> {
+        val own = (get("/api/playlists") as? JSONArray).objects().map {
+            folder("pl:" + it.optLong("id"), it.optString("name"), art = null)
+        }
+        val imp = (get("/api/imports") as? JSONArray).objects().map {
+            val cover = it.optString("cover").takeIf { c -> c.startsWith("https://") }
+            folder("im:" + it.optLong("id"), it.optString("name"), art = cover)
+        }
+        return own + imp
+    }
+
+    private fun playlist(id: String): List<MediaItem> {
+        if (!id.matches(Regex("^\\d{1,12}$"))) return emptyList()
+        return (get("/api/playlists/$id") as? JSONObject)?.optJSONArray("tracks").objects().mapNotNull(::itemOf).take(500)
+    }
+
+    private fun import(id: String): List<MediaItem> {
+        if (!id.matches(Regex("^\\d{1,12}$"))) return emptyList()
+        return (get("/api/imports/$id") as? JSONObject)?.optJSONArray("items").objects()
+            .map { it.optJSONObject("local") ?: extOf(it) }
+            .mapNotNull(::itemOf).take(500)
+    }
+
+    /** A catalogue or imported entry { source, ext_id, title, ... } in the app's own form of a song from another platform. */
+    private fun extOf(it: JSONObject): JSONObject {
+        val src = it.optString("source")
+        val player = when (src) { "ytmusic" -> "youtube"; "spotify" -> "ytfind"; else -> src }
+        return JSONObject()
+            .put("id", "$src:${it.optString("ext_id")}")
+            .put("title", it.optString("title"))
+            .put("artist", it.optString("artist").replace(Regex("\\s*[-–]\\s*Topic\\b", RegexOption.IGNORE_CASE), "").trim())
+            .put("album", it.optString("album"))
+            .put("duration", it.optDouble("duration", 0.0))
+            .put("cover", it.optString("cover"))
+            .put("has_cover", it.optString("cover").isNotEmpty())
+            .put("ext", JSONObject().put("source", src).put("player", player).put("id", it.optString("ext_id")).put("url", it.optString("url")))
+    }
+
+    /** A song of the app (own file or from another platform) as a playable item; null when it can't play without the app's screen. */
+    fun itemOf(t: JSONObject): MediaItem? {
+        val title = t.optString("title")
+        val artist = t.optString("artist")
+        val ext = t.optJSONObject("ext")
+        val url: String
+        var art: String? = null
+        if (ext == null) {
+            val id = t.optLong("id", -1)
+            if (id < 0 || t.has("pod")) return null
+            url = "$origin/api/stream/$id?t=${enc(token)}"
+            if (t.optBoolean("has_cover", true)) art = "$origin/api/cover/$id?t=${enc(token)}"
+        } else {
+            val src = ext.optString("source")
+            val vid = ext.optString("id")
+            val video = src == "youtube" || src == "ytmusic"
+            val byName = ext.optString("player") == "ytfind" || src == "deezer" || src == "spotify"
+            if (!serverStreams() || !(video || byName)) return null
+            url = if (video) "$origin/api/ytaudio/${enc(vid)}?t=${enc(token)}&q=$quality"
+            else "$origin/api/ytsong?title=${enc(title)}&artist=${enc(artist)}&duration=${Math.round(t.optDouble("duration", 0.0))}&t=${enc(token)}&q=$quality"
+            art = t.optString("cover").takeIf { it.startsWith("https://") }
+                ?: if (video && vid.matches(Regex("^[\\w-]{11}$"))) "https://i.ytimg.com/vi/$vid/hqdefault.jpg" else null
+        }
+        // the song as the app knows it: the app takes over the queue the car or the assistant started
+        val extras = Bundle().apply { putString(EXTRA_TRACK, t.toString()) }
+        val meta = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(t.optString("album"))
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setExtras(extras)
+            .apply { if (art != null) setArtworkUri(Uri.parse(art)) }
+            .build()
+        val uri = Uri.parse(url)
+        return MediaItem.Builder()
+            .setMediaId(t.optString("id"))
+            .setUri(uri)
+            .setMediaMetadata(meta)
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
+            .build()
+    }
+
+    private fun folder(id: String, title: String, art: String? = null): MediaItem {
+        val meta = MediaMetadata.Builder()
+            .setTitle(title)
+            .setIsBrowsable(true)
+            .setIsPlayable(false)
+            .setMediaType(if (id.startsWith("pl:") || id.startsWith("im:")) MediaMetadata.MEDIA_TYPE_PLAYLIST else MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+            .apply { if (art != null) setArtworkUri(Uri.parse(art)) }
+            .build()
+        return MediaItem.Builder().setMediaId(id).setMediaMetadata(meta).build()
+    }
+
+    companion object {
+        const val ROOT = "root"
+        const val RECENT = "recent"
+        const val LIKES = "likes"
+        const val PLAYLISTS = "playlists"
+        const val SEARCH = "search"
+        /** The song in the app's own form, carried in the item's metadata extras. */
+        const val EXTRA_TRACK = "streyn.track"
+    }
+}
+
+private fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
