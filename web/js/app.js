@@ -7639,6 +7639,12 @@ function prefChanged(k) {
   if (k === 'greenExtras') {
     applyPrefs();
     gPureSync();
+    // the default song columns depend on this switch: refresh the column chips and the page behind
+    if (!Array.isArray(prefs.cols)) {
+      const c = cols();
+      document.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', c.has(b.dataset.col)));
+      render();
+    }
   }
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'mixStream') saveTaste();
