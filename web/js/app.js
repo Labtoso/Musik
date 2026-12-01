@@ -92,7 +92,7 @@ function wallBg(id = prefs.wall) {
 }
 function applyWall() {
   const root = document.documentElement;
-  const bg = wallBg();
+  const bg = gPure() ? '' : wallBg();
   root.classList.toggle('has-wall', !!bg);
   let el = document.getElementById('wall');
   if (!bg) return el?.remove();
@@ -115,6 +115,7 @@ function applyPrefs() {
   setLang(prefs.lang);
   document.documentElement.dataset.accent = isHex(accentNow()) ? 'custom' : accentNow();
   document.documentElement.dataset.theme = curTheme();
+  document.documentElement.classList.toggle('gpure', gPure());
   // Green is dark only
   const light = prefs.mode === 'light' && curTheme() !== 'green';
   document.documentElement.dataset.mode = light ? 'light' : 'dark';
@@ -174,6 +175,8 @@ const THEMES_ALL = ['default', 'glass', 'green'];
 // extra themes only show once "Themes +" is switched on
 const themeList = () => (prefs.themesPlus ? THEMES_ALL : THEMES_ALL.filter((k) => k !== 'green'));
 const curTheme = () => (themeList().includes(prefs.theme) ? prefs.theme : 'default');
+/** Green is plain Spotify: Streyn's extras (wallpaper, visualizers, room, Discord, source logos) stay away unless switched back on. Green only. */
+const gPure = () => curTheme() === 'green' && !prefs.greenExtras;
 // one accent for every theme, Green included; Green shows Spotify green while it is left on "From cover" (the default)
 const accentNow = () => (curTheme() === 'green' && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
 // the second accent only colours the marks of liked songs (heart, tick); left alone it is Spotify green like before
@@ -407,6 +410,7 @@ document.addEventListener('change', (e) => {
   if (!prefs.themesPlus && prefs.theme === 'green') prefs.theme = 'default';
   savePrefs();
   applyPrefs();
+  gPureSync();
   document.querySelectorAll('.themes').forEach((x) => (x.parentElement.innerHTML = themePicker()));
   requestAnimationFrame(() => {
     navBlob.place(false);
@@ -419,6 +423,7 @@ document.addEventListener('click', (e) => {
   prefs.theme = b.dataset.themePick;
   savePrefs();
   applyPrefs();
+  gPureSync();
   if (typeof player !== 'undefined' && player) applyDyn(player.current, true);
   syncAccentUi();
   document.querySelectorAll('.themeopt').forEach((x) => x.classList.toggle('on', x.dataset.themePick === prefs.theme));
@@ -428,6 +433,14 @@ document.addEventListener('click', (e) => {
     if (prefs.theme === 'glass') glassPanes.materialize();
   });
 });
+
+/** After Green or its extras switch changes: the extras follow, and the switch shows only while Green is on. */
+function gPureSync() {
+  document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
+  chillSync();
+  vizSync();
+  miniVizSync();
+}
 
 // ---------- Liquid Glass: light bends at the rim of a pane ----------
 // backdrop-filter with an SVG filter exists in Chromium only (Android app, Windows app, Chrome, Edge); elsewhere the glass is frosted without the bend
@@ -5527,7 +5540,7 @@ function miniVizSync() {
   const box = $('#player');
   if (!box) return;
   miniViz.attach(box);
-  const mode = prefs.miniViz || 'off'; // off until chosen (setup or settings); then a thin strip along the bottom edge of the bar
+  const mode = gPure() ? 'off' : prefs.miniViz || 'off'; // off until chosen (setup or settings); then a thin strip along the bottom edge of the bar
   miniViz.setMode(mode);
   const run = mode !== 'off' && player.playing && !document.hidden && !$('#fs').classList.contains('open');
   if (run) {
@@ -5546,7 +5559,7 @@ function vizSync() {
   if (!player) return;
   if (!viz) viz = new Visualizer(player);
   viz.attach($('#fs-cover'));
-  const on = $('#fs').classList.contains('open') && (prefs.viz || 'off') !== 'off';
+  const on = !gPure() && $('#fs').classList.contains('open') && (prefs.viz || 'off') !== 'off';
   viz.setMode(on ? prefs.viz : 'off');
   if (on) {
     if (!viz.running) player.startViz();
@@ -5621,8 +5634,9 @@ function openFs(open, fromHistory = false, animate = true) {
 let chill = null;
 function chillSync() {
   const b = $('#fs-chill');
-  if (b) b.hidden = !prefs.chill;
-  if (!prefs.chill && chill) closeChill();
+  const on = !!prefs.chill && !gPure();
+  if (b) b.hidden = !on;
+  if (!on && chill) closeChill();
 }
 const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '';
 function chillShow(m) {
@@ -7610,6 +7624,10 @@ function prefChanged(k) {
   if (['crossfade', 'normalize', 'streamQ'].includes(k)) player?.setOptions?.(playOptions());
   if (k === 'logos') applyLogos();
   if (k === 'chill') chillSync();
+  if (k === 'greenExtras') {
+    applyPrefs();
+    gPureSync();
+  }
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
@@ -7723,6 +7741,7 @@ async function renderSettings() {
     setCard('general', 'gear', t('set_general'),
       setRow(t('language'), `<div class="seg">${['de', 'en'].map((l) => `<button data-lang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`, { keys: 'deutsch english sprache language' }) +
       setRow(t('theme'), themePicker(), { hint: t('themeHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
+      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos' })}</div>` +
       setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true }) +
       `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
       setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
@@ -8770,7 +8789,7 @@ function gAppMenu(btn) {
     ]],
     ['gHelp', [
       [t('gDocs'), () => openExt('https://musik.labtoso.de/docs/')],
-      ['Discord', () => openExt(DISCORD_URL)],
+      ...(gPure() ? [] : [['Discord', () => openExt(DISCORD_URL)]]),
       [t('gAbout'), () => openSettings('updates')]
     ]]
   ];
