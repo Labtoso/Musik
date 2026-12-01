@@ -154,7 +154,7 @@ export function morphOut(el, anchor) {
 let fsAnim = null;
 /** Opens or closes the full-screen player `el` as a glass shape that grows from (or melts into) the mini player `from`. */
 export function fsMorph(el, open, from) {
-  if (!on() || reduced() || !el || !from) return;
+  if (!on() || reduced() || !el || !from || typeof el.animate !== 'function') return;
   const r = from.getBoundingClientRect();
   if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight) return;
   const W = innerWidth, H = innerHeight;
@@ -162,15 +162,15 @@ export function fsMorph(el, open, from) {
   const small = `inset(${r.top.toFixed(1)}px ${(W - r.right).toFixed(1)}px ${(H - r.bottom).toFixed(1)}px ${r.left.toFixed(1)}px round ${rad}px)`;
   const big = 'inset(0px 0px 0px 0px round 0px)';
   fsAnim?.cancel();
-  // the slide of the other themes is held while the shape morphs; visibility stays on until the shape is gone
-  el.style.transition = 'none';
-  el.style.transform = 'none';
-  el.style.visibility = 'visible';
   const frames = open
     ? [{ clipPath: small, opacity: 0.5 }, { opacity: 1, offset: 0.35 }, { clipPath: big, opacity: 1 }]
     : [{ clipPath: big, opacity: 1 }, { clipPath: small, opacity: 0.2 }];
   // closing keeps its last frame until the styles are back, so the full-size player never flashes up for a frame
   fsAnim = el.animate(frames, open ? { duration: 480, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' } : { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' });
+  // only once the animation runs: the slide of the other themes is held while the shape morphs, visibility stays on until the shape is gone
+  el.style.transition = 'none';
+  el.style.transform = 'none';
+  el.style.visibility = 'visible';
   // the content inside settles a moment later, as if the glass had to fill first
   if (open) for (const c of el.children) c.animate([{ opacity: 0, transform: 'translateY(26px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'backwards' });
   const anim = fsAnim;
