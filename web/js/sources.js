@@ -1,20 +1,38 @@
 // Other platforms: which ones are on, logins, reading playlists, and turning their songs into queue items.
-import { get, put, post, api, conn, extCovers } from './api.js';
+import { get, put, post, api, conn, extCovers, ApiError } from './api.js';
 
 export const SOURCES = ['local', 'youtube', 'ytmusic', 'spotify', 'soundcloud', 'deezer', 'files'];
 /** Sources whose songs can be played inside the app (the rest only import and match). */
 export const PLAYABLE = ['youtube', 'ytmusic', 'spotify', 'soundcloud'];
 
-export const settings = { setupDone: false, sources: { local: true }, spotifyClientId: '', youtubeKey: '' };
+const settingsDefaults = () => ({ setupDone: false, sources: { local: true }, spotifyClientId: '', youtubeKey: '' });
+export const settings = settingsDefaults();
+// The server replaces the whole settings object on every save: until the account's settings were read,
+// a save would wipe everything kept there. Changes made meanwhile wait here and are laid over the loaded ones.
+let settingsLoaded = false;
+let unsavedSettings = {};
 export async function loadSettings() {
+  settingsLoaded = false;
   try {
-    Object.assign(settings, await get('/api/me/settings'));
+    const s = await get('/api/me/settings');
+    // start from the defaults, so nothing of another account that was signed in before stays behind
+    for (const k of Object.keys(settings)) delete settings[k];
+    Object.assign(settings, settingsDefaults(), s && typeof s === 'object' ? s : {}, unsavedSettings);
+    unsavedSettings = {};
+    settingsLoaded = true;
   } catch {}
   settings.sources = { local: true, ...(settings.sources || {}) };
   return settings;
 }
+/** True once the account's settings were read from the server (defaults are not the account's choices). */
+export const settingsReady = () => settingsLoaded;
 export async function saveSettings(patch = {}) {
   Object.assign(settings, patch);
+  if (!settingsLoaded) {
+    Object.assign(unsavedSettings, patch);
+    await loadSettings();
+    if (!settingsLoaded) throw new ApiError(0, 'offline');
+  }
   await put('/api/me/settings', settings);
 }
 export const enabled = (src) => src === 'local' || !!settings.sources?.[src];

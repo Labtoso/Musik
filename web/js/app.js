@@ -1,7 +1,7 @@
 import { audioOut, conn, saveConn, normalizeServer, detectSameOrigin, sameInfo, api, get, post, put, del, coverUrl, upload, setUnauthorizedHandler, ApiError, extCovers, keepPodArt } from './api.js';
 import { LOGOS } from './logos.js';
 import { Player, EQ_FREQS, warmSongs, preloadSongs, streams } from './player.js';
-import { settings, loadSettings, saveSettings, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
+import { settings, loadSettings, saveSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
 import { placeStage } from './engines.js';
 import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
@@ -1259,8 +1259,11 @@ document.addEventListener('change', (e) => {
   discordLast = '';
   discordSync();
 });
+// the slider reports every step of a drag: only the value it stops at goes to the server, so no late answer of an older step wins
+let tasteT = 0;
 function saveTaste() {
-  if (conn.token) saveSettings({ mixStream: Number(prefs.mixStream ?? 0.3) }).catch(() => {});
+  clearTimeout(tasteT);
+  tasteT = setTimeout(() => conn.token && saveSettings({ mixStream: Number(prefs.mixStream ?? 0.3) }).catch(() => {}), 400);
 }
 async function startRadio(tr) {
   try {
@@ -1316,7 +1319,7 @@ async function toggleLike(tr) {
             const list = box && state.lists?.[box.dataset.list];
             if (list) list.splice(Number(r.dataset.i), 1);
             r.remove();
-            box?.querySelectorAll('.row').forEach((x, i) => (x.dataset.i = i));
+            box?.querySelectorAll('.row:not(.thead)').forEach((x, i) => (x.dataset.i = i));
           }
           if (state.detail?.likes) state.detail.likes = state.detail.likes.filter((x) => String(x.id) !== String(tr.id));
           const sub = document.querySelector('#view .detail-head .dh-text > .muted:not(.kind)');
@@ -3182,7 +3185,7 @@ document.addEventListener('click', async (e) => {
 
 function detailHeader({ coverId, kind, title, sub, round = false, actions = '', edit = '', badge = '' }) {
   const cover = coverImg(coverId, 'xl' + (round ? ' round' : ''));
-  return `<button class="mback" data-back title="${t('back')}">${icon('back')}</button><div class="detail-head" ${coverId ? `data-tint="${coverUrl(coverId)}"` : ''}>${edit ? `<button class="dh-cover" data-edit="${edit}" title="${t('editDetails')}">${cover}<span class="dh-over">${icon('edit')}${t('choosePhoto')}</span></button>` : cover}<div class="dh-text"><div class="muted kind">${esc(kind)}</div><h1${edit ? ` class="editable" data-edit="${edit}" title="${t('editDetails')}"` : ''}>${badge}${esc(title)}</h1><div class="muted">${sub}</div>
+  return `<button class="mback" data-back title="${t('back')}">${icon('back')}</button><div class="detail-head" ${coverId ? `data-tint="${esc(coverUrl(coverId))}"` : ''}>${edit ? `<button class="dh-cover" data-edit="${edit}" title="${t('editDetails')}">${cover}<span class="dh-over">${icon('edit')}${t('choosePhoto')}</span></button>` : cover}<div class="dh-text"><div class="muted kind">${esc(kind)}</div><h1${edit ? ` class="editable" data-edit="${edit}" title="${t('editDetails')}"` : ''}>${badge}${esc(title)}</h1><div class="muted">${sub}</div>
     <div class="toolbar">${actions}</div></div></div>`;
 }
 
@@ -5057,6 +5060,8 @@ document.addEventListener('pointerdown', warmUnder, true);
 document.addEventListener('pointerover', (e) => e.pointerType === 'mouse' && warmUnder(e), true);
 addEventListener('hashchange', () => {
   if ($('#settings')?.classList.contains('open')) closeSettings();
+  // a page opened from the big player (its menu: artist, album) must not open hidden behind it
+  if ($('#fs')?.classList.contains('open')) openFs(false, true);
   closeProfile();
   render();
 });
@@ -5269,8 +5274,11 @@ function bindPlayer() {
     const l = e.target.closest('#fs a.alink');
     if (!l) return;
     e.preventDefault();
+    const href = l.getAttribute('href');
+    // closing goes back in the history first; the artist page opens once that step is done
+    if (history.state?.fs) addEventListener('popstate', () => setTimeout(() => (location.hash = href), 0), { once: true });
+    else setTimeout(() => (location.hash = href), 0);
     openFs(false);
-    setTimeout(() => (location.hash = l.getAttribute('href')), 0);
   });
   document.addEventListener('click', (e) => {
     const mini = e.target.closest('#mini');
@@ -5391,7 +5399,8 @@ function watchFsCover() {
   fsFit = new ResizeObserver(() => fitFsCover());
   fsFit.observe(box);
 }
-function openFs(open) {
+function openFs(open, fromHistory = false) {
+  const was = $('#fs').classList.contains('open');
   $('#fs').classList.toggle('open', open);
   // the big player's bar and times are not kept up to date while it is closed (see renderTime)
   if (open) renderTime();
@@ -5404,7 +5413,9 @@ function openFs(open) {
   paintBars();
   placeStage();
   setTimeout(placeStage, 350);
-  if (open) history.pushState({ fs: 1 }, '');
+  if (open && !was) history.pushState({ fs: 1 }, '');
+  // closed by a button, a swipe or a key: take back its history entry too, so the next back press is not a dead one
+  if (!open && was && !fromHistory && history.state?.fs) history.back();
 }
 // ---------- chillscreen: the room from the website, with its camera moves, around the song that plays ----------
 let chill = null;
@@ -5693,7 +5704,8 @@ function toggleFsQueue() {
   });
 })();
 addEventListener('popstate', () => {
-  if ($('#fs').classList.contains('open')) openFs(false);
+  // back from a layer above the big player (chillscreen) lands on its entry again: it stays open then
+  if ($('#fs').classList.contains('open') && !history.state?.fs) openFs(false, true);
 });
 
 // Android back button
@@ -7356,7 +7368,8 @@ async function updateFlow() {
     bar.className = 'updbar';
     bar.innerHTML = `${icon('download')}<span><b>${t('updAppOld')}</b> ${t('updAppOldHint', { app: app.v, server: info.version })}</span><button class="btn sm primary" data-updapp>${t('updNow')}</button><button class="icon-btn sm" data-x title="${t('close')}">${icon('close')}</button>`;
     bar.querySelector('[data-x]').onclick = () => bar.remove();
-    bar.querySelector('[data-updapp]').onclick = () => { bar.remove(); openSettings('updates'); updateApp(); };
+    // the settings' own [data-updapp] handler must not start the same update a second time
+    bar.querySelector('[data-updapp]').onclick = (e) => { e.stopPropagation(); bar.remove(); openSettings('updates'); updateApp(); };
     $('#content')?.prepend(bar);
   }
 }
@@ -8593,7 +8606,8 @@ function startApp() {
       loadExtLikes().then(() => renderPlayer());
       setTimeout(() => autoUpdateCheck(), 4000);
       setTimeout(() => updateFlow().catch(() => {}), 1500);
-      if (!settings.setupDone && !state.joined && !/^#\/(welcome|join)\b/.test(location.hash) && !['welcome', 'join'].includes(state.route)) go('#/welcome');
+      // only an account whose settings were read can be new: a failed load must not start the setup again
+      if (settingsReady() && !settings.setupDone && !state.joined && !/^#\/(welcome|join)\b/.test(location.hash) && !['welcome', 'join'].includes(state.route)) go('#/welcome');
       else render();
     })
     .catch(() => render());
