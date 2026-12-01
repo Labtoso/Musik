@@ -96,11 +96,11 @@
   try { pl = JSON.parse(localStorage.getItem('musik.prefs') || '{}').lang || localStorage.getItem('musik.site.lang') || ''; } catch {}
   const de = pl === 'de' || (!pl && /^de\b/i.test(navigator.language || ''));
   const T = de
-    ? { play: 'Abspielen', save: 'In meiner Bibliothek speichern', saved: 'Gespeichert', like: 'Zu Lieblingssongs hinzufügen', liked: 'In deinen Lieblingssongs', open: 'In der App öffnen', notFound: 'Dieser Link ist nicht (mehr) gültig.', offline: 'Der Server dieser Playlist ist gerade nicht erreichbar. Versuch es später noch einmal.', song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Melde dich in der App an, um zu speichern.', songs: 'Songs', on: 'Geteilt von', join: 'Mitwirken', joinHint: 'Du wurdest eingeladen, an dieser Playlist mitzuwirken. Du kannst Songs hinzufügen, entfernen und alles anhören.',
+    ? { play: 'Abspielen', save: 'In meiner Bibliothek speichern', saved: 'Gespeichert', like: 'Zu Lieblingssongs hinzufügen', liked: 'In deinen Lieblingssongs', open: 'In der App öffnen', notFound: 'Dieser Link ist nicht (mehr) gültig.', offline: 'Der Server dieser Playlist ist gerade nicht erreichbar. Versuch es später noch einmal.', noPlay: 'Dieser Song lässt sich gerade nicht abspielen.', song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Melde dich in der App an, um zu speichern.', songs: 'Songs', on: 'Geteilt von', join: 'Mitwirken', joinHint: 'Du wurdest eingeladen, an dieser Playlist mitzuwirken. Du kannst Songs hinzufügen, entfernen und alles anhören.',
         joinTitle: 'Mitwirken', joinText: 'Leg ein Konto auf diesem Streyn-Server an oder melde dich an. Danach öffnet sich die Playlist in der App.', newAcc: 'Neues Konto', haveAcc: 'Ich habe ein Konto', name: 'Name', pass: 'Passwort', create: 'Konto anlegen und mitwirken', signin: 'Anmelden und mitwirken',
         joinL: 'Als Zuhörer beitreten', joinHintL: 'Du wurdest als Zuhörer zu dieser Playlist eingeladen. Sie erscheint in deiner Bibliothek und bleibt immer aktuell, ändern kann sie nur der Besitzer und seine Mitwirkenden.', joinTitleL: 'Als Zuhörer beitreten', createL: 'Konto anlegen und beitreten', signinL: 'Anmelden und beitreten',
         e: { name_taken: 'Den Namen gibt es schon. Nimm einen anderen oder melde dich an.', invalid_name: 'Der Name braucht 2 bis 32 Zeichen (Buchstaben, Zahlen, Leerzeichen, . _ -).', password_short: 'Das Passwort braucht mindestens 4 Zeichen.', wrong_login: 'Name oder Passwort stimmt nicht.', local_only: 'Dieses Konto kann sich nur zuhause anmelden.', too_many: 'Zu viele Versuche. Warte eine Minute.', invite_used_up: 'Diese Einladung wurde schon zu oft benutzt.', not_found: 'Diese Einladung gilt nicht mehr.' } }
-    : { play: 'Play', save: 'Save to my library', saved: 'Saved', like: 'Add to Liked Songs', liked: 'In your Liked Songs', open: 'Open in the app', notFound: 'This link is not valid (anymore).', offline: "The server of this playlist can't be reached right now. Try again later.", song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Sign in in the app to save.', songs: 'songs', on: 'Shared from', join: 'Join as collaborator', joinHint: 'You were invited to work on this playlist. You can add and remove songs and listen to everything.',
+    : { play: 'Play', save: 'Save to my library', saved: 'Saved', like: 'Add to Liked Songs', liked: 'In your Liked Songs', open: 'Open in the app', notFound: 'This link is not valid (anymore).', offline: "The server of this playlist can't be reached right now. Try again later.", noPlay: "This song can't be played right now.", song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Sign in in the app to save.', songs: 'songs', on: 'Shared from', join: 'Join as collaborator', joinHint: 'You were invited to work on this playlist. You can add and remove songs and listen to everything.',
         joinTitle: 'Join as collaborator', joinText: 'Create an account on this Streyn server or sign in. The playlist then opens in the app.', newAcc: 'New account', haveAcc: 'I have an account', name: 'Name', pass: 'Password', create: 'Create account and join', signin: 'Sign in and join',
         joinL: 'Join as listener', joinHintL: 'You were invited to listen to this playlist. It shows up in your library and stays up to date, only the owner and contributors can change it.', joinTitleL: 'Join as listener', createL: 'Create account and join', signinL: 'Sign in and join',
         e: { name_taken: 'That name is taken. Pick another one or sign in.', invalid_name: 'The name needs 2 to 32 characters (letters, digits, spaces, . _ -).', password_short: 'The password needs at least 4 characters.', wrong_login: 'Wrong name or password.', local_only: 'This account can only sign in at home.', too_many: 'Too many tries. Wait a minute.', invite_used_up: 'This invitation has been used too often.', not_found: 'This invitation is no longer valid.' } };
@@ -194,18 +194,27 @@
     cur = i;
     const x = list[i];
     au.src = x.src;
-    au.play().catch(() => {});
+    start();
     $('bt').textContent = x.title; $('ba').textContent = x.artist;
     $('bar').classList.add('show');
     document.querySelectorAll('.row[data-i]').forEach((r) => r.classList.toggle('on', +r.dataset.i === i));
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: x.title, artist: x.artist, album: x.album, artwork: x.cover ? [{ src: x.cover }] : [] });
   }
-  const toggle = () => (au.paused ? au.play() : au.pause());
+  // a refused start (blocked autoplay aside) is said, not swallowed
+  function start() {
+    au.play().catch((e) => { if (e?.name !== 'AbortError' && e?.name !== 'NotAllowedError') toast(T.noPlay); });
+  }
+  const toggle = () => (au.paused ? start() : au.pause());
   const icons = () => { $('tog').innerHTML = au.paused ? PLAY : PAUSE; const p = $('playall'); if (p) p.innerHTML = au.paused || cur < 0 ? PLAY : PAUSE; };
   au.addEventListener('play', icons); au.addEventListener('pause', icons);
   au.addEventListener('ended', () => (cur + 1 < list.length ? play(cur + 1) : icons()));
   // a platform song that can't be found: go on with the next one
-  au.addEventListener('error', () => { if (cur >= 0 && cur + 1 < list.length && au.src) play(cur + 1); });
+  au.addEventListener('error', () => {
+    if (cur < 0 || !au.src) return;
+    toast(T.noPlay);
+    if (cur + 1 < list.length) play(cur + 1);
+    else icons();
+  });
   au.addEventListener('timeupdate', () => {
     const p = au.duration ? (au.currentTime / au.duration) * 100 : 0;
     $('pi').style.width = p + '%';
@@ -231,13 +240,18 @@
 
   async function save() {
     if (!signedIn) return toast(T.login);
+    // off while the request runs (a second tap would save twice), on again when it failed
+    const btn = $('save');
+    if (btn.disabled) return;
+    btn.disabled = true;
     let r, j;
     try {
       r = await fetch(base + '/save', { method: 'POST', headers: { Authorization: 'Bearer ' + conn.token } });
-      if (r.status === 401) return toast(T.login);
-      if (!r.ok) return toast('Error ' + r.status);
+      if (r.status === 401) return (btn.disabled = false), toast(T.login);
+      if (!r.ok) return (btn.disabled = false), toast('Error ' + r.status);
       j = await r.json();
     } catch {
+      btn.disabled = false;
       return toast(T.offline);
     }
     const done = j.kind === 'like' ? T.liked : T.saved;
@@ -254,6 +268,11 @@
       try {
         const r = await fetch(base + '/join', { method: 'POST', headers: { Authorization: 'Bearer ' + conn.token } });
         if (r.ok) return (location.href = '/#/playlist/' + (await r.json()).id);
+        // only a session that is not valid (any more) leads to the account form; other errors are said and can be tried again
+        if (r.status !== 401) {
+          const code = (await r.json().catch(() => ({}))).error;
+          return toast((code && T.e[code]) || 'Error ' + r.status);
+        }
       } catch {
         return toast(T.offline);
       }

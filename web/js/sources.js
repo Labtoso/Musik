@@ -1,20 +1,38 @@
 // Other platforms: which ones are on, logins, reading playlists, and turning their songs into queue items.
-import { get, put, post, api, conn, extCovers } from './api.js';
+import { get, put, post, api, conn, extCovers, ApiError } from './api.js';
 
 export const SOURCES = ['local', 'youtube', 'ytmusic', 'spotify', 'soundcloud', 'deezer', 'files'];
 /** Sources whose songs can be played inside the app (the rest only import and match). */
 export const PLAYABLE = ['youtube', 'ytmusic', 'spotify', 'soundcloud'];
 
-export const settings = { setupDone: false, sources: { local: true }, spotifyClientId: '', youtubeKey: '' };
+const settingsDefaults = () => ({ setupDone: false, sources: { local: true }, spotifyClientId: '', youtubeKey: '' });
+export const settings = settingsDefaults();
+// The server replaces the whole settings object on every save: until the account's settings were read,
+// a save would wipe everything kept there. Changes made meanwhile wait here and are laid over the loaded ones.
+let settingsLoaded = false;
+let unsavedSettings = {};
 export async function loadSettings() {
+  settingsLoaded = false;
   try {
-    Object.assign(settings, await get('/api/me/settings'));
+    const s = await get('/api/me/settings');
+    // start from the defaults, so nothing of another account that was signed in before stays behind
+    for (const k of Object.keys(settings)) delete settings[k];
+    Object.assign(settings, settingsDefaults(), s && typeof s === 'object' ? s : {}, unsavedSettings);
+    unsavedSettings = {};
+    settingsLoaded = true;
   } catch {}
   settings.sources = { local: true, ...(settings.sources || {}) };
   return settings;
 }
+/** True once the account's settings were read from the server (defaults are not the account's choices). */
+export const settingsReady = () => settingsLoaded;
 export async function saveSettings(patch = {}) {
   Object.assign(settings, patch);
+  if (!settingsLoaded) {
+    Object.assign(unsavedSettings, patch);
+    await loadSettings();
+    if (!settingsLoaded) throw new ApiError(0, 'offline');
+  }
   await put('/api/me/settings', settings);
 }
 export const enabled = (src) => src === 'local' || !!settings.sources?.[src];
@@ -112,6 +130,9 @@ export function openExternal(url) {
 export function playableItems(items) {
   return items.map((it) => {
     if (it.local) return { ...it.local, _pos: it.pos };
+    // a platform switched off on purpose in the sources is greyed out and skipped, as the sources page says
+    // (one never switched on still plays its songs through YouTube, like on Home)
+    if (it.source !== 'files' && it.source !== 'local' && settings.sources?.[it.source] === false) return null;
     // Spotify songs play through YouTube when a YouTube key is there (name and artist come from Spotify)
     if (it.source === 'spotify' && it.title) {
       const tr = extTrack(it);
@@ -148,7 +169,8 @@ function spSave(v) {
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // The sign-in runs in the system browser; the server keeps the tokens (also the refresh token),
 // so every app on every device stays connected. A pasted token still works as a fallback.
-const spState = { server: false, access: '', exp: 0 };
+// gen counts disconnects: a token answer asked for before one is thrown away
+const spState = { server: false, access: '', exp: 0, gen: 0 };
 export const spotify = {
   redirectUri: () => 'https://musik.labtoso.de/spotify.html',
   canLogin: () => true,
@@ -185,19 +207,24 @@ export const spotify = {
   },
   async logout() {
     localStorage.removeItem(SP_KEY);
+    spState.gen++;
     spState.server = false;
     spState.access = '';
+    spState.exp = 0;
     await api('POST', '/api/spotify/disconnect').catch(() => {});
   },
   async token() {
     if (spState.access && spState.exp > Date.now() + 30000) return spState.access;
     if (spState.server) {
+      const gen = spState.gen;
       try {
         const r = await api('GET', '/api/spotify/token');
+        if (gen !== spState.gen) throw new Error('spotify_login');
         spState.access = r.access;
         spState.exp = r.exp;
         return r.access;
       } catch (e) {
+        if (gen !== spState.gen) throw e;
         if (e.status === 401 || e.status === 404) spState.server = false;
       }
     }
@@ -326,7 +353,8 @@ async function ytTitles(ids, source) {
   const items = [];
   for (let i = 0; i < ids.length; i += 60) {
     const chunk = ids.slice(i, i + 60);
-    const meta = await get('/api/fetch/oembed?ids=' + chunk.join(',')).catch(() => []);
+    // a failed batch fails the import: a list missing a whole batch must not look complete and be saved like that
+    const meta = await get('/api/fetch/oembed?ids=' + chunk.join(','));
     const by = new Map(meta.map((m) => [m.id, m]));
     for (const vid of chunk) {
       const m = by.get(vid);
@@ -366,7 +394,10 @@ async function soundcloudList(url) {
     });
     // the widget loads details of long sets bit by bit, give it a moment
     await sleep(1500);
-    const sounds = await new Promise((res) => w.getSounds(res));
+    const sounds = await new Promise((res, rej) => {
+      const tm = setTimeout(() => rej(new Error('soundcloud_unreachable')), 20000);
+      w.getSounds((l) => (clearTimeout(tm), res(l)));
+    });
     const items = (sounds || []).map((s) => ({
       source: 'soundcloud',
       ext_id: String(s.id),
@@ -542,7 +573,19 @@ export async function findOnYouTube(key, it, skip = []) {
 }
 
 // ---------- files: CSV (e.g. Exportify), M3U, plain text ----------
-function csvRows(text) {
+/** The one separator of a file: tab for .tsv, else whichever of , ; tab the header line uses most (outside quotes). */
+function csvSep(text, tsv) {
+  if (tsv) return '\t';
+  const n = { ',': 0, ';': 0, '\t': 0 };
+  let q = false;
+  for (const c of text) {
+    if (c === '"') q = !q;
+    else if (!q && (c === '\n' || c === '\r')) break;
+    else if (!q && c in n) n[c]++;
+  }
+  return Object.keys(n).reduce((a, b) => (n[b] > n[a] ? b : a), ',');
+}
+function csvRows(text, sep = ',') {
   const rows = [];
   let row = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -552,7 +595,7 @@ function csvRows(text) {
       else if (c === '"') q = false;
       else cell += c;
     } else if (c === '"') q = true;
-    else if (c === ',' || c === ';' || c === '\t') { row.push(cell); cell = ''; }
+    else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(cell); rows.push(row); row = []; cell = '';
@@ -566,7 +609,7 @@ export function parseFile(name, text) {
   const base = name.replace(/\.[^.]+$/, '');
   let items = [];
   if (ext === 'csv' || ext === 'tsv') {
-    const rows = csvRows(text);
+    const rows = csvRows(text, csvSep(text, ext === 'tsv'));
     const head = (rows.shift() || []).map((h) => h.toLowerCase().trim());
     // exact header names first (in the order given), only then partial matches
     const col = (...names) => {
@@ -581,9 +624,12 @@ export function parseFile(name, text) {
       return -1;
     };
     const ti = col('track name', 'title', 'titel', 'name', 'song'), ai = col('artist name', 'artist', 'künstler', 'interpret'), al = col('album name', 'album'), du = col('duration (ms)', 'duration', 'dauer'), uri = col('track uri', 'spotify uri', 'uri');
+    // the header says the unit when it can ("Duration (ms)"); otherwise very large values can only be milliseconds
+    const ms = du >= 0 && /\bms\b|milli/.test(head[du]);
+    const sec = du >= 0 && /\b(s|sec|seconds|sekunden)\b/.test(head[du]);
     items = rows.map((r) => {
       let d = Number(r[du]) || 0;
-      if (d > 10000) d /= 1000;
+      if (ms || (!sec && d > 10000)) d /= 1000;
       const u = r[uri] || '';
       const sp = u.match(/spotify:track:([A-Za-z0-9]+)/);
       return { source: sp ? 'spotify' : 'files', ext_id: sp ? sp[1] : '', title: r[ti] || '', artist: (r[ai] || '').replace(/;/g, ', '), album: r[al] || '', duration: d, cover: '', url: sp ? `https://open.spotify.com/track/${sp[1]}` : '' };

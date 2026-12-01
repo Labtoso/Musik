@@ -253,9 +253,12 @@ export class Visualizer {
     g.shadowBlur = 0;
     g.globalAlpha = 0.25 + bass * 0.5;
     g.lineWidth = 1.5 * dpr;
-    g.beginPath();
-    g.arc(cx, cy, r0 - 6 * dpr, 0, Math.PI * 2);
-    g.stroke();
+    // a tiny canvas has no room for the inner circle (a negative radius throws and would stop the loop)
+    if (r0 - 6 * dpr > 0) {
+      g.beginPath();
+      g.arc(cx, cy, r0 - 6 * dpr, 0, Math.PI * 2);
+      g.stroke();
+    }
     g.globalAlpha = 1;
   }
 
@@ -416,8 +419,8 @@ export class MiniViz extends Visualizer {
         const v = Math.sqrt(this.smooth[Math.floor((p / pts) * 56)]);
         ys.push(h * (1 - (0.12 + v * 0.8)));
       }
+      // only the curve: each caller sets its own start, so the fill stays one closed shape down to the bottom edge
       const path = () => {
-        g.moveTo(0, ys[0]);
         for (let p = 0; p < pts; p++) {
           const x0 = (p / pts) * w;
           const x1 = ((p + 1) / pts) * w;
@@ -438,6 +441,7 @@ export class MiniViz extends Visualizer {
       g.lineWidth = 2 * dpr;
       g.strokeStyle = this.gradient(g, 0, 0, w, 0);
       g.beginPath();
+      g.moveTo(0, ys[0]);
       path();
       g.stroke();
     } else if (this.mode === 'glow') {
