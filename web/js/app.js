@@ -435,11 +435,21 @@ document.addEventListener('click', (e) => {
 });
 
 /** After Green or its extras switch changes: the extras follow, and the switch shows only while Green is on. */
+let lastPure = gPure();
 function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   chillSync();
   vizSync();
   miniVizSync();
+  // the default song columns depend on plain Green: when that flips, refresh the column chips, the kept start page and the page shown
+  const pure = gPure();
+  if (pure !== lastPure && !Array.isArray(prefs.cols)) {
+    const c = cols();
+    document.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', c.has(b.dataset.col)));
+    dropHome();
+    render();
+  }
+  lastPure = pure;
 }
 
 // ---------- Liquid Glass: light bends at the rim of a pane ----------
@@ -1384,8 +1394,10 @@ async function toggleLike(tr) {
 /** Columns in song lists, picked in Settings → Look. */
 const COLS = ['cover', 'artist', 'album', 'source', 'duration', 'year', 'genre', 'added'];
 const COLS_DEFAULT = ['cover', 'artist', 'album', 'source', 'duration'];
+const COLS_GREEN = ['cover', 'artist', 'album', 'added', 'duration'];
 function cols() {
-  const c = Array.isArray(prefs.cols) ? prefs.cols.filter((x) => COLS.includes(x)) : COLS_DEFAULT;
+  // plain Green: album and date added like the original, no source column
+  const c = Array.isArray(prefs.cols) ? prefs.cols.filter((x) => COLS.includes(x)) : gPure() ? COLS_GREEN : COLS_DEFAULT;
   return new Set(c);
 }
 function fmtDate(ms) {
@@ -1407,7 +1419,7 @@ function keepList(store, key) {
     listBorn.delete(k);
   }
 }
-function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, albumPage = false } = {}) {
+function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, playlist = false, albumPage = false } = {}) {
   if (!tracks.length) return `<p class="muted empty">${t('empty')}</p>`;
   const id = 'tl' + Math.random().toString(36).slice(2, 8);
   state.lists = state.lists || {};
@@ -1415,6 +1427,8 @@ function trackList(tracks, { numbers = false, album = true, reasons = false, pla
   keepList('lists', id);
   const cur = player.current?.id;
   const c = cols();
+  // plain Green shows the date added only in playlists, like the original
+  if (!Array.isArray(prefs.cols) && gPure() && !playlist) c.delete('added');
   const showAlb = album && c.has('album');
   const extra = ['year', 'genre', 'added'].filter((k) => c.has(k));
   // grid: lead, title, [album], [extras], side, [duration], more
@@ -3080,7 +3094,7 @@ views.cplaylist = async (params) => {
   state.detail = { cplaylist: tracks };
   state.spPending = { source: 'deezer', name: r.name, cover: r.cover || '', items: r.items || [], url: 'https://www.deezer.com/playlist/' + params.get('id') };
   const total = tracks.reduce((n, x) => n + (x.duration || 0), 0);
-  return detailHeader({ coverId: cid, kind: t('playlist'), title: r.name, sub: `${songCount(tracks.length)}${total ? ', ' + fmtLong(total) : ''}`, actions: tracks.length ? listActions('cplaylist') + `<button class="icon-btn lg" data-preload="cplaylist" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('cp' + String(params.get('id') || '').replace(/\W/g, ''), 'cplaylist', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>` : '' }) + trackList(tracks);
+  return detailHeader({ coverId: cid, kind: t('playlist'), title: r.name, sub: `${songCount(tracks.length)}${total ? ', ' + fmtLong(total) : ''}`, actions: tracks.length ? listActions('cplaylist') + `<button class="icon-btn lg" data-preload="cplaylist" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('cp' + String(params.get('id') || '').replace(/\W/g, ''), 'cplaylist', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>` : '' }) + trackList(tracks, { playlist: true });
 };
 views.spartist = async (params) => {
   const id = params.get('id') || '';
@@ -3143,7 +3157,7 @@ views.spplaylist = async (params) => {
       title: r.name,
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${count}, ${fmtLong(total)}`,
       actions: eps.length ? `<button class="playround podplay" data-epplay="${'pl' + id}:0" title="${t('play')}">${icon('play')}</button>` : ''
-    }) + (eps.length ? episodeList(eps, { showName: true, key: 'pl' + id }) : '') + (tracks.length ? trackList(tracks) : '') +
+    }) + (eps.length ? episodeList(eps, { showName: true, key: 'pl' + id }) : '') + (tracks.length ? trackList(tracks, { playlist: true }) : '') +
       (gone.length ? `<div class="sp-gone"><p class="muted small">${t('podOnlySpotify', { n: gone.length })}</p>${gone.map((g) => `<a class="sp-hint" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.title)} <span class="muted">· ${esc(g.showTitle)}</span></a>`).join('')}</div>` : '');
   }
   return detailHeader({
@@ -3152,7 +3166,7 @@ views.spplaylist = async (params) => {
     title: r.name,
     sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(tracks.length)}, ${fmtLong(total)}`,
     actions: listActions('sppl') + `<button class="icon-btn lg" data-preload="sppl" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('sp_' + id, 'sppl', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>`
-  }) + trackList(tracks);
+  }) + trackList(tracks, { playlist: true });
 };
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-spsave]') || !state.spPending) return;
@@ -3461,13 +3475,13 @@ views.recent = async () => {
 
 views.likes = async () => {
   const [local] = await Promise.all([get('/api/likes'), loadExtLikes()]);
-  const tracks = [...[...extLikes.values()].map(histTrack), ...local];
+  const tracks = [...[...extLikes.values()].map((x) => ({ ...histTrack(x), added: x.liked_at })), ...local];
   state.detail = { likes: tracks };
   return (
     detailHeader({ coverId: likesArtKey(), kind: t('playlist'), title: settings.likesName || t('likes'), edit: `likes:${conn.user?.id || 0}`, sub: (settings.likesDesc ? `<span class="dh-desc">${esc(settings.likesDesc)}</span>` : '') + songCount(tracks.length), actions: listActions('likes') + `<button class="icon-btn lg" data-preload="likes" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('likes', 'likes', t('likes')) }).replace(
       `<div class="cover xl ph">${icon('note')}</div>`,
       `<div class="cover xl liked">${icon('heartFill')}</div>`
-    ) + trackList(tracks)
+    ) + trackList(tracks, { playlist: true })
   );
 };
 
@@ -3496,11 +3510,13 @@ views.playlist = async (params, id) => {
         (edit ? `<button class="icon-btn lg" data-pladd="${pl.id}" title="${t('addSongs')}">${icon('plus')}</button>` : '') +
         `<button class="icon-btn lg" data-preload="pl" title="${t('preload')}">${icon('bolt')}</button>` +
         offBtn('pl' + pl.id, 'pl', pl.name) +
-        `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon('share')}</button>` +
+        `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon(gOn() ? 'userPlus' : 'share')}</button>` +
         (pl.mine !== false ? `<button class="icon-btn lg" data-edit="playlist:${pl.id}" title="${t('editDetails')}">${icon('edit')}</button>` : '') +
         (pl.mine !== false && pl.tracks.length ? `<button class="icon-btn lg m-only" data-pledit="playlist:${pl.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') +
-        `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>`
-    }) + members + readOnly + trackList(pl.tracks, { playlistId: edit ? pl.id : null, reorder: pl.mine !== false })
+        `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>` +
+        // desktop Green: Add and Name and details as chips under the toolbar, like the original
+        (gOn() && edit && pl.mine !== false ? `<div class="g-chips"><button class="chip" data-pladd="${pl.id}">${icon('plus')}${t('add')}</button><button class="chip" data-edit="playlist:${pl.id}">${icon('edit')}${t('editDetails')}</button></div>` : '')
+    }) + members + readOnly + trackList(pl.tracks, { playlist: true, playlistId: edit ? pl.id : null, reorder: pl.mine !== false })
   );
 };
 // songs preloaded before: the button then only fetches what was added since
@@ -4367,7 +4383,7 @@ views.imported = async (params, id) => {
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
       actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + (r.items.length ? `<button class="icon-btn lg m-only" data-pledit="import:${r.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
-    }) + trackList(tracks)
+    }) + trackList(tracks, { playlist: true })
   );
 };
 // ---------- lyrics ----------
@@ -7835,7 +7851,7 @@ function appVersion() {
   if (window.musikDesktop?.version) return { kind: 'desktop', v: window.musikDesktop.version };
   return null;
 }
-/** Newest version for this app: the desktop app has its own number, the phone app follows the release. */
+/** Newest version for this app: desktop, phone and server share the release number. */
 const appLatestOf = (u, app) => (app?.kind === 'desktop' && u?.desktop ? u.desktop : u?.latest);
 const vNewer = (a, b) => {
   const p = (x) => String(x || '0').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -7869,7 +7885,6 @@ async function renderUpdates(force) {
     else if (u.how === 'self') srvAction = `<button class="btn primary" data-updserver>${t('updNow')}</button>`;
     else srvAction = `<span class="muted small">${t('upd_' + u.how)}</span>`;
   }
-  // the desktop app has its own version (its file only changes when the app itself changes)
   const appLatest = appLatestOf(u, app);
   const appAvail = app && appLatest && vNewer(appLatest, app.v);
   // the app first, then the server: a new server can expect things an old app does not have yet
@@ -7965,7 +7980,8 @@ async function updateFlow() {
     }
     return;
   }
-  // the desktop app has its own version number, the update bar below covers it
+  // the phone app is pointed to the update when the server is newer; the desktop app installs only published
+  // releases, so the release-aware bar below (autoUpdateCheck) covers it and a server ahead of the release never offers a reinstall
   if (app.kind !== 'desktop' && vNewer(info.version, app.v)) {
     const bar = document.createElement('div');
     bar.className = 'updbar';
