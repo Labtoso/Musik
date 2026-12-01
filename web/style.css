@@ -2126,3 +2126,23 @@ body.pod-playing #player [data-act='like'], body.pod-playing #fs [data-act='like
 /* episodes of a Spotify playlist that have no public feed */
 .sp-gone { display: grid; gap: 6px; margin: 18px 0 8px; }
 .sp-gone .sp-hint { display: block; margin: 0; }
+
+/* start page skeleton: shown while the whole page is fetched, then replaced in one go */
+.home-sk { animation: skIn 0.25s ease both; }
+.sk { background: rgba(255, 255, 255, 0.07); border-radius: 6px; position: relative; overflow: hidden; }
+.sk::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent); transform: translateX(-100%); animation: skShine 1.3s ease-in-out infinite; }
+.sk-title { width: 220px; height: 30px; margin: 6px 0 22px; }
+.sk-qt { background: rgba(255, 255, 255, 0.04); pointer-events: none; }
+.sk-qcover { width: 56px; height: 56px; border-radius: 0; flex: none; }
+.sk-qt .sk-line { width: 50%; }
+.sk-h { width: 180px; height: 22px; margin: 8px 0 14px; }
+.sk-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 16px; overflow: hidden; margin-bottom: 28px; }
+.sk-card { padding: 10px; }
+.sk-cover { aspect-ratio: 1; width: 100%; margin-bottom: 10px; }
+.sk-cover.round { border-radius: 50%; }
+.sk-line { height: 12px; width: 80%; margin-bottom: 8px; }
+.sk-line.short { width: 50%; }
+@keyframes skShine { to { transform: translateX(100%); } }
+@keyframes skIn { from { opacity: 0; } }
+@media (max-width: 700px) { .sk-row { grid-auto-columns: 128px; } .sk-title { width: 160px; } }
+@media (prefers-reduced-motion: reduce) { .sk::after { animation: none; } }
