@@ -174,8 +174,17 @@ const THEMES_ALL = ['default', 'glass', 'green'];
 // extra themes only show once "Themes +" is switched on
 const themeList = () => (prefs.themesPlus ? THEMES_ALL : THEMES_ALL.filter((k) => k !== 'green'));
 const curTheme = () => (themeList().includes(prefs.theme) ? prefs.theme : 'default');
-// Green keeps its own accent (green unless changed there), the other themes share prefs.accent
-const accentNow = () => (curTheme() === 'green' ? prefs.greenAccent || 'green' : prefs.accent);
+// one accent for every theme, Green included; Green shows Spotify green while it is left on "From cover" (the default)
+const accentNow = () => (curTheme() === 'green' && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
+// the second accent only colours the marks of liked songs (heart, tick); left alone it is Spotify green like before
+const ACCENT2 = ['same', 'green', 'blue', 'purple', 'orange', 'pink', 'red', 'teal'];
+const ACC2_HEX = { green: ['#1ed760', '#1db954'], blue: ['#4c8dff', '#2f6fe0'], purple: ['#9b7bff', '#7a55f0'], orange: ['#ff9a3d', '#e07a16'], pink: ['#ff6fb1', '#e0468f'], red: ['#ff5d5d', '#dc3c3c'], teal: ['#2ec5c0', '#14a09b'] };
+const accent2Now = () => (ACCENT2.includes(prefs.accent2) || isHex(prefs.accent2) ? prefs.accent2 : 'green');
+/** Accent 1 (everything) or accent 2 (liked marks) of a picker. */
+const accOf = (slot) => (slot === 2 ? accent2Now() : accentNow());
+const ownKey = (slot) => (slot === 2 ? 'customAccent2' : 'customAccent');
+const ownOf = (slot) => (isHex(accOf(slot)) ? accOf(slot) : prefs[ownKey(slot)] || '');
+const slotOf = (el) => Number(el?.closest?.('.accentpick')?.dataset.slot) || 1;
 // ---------- own accent colour: any colour, from the picker or typed as hex ----------
 const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
 function hexToRgb(h) {
@@ -223,6 +232,7 @@ function accentSet(hex, light) {
 }
 /** Puts an own colour on the page (or takes it off again when a named colour is picked). */
 function customAccent() {
+  likeAccent();
   const a = accentNow(), r = document.documentElement;
   if (!isHex(a)) return ['--accent', '--accent-ink', '--accent2'].forEach((k) => r.style.removeProperty(k));
   const c = accentSet(a, r.dataset.mode === 'light');
@@ -230,11 +240,16 @@ function customAccent() {
   r.style.setProperty('--accent2', c.accent2);
   r.style.setProperty('--accent-ink', c.ink);
 }
-/** Picks an accent (a name, "cover" or a hex colour); `keep` false while dragging so only the end of the drag is stored. */
-function setAccentPref(v, keep = true) {
-  if (curTheme() === 'green') prefs.greenAccent = v;
+/** The colour of liked marks (heart, tick): the second accent, readable on the background like the first one. */
+function likeAccent() {
+  const r = document.documentElement, a = accent2Now(), light = r.dataset.mode === 'light';
+  r.style.setProperty('--like', a === 'same' ? 'var(--accent)' : isHex(a) ? accentSet(a, light).accent : (ACC2_HEX[a] || ACC2_HEX.green)[light ? 1 : 0]);
+}
+/** Picks an accent (a name, "cover" or a hex colour); `keep` false while dragging so only the end of the drag is stored. Slot 2 is the second accent. */
+function setAccentPref(v, keep = true, slot = 1) {
+  if (slot === 2) prefs.accent2 = v;
   else prefs.accent = v;
-  if (isHex(v)) prefs.customAccent = v;
+  if (isHex(v)) prefs[ownKey(slot)] = v;
   if (keep) {
     if (isHex(v)) prefs.recentAccents = [v, ...(prefs.recentAccents || []).filter((x) => x !== v)].slice(0, 8);
     savePrefs();
@@ -242,24 +257,27 @@ function setAccentPref(v, keep = true) {
   applyPrefs();
   if (typeof player !== 'undefined' && player) applyDyn(player.current, true);
   syncAccentUi();
+  if (typeof gMiniPaint === 'function') gMiniPaint();
 }
 function syncAccentUi() {
-  const a = accentNow();
-  document.querySelectorAll('.swatch[data-accent]').forEach((s) => s.classList.toggle('on', s.dataset.accent === a));
-  document.querySelectorAll('.swatch.custom').forEach((s) => {
-    s.classList.toggle('on', isHex(a));
-    s.style.setProperty('--c', isHex(a) ? a : prefs.customAccent || '');
-    s.classList.toggle('has', isHex(a) || isHex(prefs.customAccent));
+  document.querySelectorAll('.accentpick').forEach((pk) => {
+    const slot = slotOf(pk), a = accOf(slot), own = ownOf(slot);
+    pk.querySelectorAll('.swatch[data-accent]').forEach((s) => s.classList.toggle('on', s.dataset.accent === a));
+    pk.querySelectorAll('.swatch.custom').forEach((s) => {
+      s.classList.toggle('on', isHex(a));
+      s.style.setProperty('--c', own);
+      s.classList.toggle('has', isHex(own));
+    });
+    pk.querySelectorAll('.cpick').forEach((p) => cpickSync(p, isHex(a) ? a : null));
   });
-  document.querySelectorAll('.cpick').forEach((p) => cpickSync(p, isHex(a) ? a : null));
 }
 const ACCENT_IDEAS = ['#ff2d55', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#0a84ff', '#5e5ce6', '#bf5af2', '#ac8e68', '#e8e8ed'];
 /** The swatches plus the "own colour" swatch and its picker: a field for saturation and brightness, a hue strip, hex input and recent colours. */
-function accentPicker(list) {
-  const a = accentNow();
-  const own = isHex(a) ? a : prefs.customAccent || '';
+function accentPicker(list, slot = 1) {
+  const a = accOf(slot);
+  const own = ownOf(slot);
   const recent = (prefs.recentAccents || []).filter(isHex);
-  return `<div class="accentpick"><div class="swatches">${list.map((x) => `<button class="swatch ${x} ${a === x ? 'on' : ''}" data-accent="${x}" title="${t(x)}" aria-label="${t(x)}"></button>`).join('')}<button class="swatch custom ${isHex(a) ? 'on' : ''} ${own ? 'has' : ''}" data-cpick style="--c:${own}" title="${t('customColor')}" aria-label="${t('customColor')}" aria-expanded="false">${icon('plus')}</button></div>
+  return `<div class="accentpick" data-slot="${slot}"><div class="swatches">${list.map((x) => `<button class="swatch ${x} ${a === x ? 'on' : ''}" data-accent="${x}" title="${t(x)}" aria-label="${t(x)}"></button>`).join('')}<button class="swatch custom ${isHex(a) ? 'on' : ''} ${own ? 'has' : ''}" data-cpick style="--c:${own}" title="${t('customColor')}" aria-label="${t('customColor')}" aria-expanded="false">${icon('plus')}</button></div>
   <div class="cpick" hidden><div class="cp-in">
     <div class="cp-sv" data-cpdrag="sv" role="slider" aria-label="${t('cpShade')}" tabindex="0"><i class="cp-thumb"></i></div>
     <div class="cp-hue" data-cpdrag="hue" role="slider" aria-label="${t('cpHue')}" tabindex="0"><i class="cp-thumb"></i></div>
@@ -284,7 +302,8 @@ function cpickSync(p, hex) {
 }
 function cpickOpen(p, open) {
   p.hidden = false;
-  if (open && isHex(accentNow())) cpickSync(p, accentNow());
+  const a = accOf(slotOf(p));
+  if (open && isHex(a)) cpickSync(p, a);
   p.closest('.accentpick')?.querySelector('[data-cpick]')?.setAttribute('aria-expanded', String(open));
   p.classList.toggle('open', open);
   if (!open) setTimeout(() => !p.classList.contains('open') && (p.hidden = true), 420);
@@ -293,19 +312,21 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-cpick]');
   if (b) {
     const p = b.closest('.accentpick').querySelector('.cpick');
-    const a = accentNow();
+    const slot = slotOf(b), a = accOf(slot);
     if (!isHex(a)) {
       // first time: start from the colour the app shows right now, so nothing jumps
-      const now = prefs.customAccent || parseHex(getComputedStyle(document.documentElement).getPropertyValue('--accent')) || '#4c8dff';
-      setAccentPref(now);
+      const css = getComputedStyle(document.documentElement);
+      const now = prefs[ownKey(slot)] || parseHex(css.getPropertyValue(slot === 2 ? '--like' : '--accent')) || parseHex(css.getPropertyValue('--accent')) || '#4c8dff';
+      setAccentPref(now, true, slot);
       return cpickOpen(p, true);
     }
     return cpickOpen(p, !p.classList.contains('open'));
   }
   const c = e.target.closest('[data-cphexset]');
-  if (c) return setAccentPref(c.dataset.cphexset);
-  if (e.target.closest('[data-cpeye]')) {
-    new window.EyeDropper().open().then((r) => { const h = parseHex(r.sRGBHex); if (h) setAccentPref(h); }).catch(() => {});
+  if (c) return setAccentPref(c.dataset.cphexset, true, slotOf(c));
+  const eye = e.target.closest('[data-cpeye]');
+  if (eye) {
+    new window.EyeDropper().open().then((r) => { const h = parseHex(r.sRGBHex); if (h) setAccentPref(h, true, slotOf(eye)); }).catch(() => {});
   }
 });
 // dragging in the field or on the hue strip: the whole app takes the colour live, it is stored when let go
@@ -323,7 +344,7 @@ document.addEventListener('pointerdown', (e) => {
     p._hsv = kind === 'sv' ? [h, x, 1 - y] : [x * 359.9, s, v];
     last = hsvToHex(...p._hsv);
     cpickSync(p, last);
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; setAccentPref(last, false); });
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; setAccentPref(last, false, slotOf(p)); });
   };
   area.classList.add('drag');
   try { area.setPointerCapture(e.pointerId); } catch {}
@@ -336,7 +357,7 @@ document.addEventListener('pointerdown', (e) => {
     area.removeEventListener('pointerup', up);
     area.removeEventListener('pointercancel', up);
     cancelAnimationFrame(raf);
-    if (last) setAccentPref(last);
+    if (last) setAccentPref(last, true, slotOf(p));
   };
   area.addEventListener('pointermove', mv);
   area.addEventListener('pointerup', up);
@@ -354,20 +375,21 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') s = Math.max(0, Math.min(1, s + (e.key === 'ArrowLeft' ? -st : st)));
   else v = Math.max(0, Math.min(1, v + (e.key === 'ArrowDown' ? -st : st)));
   p._hsv = [h, s, v];
-  setAccentPref(hsvToHex(h, s, v));
+  setAccentPref(hsvToHex(h, s, v), true, slotOf(p));
 });
 // typing a hex colour: applied as soon as it is complete, marked red while it is not
 document.addEventListener('input', (e) => {
   if (!e.target.matches?.('[data-cphex]')) return;
   const h = parseHex(e.target.value);
   e.target.classList.toggle('bad', !h && e.target.value.replace('#', '').length >= 3);
-  if (h && e.target.value.replace('#', '').length !== 3) setAccentPref(h);
+  if (h && e.target.value.replace('#', '').length !== 3) setAccentPref(h, true, slotOf(e.target));
 });
 document.addEventListener('change', (e) => {
   if (!e.target.matches?.('[data-cphex]')) return;
   const h = parseHex(e.target.value);
-  if (h) setAccentPref(h);
-  e.target.value = (isHex(accentNow()) ? accentNow() : prefs.customAccent || '').slice(1).toUpperCase();
+  const slot = slotOf(e.target);
+  if (h) setAccentPref(h, true, slot);
+  e.target.value = ownOf(slot).slice(1).toUpperCase();
   e.target.classList.remove('bad');
 });
 document.addEventListener('keydown', (e) => {
@@ -702,6 +724,8 @@ function applyDyn(tr, force = false) {
       root.style.removeProperty('--dyn-bg');
       root.classList.remove('dyn');
     }
+    // the mini player (maybe in its own window) takes the colours of the cover too
+    if (typeof gMiniPaint === 'function') gMiniPaint();
     paintBars?.();
   });
 }
@@ -1451,6 +1475,7 @@ function shareTrack(tr) {
   const title = tr.title + (artistName(tr) ? ' · ' + artistName(tr) : '');
   if (tr.ext) return shareThing('song', itemOf(tr), title);
   if (Number.isInteger(Number(tr.id))) return shareThing('track', Number(tr.id), title);
+  copyText(title).then((ok) => toast(ok ? t('copied') : title));
 }
 async function shareThing(kind, ref, title) {
   try {
@@ -1810,7 +1835,8 @@ document.addEventListener('click', (e) => {
   more.textContent = t(short ? 'seeMore' : 'seeLess');
 });
 /** "Mix für dich" from the catalog when the own files give too little: the Daily Mixes woven together. */
-async function catalogMixSection(h) {
+/** ctx: the start page build this mix belongs to; its result stays with that build and only reaches the play button when that page is shown */
+async function catalogMixSection(h, ctx = null) {
   const r = await loadForYou(h);
   const lists = [...(r?.mixes || []).map((m) => m.tracks), r?.discover || [], r?.onRepeat || []].filter((l) => l.length);
   const out = [];
@@ -1821,7 +1847,11 @@ async function catalogMixSection(h) {
       const k = x && `${x.artist}|${x.title}`.toLowerCase();
       if (x && !seen.has(k)) seen.add(k), out.push(extTrack(x));
     }
-  state.homeMixExt = out;
+  if (!ctx) state.homeMixExt = out;
+  else {
+    ctx.mixExt = out;
+    if (shownHome?.ctx === ctx) state.homeMixExt = out;
+  }
   if (!out.length) return '';
   return `<section class="sec home-mix"><div class="sec-head"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(out.slice(0, 30))}</section>`;
 }
@@ -2032,7 +2062,9 @@ async function reloadHome() {
   // like a web page that loads again: the old page stays, dims while the new one is fetched, then the new one fades in
   v.classList.add('reloading');
   try {
-    const html = keepHome(await buildHome()).html;
+    const kept = keepHome(await buildHome());
+    if (!kept) return;
+    const html = state.route === 'home' ? showHome(kept) : useHome(kept);
     if (state.route === 'home') {
       v.innerHTML = html;
       tintAll(v);
@@ -2129,26 +2161,52 @@ document.addEventListener('click', async (e) => {
   document.addEventListener('touchend', end);
   document.addEventListener('touchcancel', end);
 })();
+/** grey stand-in of the start page while it is built, so it appears in one piece instead of bit by bit */
+function homeSkeleton() {
+  const card = (round) => `<div class="sk-card"><div class="sk sk-cover${round ? ' round' : ''}"></div><div class="sk sk-line"></div><div class="sk sk-line short"></div></div>`;
+  const row = (n, round) => `<div class="sk-row">${card(round).repeat(n)}</div>`;
+  return `<div class="home-sk" aria-busy="true"><div class="sk sk-title"></div><div class="quick">${'<div class="qt sk-qt"><div class="sk sk-qcover"></div><div class="sk sk-line"></div></div>'.repeat(6)}</div><div class="sk sk-h"></div>${row(6)}<div class="sk sk-h"></div>${row(6, true)}</div>`;
+}
 function dropHome() {
+  // builds still running belong to the old state (e.g. a setting changed): they are not kept any more
+  homeGen++;
   homeKept = null;
 }
 views.home = async () => {
   if (homeKept && homeKept.lang === getLang() && homeKept.user === conn.user?.id) {
-    state.homeMix = homeKept.mix;
+    const html = showHome(homeKept);
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
-      buildHome().then((html) => keepHome(html)).catch(() => homeKept && (homeKept.busy = false));
+      buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
     }
-    return homeKept.html;
+    return html;
   }
-  return keepHome(await buildHome()).html;
+  const r = await buildHome();
+  // a newer build (pull to refresh) finished first: show that one instead of this outdated page
+  return showHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
 };
 const laterDone = new Map();
-function keepHome(html) {
+// every build gets a number and remembers whose page it is: an older build or one for another account is never kept
+let homeGen = 0;
+function keepHome({ html, gen, user, lang, lists, mix, ctx }) {
+  if (gen !== homeGen || user !== conn.user?.id || lang !== getLang()) return null;
   for (const [id, part] of laterDone) html = html.replace(`<div id="${id}"></div>`, part);
-  return (homeKept = { html, mix: state.homeMix, at: Date.now(), lang: getLang(), user: conn.user?.id });
+  return (homeKept = { html, lists, mix, ctx, at: Date.now(), lang, user });
 }
-// the suggestions come from an outside catalog and take longest: the page shows without them and they slide in when ready
+/** puts the songs that belong to a built page back in place and gives its html */
+// the start page actually on screen (the kept one can be newer after a quiet refresh in the background)
+let shownHome = null;
+function showHome(k) {
+  shownHome = k;
+  return useHome(k);
+}
+function useHome(k) {
+  state.lists = Object.assign(state.lists || {}, k.lists);
+  state.homeMix = k.mix;
+  state.homeMixExt = k.ctx?.mixExt ?? null;
+  return k.html;
+}
+// only used when the outside catalog takes longer than HOME_WAIT: the page shows without it and it slides in when ready
 function laterSection(make) {
   const id = 'later' + Math.random().toString(36).slice(2, 8);
   make()
@@ -2196,28 +2254,79 @@ async function pinnedTiles() {
 }
 // always first on the start page, like Spotify: the liked songs
 const likedTile = () => `<a class="qt" href="#/likes"><div class="cover liked">${icon('heartFill')}</div><span>${t('likes')}</span></a>`;
+// The start page is built in one go: everything is fetched at the same time and the page only appears once all of it
+// is there (plus the pictures of the first screen), so nothing pops in afterwards. Only when the outside catalog is
+// unusually slow does the page show without it after HOME_WAIT, and the suggestions then slide in when they arrive.
+const HOME_WAIT = 8000;
+const HOME_LATE = Symbol('late');
+async function allOrLate(makers) {
+  const ps = makers.map((make) => make().catch(() => ''));
+  let timer = 0;
+  const late = new Promise((r) => (timer = setTimeout(() => r(HOME_LATE), HOME_WAIT)));
+  const got = await Promise.race([Promise.all(ps), late]);
+  clearTimeout(timer);
+  if (got !== HOME_LATE) return got;
+  const out = ps.map((p) => laterSection(() => p));
+  out.all = Promise.all(ps);
+  return out;
+}
+/** waits until the first pictures of the page are loaded (at most ms), so the page appears with its covers */
+function preloadCovers(html, max = 18, ms = 1600) {
+  const urls = [...new Set([...html.matchAll(/<img [^>]*?src="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')))].slice(0, max);
+  if (!urls.length) return Promise.resolve();
+  const one = (u) =>
+    new Promise((r) => {
+      const im = new Image();
+      im.onload = im.onerror = () => r();
+      im.src = u;
+    });
+  return Promise.race([Promise.all(urls.map(one)), new Promise((r) => setTimeout(r, ms))]);
+}
 async function buildHome() {
+  const gen = ++homeGen, user = conn.user?.id, lang = getLang();
+  const ctx = { mixExt: null };
+  const html = await buildHomeHtml(ctx);
+  // the song lists and the mix behind this page, taken right when it was built, so a later or older build can't swap them
+  const lists = {};
+  for (const m of html.matchAll(/data-(?:list|cards)="([^"]+)"/g)) if (state.lists?.[m[1]]) lists[m[1]] = state.lists[m[1]];
+  const mix = state.homeMix;
+  // the page on screen keeps its own songs: put its lists straight back until this build is the one shown
+  if (shownHome && shownHome.user === conn.user?.id) useHome(shownHome);
+  await preloadCovers(html);
+  return { html, gen, user, lang, lists, mix, ctx };
+}
+async function buildHomeHtml(ctx) {
   fyLoad = null;
   topLoad = null;
+  // everything that does not need the answer of /api/home starts right away, side by side
+  loadTopSongs();
+  const pinsP = pinnedTiles().catch(() => '');
+  const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
   const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
   const recentExt = extHistory().slice(0, 12).map(histTrack);
   if (!lib.tracks) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
+    const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
+    const [mixPart, fy] = parts;
     let html = pageHead(greeting(), homeReloadBtn());
-    html += `<div class="quick">${likedTile()}${await pinnedTiles()}</div>`;
-    const mixPart = await catalogMixSection(null);
+    html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
     if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
-    const fy = (await forYouSections(null)) + '';
+    const empty = `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
+    // catalog too slow: its slots fill in later, and the empty state follows only if both stay empty
+    if (parts.all) return html + fy + laterSection(() => parts.all.then(([m, f]) => (m || f ? '' : empty)));
     if (mixPart && !fy) return html;
-    html += fy || `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
-    return html;
+    return html + (fy || empty);
   }
   state.homeMix = h.mix;
-  state.homeMixExt = null;
   // too few own songs for a real mix (e.g. mostly Spotify listening): the mix comes from the catalog instead, never an empty list
   const ownMix = h.mix.length >= 8;
+  // own server (fast) and the outside catalog (slower) are waited for together
+  const [[pinHtml, all], [mixPart, fyPart]] = await Promise.all([
+    Promise.all([pinsP, h.topArtists.length ? artistsP : []]),
+    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h, ctx)), () => forYouSections(h)])
+  ]);
   // quick tiles: the mix plus albums played lately and new ones
   const quick = [];
   const seenAlb = new Set();
@@ -2228,7 +2337,6 @@ async function buildHome() {
     quick.push(x);
   }
   let html = pageHead(greeting(), homeReloadBtn());
-  const pinHtml = await pinnedTiles();
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -2239,16 +2347,15 @@ async function buildHome() {
     <button class="btn primary" data-playmix>${icon('play')}${t('playAll')}</button></div>`;
   html += ownMix
     ? `<section class="sec home-mix"><div class="sec-head m-only"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(h.mix, { reasons: true })}</section>`
-    : laterSection(() => catalogMixSection(h));
+    : mixPart;
   const recentAll = [...h.recent, ...recentExt].slice(0, 14);
   if (recentAll.length) html += section(t('recent'), trackCards(recentAll, 'recent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
   if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
-  html += laterSection(() => forYouSections(h));
+  html += fyPart;
   if (h.rediscover.length) html += section(t('rediscover'), trackCards(h.rediscover, 'rediscover'));
   if (h.newAlbums.length) html += section(t('newAlbums'), albumCards(h.newAlbums));
   if (h.topArtists.length) {
-    const all = await cached('artists', () => get('/api/artists')).catch(() => []);
-    const cov = Object.fromEntries(all.map((a) => [a.name, a.cover_id]));
+    const cov = Object.fromEntries((Array.isArray(all) ? all : []).map((a) => [a.name, a.cover_id]));
     html += section(
       t('yourArtists'),
       `<div class="cards">${h.topArtists
@@ -2263,7 +2370,12 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-playmix]')) {
     if (sourceActive('mix')) return player.toggle();
     try {
-      if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) await catalogMixSection(fyLoad?.h ?? null);
+      // the mix belongs to the page on screen: a late answer only counts while that page is still the one shown
+      const ctx = shownHome?.ctx ?? null;
+      if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) {
+        await catalogMixSection(fyLoad?.h ?? null, ctx);
+        if (ctx && shownHome?.ctx !== ctx) return;
+      }
       const mix = state.homeMixExt?.length ? state.homeMixExt : await blendedMix();
       if (!mix.length) return toast(t('coldHint'), 'info');
       player.playList(mix, 0);
@@ -5019,7 +5131,7 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = '<div class="loading"></div>';
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading"></div>';
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
@@ -5202,6 +5314,18 @@ function renderTime() {
   if (mp) mp.style.transform = `scaleX(${d ? Math.min(1, p / d) : 0})`;
 }
 
+/** Queue or lyrics button on a computer: the page shows from wherever you are (settings, profile and the big player
+ *  close first, so it is never hidden behind them); pressed again on that page it goes back to the page before. */
+let prevPage = ''; // the in-app page before this one, so pressing again returns there and never leaves the app
+addEventListener('hashchange', (e) => { prevPage = new URL(e.oldURL).hash || ''; });
+function pageToggle(name) {
+  const covered = !!($('#settings')?.classList.contains('open') || $('#fs')?.classList.contains('open') || document.querySelector('.profile-wrap'));
+  if ($('#settings')?.classList.contains('open')) closeSettings();
+  closeProfile();
+  if ($('#fs')?.classList.contains('open')) openFs(false);
+  if (state.route === name && !covered) return go(prevPage && !prevPage.startsWith('#/' + name) ? prevPage : '#/home');
+  go('#/' + name);
+}
 function bindPlayer() {
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
@@ -5216,7 +5340,7 @@ function bindPlayer() {
     else if (a === 'queue') {
       if (innerWidth < 900) {
         $('#fs').classList.contains('open') ? toggleFsQueue() : go('#/queue');
-      } else go(state.route === 'queue' ? '#/home' : '#/queue');
+      } else pageToggle('queue');
     } else if (a === 'mute') {
       if (player.volume > 0) {
         prefs.prevVolume = player.volume;
@@ -5226,7 +5350,7 @@ function bindPlayer() {
       savePrefs();
     } else if (a === 'lyrics') {
       if ($('#fs').classList.contains('open')) toggleFsLyrics();
-      else go(state.route === 'lyrics' ? '#/home' : '#/lyrics');
+      else pageToggle('lyrics');
     } else if (a === 'viz') {
       const fsOpen = $('#fs').classList.contains('open');
       const cur = prefs.viz || 'off';
@@ -7177,7 +7301,8 @@ async function renderSettings() {
       `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
       setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
       setRow(t('oled'), sw('oledsw', !!prefs.oled), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
-      setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker', wide: true }) +
+      setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker green grün', wide: true }) +
+      setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
       setRow(t('dynColor'), sw('dyncolor', prefs.dynamic), { hint: t('dynColorHint'), keys: t('look') }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
@@ -7483,8 +7608,8 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (el.dataset.accent) {
-    setAccentPref(el.dataset.accent);
-    document.querySelectorAll('.cpick.open').forEach((p) => cpickOpen(p, false));
+    setAccentPref(el.dataset.accent, true, slotOf(el));
+    el.closest('.accentpick')?.querySelectorAll('.cpick.open').forEach((p) => cpickOpen(p, false));
     return;
   }
   try {
@@ -7968,7 +8093,12 @@ document.addEventListener(
     const qb = panelFits && el.closest('#player [data-act="queue"]');
     if (qb) {
       e.stopPropagation();
-      return gSetPanel('queue');
+      gSetPanel('queue');
+      // a panel that cannot show (hidden by the layout) must not swallow the click: then the queue page opens
+      const box = document.getElementById('gpanel');
+      // (and pressed again there, the page closes again)
+      if ((!box || !box.offsetWidth) && (gPanelMode() === 'queue' || state.route === 'queue')) pageToggle('queue');
+      return;
     }
     if (el.closest('.gconnect') || (panelFits && el.closest('#player .extra [data-devsheet]'))) {
       e.stopPropagation();
@@ -8002,11 +8132,8 @@ document.addEventListener('click', (e) => {
   const j = el.closest('[data-gjump]');
   if (j) return player.jump(Number(j.dataset.gjump));
   if (el.closest('[data-glyr]')) return go('#/lyrics');
-  if (el.closest('[data-gpshare]') && player.current) {
-    const tr = player.current;
-    const txt = `${tr.title} · ${artistName(tr)}`;
-    return navigator.clipboard?.writeText(txt).then(() => toast(t('copied')), () => toast(txt));
-  }
+  // the same share as everywhere else (a link, copied on a computer): the clipboard API alone does nothing on plain http, so the button looked dead
+  if (el.closest('[data-gpshare]') && player.current) return shareTrack(player.current);
   const pm = el.closest('[data-gpmore]');
   if (pm && player.current) return trackMenu(pm, player.current, {});
   if (el.closest('[data-gfull]')) {
@@ -8442,7 +8569,10 @@ function gMiniPaint() {
   el.querySelector('.gm-pp').innerHTML = icon(player.playing ? 'pause' : 'play');
   el.querySelector('.gm-like').classList.toggle('on', !!(tr && (tr.liked || extLikes.has(tr.id))));
   el.classList.toggle('nobg', prefs.gMiniBg === false);
-  el.style.setProperty('--gm-bg', getComputedStyle(document.documentElement).getPropertyValue('--dyn-bg') || '#333');
+  const rs = getComputedStyle(document.documentElement);
+  el.style.setProperty('--gm-bg', rs.getPropertyValue('--dyn-bg') || '#333');
+  // the mini player can live in its own window (picture in picture): it takes both accents along
+  for (const k of ['--accent', '--accent-ink', '--like']) el.style.setProperty(k, rs.getPropertyValue(k));
   const q = el.querySelector('.gm-q');
   el.classList.toggle('withq', !!prefs.gMiniQueue);
   q.innerHTML = prefs.gMiniQueue
