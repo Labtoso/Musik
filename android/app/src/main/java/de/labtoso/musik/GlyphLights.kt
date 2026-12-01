@@ -99,11 +99,11 @@ object GlyphLights {
     private var ctx: Context? = null
     private var prefs: SharedPreferences? = null
     private var thread: HandlerThread? = null
-    private var h: Handler? = null
-    private var gm: GlyphManager? = null
-    private var mm: GlyphMatrixManager? = null
-    private var lay: Layout? = null
-    private var mat: Pair<String, Int>? = null
+    @Volatile private var h: Handler? = null
+    @Volatile private var gm: GlyphManager? = null
+    @Volatile private var mm: GlyphMatrixManager? = null
+    @Volatile private var lay: Layout? = null
+    @Volatile private var mat: Pair<String, Int>? = null
     @Volatile private var connected = false
     @Volatile private var authorized = false
     @Volatile private var opts = Opts(false, "viz", 0.8f, 1f, true)
@@ -177,7 +177,6 @@ object GlyphLights {
         lay = layout()
         mat = if (lay == null) matrix() else null
         if (lay != null) {
-            levels = FloatArray(lay!!.size)
             val m = GlyphManager.getInstance(c)
             gm = m
             val ok = runCatching {
@@ -199,8 +198,7 @@ object GlyphLights {
                 runCatching { m.unInit() }
                 gm = null
             }
-        } else mat?.let { (device, len) ->
-            levels = FloatArray(len)
+        } else mat?.let { (device, _) ->
             val m = GlyphMatrixManager.getInstance(c)
             mm = m
             val ok = runCatching {
@@ -253,6 +251,9 @@ object GlyphLights {
         thread?.quitSafely()
         thread = null
         h = null
+        snap = Snap(false, 0L, 0L, 1f, 0L)
+        testUntil = 0L
+        flashAt = 0L
     }
 
     /** From the main thread: playing or not, where in the song, how long it is. */
@@ -285,7 +286,16 @@ object GlyphLights {
     }
 
     private val frame = object : Runnable {
+        // the lights are a side show: nothing in a frame may ever take the app down with it
         override fun run() {
+            try {
+                draw()
+            } catch (e: RuntimeException) {
+                android.util.Log.w("StreynGlyph", "frame failed", e)
+            }
+        }
+
+        private fun draw() {
             val o = opts
             val now = SystemClock.elapsedRealtime()
             val flashing = now - flashAt < 600
@@ -388,8 +398,10 @@ object GlyphLights {
     private fun render(o: Opts, now: Long, flashing: Boolean) {
         val has = playing && o.mode != "progress" && spectrum()
         if (!has) bandBuf.fill(0)
+        // one read of the layout per frame (bind() on another thread may replace it)
         val l = lay
-        if (l != null) renderStrips(l, o, now, has) else mat?.let { renderMatrix(it.second, o, now, has) }
+        val mx = mat
+        if (l != null) renderStrips(l, o, now, has) else if (mx != null) renderMatrix(mx.second, o, now, has)
         if (flashing) {
             // the flash lies on top and fades out within 600 ms
             val k = (1f - (now - flashAt) / 600f).coerceIn(0f, 1f)
@@ -412,6 +424,8 @@ object GlyphLights {
     }
 
     private fun renderStrips(l: Layout, o: Opts, now: Long, has: Boolean) {
+        // only this thread sizes the light values, so a rebind elsewhere can never hand it a wrong length
+        if (levels.size != l.size) levels = FloatArray(l.size)
         if (target.size < l.size) target = FloatArray(l.size)
         val t = target
         t.fill(0f)
