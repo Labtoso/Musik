@@ -387,13 +387,6 @@ pub struct Matcher {
     by_title: HashMap<String, Vec<Local>>,
 }
 impl Matcher {
-    /// Never panics: when the tracks can't be read, nothing matches locally.
-    pub fn new(db: &Connection) -> Self {
-        Self::try_new(db).unwrap_or_else(|e| {
-            eprintln!("matcher: could not read tracks: {e}");
-            Matcher { by_title: HashMap::new() }
-        })
-    }
     pub fn try_new(db: &Connection) -> rusqlite::Result<Self> {
         let mut by_title: HashMap<String, Vec<Local>> = HashMap::new();
         let mut st = db.prepare("SELECT id, title, artist, album_artist, duration FROM tracks")?;
@@ -683,9 +676,9 @@ async fn append_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
     let b: ImportIn = body_json_big(req).await?;
     let mut db = st.db.lock().unwrap();
     own_import(&db, u.id, id)?;
-    let src: String = db.query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0)).unwrap_or_default();
-    let start: i64 = db.query_row("SELECT COALESCE(MAX(pos) + 1, 0) FROM import_items WHERE import_id = ?", [id], |r| r.get(0)).unwrap_or(0);
-    let m = Matcher::new(&db);
+    let src: String = db.query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0)).map_err(crate::api::db_err)?;
+    let start: i64 = db.query_row("SELECT COALESCE(MAX(pos) + 1, 0) FROM import_items WHERE import_id = ?", [id], |r| r.get(0)).map_err(crate::api::db_err)?;
+    let m = Matcher::try_new(&db).map_err(crate::api::db_err)?;
     let tx = db.transaction().map_err(crate::api::db_err)?;
     let mut n = 0;
     for it in b.items.iter().take(2000) {
@@ -739,7 +732,7 @@ async fn delete_import(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i6
 async fn rematch(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
     let mut db = st.db.lock().unwrap();
     own_import(&db, u.id, id)?;
-    let m = Matcher::new(&db);
+    let m = Matcher::try_new(&db).map_err(crate::api::db_err)?;
     let rows: Vec<(i64, String, String, f64)> = {
         let mut s = db
             .prepare("SELECT pos, title, artist, duration FROM import_items WHERE import_id = ?")
@@ -2525,7 +2518,7 @@ mod tests {
     fn matches_library() {
         let db = crate::db::open(None).unwrap();
         db.execute("INSERT INTO tracks (path, title, artist, album, duration, size, mtime, added) VALUES ('/a.mp3', 'Nightdrive', 'Neon Coast', 'Nightdrive', 200, 1, 0, 0)", []).unwrap();
-        let m = Matcher::new(&db);
+        let m = Matcher::try_new(&db).unwrap();
         assert!(m
             .find("Nightdrive (Official Video)", "Neon Coast - Topic", 0.0)
             .is_some());
