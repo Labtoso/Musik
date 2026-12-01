@@ -93,7 +93,8 @@ export async function api(method, path, body, { server = conn.server, token = co
     data = await res.json();
   } catch {}
   if (!res.ok) {
-    if (res.status === 401 && token && path !== '/api/login') onUnauthorized();
+    // a late answer of an earlier sign-in must not sign out the current one
+    if (res.status === 401 && token && token === conn.token && path !== '/api/login') onUnauthorized();
     throw new ApiError(res.status, data?.error || 'error');
   }
   return data;

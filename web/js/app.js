@@ -872,7 +872,7 @@ function artistRefs(tr) {
 }
 function artistLinks(tr) {
   const refs = artistRefs(tr);
-  return refs.length ? refs.map((a) => `<a class="alink" href="${a.href}">${esc(a.name)}</a>`).join(', ') : esc(artistName(tr));
+  return refs.length ? refs.map((a) => `<a class="alink" href="${esc(a.href)}">${esc(a.name)}</a>`).join(', ') : esc(artistName(tr));
 }
 function artistText(tr) {
   const refs = artistRefs(tr);
@@ -4532,10 +4532,10 @@ function queueHtml() {
   const rows = (list, key, offset) =>
     `<div class="tracks" data-list="${key}" data-queue="1">${list
       .map(
-        (tr, i) => `<div class="row ${offset + i === cur ? 'current' : ''}" data-i="${i}" data-q="${offset + i}" data-id="${tr.id}" draggable="${offset + i > cur}">
+        (tr, i) => `<div class="row ${offset + i === cur ? 'current' : ''}" data-i="${i}" data-q="${offset + i}" data-id="${esc(String(tr.id))}" draggable="${!ctl && offset + i > cur}">
         <div class="lead">${coverImg(tr.id, 'sm')}<span class="eqi" aria-hidden="true"><i></i><i></i><i></i><i></i></span><button class="playbtn">${icon('play')}</button></div>
         <div class="main"><div class="title">${esc(tr.title)}</div><div class="sub">${esc(artistName(tr))}</div></div>
-        <button class="icon-btn like ${tr.liked ? 'on' : ''}" data-like="${tr.id}">${icon(tr.liked ? 'heartFill' : 'heart')}</button>
+        <button class="icon-btn like ${tr.liked ? 'on' : ''}" data-like="${esc(String(tr.id))}">${icon(tr.liked ? 'heartFill' : 'heart')}</button>
         <div class="dur">${fmtTime(tr.duration)}</div><button class="icon-btn more">${icon('more')}</button></div>`
       )
       .join('')}</div>`;
@@ -4562,6 +4562,8 @@ document.addEventListener('drop', (e) => {
   const row = e.target.closest?.('.queue-view .row');
   if (dragFrom == null || !row) return;
   e.preventDefault();
+  // the queue of another device cannot be reordered from here
+  if (ctl) return void (dragFrom = null);
   const to = Number(row.dataset.q);
   if (to > player.index) player.move(dragFrom, to);
   dragFrom = null;
@@ -5321,8 +5323,10 @@ function bindPlayer() {
         prefs.prevVolume = player.volume;
         player.setVolume(0);
       } else player.setVolume(prefs.prevVolume || 1);
-      prefs.volume = player.volume;
-      savePrefs();
+      if (!ctl) {
+        prefs.volume = player.volume;
+        savePrefs();
+      }
     } else if (a === 'lyrics') {
       if ($('#fs').classList.contains('open')) toggleFsLyrics();
       else pageToggle('lyrics');
@@ -5357,8 +5361,10 @@ function bindPlayer() {
     if (e.target.classList.contains('vol')) {
       setP(e.target, Number(e.target.value) * 100 + '%');
       player.setVolume(Number(e.target.value));
-      prefs.volume = player.volume;
-      savePrefs();
+      if (!ctl) {
+        prefs.volume = player.volume;
+        savePrefs();
+      }
     }
   });
   // the bar is only redrawn when it moves on screen, so its stored value can lag behind the song: before the
@@ -5408,16 +5414,16 @@ function bindPlayer() {
   player.addEventListener('change', renderPlayer);
   podBindPlayer();
   // a song that only came back paused after a restart is not played yet: it counts once it starts
-  player.addEventListener('change', () => !player.dormant && rememberPlay(player.current));
+  player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && rememberPlay(player.current));
   player.addEventListener('state', renderState);
   player.addEventListener('state', paintPlayButtons);
   player.addEventListener('change', paintPlayButtons);
   player.addEventListener('state', miniVizSync);
   player.addEventListener('change', () => chill && chillMeta());
-  player.addEventListener('change', () => setTimeout(presenceTick, 800));
+  player.addEventListener('change', () => !remoteEmitting && setTimeout(presenceTick, 800));
   player.addEventListener('change', discordSync);
   player.addEventListener('state', discordSync);
-  player.addEventListener('state', () => { clearTimeout(window.__presT); window.__presT = setTimeout(presenceTick, 600); });
+  player.addEventListener('state', () => { if (remoteEmitting) return; clearTimeout(window.__presT); window.__presT = setTimeout(presenceTick, 600); });
   player.addEventListener('state', () => {
     if (!chill) return;
     // the new song waits silently until its record is down: an engine that starts on its own is stopped again
@@ -6774,7 +6780,7 @@ function setRow(label, control, { hint = '', keys = '', wide = false, cls = '', 
   return `<div class="set-row ${wide ? 'wide' : ''} ${cls}" data-k="${esc((label + ' ' + hint + ' ' + keys).toLowerCase())}"><div class="sr-text"><div class="sr-label">${aside ? `<span class="sr-head"><span>${label}</span>${aside}</span>` : label}</div>${hint ? `<div class="sr-hint">${hint}</div>` : ''}</div><div class="sr-ctl">${control}</div></div>`;
 }
 // ---------- devices: where the sound goes, headphones and Bluetooth ----------
-const DEV_ICON = { bluetooth: 'bluetooth', wired: 'headphones', usb: 'headphones', hdmi: 'speaker', phone: 'phone', out: 'speaker' };
+const DEV_ICON = { bluetooth: 'bluetooth', wired: 'headphones', usb: 'headphones', hdmi: 'speaker', phone: 'phone', out: 'speaker', acc_phone: 'phone', acc_computer: 'computer', acc_web: 'devices' };
 let outDevices = null; // desktop and browser: the audio outputs the system offers
 async function loadOutputs(ask) {
   if (!navigator.mediaDevices?.enumerateDevices || !('setSinkId' in HTMLMediaElement.prototype)) return (outDevices = []);
@@ -6852,8 +6858,9 @@ function deviceList() {
 }
 /** Spotify shows the device in accent colour under the song once the sound leaves the phone. */
 function paintDevice() {
-  const cur = deviceList().find((d) => d.active);
-  const away = cur && !['phone', 'out'].includes(cur.kind) && !(cur.id === 'default');
+  const rd = ctlDev();
+  const cur = rd ? { kind: 'acc_' + rd.kind, name: rd.name } : deviceList().find((d) => d.active);
+  const away = !!rd || (cur && !['phone', 'out'].includes(cur.kind) && !(cur.id === 'default'));
   const line = $('.np-dev');
   if ($('#mini') && $('#mini').classList.contains('devaway') !== !!away) { $('#mini').classList.toggle('devaway', !!away); playerMarquees(); }
   if (line) {
@@ -6914,24 +6921,31 @@ function fillDevSheet() {
   const box = $('.devsheet .ds-body');
   if (!box) return;
   const l = deviceList();
-  const cur = l.find((d) => d.active) || l[0];
-  const others = l.filter((d) => d !== cur);
+  const here = l.find((d) => d.active) || l[0];
+  const rd = ctlDev();
+  // steering another device: that one is the current one, this device comes first in the list (tap = music back here)
+  const cur = rd ? { kind: 'acc_' + rd.kind, name: rd.name, sub: rd._q[0] ? `${rd._q[0].title} · ${rd._q[0].artist || ''}` : '' } : here;
+  const others = rd ? [] : l.filter((d) => d !== cur);
   const A = window.MusikAndroid;
   const row = (d) => `<button class="ds-row" data-pickdev="${esc(d.id)}">${icon(DEV_ICON[d.kind] || 'speaker')}<span><b>${esc(d.name)}</b><small>${t('dev_' + d.kind) !== 'dev_' + d.kind && d.name !== t('dev_' + d.kind) ? t('dev_' + d.kind) : ''}</small></span></button>`;
   const named = !outDevices || outDevices.some((d) => d.label) || A;
   box.innerHTML = `
-    <div class="ds-cur">${icon(DEV_ICON[cur.kind] || 'speaker')}<div><small>${t('devCurrent')}</small><b>${esc(cur.name)}</b></div><i class="ds-eq"><i></i><i></i><i></i></i></div>
+    <div class="ds-cur${rd ? ' remote' : ''}">${icon(DEV_ICON[cur.kind] || 'speaker')}<div><small>${t('devCurrent')}</small><b>${esc(cur.name)}</b>${cur.sub ? `<small class="ds-sub">${esc(cur.sub)}</small>` : ''}</div><i class="ds-eq"><i></i><i></i><i></i></i></div>
     <h4>${t('devSelect')}</h4>
-    ${others.length ? others.map(row).join('') : `<p class="muted small ds-none">${t(A ? 'devNoneAndroid' : named ? 'devNone' : 'devAskHint')}</p>`}
-    ${!A && !named ? `<button class="btn" data-devask>${icon('speaker')}${t('devShow')}</button>` : ''}
+    ${rd ? `<button class="ds-row" data-bringhere>${icon(KIND_ICON[myKind()] || 'devices')}<span><b>${esc(myDeviceName())}</b><small>${t('devThisOne')}</small></span></button>` : ''}
+    ${accountDevicesHtml(false)}
+    ${others.length ? others.map(row).join('') : rd || remoteDevs.length ? '' : `<p class="muted small ds-none">${t(A ? 'devNoneAndroid' : named ? 'devNone' : 'devAskHint')}</p>`}
+    ${!A && !named && !rd ? `<button class="btn" data-devask>${icon('speaker')}${t('devShow')}</button>` : ''}
     <div class="ds-more">
       ${A?.openBluetooth ? `<button class="btn" data-devbt>${icon('bluetooth')}${t('devPair')}</button>` : ''}
       ${A?.openOutput ? `<button class="btn" data-devout>${icon('speaker')}${t('devSystemPicker')}</button>` : ''}
     </div>
-    ${A ? '' : `<p class="muted small">${t('devPickHint')}</p>`}
-    ${accountDevicesHtml()}`;
+    ${A || rd ? '' : `<p class="muted small">${t('devPickHint')}</p>`}`;
 }
-// ---------- other devices of the same account (like Spotify Connect): see what plays there, take it over ----------
+// ---------- other devices of the same account, like Spotify Connect ----------
+// Every open app reports what it plays. Another device can be picked in the device menu: the music moves there and
+// this app becomes its remote (play, pause, skip, seek, volume, queue). When nothing plays here but on another
+// device, this app shows and steers that one by itself, as Spotify does. Commands arrive at once through a long poll.
 const DEV_ID = (() => {
   try {
     let id = localStorage.getItem('musik.devid');
@@ -6956,42 +6970,351 @@ function autoDeviceName() {
   return `${br} (${os})`;
 }
 const myKind = () => (window.MusikAndroid || /Android|iPhone/.test(navigator.userAgent) ? 'phone' : window.musikDesktop ? 'computer' : 'web');
-let remoteDevs = [];
+const KIND_ICON = { phone: 'phone', computer: 'computer', web: 'devices' };
+let remoteDevs = []; // the other devices of the account, also the ones that play nothing
 let elsewhereHidden = '';
-const packTrack = (x) => (x ? (x.ext ? { ...x, cover: extCovers.get(x.id) || x.cover || '' } : { id: x.id, title: x.title, artist: x.artist, album: x.album, duration: x.duration, has_cover: x.has_cover }) : null);
-async function presenceTick() {
-  if (!conn.token || offlineMode || !player) return;
-  const tr = player?.current;
-  const body = { device: DEV_ID, name: myDeviceName(), kind: myKind(), playing: !!player?.playing, position: player?.position || 0, duration: player?.duration || tr?.duration || 0 };
-  if (tr) body.track = { ...packTrack(tr), next: player.queue.slice(player.index + 1, player.index + 31).map(packTrack) };
+let localPlayer = null; // the player of this device; `player` is the same one seen through the remote control
+let ctl = null; // the device of the account this app steers right now
+let ctlOff = ''; // a device the person took the music back from: not steered again by itself while it plays
+let presV = 0; // newest change of the other devices this app knows
+let presSeq = 0; // sequence of the newest server answer applied
+let cmdChain = Promise.resolve(); // commands from other devices, one after another
+let devListSig = '';
+let remoteEmitting = false; // the player events below come from another device, not from this one
+const packTrack = (x) => (x ? (x.pod ? { ...x, pod: { ...x.pod, desc: '' }, cover: extCovers.get(x.id) || x.cover || '' } : x.ext ? { ...x, cover: extCovers.get(x.id) || x.cover || '' } : { id: x.id, title: x.title, artist: x.artist, album: x.album, album_artist: x.album_artist, duration: x.duration, has_cover: x.has_cover }) : null);
+const ctlDev = () => (ctl && remoteDevs.find((d) => d.device === ctl)) || null;
+const ctlOn = () => !!ctlDev();
+/** A song as it came from another device: without the list of the songs after it, its cover known to this app. */
+const SAFE_ID = /^[^<>"'&`\s]{1,300}$/;
+function remoteTrack(x) {
+  if (!x || typeof x !== 'object') return null;
+  // ids land in attributes and URLs: only plain numbers or plain text ids from another device
+  if (!(Number.isSafeInteger(x.id) || (typeof x.id === 'string' && SAFE_ID.test(x.id)))) return null;
+  const { next, ...rest } = x;
+  rest.title = String(rest.title ?? '');
+  rest.artist = String(rest.artist ?? '');
+  rest.duration = Number(rest.duration) || 0;
+  if (rest.pod) {
+    // an episode: only the fields the app uses, in their own types (show is a number, it lands in links)
+    const p = rest.pod;
+    if (typeof p !== 'object' || !Number.isSafeInteger(Number(p.show)) || !(typeof p.ep === 'string' || Number.isSafeInteger(p.ep))) return null;
+    rest.pod = { show: Number(p.show), ep: p.ep, showTitle: String(p.showTitle ?? ''), author: String(p.author ?? ''), date: Number(p.date) || 0, cover: typeof p.cover === 'string' && /^https:\/\//.test(p.cover) ? p.cover : '', desc: '', pos: Number(p.pos) || 0, done: !!p.done };
+  }
+  if ((rest.ext || rest.pod) && typeof rest.cover === 'string' && /^https:\/\//.test(rest.cover)) extCovers.set(rest.id, rest.cover);
+  return rest;
+}
+/** Where the song on another device is now: its last report plus the time since, while it plays. */
+function remotePos(d) {
+  if (!d) return 0;
+  const p = d.position + (d.playing ? (Date.now() - d.recv + d.lag) / 1000 : 0);
+  const dur = d.duration || d.track?.duration || 0;
+  return Math.max(0, dur ? Math.min(p, dur) : p);
+}
+function remoteEmit(...types) {
+  if (!localPlayer) return;
+  remoteEmitting = true;
   try {
-    const r = await post('/api/presence', body);
-    remoteDevs = (r.devices || []).filter((d) => d.track);
-    for (const c of r.commands || []) {
-      if (c.cmd === 'pause') player?.pause();
-      else if (c.cmd === 'play') player?.play();
-      else if (c.cmd === 'next') player?.next();
-      else if (c.cmd === 'prev') player?.prev();
+    types.forEach((ty) => localPlayer.dispatchEvent(new Event(ty)));
+  } finally {
+    remoteEmitting = false;
+  }
+}
+function remoteCmd(id, cmd, extra = {}) {
+  return post(`/api/presence/${encodeURIComponent(id)}/cmd`, { cmd, ...extra }).catch(() => ({ ok: false }));
+}
+/** A command for the device this app steers; the screen shows the result right away, the device's report confirms it. */
+function ctlCmd(cmd, extra = {}, local) {
+  const d = ctlDev();
+  if (!d) return;
+  remoteCmd(d.device, cmd, extra);
+  if (local) {
+    local(d);
+    // shuffle and repeat are drawn with the song (change), the rest with the play state
+    remoteEmit(...(cmd === 'shuffle' || cmd === 'repeat' ? ['change'] : []), 'state', 'time');
+  }
+}
+/** Songs sent along by another device, made playable here (own songs fetched in full, outside ones as they are). */
+async function resolveAligned(items) {
+  const own = (x) => x && !x.ext && !x.pod && Number.isSafeInteger(x.id);
+  const localIds = items.filter(own).map((x) => x.id);
+  let byId = new Map();
+  if (localIds.length) byId = new Map((await post('/api/tracks/batch', { ids: localIds }).catch(() => [])).map((x) => [x.id, x]));
+  // outside songs and podcast episodes come as they are, own songs in full from this server; null where one is missing
+  return items.map((x) => (x?.ext || x?.pod ? remoteTrack(x) : own(x) ? byId.get(x.id) || null : null));
+}
+async function resolveItems(items) {
+  return (await resolveAligned(items)).filter(Boolean);
+}
+/** Where a moved song starts: its spot, unless that is at the very start or end. */
+const startAt = (song, pos) => (pos > 2 && (!song.duration || pos < song.duration - 2) ? pos : 0);
+/** Sends songs to another device and has it play them from `start` on (also at a spot in the song). */
+function sendLoad(id, tracks, start = 0, { pos = 0, playing = true, shuffle = false, repeat = 'off' } = {}) {
+  let list = tracks.slice();
+  let idx = Math.min(Math.max(0, start), list.length - 1);
+  if (shuffle) {
+    const first = list.splice(idx, 1);
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
     }
-  } catch {
-    remoteDevs = [];
+    list = [...first, ...list];
+    idx = 0;
+  }
+  // a few songs before the one that starts (for "back"), then up to 100 in all
+  const from = Math.max(0, idx - 15);
+  const items = list.slice(from, from + 100).map(packTrack);
+  const sent = remoteCmd(id, 'load', { items, index: idx - from, pos, playing, shuffle, repeat });
+  const d = remoteDevs.find((x) => x.device === id);
+  if (d) {
+    const up = items.slice(idx - from);
+    d.track = { ...up[0], next: up.slice(1, 31) };
+    d._q = [remoteTrack(up[0]), ...up.slice(1, 31).map(remoteTrack)];
+    Object.assign(d, { position: pos, playing, recv: Date.now(), lag: 0, shuffle, repeat });
+    if (d.device === ctl) remoteEmit('change', 'state', 'time');
+  }
+  return sent;
+}
+// what the player shows and does while another device is steered
+const REMOTE_GET = {
+  current: (d) => d._q[0] || null,
+  playing: (d) => !!d.playing,
+  position: remotePos,
+  duration: (d) => d.duration || d.track?.duration || 0,
+  volume: (d) => d.volume ?? 1,
+  shuffled: (d) => !!d.shuffle,
+  repeat: (d) => d.repeat || 'off',
+  queue: (d) => d._q,
+  index: (d) => (d._q.length ? 0 : -1),
+  buffering: () => false,
+  dormant: () => false,
+  queueEnded: () => false
+};
+const REMOTE_DO = {
+  toggle: (d) => ctlCmd(d.playing ? 'pause' : 'play', {}, (x) => (x.position = remotePos(x), x.recv = Date.now(), x.lag = 0, x.playing = !x.playing)),
+  play: () => ctlCmd('play', {}, (x) => (x.recv = Date.now(), x.lag = 0, x.playing = true)),
+  pause: () => ctlCmd('pause', {}, (x) => (x.position = remotePos(x), x.playing = false)),
+  next: () => ctlCmd('next'),
+  prev: () => ctlCmd('prev'),
+  seek: (d, s) => ctlCmd('seek', { pos: s }, (x) => (x.position = s, x.recv = Date.now(), x.lag = 0)),
+  skipBy: (d, s) => REMOTE_DO.seek(d, Math.max(0, remotePos(d) + s)),
+  setVolume: (d, v) => ctlCmd('volume', { vol: v }, (x) => (x.volume = v)),
+  jump: (d, i) => i > 0 && ctlCmd('jump', { ahead: i }),
+  removeAt: (d, i) => i > 0 && ctlCmd('qremove', { ahead: i }),
+  clearUpcoming: () => ctlCmd('clearq'),
+  move: () => {},
+  toggleShuffle: (d) => ctlCmd('shuffle', { on: !d.shuffle }, (x) => (x.shuffle = !x.shuffle)),
+  cycleRepeat: (d) => ctlCmd('repeat', { mode: { off: 'all', all: 'one', one: 'off' }[d.repeat || 'off'] }, (x) => (x.repeat = { off: 'all', all: 'one', one: 'off' }[x.repeat || 'off'])),
+  playList: (d, tracks, start = 0, { shuffle = false, at = 0 } = {}) => tracks?.length && sendLoad(d.device, tracks, start, { shuffle, pos: at || 0, repeat: d.repeat || 'off' }),
+  add: (d, tracks, toast = true) => (tracks?.length && ctlCmd('queue', { items: tracks.slice(0, 100).map(packTrack) }), toast),
+  playNext: (d, tracks) => tracks?.length && ctlCmd('queue', { items: tracks.slice(0, 100).map(packTrack), next: true })
+};
+/** The player as the rest of the app sees it: this device's own one, or the steered device while one is picked. */
+function remoteWrap(real) {
+  localPlayer = real;
+  return new Proxy(real, {
+    get(tgt, k) {
+      const d = ctlDev();
+      if (d && typeof k === 'string') {
+        if (Object.hasOwn(REMOTE_GET, k)) return REMOTE_GET[k](d);
+        if (Object.hasOwn(REMOTE_DO, k)) return (...a) => REMOTE_DO[k](d, ...a);
+      }
+      const v = Reflect.get(tgt, k, tgt);
+      return typeof v === 'function' ? v.bind(tgt) : v;
+    },
+    set(tgt, k, v) {
+      tgt[k] = v;
+      return true;
+    }
+  });
+}
+let ctlTimer = 0;
+function setCtl(id) {
+  if ((ctl || null) === (id || null)) return;
+  ctl = id || null;
+  clearInterval(ctlTimer);
+  // the clock of the steered device runs here between its reports
+  if (ctl) ctlTimer = setInterval(() => ctlDev()?.playing && remoteEmit('time'), 500);
+  remoteEmit('change', 'state', 'time');
+  paintDevice();
+  paintElsewhere();
+  if ($('.devsheet')) fillDevSheet();
+}
+/** Commands from another device of the account for this one. */
+async function runCmd(c, tok = conn.token) {
+  const p = localPlayer;
+  if (!p) return;
+  const at = (n) => p.index + n;
+  switch (c.cmd) {
+    case 'pause': return p.pause();
+    case 'play': return p.current && p.play();
+    case 'next': return p.next();
+    case 'prev': return p.prev();
+    case 'seek': return p.current && p.seek(Number(c.pos) || 0);
+    case 'volume':
+      p.setVolume(Math.min(1, Math.max(0, Number(c.vol))));
+      prefs.volume = p.volume;
+      return savePrefs();
+    case 'shuffle': return !!c.on !== !!p.shuffled && p.toggleShuffle();
+    case 'repeat':
+      for (let i = 0; i < 3 && p.repeat !== c.mode; i++) p.cycleRepeat();
+      return;
+    case 'jump': return at(c.ahead) < p.queue.length && p.jump(at(c.ahead));
+    case 'qremove': return at(c.ahead) < p.queue.length && p.removeAt(at(c.ahead));
+    case 'clearq': return p.clearUpcoming();
+    case 'queue': {
+      const list = await resolveItems(c.items || []);
+      if (!list.length || conn.token !== tok) return;
+      return c.next ? p.playNext(list) : p.add(list, false);
+    }
+    case 'load': {
+      const items = c.items || [];
+      const res = await resolveAligned(items);
+      const list = res.filter(Boolean);
+      if (!list.length) return;
+      // songs this server no longer has drop out: start at the one that was asked for, or the nearest after it
+      const at = Math.min(Math.max(0, Number(c.index) || 0), items.length - 1);
+      const start = Math.min(res.slice(0, at).filter(Boolean).length, list.length - 1);
+      const exact = !!res[at];
+      if (conn.token !== tok) return;
+      setCtl(null);
+      // starts right at the spot, and paused when it was paused there (nothing plays for a moment first)
+      p.playList(list, start, { at: startAt(list[start], exact ? Number(c.pos) || 0 : 0), autoplay: c.playing !== false });
+      for (let i = 0; i < 3 && p.repeat !== (c.repeat || 'off'); i++) p.cycleRepeat();
+      return;
+    }
+  }
+}
+/** The answer of the server (heartbeat or long poll): the other devices and the commands for this one. */
+function applyPresence(r) {
+  const now = Date.now();
+  const before = ctlDev();
+  const sig = (d) => (d ? [d.playing, d.volume, d.shuffle, d.repeat, d._q.map((x) => x.id).join(',')].join('|') : '');
+  const was = sig(before);
+  const wasSong = before?._q[0]?.id;
+  // commands always run (the server handed them out once), one after another: a load finishes before the next one
+  // bound to the session they came with: after signing out nothing of the old account runs here
+  const tok = conn.token;
+  for (const c of r.commands || []) cmdChain = cmdChain.then(() => conn.token === tok && runCmd(c, tok)).catch(() => {});
+  // a heartbeat answer that arrives after a newer long poll answer must not bring the old state back
+  if (r.seq && r.seq <= presSeq) return;
+  presSeq = r.seq || presSeq;
+  presV = r.v || 0;
+  remoteDevs = (r.devices || []).map((d) => {
+    d.recv = now;
+    d.lag = Math.max(0, (r.now || d.at) - d.at);
+    d._q = d.track ? [remoteTrack(d.track), ...(Array.isArray(d.track.next) ? d.track.next : []).map(remoteTrack)].filter(Boolean) : [];
+    return d;
+  });
+  // the device this app steered went away, or this one plays again: it is the active one again
+  if (ctl && (!ctlDev() || localPlayer?.playing)) setCtl(null);
+  if (ctlOff && !remoteDevs.some((d) => d.device === ctlOff && d.playing)) ctlOff = '';
+  // nothing plays here but on another device: show and steer that one, like Spotify
+  if (!ctl && localPlayer && !localPlayer.playing) {
+    const d = remoteDevs.find((x) => x.playing && x._q.length && x.device !== ctlOff);
+    if (d) setCtl(d.device);
+  }
+  const cur = ctlDev();
+  if (cur && cur.device === before?.device) {
+    if (cur._q[0]?.id !== wasSong || sig(cur) !== was) remoteEmit('change', 'state', 'time');
+    else remoteEmit('time');
   }
   paintElsewhere();
-  if ($('.devsheet .ds-acc')) $('.devsheet .ds-acc').outerHTML = accountDevicesHtml();
+  paintDevice();
+  const listSig = remoteDevs.map((d) => [d.device, d.name, d.playing, d._q[0]?.id].join('|')).join(',') + '#' + ctl;
+  if (listSig !== devListSig) {
+    devListSig = listSig;
+    const sheet = $('.devsheet');
+    if (sheet) keepFocus(sheet, fillDevSheet);
+  }
+  const fr = $('#gpanel[data-mode="friends"] .gp-friends');
+  if (fr) {
+    // rebuilt only when something shows differently, so a row reached with Tab keeps its focus
+    const html = accountDevicesHtml();
+    if (fr.dataset.sig !== html) keepFocus(fr, () => ((fr.innerHTML = html), (fr.dataset.sig = html)));
+  }
 }
+/** Redraws a list of device rows and puts the focus back on the same action, or on the first one left. */
+function keepFocus(box, redraw) {
+  const a = document.activeElement;
+  const inside = a && box.contains(a);
+  const key = inside && ['connect', 'bringhere', 'takeover', 'remcmd'].find((k) => a.closest(`[data-${k}]`));
+  const val = key && a.closest(`[data-${key}]`).dataset[key];
+  redraw();
+  if (!inside) return;
+  const back = key && box.querySelector(`[data-${key}="${CSS.escape(val)}"]`);
+  (back || box.querySelector('[data-connect],[data-bringhere],[data-takeover],[data-remcmd],button'))?.focus();
+}
+async function presenceTick() {
+  const p = localPlayer;
+  if (!conn.token || offlineMode || !p) return;
+  const tok = conn.token;
+  const tr = p.current;
+  const body = { device: DEV_ID, name: myDeviceName(), kind: myKind(), playing: !!p.playing, position: p.position || 0, duration: p.duration || tr?.duration || 0, volume: p.volume ?? 1, shuffle: !!p.shuffled, repeat: p.repeat || 'off' };
+  if (tr) body.track = { ...packTrack(tr), next: p.queue.slice(p.index + 1, p.index + 31).map(packTrack) };
+  try {
+    const r = await post('/api/presence', body);
+    // signed out or another account meanwhile: the answer belongs to the old session
+    if (conn.token !== tok) return;
+    applyPresence(r);
+  } catch {
+    remoteDevs = [];
+    if (ctl) setCtl(null);
+    paintElsewhere();
+  }
+  presenceWait();
+}
+/** Signed out or another account: nothing of the old one stays on screen or steers anything. */
+function resetPresence() {
+  remoteDevs = [];
+  presSeq = 0;
+  presV = 0;
+  devListSig = '';
+  ctlOff = '';
+  elsewhereHidden = '';
+  cmdChain = Promise.resolve();
+  if (ctl) setCtl(null);
+  paintElsewhere();
+}
+/** Long poll: the server answers as soon as another device changes or a command for this one waits. */
+let presWaiting = false;
+async function presenceWait() {
+  if (presWaiting) return;
+  presWaiting = true;
+  try {
+    while (conn.token && !offlineMode && localPlayer && (!document.hidden || localPlayer.playing || ctl)) {
+      const tok = conn.token;
+      try {
+        const r = await api('POST', '/api/presence/wait', { device: DEV_ID, v: presV, n: remoteDevs.length }, { timeout: 35000 });
+        if (conn.token !== tok) {
+          resetPresence();
+          continue;
+        }
+        applyPresence(r);
+      } catch (e) {
+        // an older server without the long poll: the heartbeat alone keeps the devices up to date
+        if (e?.status === 404 || e?.status === 405) return;
+        await new Promise((ok) => setTimeout(ok, 4000));
+      }
+    }
+  } finally {
+    presWaiting = false;
+  }
+}
+document.addEventListener('visibilitychange', () => !document.hidden && presenceTick());
 function presenceLoop() {
-  const busy = player?.playing || remoteDevs.some((d) => d.playing) || $('.devsheet');
-  if (!document.hidden || player?.playing) presenceTick();
+  const busy = localPlayer?.playing || remoteDevs.some((d) => d.playing) || $('.devsheet');
+  if (!document.hidden || localPlayer?.playing || ctl) presenceTick();
   setTimeout(presenceLoop, busy ? 8000 : 20000);
 }
 setTimeout(presenceLoop, 2500);
-function accountDevicesHtml() {
-  if (!remoteDevs.length) return '<div class="ds-acc"></div>';
-  const kindIcon = { phone: 'phone', computer: 'computer', web: 'devices' };
-  return `<div class="ds-acc"><h4>${t('devAccount')}</h4>${remoteDevs
-    .map((d) => `<div class="ds-row acc">${icon(kindIcon[d.kind] || 'devices')}<span><b>${esc(d.name)}</b><small>${d.playing ? `${icon('play')} ` : ''}${esc(d.track.title)} · ${esc(d.track.artist || '')}</small></span>
-      <button class="icon-btn" data-remcmd="${esc(d.device)}:${d.playing ? 'pause' : 'play'}" title="${t(d.playing ? 'pause' : 'play')}">${icon(d.playing ? 'pause' : 'play')}</button>
-      <button class="btn small primary" data-takeover="${esc(d.device)}">${t('devPlayHere')}</button></div>`)
+/** The devices of the account in the device menu: tap one and the music moves there. */
+function accountDevicesHtml(head = true) {
+  const list = remoteDevs.filter((d) => d.device !== ctl);
+  if (!list.length) return '<div class="ds-acc"></div>';
+  return `<div class="ds-acc">${head ? `<h4>${t('devAccount')}</h4>` : ''}${list
+    .map((d) => `<div class="ds-row acc" data-connect="${esc(d.device)}" role="button" tabindex="0" title="${esc(t('devMoveTo', { name: d.name }))}">${icon(KIND_ICON[d.kind] || 'devices')}<span><b>${esc(d.name)}</b><small>${d._q[0] ? `${d.playing ? `${icon('play')} ` : ''}${esc(d._q[0].title)} · ${esc(d._q[0].artist || '')}` : esc(t('devReady'))}</small></span>
+      ${d._q[0] ? `<button class="icon-btn" data-remcmd="${esc(d.device)}:${d.playing ? 'pause' : 'play'}" title="${t(d.playing ? 'pause' : 'play')}">${icon(d.playing ? 'pause' : 'play')}</button>
+      <button class="btn small" data-takeover="${esc(d.device)}">${t('devPlayHere')}</button>` : ''}</div>`)
     .join('')}</div>`;
 }
 /** Phone: how far the floating bars (banner, mini player, tab bar) reach up from the bottom; the plain strip behind them follows it. */
@@ -7008,11 +7331,12 @@ function paintBand() {
   if (h > 8) document.documentElement.style.setProperty('--band-h', h + 'px');
 }
 addEventListener('resize', () => requestAnimationFrame(paintBand));
-/** A small bar like Spotify's "Listening on …" while another device of the account plays and this one does not. */
+/** A small bar "Playing on …" with "Play here" while another device plays and this app neither plays nor steers it
+   (the person took the music back from it). */
 function paintElsewhere() {
-  const d = remoteDevs.find((x) => x.playing);
+  const d = remoteDevs.find((x) => x.playing && x._q.length);
   let el = $('#elsewhere');
-  const show = d && !player?.playing && elsewhereHidden !== d.device + d.track.title;
+  const show = d && !ctl && !localPlayer?.playing && elsewhereHidden !== d.device + d._q[0].title;
   requestAnimationFrame(paintBand);
   if (!show) return el?.remove();
   if (!el) {
@@ -7020,38 +7344,68 @@ function paintElsewhere() {
     el.id = 'elsewhere';
     document.body.appendChild(el);
   }
-  el.classList.toggle('above-player', !!player?.current);
-  el.innerHTML = `${icon(d.kind === 'phone' ? 'phone' : d.kind === 'computer' ? 'computer' : 'devices')}<span><small>${t('devPlayingOn', { name: esc(d.name) })}</small><b>${esc(d.track.title)} · ${esc(d.track.artist || '')}</b></span>
-    <button class="btn small primary" data-takeover="${esc(d.device)}">${t('devPlayHere')}</button><button class="icon-btn" data-elsewhereoff="${esc(d.device + d.track.title)}" title="${t('close')}">${icon('close')}</button>`;
+  el.classList.toggle('above-player', !!localPlayer?.current);
+  el.innerHTML = `${icon(KIND_ICON[d.kind] || 'devices')}<span><small>${t('devPlayingOn', { name: esc(d.name) })}</small><b>${esc(d._q[0].title)} · ${esc(d._q[0].artist || '')}</b></span>
+    <button class="btn small primary" data-takeover="${esc(d.device)}">${t('devPlayHere')}</button><button class="icon-btn" data-elsewhereoff="${esc(d.device + d._q[0].title)}" title="${t('close')}">${icon('close')}</button>`;
 }
-async function takeOver(id) {
+/** The music of another device plays on here from the same spot; that device stops. */
+async function takeOver(id, again = true) {
   const d = remoteDevs.find((x) => x.device === id);
-  if (!d?.track) return;
-  const items = [d.track, ...(d.track.next || [])].filter(Boolean);
-  const localIds = items.filter((x) => !x.ext).map((x) => x.id);
-  let byId = new Map();
-  if (localIds.length) byId = new Map((await post('/api/tracks/batch', { ids: localIds }).catch(() => [])).map((x) => [x.id, x]));
-  const list = items
-    .map((x) => {
-      if (!x.ext) return byId.get(x.id);
-      if (x.cover) extCovers.set(x.id, x.cover);
-      const { next, ...rest } = x;
-      return rest;
-    })
-    .filter(Boolean);
-  if (!list.length) return toast(t('error'));
-  const pos = d.position + (d.playing ? (Date.now() - d.at) / 1000 : 0);
-  post(`/api/presence/${encodeURIComponent(id)}/cmd`, { cmd: 'pause' }).catch(() => {});
-  player.playList(list, 0);
-  const seekOnce = () => {
-    player.removeEventListener('state', seekOnce);
-    if (pos > 2 && (!d.duration || pos < d.duration - 2)) setTimeout(() => player.seek(pos), 300);
-  };
-  player.addEventListener('state', seekOnce);
-  remoteDevs = remoteDevs.map((x) => (x.device === id ? { ...x, playing: false } : x));
+  if (!d?._q.length) return;
+  const song = d._q[0].id;
+  const list = await resolveItems([d.track, ...(d.track.next || [])]);
+  // the other device moved on to another song meanwhile: take that one
+  const now = remoteDevs.find((x) => x.device === id);
+  if (now?._q[0] && now._q[0].id !== song) {
+    // it moved on once more while looking up: rather nothing than pausing one song and starting another
+    if (!again) return toast(t('devFailed', { name: d.name }), 'err');
+    return takeOver(id, false);
+  }
+  if (!list.length) return toast(t('error'), 'err');
+  const playing = d.playing;
+  if (playing) {
+    const r = await remoteCmd(id, 'pause');
+    // both devices must not play at once: without the pause this device stays as it is
+    if (!r?.ok) return toast(t('devFailed', { name: d.name }), 'err');
+  }
+  const pos = remotePos(now || d);
+  d.playing = false;
+  ctlOff = id;
+  setCtl(null);
+  localPlayer.playList(list, 0, { at: startAt(list[0], pos), autoplay: playing });
+  for (let i = 0; i < 3 && localPlayer.repeat !== (d.repeat || 'off'); i++) localPlayer.cycleRepeat();
   paintElsewhere();
   $('.devsheet') && fillDevSheet();
   toast(t('devTookOver', { name: d.name }));
+}
+/** The music moves to another device of the account (from here, or from the device steered so far). */
+async function moveTo(id) {
+  const d = remoteDevs.find((x) => x.device === id);
+  if (!d) return;
+  const p = localPlayer;
+  const src = ctlDev();
+  let r = { ok: true };
+  if (src && src.device !== id && src._q.length) {
+    r = await sendLoad(id, src._q, 0, { pos: remotePos(src), playing: src.playing, repeat: src.repeat || 'off' });
+    // the other device keeps playing when it does not take the pause: say so instead of claiming the move
+    if (r?.ok && src.playing && !(await remoteCmd(src.device, 'pause'))?.ok) toast(t('devFailed', { name: src.name }), 'err');
+  } else if (!src && p.current) {
+    r = await sendLoad(id, p.queue.slice(Math.max(0, p.index - 15)), Math.min(15, p.index), { pos: p.position || 0, playing: p.playing || !p.dormant, repeat: p.repeat || 'off' });
+    if (r?.ok) p.pause();
+  }
+  // the target is gone or refused the songs: the music keeps playing where it was
+  if (!r?.ok) return toast(t('devFailed', { name: d.name }), 'err');
+  ctlOff = '';
+  setCtl(id);
+  toast(t('devMoved', { name: d.name }));
+}
+/** Back to this device: what the steered device plays continues here; with nothing there this app just lets go. */
+function bringHere() {
+  const d = ctlDev();
+  if (!d) return;
+  if (d._q.length) return takeOver(d.device);
+  ctlOff = d.device;
+  setCtl(null);
 }
 document.addEventListener('click', (e) => {
   const tk = e.target.closest('[data-takeover]');
@@ -7059,19 +7413,35 @@ document.addEventListener('click', (e) => {
   const rc = e.target.closest('[data-remcmd]');
   if (rc) {
     const [id, cmd] = rc.dataset.remcmd.split(':');
-    post(`/api/presence/${encodeURIComponent(id)}/cmd`, { cmd }).catch(() => {});
-    remoteDevs = remoteDevs.map((x) => (x.device === id ? { ...x, playing: cmd === 'play' } : x));
-    $('.devsheet .ds-acc') && ($('.devsheet .ds-acc').outerHTML = accountDevicesHtml());
+    remoteCmd(id, cmd);
+    const d = remoteDevs.find((x) => x.device === id);
+    if (d) Object.assign(d, { position: remotePos(d), recv: Date.now(), lag: 0, playing: cmd === 'play' });
+    $('.devsheet') && fillDevSheet();
     paintElsewhere();
-    setTimeout(presenceTick, 2500);
+    if (id === ctl) remoteEmit('state', 'time');
     return;
   }
+  const cn = e.target.closest('[data-connect]');
+  if (cn) return void moveTo(cn.dataset.connect);
+  if (e.target.closest('[data-bringhere]')) return void bringHere();
   const off = e.target.closest('[data-elsewhereoff]');
   if (off) {
     elsewhereHidden = off.dataset.elsewhereoff;
     paintElsewhere();
   }
 });
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-connect]')) {
+      // not also play/pause on this device (the space key does that everywhere else)
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      moveTo(e.target.dataset.connect);
+    }
+  },
+  true
+);
 async function devSheet() {
   if ($('.devsheet')) return;
   if (!window.MusikAndroid && outDevices === null) await loadOutputs(false);
@@ -7110,7 +7480,10 @@ document.addEventListener('click', async (e) => {
     return devSheet();
   }
   const pk = e.target.closest('[data-pickdev]');
-  if (pk) return pickDevice(pk.dataset.pickdev);
+  if (pk) {
+    if (ctl) bringHere();
+    return pickDevice(pk.dataset.pickdev);
+  }
   const s = e.target.closest('[data-sink]');
   if (s) {
     prefs.sink = s.dataset.sink === 'default' ? '' : s.dataset.sink;
@@ -7709,6 +8082,8 @@ function logout() {
   conn.user = null;
   saveConn();
   state.cache = {};
+  // first let go of a steered device: the pause below is for this device
+  resetPresence();
   if (player) {
     player.pause();
     player.dropEvents();
@@ -8260,8 +8635,10 @@ function gAppMenu(btn) {
   if (document.querySelector('.gmenu')) return closeGPop();
   const vol = (d) => {
     player.setVolume(Math.min(1, Math.max(0, player.volume + d)));
-    prefs.volume = player.volume;
-    savePrefs();
+    if (!ctl) {
+      prefs.volume = player.volume;
+      savePrefs();
+    }
   };
   const groups = [
     ['gFile', [
@@ -8683,7 +9060,8 @@ function restoredSession(ok) {
 function startApp() {
   document.body.classList.remove('auth');
   if (!player) {
-    player = new Player();
+    // seen through the remote control: while another device of the account is steered, the player shows and steers that one
+    player = remoteWrap(new Player());
     player.autoplay = prefs.autoplay;
     player.setVolume(prefs.volume ?? 1);
     if (prefs.eq) player.setEq(prefs.eq);
