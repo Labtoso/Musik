@@ -510,7 +510,7 @@
   [data-theme='green'] .bottomnav a.on .ic { stroke-width: 2.6; }
   [data-theme='green'] .bottomnav a:active .ic { transform: scale(0.9); }
   /* Spotify's mini player has no skip button: devices, add, play/pause (skip = swipe) */
-  [data-theme='green'] #mini [data-act='next'] { display: none; }
+  @media (pointer: coarse) { [data-theme='green'] #mini [data-act='next'] { display: none; } }
 
   /* mini player: a low card tinted from the cover */
   [data-theme='green'] .player {

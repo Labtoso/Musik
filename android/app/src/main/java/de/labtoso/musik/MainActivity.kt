@@ -130,16 +130,26 @@ class MainActivity : ComponentActivity() {
         root.addView(navStrip, android.widget.FrameLayout.LayoutParams(-1, 0, android.view.Gravity.BOTTOM))
         rootView = root
         setContentView(root)
+        // the wide/phone choice needs the real width: ask for the insets again whenever it changes (rotation, split screen)
+        root.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) ViewCompat.requestApplyInsets(v) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            // only the keyboard pushes the page up; behind the system bars the page itself is drawn
-            frame.setPadding(bars.left, 0, bars.right, ime.bottom)
-            statusStrip.layoutParams = (statusStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = 0 }
-            navStrip.layoutParams = (navStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = 0 }
             val d = resources.displayMetrics.density
-            safeTop = bars.top / d
-            safeBottom = if (ime.bottom > 0) 0f else bars.bottom / d
+            // the wide (desktop) layout from 900 CSS px has no room for the bars: there the frame keeps them clear as before
+            val wide = root.width > 0 && (root.width - bars.left - bars.right) / d >= 900f
+            if (wide) {
+                frame.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                safeTop = 0f
+                safeBottom = 0f
+            } else {
+                // phone: only the keyboard pushes the page up; behind the system bars the page itself is drawn
+                frame.setPadding(bars.left, 0, bars.right, ime.bottom)
+                safeTop = bars.top / d
+                safeBottom = if (ime.bottom > 0) 0f else bars.bottom / d
+            }
+            statusStrip.layoutParams = (statusStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = if (wide) bars.top else 0 }
+            navStrip.layoutParams = (navStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = if (wide) bars.bottom else 0 }
             pushSafeArea()
             WindowInsetsCompat.CONSUMED
         }
@@ -776,12 +786,14 @@ class MainActivity : ComponentActivity() {
         /** Colour of the top of the page (drawn behind the status bar): dark status icons on a light colour. */
         @JavascriptInterface fun setBars(color: String) = main.post {
             val c = runCatching { Color.parseColor(color) }.getOrNull() ?: return@post
+            statusStrip.setBackgroundColor(c) // only seen in the wide layout, where the strip has a height
             val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
             androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = lum > 0.6
         }
         /** Colour of the bottom of the page (drawn behind the gesture bar): dark handle on a light colour. */
         @JavascriptInterface fun setNavBar(color: String) = main.post {
             val c = runCatching { Color.parseColor(color) }.getOrNull() ?: return@post
+            navStrip.setBackgroundColor(c)
             rootView.setBackgroundColor(c)
             val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
             androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = lum > 0.6
