@@ -1167,7 +1167,7 @@ export class Player extends EventTarget {
         const seeds = this.queue.slice(Math.max(0, this.index - 4), this.index + 1).filter((t) => t.artist).map((t) => ({ title: t.title, artist: t.artist }));
         const exclude = this.queue.slice(-300).map((t) => ({ title: t.title, artist: t.artist || '' }));
         // the playlist or album that was started (without what autoplay added): the radio keeps its style
-        const context = this.queue.filter((t) => !t.viaAutoplay && t.artist).slice(0, 300).map((t) => ({ title: t.title, artist: t.artist }));
+        const context = this.queue.filter((t) => !t.viaAutoplay && t.artist).slice(0, 300).map((t) => ({ title: t.title, artist: t.artist, album: t.album || '' }));
         if (!seeds.length) return;
         more = (await post('/api/catalog/radio', { seeds, context, exclude, limit: 12 })).map((t) => ({ ...extTrack(t), viaAutoplay: true }));
       } else {
