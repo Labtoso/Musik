@@ -294,10 +294,10 @@ Object.assign(en, {
 
 // 1.39.0: Streyn Connect
 Object.assign(de, {
-  devMoveTo: 'Musik auf {name} abspielen', devReady: 'Bereit', devMoved: 'Wiedergabe auf {name}', devThisOne: 'Dieses Gerät, Musik hierher holen'
+  devMoveTo: 'Musik auf {name} abspielen', devReady: 'Bereit', devMoved: 'Wiedergabe auf {name}', devThisOne: 'Dieses Gerät, Musik hierher holen', devFailed: '{name} hat nicht geantwortet. Die Musik läuft weiter, wo sie war.'
 });
 Object.assign(en, {
-  devMoveTo: 'Play music on {name}', devReady: 'Ready', devMoved: 'Playing on {name}', devThisOne: 'This device, bring the music here'
+  devMoveTo: 'Play music on {name}', devReady: 'Ready', devMoved: 'Playing on {name}', devThisOne: 'This device, bring the music here', devFailed: '{name} did not answer. The music keeps playing where it was.'
 });
 
 const dicts = { de, en };

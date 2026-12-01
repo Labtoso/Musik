@@ -23,6 +23,8 @@ const MAX_ITEMS: usize = 100;
 const MAX_CMD_BYTES: usize = 96 * 1024;
 const MAX_DEVICES: usize = 20;
 const MAX_CMDS: usize = 10;
+/// Open long polls per account (a few per device, for reconnects that overlap).
+const MAX_WAITS: usize = 2 * MAX_DEVICES;
 
 #[derive(Default)]
 struct Dev {
@@ -105,10 +107,7 @@ async fn report(Auth(u, _): Auth, req: Request) -> R {
     let acc = all.entry(u.id).or_default();
     acc.devs.retain(|_, d| now - d.seen < STALE_MS);
     if !dev.is_empty() && (acc.devs.len() < MAX_DEVICES || acc.devs.contains_key(&dev)) {
-        let repeat = match b["repeat"].as_str() {
-            Some(r @ ("all" | "one")) => r,
-            _ => "off",
-        };
+        let repeat = repeat_mode(&b["repeat"]);
         let info = json!({
             "name": clean(b["name"].as_str().unwrap_or("?"), 60),
             "kind": clean(b["kind"].as_str().unwrap_or("web"), 16),
@@ -144,9 +143,15 @@ async fn wait(Auth(u, _): Auth, req: Request) -> R {
         let mut all = map().lock().unwrap_or_else(|e| e.into_inner());
         sweep(&mut all, now);
         let acc = all.entry(u.id).or_default();
+        // expired devices go first, so a late wait does not bring one back with its old commands
+        acc.devs.retain(|_, d| now - d.seen < STALE_MS);
         // a device that never reported yet (or was dropped) is not created here: it reports first
         if let Some(d) = acc.devs.get_mut(&dev) {
             d.seen = now;
+        }
+        // every open wait holds a clone: an account gets a bounded number of them at a time
+        if Arc::strong_count(&acc.notify) > MAX_WAITS {
+            return Err(ApiError::new(429, "busy"));
         }
         acc.notify.clone()
     };
@@ -176,6 +181,15 @@ async fn wait(Auth(u, _): Auth, req: Request) -> R {
         if tokio::time::timeout_at(deadline, note).await.is_err() {
             continue; // deadline: the next turn answers with what there is
         }
+    }
+}
+
+/// "all" or "one", anything else counts as off.
+fn repeat_mode(v: &Value) -> &'static str {
+    match v.as_str() {
+        Some("all") => "all",
+        Some("one") => "one",
+        _ => "off",
     }
 }
 
@@ -210,7 +224,7 @@ fn parse_cmd(b: &Value, now: i64) -> Option<Value> {
                 "pos": num("pos").unwrap_or(0.0).max(0.0),
                 "playing": b["playing"].as_bool().unwrap_or(true),
                 "shuffle": b["shuffle"].as_bool().unwrap_or(false),
-                "repeat": match b["repeat"].as_str() { Some(m @ ("all" | "one")) => m, _ => "off" },
+                "repeat": repeat_mode(&b["repeat"]),
                 "volume": num("volume").map(|v| v.clamp(0.0, 1.0)),
             })
         }
@@ -236,16 +250,19 @@ async fn command(Auth(u, _): Auth, Path(dev): Path<String>, req: Request) -> R {
                 acc.devs.remove(&dev);
             }
             match acc.devs.get_mut(&dev) {
-                Some(d) if d.cmds.len() < MAX_CMDS => {
+                Some(d) => {
                     // a new song list replaces the one that was still waiting: only the last tap counts
                     if c["cmd"] == "load" {
                         d.cmds.retain(|x| x["cmd"] != "load");
+                    }
+                    if d.cmds.len() >= MAX_CMDS {
+                        return Ok(Json(json!({ "ok": false })));
                     }
                     d.cmds.push(c);
                     acc.notify.notify_waiters();
                     true
                 }
-                _ => false,
+                None => false,
             }
         }
         None => false,
