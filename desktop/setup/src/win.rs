@@ -124,15 +124,14 @@ fn make_link(lnk: &Path, exe: &Path, dir: &Path) -> windows::core::Result<()> {
 
 /// Start menu shortcut every time (it points to the new file name), Desktop shortcut only on the
 /// first install, so a shortcut the user deleted does not come back with every update.
-pub fn shortcuts(dir: &Path, fresh: bool) {
+/// Returns whether the Start menu shortcut is in place.
+pub fn shortcuts(dir: &Path, fresh: bool) -> bool {
     // SAFETY: plain COM initialisation of this thread; no reserved pointer is passed.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     let exe = dir.join(crate::APP_EXE);
-    if let Some(p) = known_folder(&FOLDERID_Programs) {
-        let _ = make_link(&p.join("Streyn.lnk"), &exe, dir);
-    }
+    let start_menu = known_folder(&FOLDERID_Programs).map(|p| make_link(&p.join("Streyn.lnk"), &exe, dir).is_ok()).unwrap_or(false);
     if let Some(d) = known_folder(&FOLDERID_Desktop) {
         let lnk = d.join("Streyn.lnk");
         // an existing Desktop shortcut is refreshed so it points to Streyn.exe
@@ -148,4 +147,5 @@ pub fn shortcuts(dir: &Path, fresh: bool) {
             let _ = make_link(&lnk, &exe, dir);
         }
     }
+    start_menu
 }
