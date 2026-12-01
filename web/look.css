@@ -33,6 +33,13 @@ lg-dot {
 @media (max-width: 899px) {
   [data-theme='glass'].lg-refract .bottomnav.dragging .navblob { backdrop-filter: url(#lg-lens-drag) saturate(1.25) brightness(1.14); }
   [data-theme='glass'] .bottomnav.dragging .navblob::after { opacity: 1; }
+  /* tapped to another tab: the drop lifts off as the same lens while it travels (navBlob in app.js sets .moving) */
+  [data-theme='glass'].lg-refract .bottomnav.moving .navblob { backdrop-filter: url(#lg-lens-drag) saturate(1.25) brightness(1.14); }
+  [data-theme='glass'] .bottomnav.moving .navblob {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02));
+    box-shadow: inset 0 1.5px 0.5px rgba(255, 255, 255, 0.7), inset 0 -1.5px 0.5px rgba(255, 255, 255, 0.22), inset 1.5px 0 0.5px rgba(255, 255, 255, 0.16), inset -1.5px 0 0.5px rgba(255, 255, 255, 0.16), inset 0 0 22px rgba(255, 255, 255, 0.1), 0 12px 28px -6px rgba(0, 0, 0, 0.65);
+  }
+  [data-theme='glass'] .bottomnav.moving .navblob::after { opacity: 1; }
 }
 
 /* materialise: a sheet comes into being by bending the light (lens strength animated from liquid.js), sharpening as it settles */
