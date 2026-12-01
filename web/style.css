@@ -27,6 +27,9 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* the page itself never moves: a swipe that runs past the end of a list (settings, a dialog) stops there instead of
+   dragging or stretching the whole app with the start page behind it (Android draws that as a stretch of the whole screen) */
+html, body { overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -277,7 +280,7 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .setnav.dim { opacity: 0.35; pointer-events: none; }
 .setnav button { flex: none; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--surface); font-weight: 600; font-size: 13.5px; color: var(--muted); }
 .setnav button:hover, .setnav button.on { background: var(--surface2); color: var(--text); }
-#settings-body { flex: 1; overflow-y: auto; }
+#settings-body { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .set-cards { max-width: 860px; margin: 0 auto; padding: 18px 24px 120px; display: grid; gap: 16px; }
 .set-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 6px 18px; scroll-margin-top: 12px; }
 .set-card h3 { display: flex; align-items: center; gap: 10px; padding: 12px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
