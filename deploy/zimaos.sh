@@ -6,10 +6,11 @@ set -euo pipefail
 
 PORT=8484
 MUSIC=/DATA/Media/Music
+PORT_SET=0; MUSIC_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port) PORT="$2"; shift 2 ;;
-    --music) MUSIC="$2"; shift 2 ;;
+    --port) PORT="$2"; PORT_SET=1; shift 2 ;;
+    --music) MUSIC="$2"; MUSIC_SET=1; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -26,6 +27,58 @@ if [ ! -d "$DIR" ] && [ -d /DATA/AppData/musik ]; then
   $SUDO rm -f "$DIR/data/app/musik-server"
 fi
 FILE="$DIR/docker-compose.yml"
+# a YAML scalar without its quotes ('' in single quotes is one '); fails for what this script cannot read safely
+unquote() {
+  local v="$1"
+  case "$v" in
+    "'"*"'") v="${v#\'}"; v="${v%\'}"; v="${v//\'\'/\'}" ;;
+    '"'*'"') v="${v#\"}"; v="${v%\"}"; case "$v" in *\\*|*'"'*) return 1 ;; esac ;;
+    "'"*|'"'*|*"'"|*'"') return 1 ;;
+  esac
+  printf '%s' "$v"
+}
+# awk: the value after "key:", a quoted one up to its closing quote, an unquoted one without a # comment
+VAL='function val(l) {
+  sub(/^ *(- +)?[a-z_]+: */, "", l)
+  if (l ~ /^"/) { match(l, /^"[^"]*"/); l = substr(l, 1, RLENGTH) }
+  else if (l ~ /^\047/) { match(l, /^\047([^\047]|\047\047)*\047/); l = substr(l, 1, RLENGTH) }
+  else sub(/[ \t]+#.*$/, "", l)
+  sub(/[ \t]+$/, "", l)
+  return l
+}'
+# a rerun without options keeps the port and music folder of the existing installation
+if [ -f "$FILE" ]; then
+  if [ "$PORT_SET" = 0 ]; then
+    raw="$(awk "$VAL"'
+      /^ *(- +)?published: / { print val($0); exit }
+    ' "$FILE")"
+    old="$(unquote "$raw")" || old=""
+    if ! [[ "$old" =~ ^[0-9]{1,5}$ ]]; then
+      echo "Could not read the port of the existing installation in $FILE. Run again with --port <port>." >&2
+      exit 1
+    fi
+    PORT="$old"
+  fi
+  if [ "$MUSIC_SET" = 0 ]; then
+    # the source of the list entry (mount) whose target is /music, whatever order its keys have
+    raw="$(awk "$VAL"'
+      /^ *- / { s = ""; t = "" }
+      /^ *(- +)?source: / { s = val($0) }
+      /^ *(- +)?target: / { t = val($0); gsub(/^["\047]|["\047]$/, "", t) }
+      s != "" && t == "/music" { print s; exit }
+    ' "$FILE")"
+    old="$(unquote "$raw")" || old=""
+    if [ -z "$old" ]; then
+      echo "Could not read the music folder of the existing installation in $FILE. Run again with --music <folder>." >&2
+      exit 1
+    fi
+    # Compose reads a relative folder from the folder of the compose file
+    case "$old" in /*) MUSIC="$old" ;; *) MUSIC="$DIR/$old" ;; esac
+  fi
+fi
+[[ "$PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Port must be a number." >&2; exit 1; }
+# Docker needs an absolute folder for the bind mount
+MUSIC="$(realpath -m -- "$MUSIC")"
 
 echo "==> Streyn for ZimaOS"
 $SUDO mkdir -p "$DIR/data" "$MUSIC"

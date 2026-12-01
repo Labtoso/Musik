@@ -64,6 +64,8 @@ export class YouTubeAdapter extends Adapter {
           events: {
             onReady: () => {
               clearTimeout(t);
+              // the volume asked for before the player existed (0 too)
+              if (this.vol != null) this.p.setVolume?.(Math.round(this.vol * 100));
               res(this.p);
             },
             onStateChange: (e) => this.#state(e.data),
@@ -131,6 +133,7 @@ export class YouTubeAdapter extends Adapter {
     this.p?.seekTo(sec, true);
   }
   setVolume(v) {
+    this.vol = v;
     this.p?.setVolume?.(Math.round(v * 100));
   }
   stop() {
@@ -171,7 +174,8 @@ export class SoundCloudAdapter extends Adapter {
     const box = stage.querySelector('.ext-sc');
     const fr = document.createElement('iframe');
     fr.allow = 'autoplay; encrypted-media';
-    fr.src = 'https://w.soundcloud.com/player/?visual=true&show_comments=false&auto_play=true&url=' + encodeURIComponent(url);
+    // started by load() once ready, only when that load still wants it
+    fr.src = 'https://w.soundcloud.com/player/?visual=true&show_comments=false&auto_play=false&url=' + encodeURIComponent(url);
     box.appendChild(fr);
     this.w = SC.Widget(fr);
     const E = SC.Widget.Events;
@@ -207,12 +211,14 @@ export class SoundCloudAdapter extends Adapter {
     const w = await this.#widget(target);
     // replaced by a newer load or stopped while the widget was starting
     if (my !== this.loadSeq) {
-      // the new widget starts on its own (auto_play): keep it quiet
       w.pause();
       return;
     }
     const after = () => {
-      w.getDuration((d) => (this.dur = d / 1000));
+      // a later load or stop() came in while this song was loading: leave the widget alone
+      if (my !== this.loadSeq) return w.pause();
+      if (this.vol != null) w.setVolume(Math.round(this.vol * 100));
+      w.getDuration((d) => my === this.loadSeq && (this.dur = d / 1000));
       if (pos) w.seekTo(pos * 1000);
       if (autoplay) w.play();
     };
@@ -221,7 +227,7 @@ export class SoundCloudAdapter extends Adapter {
       after();
     } else {
       this.fresh = false;
-      w.load(target, { auto_play: autoplay, visual: true, show_comments: false, callback: after });
+      w.load(target, { auto_play: false, visual: true, show_comments: false, callback: after });
     }
   }
   play() {
@@ -234,6 +240,7 @@ export class SoundCloudAdapter extends Adapter {
     this.w?.seekTo(sec * 1000);
   }
   setVolume(v) {
+    this.vol = v;
     this.w?.setVolume(Math.round(v * 100));
   }
   stop() {
@@ -313,15 +320,17 @@ export class SpotifyAdapter extends Adapter {
   }
   #poll() {
     clearInterval(this.timer);
+    const my = this.loadSeq;
     this.timer = setInterval(async () => {
       if (this.mode === 'sdk') {
         const s = await this.player.getCurrentState();
-        if (s) this.#onState(s);
+        if (s && my === this.loadSeq) this.#onState(s);
         return;
       }
       try {
         const s = await spotify.api('/me/player');
-        if (!s) return;
+        // an answer for the song before: another song (or none) was chosen meanwhile
+        if (!s || my !== this.loadSeq) return;
         this.pos = (s.progress_ms || 0) / 1000;
         this.dur = (s.item?.duration_ms || 0) / 1000;
         const was = this.playing;
@@ -339,25 +348,35 @@ export class SpotifyAdapter extends Adapter {
   }
   async load(id, pos = 0, autoplay = true) {
     showStage('');
+    const my = (this.loadSeq = (this.loadSeq || 0) + 1);
+    const mine = () => my === this.loadSeq;
     this.cur = id;
     this.endedFor = null;
     this.started = false;
     const mode = await this.#sdk();
+    if (!mine()) return;
+    if (mode === 'sdk' && this.vol != null) this.player.setVolume(this.vol);
     try {
       let dev = '';
       if (mode === 'sdk') dev = '?device_id=' + this.device;
       else {
         const d = await spotify.api('/me/player/devices');
+        if (!mine()) return;
         const pick = d?.devices?.find((x) => x.is_active) || d?.devices?.[0];
         if (!pick) throw new Error('spotify_no_device');
         dev = '?device_id=' + pick.id;
       }
       await spotify.api('/me/player/play' + dev, { method: 'PUT', body: JSON.stringify({ uris: ['spotify:track:' + id], position_ms: Math.round((pos || 0) * 1000) }) });
-      if (!autoplay) await spotify.api('/me/player/pause' + dev, { method: 'PUT' }).catch(() => {});
-      setTimeout(() => (this.started = true), 4000);
+      // the start was already sent: a late pause only for this very load, so it never stops a song picked since
+      if (!autoplay && mine()) await spotify.api('/me/player/pause' + dev, { method: 'PUT' }).catch(() => {});
+      // stopped while the start was on its way (another engine plays now) and no Spotify song was asked for since:
+      // the song that has just started must not play on
+      if (!mine() && this.stoppedAt === this.loadSeq) await spotify.api('/me/player/pause' + dev, { method: 'PUT' }).catch(() => {});
+      if (!mine()) return;
+      setTimeout(() => mine() && (this.started = true), 4000);
       this.#poll();
     } catch (e) {
-      this.emit('error', { message: e.message || 'spotify' });
+      if (mine()) this.emit('error', { message: e.message || 'spotify' });
     }
   }
   play() {
@@ -373,9 +392,12 @@ export class SpotifyAdapter extends Adapter {
     else spotify.api('/me/player/seek?position_ms=' + Math.round(sec * 1000), { method: 'PUT' }).catch(() => {});
   }
   setVolume(v) {
+    this.vol = v;
     if (this.mode === 'sdk') this.player.setVolume(v);
   }
   stop() {
+    this.loadSeq = (this.loadSeq || 0) + 1;
+    this.stoppedAt = this.loadSeq;
     clearInterval(this.timer);
     if (this.playing) this.pause();
     this.playing = false;
@@ -405,8 +427,11 @@ export class DeezerAdapter extends Adapter {
   }
   async load(id, pos = 0, autoplay = true) {
     showStage('');
+    const my = (this.loadSeq = (this.loadSeq || 0) + 1);
     this.auto = autoplay;
     const r = await get('/api/catalog/preview/' + encodeURIComponent(id));
+    // another song was chosen (or the player stopped) while the preview was asked for
+    if (my !== this.loadSeq) return;
     this.a.src = r.preview;
     if (pos) this.a.currentTime = Math.min(pos, 29);
     // paused while the preview was being fetched: stay paused
@@ -427,6 +452,7 @@ export class DeezerAdapter extends Adapter {
     this.a.volume = v;
   }
   stop() {
+    this.loadSeq = (this.loadSeq || 0) + 1;
     this.a.pause();
   }
   get position() {

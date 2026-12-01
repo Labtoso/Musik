@@ -69,9 +69,11 @@ function blur(px, w, h, sigma) {
   return a;
 }
 
-let url = '', key = '', timer = 0;
+let url = '', key = '', timer = 0, gen = 0;
 function paint() {
   timer = 0;
+  // every call counts (also the ones that stop early): only the picture of the newest call may be put up
+  const my = ++gen;
   if (root.dataset.theme !== 'glass') return;
   const css = getComputedStyle(root);
   const light = root.dataset.mode === 'light';
@@ -132,6 +134,7 @@ function paint() {
   }
   ctx.putImageData(img, 0, 0);
   cv.toBlob((blob) => {
+    if (my !== gen) return;
     if (!blob) return void root.classList.remove('lg-wall');
     const next = URL.createObjectURL(blob);
     const old = url;

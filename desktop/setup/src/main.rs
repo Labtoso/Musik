@@ -14,6 +14,8 @@
 //! Arguments: /S silent (no message boxes, no start afterwards), /R start Streyn afterwards
 //! (also without /S; kept for the updater of older versions), /P accepted and ignored.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// the setup only runs on Windows; elsewhere only the tests use these parts
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -82,12 +84,25 @@ fn place(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
     let target = dir.join(name);
     let tmp = dir.join(format!("{name}.new"));
     std::fs::write(&tmp, data).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    if target.exists() && std::fs::remove_file(&target).is_err() {
-        let old = dir.join(format!("{name}.old-{}", std::process::id()));
-        std::fs::rename(&target, &old).map_err(|e| format!("{}: {e}", target.display()))?;
+    // replaces the old file directly when it is not running
+    if std::fs::rename(&tmp, &target).is_ok() {
+        return Ok(());
+    }
+    // in use: the old file steps aside first, and comes back if the new one cannot take its place,
+    // so a failed update never leaves Streyn without its program file
+    let old = dir.join(format!("{name}.old-{}", std::process::id()));
+    let moved = target.exists();
+    if moved {
+        if let Err(e) = std::fs::rename(&target, &old) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("{}: {e}", target.display()));
+        }
     }
     std::fs::rename(&tmp, &target).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
+        if moved {
+            let _ = std::fs::rename(&old, &target);
+        }
         format!("{}: {e}", target.display())
     })
 }
@@ -161,10 +176,11 @@ fn main() {
         let fresh = fresh && !had_old;
         let size: u64 = [APP_EXE, SERVER_EXE].iter().filter_map(|n| std::fs::metadata(dir.join(n)).ok()).map(|m| m.len()).sum();
         win::register(&dir, VERSION, size)?;
-        win::shortcuts(&dir, fresh);
-        // the old program files only go once the new entry and shortcuts are in place
-        if let Some(old) = &old {
-            retire_old_install(old, &dir);
+        // the old program files only go once the new entry and all shortcuts point to the new place
+        if win::shortcuts(&dir, fresh) {
+            if let Some(old) = &old {
+                retire_old_install(old, &dir);
+            }
         }
         Ok(())
     });
@@ -178,6 +194,11 @@ fn main() {
         Err(e) => {
             if !args.silent {
                 win::message("Streyn Setup", &format!("Streyn could not be installed.\n\n{e}"), true);
+            }
+            // an update from inside the app (/S /R) closed Streyn: start the installed one again, so a
+            // failed update does not leave the user without the app
+            if args.silent && args.launch && dir.join(APP_EXE).is_file() {
+                let _ = std::process::Command::new(dir.join(APP_EXE)).current_dir(&dir).spawn();
             }
             std::process::exit(1);
         }

@@ -184,8 +184,9 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (pageGone) return
                 web.evaluateJavascript("(window.musikBack ? window.musikBack() : false)") { r ->
-                    if (r != "true") {
+                    if (r != "true" && !pageGone) {
                         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
                     }
                 }
@@ -244,6 +245,8 @@ class MainActivity : ComponentActivity() {
 
     /** Home address first, then the address for on the go (Tailscale) that the server told us about. */
     private var lastOpen = 0L
+    /** Raised by every choice of a page (offline, connect page): a probe started before it does not navigate any more. */
+    private val selection = java.util.concurrent.atomic.AtomicInteger()
     private fun openBest() {
         val now = System.currentTimeMillis()
         if (now - lastOpen < 8000) return showConnect("offline")
@@ -258,23 +261,36 @@ class MainActivity : ComponentActivity() {
             return web.loadUrl("$last/")
         }
         if (web.url.isNullOrEmpty() || web.url == "about:blank") web.loadUrl("file:///android_asset/loading.html")
+        val gen = selection.get()
         thread {
             // home and on-the-go address are asked at the same time, the first good answer wins
             val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
             val done = java.util.concurrent.ExecutorCompletionService<String?>(pool)
             val tries = listOfNotNull(server, remote).distinct()
-            tries.forEach { o -> done.submit { if (check(o, if (o == server) 3000 else 6000) == "ok") o else null } }
+            tries.forEach { o ->
+                done.submit {
+                    val (state, rem) = probe(o, if (o == server) 3000 else 6000)
+                    // only the home server tells the address for on the go. Saved on the main thread like connect(),
+                    // and only while this check still counts and its server is still the chosen one
+                    if (state == "ok" && o == server && rem != null && rem != server) main.post {
+                        if (gen == selection.get() && prefs.getString("server", null) == server) prefs.edit().putString("remote", rem).apply()
+                    }
+                    if (state == "ok") o else null
+                }
+            }
             var target: String? = null
             repeat(tries.size) {
                 if (target == null) target = runCatching { done.take().get() }.getOrNull()
             }
             pool.shutdownNow()
+            // another page was chosen meanwhile (offline, connect page): that choice stays
+            if (gen != selection.get()) return@thread
             target?.let { prefs.edit().putString("lastTarget", it).apply() }
             when {
-                target != null -> main.post { web.loadUrl("$target/") }
+                target != null -> main.post { if (gen == selection.get() && !pageGone) web.loadUrl("$target/") }
                 // no server: the playlists kept on this phone, like Spotify's offline mode
                 hasOffline() -> openLocal()
-                else -> main.post { showConnect("offline") }
+                else -> main.post { if (gen == selection.get()) showConnect("offline") }
             }
         }
     }
@@ -314,9 +330,15 @@ class MainActivity : ComponentActivity() {
         c.inputStream.bufferedReader().use { it.readText() }.contains("\"offline\":true")
     }.getOrDefault(false)
 
-    private fun openLocal() = thread {
-        val ok = ensureLocal()
-        main.post { if (ok) web.loadUrl("$LOCAL/") else showConnect("offline") }
+    private fun openLocal() {
+        val gen = selection.incrementAndGet()
+        thread {
+            val ok = ensureLocal()
+            main.post {
+                if (gen != selection.get() || pageGone) return@post
+                if (ok) web.loadUrl("$LOCAL/") else showConnect("offline")
+            }
+        }
     }
 
     /** A call to the server on the phone; the app adds the key and looks up the server's address (the server has no DNS on Android). */
@@ -348,15 +370,36 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showConnect(error: String) {
+        if (pageGone) return
         val server = Uri.encode(prefs.getString("server", "") ?: "")
         web.loadUrl("file:///android_asset/connect.html?server=$server&error=$error")
     }
 
     private fun connectController() {
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        controllerFuture = MediaController.Builder(this, token).buildAsync()
-        controllerFuture.addListener({
-            val c = runCatching { controllerFuture.get() }.getOrNull() ?: return@addListener
+        val future = MediaController.Builder(this, token)
+            .setListener(object : MediaController.Listener {
+                // the session went away (service stopped or released): connect again, so the buttons keep working
+                override fun onDisconnected(c: MediaController) {
+                    main.post {
+                        if (controller !== c || isFinishing || isDestroyed) return@post
+                        c.removeListener(playerListener)
+                        controller = null
+                        MediaController.releaseFuture(controllerFuture)
+                        connectController()
+                    }
+                }
+            })
+            .buildAsync()
+        controllerFuture = future
+        future.addListener({
+            if (isFinishing || isDestroyed) return@addListener
+            val c = runCatching { future.get() }.getOrNull()
+            if (c == null) {
+                // the connection failed: try again shortly, the commands of the page wait meanwhile
+                main.postDelayed({ if (!isFinishing && !isDestroyed && controllerFuture === future) connectController() }, 1000)
+                return@addListener
+            }
             controller = c
             c.addListener(playerListener)
             pending.forEach { it(c) }
@@ -423,10 +466,16 @@ class MainActivity : ComponentActivity() {
 
     // ---- app update: download the latest APK from the release page and hand it to the installer
     private fun updState(s: String, pct: Int = 0) {
-        main.post { web.evaluateJavascript("window.musikAppUpdate && window.musikAppUpdate(${JSONObject.quote(s)}, $pct)", null) }
+        main.post { if (!pageGone) web.evaluateJavascript("window.musikAppUpdate && window.musikAppUpdate(${JSONObject.quote(s)}, $pct)", null) }
     }
 
     private fun downloadAndInstall() {
+        // one update at a time: a second tap must not write over the file the installer is about to read
+        if (!updating.compareAndSet(false, true)) return
+        try { downloadAndInstallOnce() } finally { updating.set(false) }
+    }
+
+    private fun downloadAndInstallOnce() {
         if (!packageManager.canRequestPackageInstalls()) {
             updState("permission")
             main.post { runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) } }
@@ -434,7 +483,9 @@ class MainActivity : ComponentActivity() {
         }
         try {
             val dir = File(cacheDir, "updates").apply { mkdirs() }
-            val out = File(dir, "Streyn.apk")
+            // a file of its own for each download; older ones are not needed by any installer any more
+            dir.listFiles()?.forEach { if (it.name.startsWith("Streyn") && it.name.endsWith(".apk")) it.delete() }
+            val out = File(dir, "Streyn-${System.currentTimeMillis()}.apk")
             var url = URL("https://github.com/Labtoso/Musik/releases/latest/download/Streyn.apk")
             lateinit var conn: HttpURLConnection
             var hops = 0
@@ -474,7 +525,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             conn.disconnect()
-            if (out.length() < 1_000_000) throw IllegalStateException("short download")
+            if (out.length() < 1_000_000 || (total > 0 && out.length() != total)) throw IllegalStateException("short download")
             // an app signed with another key can't be installed over this one: say so instead of a silent failure
             if (!sameSigner(out)) { updState("signature"); return }
             updState("install")
@@ -487,6 +538,8 @@ class MainActivity : ComponentActivity() {
             updState("error")
         }
     }
+
+    private val updating = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun signers(info: android.content.pm.PackageInfo?): Set<String> {
         val si = info?.signingInfo ?: return emptySet()
@@ -544,13 +597,15 @@ class MainActivity : ComponentActivity() {
         return runCatching {
             val u = Uri.parse(s)
             val host = u.host ?: return null
+            val scheme = u.scheme?.lowercase() ?: return null
             var port = u.port
-            if (port == -1 && u.scheme == "http" && !host.matches(Regex(".*\\.[a-zA-Z]{2,}$"))) port = 8484
-            "${u.scheme}://$host" + (if (port != -1) ":$port" else "")
+            if (port == -1 && scheme == "http" && !host.matches(Regex(".*\\.[a-zA-Z]{2,}$"))) port = 8484
+            "$scheme://$host" + (if (port != -1) ":$port" else "")
         }.getOrNull()
     }
 
-    private fun check(origin: String, timeout: Int = 6000): String = runCatching {
+    /** State of a server and the address for on the go it reports. Changes no settings. */
+    private fun probe(origin: String, timeout: Int = 6000): Pair<String, String?> = runCatching {
         val conn = URL("$origin/api/info").openConnection() as HttpURLConnection
         conn.connectTimeout = timeout
         conn.readTimeout = timeout
@@ -558,10 +613,9 @@ class MainActivity : ComponentActivity() {
         val info = JSONObject(text)
         if (info.optString("app") == "musik") {
             val remote = info.optString("remote", "").trimEnd('/')
-            if (remote.startsWith("http")) prefs.edit().putString("remote", remote).apply()
-            "ok"
-        } else "notmusik"
-    }.getOrElse { "offline" }
+            "ok" to remote.takeIf { it.startsWith("http") }
+        } else "notmusik" to null
+    }.getOrElse { "offline" to null }
 
     inner class Bridge {
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
@@ -577,7 +631,9 @@ class MainActivity : ComponentActivity() {
             withController { c -> c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) }
         }
         @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) c.removeMediaItem(i) }
-        @JavascriptInterface fun move(from: Int, to: Int) = withController { c -> c.moveMediaItem(from, to) }
+        @JavascriptInterface fun move(from: Int, to: Int) = withController { c ->
+            if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) c.moveMediaItem(from, to)
+        }
         @JavascriptInterface fun jump(i: Int) = withController { c ->
             if (i in 0 until c.mediaItemCount) {
                 c.seekToDefaultPosition(i)
@@ -738,21 +794,42 @@ class MainActivity : ComponentActivity() {
             if (key == "pauseOnDisconnect" || key == "resumeOnConnect" || key == "keepWithApps") prefs.edit().putBoolean("play_$key", on).apply()
         }
         @JavascriptInterface fun offlineCall(method: String, path: String, body: String): String = if (trustedPage) localCall(method, path, body) else ""
-        @JavascriptInterface fun useOffline() = openLocal()
+        @JavascriptInterface fun useOffline() { if (trustedPage) main.post { openLocal() } }
         @JavascriptInterface fun goOnline() = main.post { lastOpen = 0; openBest() }
-        @JavascriptInterface fun canOffline(): Boolean = offBinary().exists()
+        /** The address for on the go was changed in the settings: use it from now on (not only after the next full check). */
+        @JavascriptInterface fun setRemote(url: String) {
+            if (!trustedPage) return
+            val server = prefs.getString("server", null) ?: return
+            thread {
+                val (state, rem) = probe(server)
+                if (state != "ok") return@thread
+                // the address is taken from the server, which has just saved and checked it; on the main thread
+                // like connect(), and only while that server is still the chosen one
+                main.post {
+                    if (prefs.getString("server", null) != server) return@post
+                    if (rem != null && rem != server) prefs.edit().putString("remote", rem).apply()
+                    else if (url.isBlank()) prefs.edit().remove("remote").apply()
+                }
+            }
+        }
+        // like the desktop app: only when something was downloaded, otherwise "offline" opens an empty app
+        @JavascriptInterface fun canOffline(): Boolean = hasOffline()
         @JavascriptInterface fun getServer(): String = prefs.getString("server", "") ?: ""
-        @JavascriptInterface fun changeServer() = main.post { showConnect("") }
+        @JavascriptInterface fun changeServer() = main.post { selection.incrementAndGet(); showConnect("") }
         @JavascriptInterface fun connect(input: String) {
             if (!trustedPage) return
             thread {
                 val origin = normalize(input)
-                if (origin != null && origin != prefs.getString("server", null)) prefs.edit().remove("remote").apply()
-                val state = if (origin == null) "offline" else check(origin)
+                val (state, rem) = if (origin == null) "offline" to null else probe(origin)
                 main.post {
+                    if (pageGone) return@post
                     if (state == "ok" && origin != null) {
-                        prefs.edit().putString("server", origin).apply()
-                        if (prefs.getString("remote", null) == origin) prefs.edit().remove("remote").apply()
+                        // server and address for on the go change together, and only after a working connection
+                        val e = prefs.edit().putString("server", origin)
+                        if (rem != null && rem != origin) e.putString("remote", rem)
+                        else if (origin != prefs.getString("server", null) || rem == origin) e.remove("remote")
+                        e.apply()
+                        selection.incrementAndGet()
                         web.loadUrl("$origin/")
                     } else {
                         web.evaluateJavascript("window.onConnectResult && window.onConnectResult(${JSONObject.quote(state)})", null)
@@ -775,13 +852,13 @@ class MainActivity : ComponentActivity() {
 
     /** Where music plays right now: what the system routes media to (Android 13+), else the device picked in the app, else the one connected last. */
     private fun activeOutput(list: List<Pair<String, android.media.AudioDeviceInfo>>): Int {
-        val picked = prefs.getInt("outputId", 0)
-        if (picked != 0 && list.any { it.second.id == picked }) return picked
         if (Build.VERSION.SDK_INT >= 33) {
             val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()
             val routed = runCatching { audio.getAudioDevicesForAttributes(attrs) }.getOrNull().orEmpty()
             routed.firstNotNullOfOrNull { r -> list.firstOrNull { it.second.id == r.id || (it.second.type == r.type && it.second.productName == r.productName) } }?.let { return it.second.id }
         }
+        val picked = prefs.getInt("outputId", 0)
+        if (picked != 0 && list.any { it.second.id == picked }) return picked
         return list.firstOrNull()?.second?.id ?: 0
     }
 
@@ -805,7 +882,7 @@ class MainActivity : ComponentActivity() {
         val full = runCatching { if (Build.VERSION.SDK_INT >= 30) dev.alias else null }.getOrNull() ?: runCatching { dev.name }.getOrNull()
         return if (full.isNullOrBlank()) short else full
     }
-    private val askBt = registerForActivityResult(ActivityResultContracts.RequestPermission()) { web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }
+    private val askBt = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (!pageGone) web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }
 
     /** Outputs for music with the one that plays now marked. Android sends music to the device connected last, the phone's own speaker comes last. */
     private fun outputs(): JSONArray {
@@ -831,7 +908,7 @@ class MainActivity : ComponentActivity() {
         // the phone's own speaker as a choice means "stay here", even when Bluetooth is connected
         prefs.edit().putInt("outputId", id).apply()
         PlaybackService.player?.setPreferredAudioDevice(dev)
-        main.postDelayed({ web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }, 300)
+        main.postDelayed({ if (!pageGone) web.evaluateJavascript("window.musikDevices && window.musikDevices()", null) }, 300)
     }
 
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
@@ -862,7 +939,14 @@ class MainActivity : ComponentActivity() {
         VizTap.wanted = false
         main.removeCallbacks(ticker)
         controller?.removeListener(playerListener)
+        controller = null
         MediaController.releaseFuture(controllerFuture)
+        // the page's renderer and memory go with the screen; nothing may call the WebView after this
+        if (!pageGone) {
+            pageGone = true
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
+            runCatching { web.destroy() }
+        }
         super.onDestroy()
     }
 }

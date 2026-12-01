@@ -1,7 +1,7 @@
 //! Other platforms: per-user source settings, imported playlists (matched against the
 //! local library), fetching public playlist data, and share links.
 use crate::api::{
-    body_json, nf, serve_cover, serve_track, set_playlist_tracks, tracks_by_ids,
+    body_json, nf, serve_cover, serve_track, set_playlist_tracks, tracks_by_ids, write_playlist_tracks,
     with_likes, ApiError, Auth, AuthQ, St, R, TRACK_COLS,
 };
 use crate::db::now_ms;
@@ -169,16 +169,49 @@ async fn get_settings(State(st): State<St>, Auth(u, _): Auth) -> R {
 }
 async fn put_settings(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     let v: Value = body_json(req).await?;
-    if !v.is_object() {
+    let Value::Object(incoming) = v else {
         return Err(ApiError::new(400, "bad_json"));
+    };
+    // read, merge and write under one lock, off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let db = st.db.lock().unwrap();
+        let stored: Option<String> = db
+            .query_row("SELECT data FROM user_settings WHERE user_id = ?", [u.id], |r| r.get(0))
+            .optional()
+            .map_err(crate::api::db_err)?;
+        let merged = merge_settings(stored.and_then(|d| serde_json::from_str(&d).ok()), incoming);
+        let text = merged.to_string();
+        if text.len() > 64 * 1024 {
+            return Err(ApiError::new(413, "too_large"));
+        }
+        db.execute("INSERT INTO user_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data", params![u.id, text])
+            .map_err(crate::api::db_err)?;
+        Ok(Json(merged))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
+}
+/// The sent keys are laid over the stored settings, so keys the app did not send (for example
+/// because loading the settings failed and it only knew its defaults) are kept. "sources" is
+/// merged per platform, and a finished setup assistant stays finished.
+fn merge_settings(stored: Option<Value>, incoming: serde_json::Map<String, Value>) -> Value {
+    let mut out = match stored {
+        Some(Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    for (k, v) in incoming {
+        if k == "setupDone" && out.get(&k) == Some(&Value::Bool(true)) && v == Value::Bool(false) {
+            continue;
+        }
+        if k == "sources" {
+            if let (Some(Value::Object(old)), Value::Object(new)) = (out.get_mut(&k), &v) {
+                old.extend(new.clone());
+                continue;
+            }
+        }
+        out.insert(k, v);
     }
-    let text = v.to_string();
-    if text.len() > 64 * 1024 {
-        return Err(ApiError::new(413, "too_large"));
-    }
-    let db = st.db.lock().unwrap();
-    db.execute("INSERT INTO user_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data", params![u.id, text]).ok();
-    Ok(Json(v))
+    Value::Object(out)
 }
 
 // ---------- followed artists ----------
@@ -354,23 +387,20 @@ pub struct Matcher {
     by_title: HashMap<String, Vec<Local>>,
 }
 impl Matcher {
-    pub fn new(db: &Connection) -> Self {
+    pub fn try_new(db: &Connection) -> rusqlite::Result<Self> {
         let mut by_title: HashMap<String, Vec<Local>> = HashMap::new();
-        let mut st = db
-            .prepare("SELECT id, title, artist, album_artist, duration FROM tracks")
-            .unwrap();
-        let rows = st
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, f64>(4)?,
-                ))
-            })
-            .unwrap();
-        for (id, title, artist, aa, duration) in rows.filter_map(Result::ok) {
+        let mut st = db.prepare("SELECT id, title, artist, album_artist, duration FROM tracks")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, f64>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, title, artist, aa, duration) = row?;
             let mut artists = artist_tokens(&artist);
             artists.extend(artist_tokens(&aa));
             by_title.entry(norm(&title)).or_default().push(Local {
@@ -379,7 +409,7 @@ impl Matcher {
                 duration,
             });
         }
-        Matcher { by_title }
+        Ok(Matcher { by_title })
     }
     pub fn find(&self, title: &str, artist: &str, duration: f64) -> Option<i64> {
         let cands = self.by_title.get(&norm(title))?;
@@ -452,11 +482,12 @@ fn own_import(db: &Connection, uid: i64, id: i64) -> Result<(), ApiError> {
     .ok_or_else(nf)
 }
 
-fn write_items(db: &mut Connection, id: i64, source: &str, items: &[ItemIn]) {
-    let m = Matcher::new(db);
-    let tx = db.transaction().unwrap();
+/// Replaces the items of an import, inside the caller's transaction: on any error nothing changes
+/// once the caller drops it.
+fn write_items_in(tx: &Connection, id: i64, source: &str, items: &[ItemIn]) -> Result<(), ApiError> {
+    let m = Matcher::try_new(tx).map_err(crate::api::db_err)?;
     tx.execute("DELETE FROM import_items WHERE import_id = ?", [id])
-        .ok();
+        .map_err(crate::api::db_err)?;
     for (i, it) in items.iter().take(10000).enumerate() {
         let title = clip(&it.title, 300);
         if title.is_empty() {
@@ -472,14 +503,14 @@ fn write_items(db: &mut Connection, id: i64, source: &str, items: &[ItemIn]) {
             "INSERT INTO import_items (import_id, pos, source, ext_id, title, artist, album, duration, cover, url, track_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             params![id, i as i64, clip(src, 20), clip(&it.ext_id, 200), title, clip(&it.artist, 300), clip(&it.album, 300), it.duration.max(0.0), clip(&it.cover, 1000), clip(&it.url, 1000), local],
         )
-        .ok();
+        .map_err(crate::api::db_err)?;
     }
     tx.execute(
         "UPDATE imports SET updated = ? WHERE id = ?",
         params![now_ms(), id],
     )
-    .ok();
-    tx.commit().ok();
+    .map_err(crate::api::db_err)?;
+    Ok(())
 }
 
 async fn create_import(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
@@ -488,33 +519,44 @@ async fn create_import(State(st): State<St>, Auth(u, _): Auth, req: Request) -> 
     if name.is_empty() || b.items.is_empty() {
         return Err(ApiError::new(400, "empty_import"));
     }
-    let mut db = st.db.lock().unwrap();
-    let now = now_ms();
-    // the same playlist imported again updates the one already there instead of adding a copy
-    let url = clip(&b.url, 1000);
-    if !url.is_empty() {
-        let old: Option<i64> = db
-            .query_row("SELECT id FROM imports WHERE user_id = ? AND url = ? ORDER BY id LIMIT 1", params![u.id, url], |r| r.get(0))
-            .optional()
-            .unwrap_or(None);
-        if let Some(id) = old {
-            db.execute(
-                "UPDATE imports SET name = ?, cover = ?, meta = ? WHERE id = ?",
-                params![name, clip(&b.cover, 1000), meta_text(&b.meta), id],
-            )
-            .ok();
-            write_items(&mut db, id, &b.source, &b.items);
-            return Ok(Json(json!({ "id": id, "existing": true })));
+    // the database work (and the matcher it builds) blocks: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        let now = now_ms();
+        // the same playlist imported again updates the one already there instead of adding a copy
+        let url = clip(&b.url, 1000);
+        if !url.is_empty() {
+            let old: Option<i64> = db
+                .query_row("SELECT id FROM imports WHERE user_id = ? AND url = ? ORDER BY id LIMIT 1", params![u.id, url], |r| r.get(0))
+                .optional()
+                .map_err(crate::api::db_err)?;
+            if let Some(id) = old {
+                // name, cover and songs change together or not at all
+                let tx = db.transaction().map_err(crate::api::db_err)?;
+                tx.execute(
+                    "UPDATE imports SET name = ?, cover = ?, meta = ? WHERE id = ?",
+                    params![name, clip(&b.cover, 1000), meta_text(&b.meta), id],
+                )
+                .map_err(crate::api::db_err)?;
+                write_items_in(&tx, id, &b.source, &b.items)?;
+                tx.commit().map_err(crate::api::db_err)?;
+                return Ok(Json(json!({ "id": id, "existing": true })));
+            }
         }
-    }
-    db.execute(
-        "INSERT INTO imports (user_id, source, name, url, cover, created, updated, meta) VALUES (?,?,?,?,?,?,?,?)",
-        params![u.id, clip(&b.source, 20), name, clip(&b.url, 1000), clip(&b.cover, 1000), now, now, meta_text(&b.meta)],
-    )
-    .ok();
-    let id = db.last_insert_rowid();
-    write_items(&mut db, id, &b.source, &b.items);
-    Ok(Json(json!({ "id": id })))
+        // the new import and its songs are saved together: a failure leaves no empty import behind
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        tx.execute(
+            "INSERT INTO imports (user_id, source, name, url, cover, created, updated, meta) VALUES (?,?,?,?,?,?,?,?)",
+            params![u.id, clip(&b.source, 20), name, clip(&b.url, 1000), clip(&b.cover, 1000), now, now, meta_text(&b.meta)],
+        )
+        .map_err(crate::api::db_err)?;
+        let id = tx.last_insert_rowid();
+        write_items_in(&tx, id, &b.source, &b.items)?;
+        tx.commit().map_err(crate::api::db_err)?;
+        Ok(Json(json!({ "id": id })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 async fn replace_import(
@@ -524,30 +566,34 @@ async fn replace_import(
     req: Request,
 ) -> R {
     let b: ImportIn = body_json_big(req).await?;
-    let mut db = st.db.lock().unwrap();
-    own_import(&db, u.id, id)?;
-    if !b.name.trim().is_empty() {
-        db.execute(
-            "UPDATE imports SET name = ? WHERE id = ?",
-            params![clip(&b.name, 120), id],
-        )
-        .ok();
-    }
-    if b.meta.is_object() {
-        db.execute("UPDATE imports SET meta = ? WHERE id = ?", params![meta_text(&b.meta), id]).ok();
-    }
-    if !b.cover.trim().is_empty() {
-        db.execute("UPDATE imports SET cover = ? WHERE id = ?", params![clip(&b.cover, 1000), id]).ok();
-    }
-    if !b.items.is_empty() {
-        let src: String = db
-            .query_row("SELECT source FROM imports WHERE id = ?", [id], |r| {
-                r.get(0)
-            })
-            .unwrap_or_default();
-        write_items(&mut db, id, &src, &b.items);
-    }
-    Ok(Json(json!({ "id": id })))
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        own_import(&db, u.id, id)?;
+        // name, meta, cover and songs change together or not at all
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        if !b.name.trim().is_empty() {
+            tx.execute("UPDATE imports SET name = ? WHERE id = ?", params![clip(&b.name, 120), id])
+                .map_err(crate::api::db_err)?;
+        }
+        if b.meta.is_object() {
+            tx.execute("UPDATE imports SET meta = ? WHERE id = ?", params![meta_text(&b.meta), id])
+                .map_err(crate::api::db_err)?;
+        }
+        if !b.cover.trim().is_empty() {
+            tx.execute("UPDATE imports SET cover = ? WHERE id = ?", params![clip(&b.cover, 1000), id])
+                .map_err(crate::api::db_err)?;
+        }
+        if !b.items.is_empty() {
+            let src: String = tx
+                .query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0))
+                .map_err(crate::api::db_err)?;
+            write_items_in(&tx, id, &src, &b.items)?;
+        }
+        tx.commit().map_err(crate::api::db_err)?;
+        Ok(Json(json!({ "id": id })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 /// Up to 16 MB, imports can be large.
@@ -630,10 +676,10 @@ async fn append_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
     let b: ImportIn = body_json_big(req).await?;
     let mut db = st.db.lock().unwrap();
     own_import(&db, u.id, id)?;
-    let src: String = db.query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0)).unwrap_or_default();
-    let start: i64 = db.query_row("SELECT COALESCE(MAX(pos) + 1, 0) FROM import_items WHERE import_id = ?", [id], |r| r.get(0)).unwrap_or(0);
-    let m = Matcher::new(&db);
-    let tx = db.transaction().unwrap();
+    let src: String = db.query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0)).map_err(crate::api::db_err)?;
+    let start: i64 = db.query_row("SELECT COALESCE(MAX(pos) + 1, 0) FROM import_items WHERE import_id = ?", [id], |r| r.get(0)).map_err(crate::api::db_err)?;
+    let m = Matcher::try_new(&db).map_err(crate::api::db_err)?;
+    let tx = db.transaction().map_err(crate::api::db_err)?;
     let mut n = 0;
     for it in b.items.iter().take(2000) {
         let title = clip(&it.title, 300);
@@ -646,11 +692,11 @@ async fn append_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
             "INSERT INTO import_items (import_id, pos, source, ext_id, title, artist, album, duration, cover, url, track_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             params![id, start + n, clip(s, 20), clip(&it.ext_id, 200), title, clip(&it.artist, 300), clip(&it.album, 300), it.duration.max(0.0), clip(&it.cover, 1000), clip(&it.url, 1000), local],
         )
-        .ok();
+        .map_err(crate::api::db_err)?;
         n += 1;
     }
-    tx.execute("UPDATE imports SET updated = ? WHERE id = ?", params![now_ms(), id]).ok();
-    tx.commit().ok();
+    tx.execute("UPDATE imports SET updated = ? WHERE id = ?", params![now_ms(), id]).map_err(crate::api::db_err)?;
+    tx.commit().map_err(crate::api::db_err)?;
     Ok(Json(json!({ "ok": true, "added": n })))
 }
 
@@ -686,7 +732,7 @@ async fn delete_import(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i6
 async fn rematch(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
     let mut db = st.db.lock().unwrap();
     own_import(&db, u.id, id)?;
-    let m = Matcher::new(&db);
+    let m = Matcher::try_new(&db).map_err(crate::api::db_err)?;
     let rows: Vec<(i64, String, String, f64)> = {
         let mut s = db
             .prepare("SELECT pos, title, artist, duration FROM import_items WHERE import_id = ?")
@@ -698,7 +744,7 @@ async fn rematch(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) ->
             .collect();
         v
     };
-    let tx = db.transaction().unwrap();
+    let tx = db.transaction().map_err(crate::api::db_err)?;
     let mut matched = 0;
     for (pos, title, artist, dur) in rows {
         let local = m.find(&title, &artist, dur);
@@ -709,9 +755,9 @@ async fn rematch(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) ->
             "UPDATE import_items SET track_id = ? WHERE import_id = ? AND pos = ?",
             params![local, id, pos],
         )
-        .ok();
+        .map_err(crate::api::db_err)?;
     }
-    tx.commit().ok();
+    tx.commit().map_err(crate::api::db_err)?;
     Ok(Json(json!({ "matched": matched })))
 }
 
@@ -1830,7 +1876,7 @@ async fn lyrics(
         .optional()
         .unwrap_or(None)
         .ok_or_else(nf)?;
-    let (synced, plain, source) = tokio::task::spawn_blocking(move || {
+    let found = tokio::task::spawn_blocking(move || {
         let (path, title, artist, album, duration) = row;
         // 1. embedded
         if let Ok(tf) = lofty::read_from_path(&path) {
@@ -1849,16 +1895,21 @@ async fn lyrics(
                         } else {
                             strip_lrc(&text)
                         };
-                        return (synced, plain, "file".to_string());
+                        return Some((synced, plain, "file".to_string()));
                     }
                 }
             }
         }
-        // 2. LRCLIB
-        lrclib(&title, &artist, &album, duration)
+        // 2. LRCLIB (None: it could not be asked)
+        lrclib_checked(&title, &artist, &album, duration)
     })
     .await
-    .unwrap_or_default();
+    .ok()
+    .flatten();
+    // a miss is only remembered when LRCLIB answered; while it is down the next open asks again
+    let Some((synced, plain, source)) = found else {
+        return Ok(Json(json!({ "synced": "", "plain": "", "source": "" })));
+    };
     st.db
         .lock()
         .unwrap()
@@ -1873,6 +1924,10 @@ async fn lyrics(
 }
 /// LRCLIB lookup (free, no key): exact first, then a looser search. Returns (synced, plain, source).
 fn lrclib(title: &str, artist: &str, album: &str, duration: f64) -> (String, String, String) {
+    lrclib_checked(title, artist, album, duration).unwrap_or_default()
+}
+/// Like `lrclib`, but None when LRCLIB could not be reached (as opposed to "has no lyrics").
+fn lrclib_checked(title: &str, artist: &str, album: &str, duration: f64) -> Option<(String, String, String)> {
     let enc = |s: &str| -> String {
         s.bytes()
             .map(|b| {
@@ -1885,7 +1940,7 @@ fn lrclib(title: &str, artist: &str, album: &str, duration: f64) -> (String, Str
             .collect()
     };
     if title.trim().is_empty() {
-        return Default::default();
+        return Some(Default::default());
     }
     let mut url = format!(
         "https://lrclib.net/api/get?track_name={}&artist_name={}",
@@ -1898,28 +1953,32 @@ fn lrclib(title: &str, artist: &str, album: &str, duration: f64) -> (String, Str
     if duration > 0.0 {
         url += &format!("&duration={}", duration.round() as i64);
     }
-    let got = http_get(&url).ok().or_else(|| {
-        let list = http_get(&format!(
-            "https://lrclib.net/api/search?track_name={}&artist_name={}",
-            enc(title),
-            enc(artist)
-        ))
-        .ok()?;
-        list.as_array()?
-            .iter()
-            .find(|v| {
-                duration <= 0.0 || (v["duration"].as_f64().unwrap_or(0.0) - duration).abs() < 8.0
-            })
-            .cloned()
-    });
+    let got = match http_get(&url) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            let list = match http_get(&format!(
+                "https://lrclib.net/api/search?track_name={}&artist_name={}",
+                enc(title),
+                enc(artist)
+            )) {
+                Ok(l) => l,
+                // the search failed: unreachable, not "no lyrics", even when the exact lookup said 404
+                // (the search is looser and might still have found it), so nothing is cached as a miss
+                Err(_) => return None,
+            };
+            list.as_array()
+                .and_then(|a| a.iter().find(|v| duration <= 0.0 || (v["duration"].as_f64().unwrap_or(0.0) - duration).abs() < 8.0))
+                .cloned()
+        }
+    };
     if let Some(v) = got {
         let synced = v["syncedLyrics"].as_str().unwrap_or("").to_string();
         let plain = v["plainLyrics"].as_str().unwrap_or("").to_string();
         if !synced.is_empty() || !plain.is_empty() {
-            return (synced, plain, "lrclib".to_string());
+            return Some((synced, plain, "lrclib".to_string()));
         }
     }
-    Default::default()
+    Some(Default::default())
 }
 
 /// Lyrics for a song from another platform: ?title=&artist=&duration= (not cached, LRCLIB only).
@@ -2230,11 +2289,14 @@ fn share_invite(db: &Connection, token: &str) -> Value {
 }
 /// Add someone to a playlist with the role of the invitation. An invitation never takes rights
 /// away: a contributor who opens a listener link stays a contributor.
-fn add_member(db: &Connection, pid: i64, uid: i64, role: &str) {
-    db.execute("INSERT OR IGNORE INTO playlist_members (playlist_id, user_id, added, role) VALUES (?,?,?,?)", params![pid, uid, now_ms(), role]).ok();
+fn add_member(db: &Connection, pid: i64, uid: i64, role: &str) -> Result<(), ApiError> {
+    db.execute("INSERT OR IGNORE INTO playlist_members (playlist_id, user_id, added, role) VALUES (?,?,?,?)", params![pid, uid, now_ms(), role])
+        .map_err(crate::api::db_err)?;
     if role == "edit" {
-        db.execute("UPDATE playlist_members SET role = 'edit' WHERE playlist_id = ? AND user_id = ?", params![pid, uid]).ok();
+        db.execute("UPDATE playlist_members SET role = 'edit' WHERE playlist_id = ? AND user_id = ?", params![pid, uid])
+            .map_err(crate::api::db_err)?;
     }
+    Ok(())
 }
 fn share_is_collab(db: &Connection, token: &str) -> bool {
     db.query_row("SELECT kind IN ('collab','listener') FROM shares WHERE token = ?", [token], |r| r.get(0)).unwrap_or(false)
@@ -2254,7 +2316,7 @@ async fn join_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<St
         .ok_or_else(nf)?;
     let role = if kind == "collab" { "edit" } else { "listen" };
     if owner != u.id {
-        add_member(&db, pid, u.id, role);
+        add_member(&db, pid, u.id, role)?;
     }
     Ok(Json(json!({ "kind": "playlist", "id": pid, "name": name, "role": role })))
 }
@@ -2287,12 +2349,16 @@ async fn signup_share(State(st): State<St>, Path(token): Path<String>, req: Requ
         if used >= 25 {
             return Err(ApiError::new(403, "invite_used_up"));
         }
-        let u = crate::auth::create_user(&db, &b.name, &b.password, false)?;
+        // account, signup count and session in one go: a failed step makes no account
+        let tx = db.unchecked_transaction().map_err(crate::api::db_err)?;
+        let u = crate::auth::create_user(&tx, &b.name, &b.password, false)?;
         let now = now_ms();
-        db.execute("INSERT OR IGNORE INTO share_signups (token, user_id, created) VALUES (?,?,?)", params![token, u.id, now]).ok();
+        tx.execute("INSERT OR IGNORE INTO share_signups (token, user_id, created) VALUES (?,?,?)", params![token, u.id, now])
+            .map_err(crate::api::db_err)?;
         let role = if kind == "collab" { "edit" } else { "listen" };
-        add_member(&db, pid, u.id, role);
-        let session = crate::auth::issue(&db, u.id, if b.client.is_empty() { "Invite" } else { &b.client });
+        add_member(&tx, pid, u.id, role)?;
+        let session = crate::auth::issue(&tx, u.id, if b.client.is_empty() { "Invite" } else { &b.client })?;
+        tx.commit().map_err(crate::api::db_err)?;
         Ok(Json(json!({ "token": session, "user": u, "playlist": { "id": pid, "name": name }, "role": role })))
     })
     .await
@@ -2328,76 +2394,89 @@ async fn public_song(State(st): State<St>, Path((token, k)): Path<(String, usize
 /// Save a shared playlist / album / song into the own library: as a playlist when every song
 /// is on this server, otherwise as an imported playlist (platform songs stay playable there).
 async fn save_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<String>) -> R {
-    let mut db = st.db.lock().unwrap();
-    let (title, _, kind, tracks, ext) = resolve_share(&db, &token)?;
-    let now = now_ms();
-    // a single song goes to "Liked Songs", like the heart in the app
-    if kind == "track" {
-        if let Some(id) = tracks.first().and_then(|t| t["id"].as_i64()) {
-            db.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![u.id, id, now]).ok();
-            return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+    // the database work (and the matcher it builds) blocks: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        let (title, _, kind, tracks, ext) = resolve_share(&db, &token)?;
+        let now = now_ms();
+        // a single song goes to "Liked Songs", like the heart in the app
+        if kind == "track" {
+            if let Some(id) = tracks.first().and_then(|t| t["id"].as_i64()) {
+                db.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![u.id, id, now])
+                    .map_err(crate::api::db_err)?;
+                return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+            }
+            if let Some(e) = ext.first() {
+                let src = e["source"].as_str().unwrap_or("");
+                let ext_id = e["ext_id"].as_str().unwrap_or("");
+                let key = format!("{src}:{ext_id}");
+                let player = match src { "ytmusic" => "youtube", "spotify" => "ytfind", s => s };
+                let data = json!({ "id": key, "title": e["title"], "artist": e["artist"], "album": e["album"], "duration": e["duration"], "cover": e["cover"], "ext": { "source": src, "player": player, "id": ext_id, "url": e["url"] } });
+                db.execute(
+                    "INSERT INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?) ON CONFLICT(user_id, key) DO UPDATE SET data = excluded.data",
+                    params![u.id, key, data.to_string(), now],
+                )
+                .map_err(crate::api::db_err)?;
+                return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+            }
         }
-        if let Some(e) = ext.first() {
-            let src = e["source"].as_str().unwrap_or("");
-            let ext_id = e["ext_id"].as_str().unwrap_or("");
-            let key = format!("{src}:{ext_id}");
-            let player = match src { "ytmusic" => "youtube", "spotify" => "ytfind", s => s };
-            let data = json!({ "id": key, "title": e["title"], "artist": e["artist"], "album": e["album"], "duration": e["duration"], "cover": e["cover"], "ext": { "source": src, "player": player, "id": ext_id, "url": e["url"] } });
-            db.execute(
-                "INSERT INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?) ON CONFLICT(user_id, key) DO UPDATE SET data = excluded.data",
-                params![u.id, key, data.to_string(), now],
+        if ext.is_empty() {
+            let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
+            if ids.len() > crate::api::PLAYLIST_MAX {
+                return Err(ApiError::new(409, "playlist_full"));
+            }
+            let tx = db.transaction().map_err(crate::api::db_err)?;
+            tx.execute(
+                "INSERT INTO playlists (user_id, name, created, updated) VALUES (?,?,?,?)",
+                params![u.id, clip(&title, 120), now, now],
             )
-            .ok();
-            return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+            .map_err(crate::api::db_err)?;
+            let pid = tx.last_insert_rowid();
+            write_playlist_tracks(&tx, pid, &ids).map_err(crate::api::db_err)?;
+            tx.commit().map_err(crate::api::db_err)?;
+            return Ok(Json(
+                json!({ "kind": "playlist", "id": pid, "name": title, "tracks": ids.len() }),
+            ));
         }
-    }
-    if ext.is_empty() {
-        let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
-        db.execute(
-            "INSERT INTO playlists (user_id, name, created, updated) VALUES (?,?,?,?)",
-            params![u.id, clip(&title, 120), now, now],
+        let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let mut items: Vec<ItemIn> = tracks
+            .iter()
+            .map(|t| ItemIn {
+                source: "local".into(),
+                ext_id: String::new(),
+                title: s(&t["title"]),
+                artist: s(&t["artist"]),
+                album: s(&t["album"]),
+                duration: t["duration"].as_f64().unwrap_or(0.0),
+                cover: String::new(),
+                url: String::new(),
+            })
+            .collect();
+        items.extend(ext.iter().map(|e| ItemIn {
+            source: s(&e["source"]),
+            ext_id: s(&e["ext_id"]),
+            title: s(&e["title"]),
+            artist: s(&e["artist"]),
+            album: s(&e["album"]),
+            duration: e["duration"].as_f64().unwrap_or(0.0),
+            cover: s(&e["cover"]),
+            url: s(&e["url"]),
+        }));
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        tx.execute(
+            "INSERT INTO imports (user_id, source, name, url, cover, created, updated) VALUES (?,?,?,?,?,?,?)",
+            params![u.id, "share", clip(&title, 120), format!("/s/{token}"), "", now, now],
         )
         .map_err(crate::api::db_err)?;
-        let pid = db.last_insert_rowid();
-        set_playlist_tracks(&mut db, pid, &ids).map_err(crate::api::db_err)?;
-        return Ok(Json(
-            json!({ "kind": "playlist", "id": pid, "name": title, "tracks": ids.len() }),
-        ));
-    }
-    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let mut items: Vec<ItemIn> = tracks
-        .iter()
-        .map(|t| ItemIn {
-            source: "local".into(),
-            ext_id: String::new(),
-            title: s(&t["title"]),
-            artist: s(&t["artist"]),
-            album: s(&t["album"]),
-            duration: t["duration"].as_f64().unwrap_or(0.0),
-            cover: String::new(),
-            url: String::new(),
-        })
-        .collect();
-    items.extend(ext.iter().map(|e| ItemIn {
-        source: s(&e["source"]),
-        ext_id: s(&e["ext_id"]),
-        title: s(&e["title"]),
-        artist: s(&e["artist"]),
-        album: s(&e["album"]),
-        duration: e["duration"].as_f64().unwrap_or(0.0),
-        cover: s(&e["cover"]),
-        url: s(&e["url"]),
-    }));
-    db.execute(
-        "INSERT INTO imports (user_id, source, name, url, cover, created, updated) VALUES (?,?,?,?,?,?,?)",
-        params![u.id, "share", clip(&title, 120), format!("/s/{token}"), "", now, now],
-    )
-    .map_err(crate::api::db_err)?;
-    let id = db.last_insert_rowid();
-    write_items(&mut db, id, "share", &items);
-    Ok(Json(
-        json!({ "kind": "import", "id": id, "name": title, "tracks": items.len() }),
-    ))
+        let id = tx.last_insert_rowid();
+        write_items_in(&tx, id, "share", &items)?;
+        tx.commit().map_err(crate::api::db_err)?;
+        Ok(Json(
+            json!({ "kind": "import", "id": id, "name": title, "tracks": items.len() }),
+        ))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 fn share_track_id(st: &St, token: &str, i: usize) -> Result<i64, ApiError> {
@@ -2439,7 +2518,7 @@ mod tests {
     fn matches_library() {
         let db = crate::db::open(None).unwrap();
         db.execute("INSERT INTO tracks (path, title, artist, album, duration, size, mtime, added) VALUES ('/a.mp3', 'Nightdrive', 'Neon Coast', 'Nightdrive', 200, 1, 0, 0)", []).unwrap();
-        let m = Matcher::new(&db);
+        let m = Matcher::try_new(&db).unwrap();
         assert!(m
             .find("Nightdrive (Official Video)", "Neon Coast - Topic", 0.0)
             .is_some());
@@ -2489,15 +2568,16 @@ async fn store_start(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>
             .collect();
         v
     };
+    let total = items.len();
+    let first = json!({ "state": "loading", "done": 0, "total": total, "failed": 0, "vid": "", "part": 0.0 });
     {
-        let m = store_map().lock().unwrap();
+        // checked and claimed under one lock, so two presses never start two downloads
+        let mut m = store_map().lock().unwrap();
         if let Some(v) = m.get(&id).filter(|v| v["state"] == "loading") {
             return Ok(Json(v.clone()));
         }
+        m.insert(id, first.clone());
     }
-    let total = items.len();
-    let first = json!({ "state": "loading", "done": 0, "total": total, "failed": 0, "vid": "", "part": 0.0 });
-    store_map().lock().unwrap().insert(id, first.clone());
     let uid = u.id;
     std::thread::spawn(move || {
         let dir = base.join("Streyn");
