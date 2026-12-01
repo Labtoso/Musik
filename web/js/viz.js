@@ -229,8 +229,11 @@ export class Visualizer {
   #ring(g, w, h, dpr, bass) {
     const cx = w / 2;
     const cy = h / 2;
-    // the canvas is 136% of the cover box (CSS), the ring keeps its size relative to the box
-    const side = Math.min(w, h) / 1.36;
+    // the ring is measured on the cover itself, so cover, gap and bars keep the same proportions at every window size
+    // (the box around the cover is not square when the window is large, and the gap would grow with it)
+    const cov = this.box?.querySelector('.cover.huge');
+    const cs = cov ? Math.min(cov.offsetWidth, cov.offsetHeight) * dpr : 0;
+    const side = cs > 0 ? Math.min(cs, Math.min(w, h) / 1.36) : Math.min(w, h) / 1.36;
     const r0 = side * 0.33 * (1 + bass * 0.04);
     const len = side * 0.16;
     const n = 96;
