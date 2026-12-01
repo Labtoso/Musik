@@ -933,6 +933,12 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 html.lg-wall[data-theme='glass'] body::before, html.lg-wall[data-theme='glass'][data-mode='light'] body::before { filter: none; }
 /* the page could not keep up with the drift (no graphics acceleration): the lights stay where they are */
 html.lg-still[data-theme='glass'] body::before { animation-play-state: paused; }
+/* Linux app without a graphics card (html.nogpu): every frame is drawn by the processor. The lights stand still from
+   the start and the soft blurred shadows go (the thin rims stay): together they cost the most while scrolling. */
+html.nogpu[data-theme='glass'] body::before { animation-play-state: paused; }
+html.nogpu[data-theme='glass'] :is(.side, .player, .bottomnav, .menu, .toast, .modal, .fs-queue, .devsheet) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
+html.nogpu[data-theme='glass'] :is(.player, .bottomnav) .ic { filter: none; }
+html.nogpu[data-theme='glass'] #content :not(:focus-visible) { box-shadow: none !important; }
 @keyframes lg-drift {
   0% { transform: translate3d(-3%, -2%, 0) rotate(0deg) scale(1); }
   50% { transform: translate3d(4%, 3%, 0) rotate(8deg) scale(1.08); }
@@ -1624,6 +1630,8 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .tl-row > div { min-width: 0; display: grid; }
 .tl-row b, .tl-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-row small { color: var(--muted); }
+.tastelist .tl-head { margin: 10px 2px 2px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.tastelist .tl-head:first-child { margin-top: 0; }
 /* other devices of the account */
 .ds-acc h4 { margin-top: 18px; }
 .ds-row.acc { display: flex; align-items: center; gap: 12px; cursor: pointer; }
