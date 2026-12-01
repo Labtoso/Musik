@@ -7978,8 +7978,9 @@ async function updateFlow() {
     }
     return;
   }
-  // desktop and phone share the release number, so both are pointed to the update when the server is newer
-  if (vNewer(info.version, app.v)) {
+  // the phone app is pointed to the update when the server is newer; the desktop app installs only published
+  // releases, so the release-aware bar below (autoUpdateCheck) covers it and a server ahead of the release never offers a reinstall
+  if (app.kind !== 'desktop' && vNewer(info.version, app.v)) {
     const bar = document.createElement('div');
     bar.className = 'updbar';
     bar.innerHTML = `${icon('download')}<span><b>${t('updAppOld')}</b> ${t('updAppOldHint', { app: app.v, server: info.version })}</span><button class="btn sm primary" data-updapp>${t('updNow')}</button><button class="icon-btn sm" data-x title="${t('close')}">${icon('close')}</button>`;
