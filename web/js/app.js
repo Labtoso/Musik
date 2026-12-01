@@ -3082,7 +3082,7 @@ views.cplaylist = async (params) => {
   state.detail = { cplaylist: tracks };
   state.spPending = { source: 'deezer', name: r.name, cover: r.cover || '', items: r.items || [], url: 'https://www.deezer.com/playlist/' + params.get('id') };
   const total = tracks.reduce((n, x) => n + (x.duration || 0), 0);
-  return detailHeader({ coverId: cid, kind: t('playlist'), title: r.name, sub: `${songCount(tracks.length)}${total ? ', ' + fmtLong(total) : ''}`, actions: tracks.length ? listActions('cplaylist') + `<button class="icon-btn lg" data-preload="cplaylist" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('cp' + String(params.get('id') || '').replace(/\W/g, ''), 'cplaylist', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>` : '' }) + trackList(tracks);
+  return detailHeader({ coverId: cid, kind: t('playlist'), title: r.name, sub: `${songCount(tracks.length)}${total ? ', ' + fmtLong(total) : ''}`, actions: tracks.length ? listActions('cplaylist') + `<button class="icon-btn lg" data-preload="cplaylist" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('cp' + String(params.get('id') || '').replace(/\W/g, ''), 'cplaylist', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>` : '' }) + trackList(tracks, { playlist: true });
 };
 views.spartist = async (params) => {
   const id = params.get('id') || '';
@@ -3145,7 +3145,7 @@ views.spplaylist = async (params) => {
       title: r.name,
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${count}, ${fmtLong(total)}`,
       actions: eps.length ? `<button class="playround podplay" data-epplay="${'pl' + id}:0" title="${t('play')}">${icon('play')}</button>` : ''
-    }) + (eps.length ? episodeList(eps, { showName: true, key: 'pl' + id }) : '') + (tracks.length ? trackList(tracks) : '') +
+    }) + (eps.length ? episodeList(eps, { showName: true, key: 'pl' + id }) : '') + (tracks.length ? trackList(tracks, { playlist: true }) : '') +
       (gone.length ? `<div class="sp-gone"><p class="muted small">${t('podOnlySpotify', { n: gone.length })}</p>${gone.map((g) => `<a class="sp-hint" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.title)} <span class="muted">· ${esc(g.showTitle)}</span></a>`).join('')}</div>` : '');
   }
   return detailHeader({
@@ -3154,7 +3154,7 @@ views.spplaylist = async (params) => {
     title: r.name,
     sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(tracks.length)}, ${fmtLong(total)}`,
     actions: listActions('sppl') + `<button class="icon-btn lg" data-preload="sppl" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('sp_' + id, 'sppl', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>`
-  }) + trackList(tracks);
+  }) + trackList(tracks, { playlist: true });
 };
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-spsave]') || !state.spPending) return;
@@ -3463,7 +3463,7 @@ views.recent = async () => {
 
 views.likes = async () => {
   const [local] = await Promise.all([get('/api/likes'), loadExtLikes()]);
-  const tracks = [...[...extLikes.values()].map(histTrack), ...local];
+  const tracks = [...[...extLikes.values()].map((x) => ({ ...histTrack(x), added: x.liked_at })), ...local];
   state.detail = { likes: tracks };
   return (
     detailHeader({ coverId: likesArtKey(), kind: t('playlist'), title: settings.likesName || t('likes'), edit: `likes:${conn.user?.id || 0}`, sub: (settings.likesDesc ? `<span class="dh-desc">${esc(settings.likesDesc)}</span>` : '') + songCount(tracks.length), actions: listActions('likes') + `<button class="icon-btn lg" data-preload="likes" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('likes', 'likes', t('likes')) }).replace(
@@ -4371,7 +4371,7 @@ views.imported = async (params, id) => {
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
       actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + (r.items.length ? `<button class="icon-btn lg m-only" data-pledit="import:${r.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
-    }) + trackList(tracks)
+    }) + trackList(tracks, { playlist: true })
   );
 };
 // ---------- lyrics ----------
