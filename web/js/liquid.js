@@ -154,6 +154,8 @@ export function morphOut(el, anchor) {
 let fsAnim = null;
 /** Opens or closes the full-screen player `el` as a glass shape that grows from (or melts into) the mini player `from`. */
 export function fsMorph(el, open, from) {
+  // whatever happens next, a morph that is still running gives its styles back first
+  fsStop(el);
   if (!on() || reduced() || !el || !from || typeof el.animate !== 'function') return;
   const r = from.getBoundingClientRect();
   if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight) return;
@@ -165,8 +167,6 @@ export function fsMorph(el, open, from) {
     ? [{ clipPath: small, opacity: 0.5 }, { opacity: 1, offset: 0.35 }, { clipPath: big, opacity: 1 }]
     : [{ clipPath: big, opacity: 1 }, { clipPath: small, opacity: 0.2 }];
   // a morph that is still running hands over cleanly, so its styles never stay behind
-  fsAnim?.cancel();
-  fsAnim = null;
   let anim;
   try {
     // closing keeps its last frame until the styles are back, so the full-size player never flashes up for a frame
@@ -178,7 +178,8 @@ export function fsMorph(el, open, from) {
   fsAnim = anim;
   // only once the animation runs: the slide of the other themes is held while the shape morphs, visibility stays on until the shape is gone
   el.style.transition = 'none';
-  el.style.transform = 'none';
+  // a swipe that is running owns the transform
+  if (!swiping(el)) el.style.transform = 'none';
   el.style.visibility = 'visible';
   anim.finished.then(() => {
     // a newer morph owns the styles now
@@ -195,9 +196,20 @@ export function fsMorph(el, open, from) {
 }
 
 // back to the theme's own state while transitions are still off, so the closed player does not slide out a second time
+const swiping = (el) => el.classList.contains('dragging') || el.classList.contains('settling');
+
+/** Ends a big player morph that is still running and gives the theme its own styles back (also when the next change is not animated). */
+export function fsStop(el) {
+  if (!fsAnim || !el) return;
+  const anim = fsAnim;
+  fsAnim = null;
+  fsReset(el);
+  anim.cancel();
+}
+
 function fsReset(el) {
   // a swipe that is running owns the transform: the swipe clears it when it ends
-  if (!el.classList.contains('dragging') && !el.classList.contains('settling')) el.style.transform = '';
+  if (!swiping(el)) el.style.transform = '';
   el.style.visibility = '';
   void el.offsetWidth;
   el.style.transition = '';

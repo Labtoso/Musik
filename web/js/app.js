@@ -7,7 +7,7 @@ import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { colorFromUrl } from './dyncolor.js';
-import { lensSettle, morphIn, morphOut, fsMorph } from './liquid.js';
+import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
 
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
@@ -5596,7 +5596,12 @@ function openFs(open, fromHistory = false, animate = true) {
   $('#fs').classList.toggle('open', open);
   // Liquid Glass: the big player grows out of the mini player and melts back into it
   // a failed morph must never stop the history bookkeeping below
-  if (animate && open !== was) { try { fsMorph($('#fs'), open, $('.player')); } catch (e) { console.warn('fsMorph', e); } }
+  if (open !== was) {
+    try {
+      if (animate) fsMorph($('#fs'), open, $('.player'));
+      else fsStop($('#fs'));
+    } catch (e) { console.warn('fsMorph', e); }
+  }
   // the big player's bar and times are not kept up to date while it is closed (see renderTime)
   if (open) renderTime();
   if (open) fitFsCover();
