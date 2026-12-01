@@ -1376,8 +1376,10 @@ async function toggleLike(tr) {
 /** Columns in song lists, picked in Settings → Look. */
 const COLS = ['cover', 'artist', 'album', 'source', 'duration', 'year', 'genre', 'added'];
 const COLS_DEFAULT = ['cover', 'artist', 'album', 'source', 'duration'];
+const COLS_GREEN = ['cover', 'artist', 'album', 'added', 'duration'];
 function cols() {
-  const c = Array.isArray(prefs.cols) ? prefs.cols.filter((x) => COLS.includes(x)) : COLS_DEFAULT;
+  // plain Green: album and date added like the original, no source column
+  const c = Array.isArray(prefs.cols) ? prefs.cols.filter((x) => COLS.includes(x)) : gPure() ? COLS_GREEN : COLS_DEFAULT;
   return new Set(c);
 }
 function fmtDate(ms) {
@@ -1407,6 +1409,8 @@ function trackList(tracks, { numbers = false, album = true, reasons = false, pla
   keepList('lists', id);
   const cur = player.current?.id;
   const c = cols();
+  // plain Green shows the date added only in playlists, like the original
+  if (!Array.isArray(prefs.cols) && gPure() && !playlistId && !reorder) c.delete('added');
   const showAlb = album && c.has('album');
   const extra = ['year', 'genre', 'added'].filter((k) => c.has(k));
   // grid: lead, title, [album], [extras], side, [duration], more
@@ -3488,10 +3492,12 @@ views.playlist = async (params, id) => {
         (edit ? `<button class="icon-btn lg" data-pladd="${pl.id}" title="${t('addSongs')}">${icon('plus')}</button>` : '') +
         `<button class="icon-btn lg" data-preload="pl" title="${t('preload')}">${icon('bolt')}</button>` +
         offBtn('pl' + pl.id, 'pl', pl.name) +
-        `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon('share')}</button>` +
+        `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon(gOn() ? 'userPlus' : 'share')}</button>` +
         (pl.mine !== false ? `<button class="icon-btn lg" data-edit="playlist:${pl.id}" title="${t('editDetails')}">${icon('edit')}</button>` : '') +
         (pl.mine !== false && pl.tracks.length ? `<button class="icon-btn lg m-only" data-pledit="playlist:${pl.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') +
-        `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>`
+        `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>` +
+        // desktop Green: Add and Name and details as chips under the toolbar, like the original
+        (gOn() && edit && pl.mine !== false ? `<div class="g-chips"><button class="chip" data-pladd="${pl.id}">${icon('plus')}${t('add')}</button><button class="chip" data-edit="playlist:${pl.id}">${icon('edit')}${t('editDetails')}</button></div>` : '')
     }) + members + readOnly + trackList(pl.tracks, { playlistId: edit ? pl.id : null, reorder: pl.mine !== false })
   );
 };
@@ -7869,7 +7875,8 @@ async function renderUpdates(force) {
   const both = appAvail && u.available && u.admin && u.how === 'self';
   box.innerHTML =
     (both ? `<div class="upd-row upd-all"><div><b>${t('updAll')}</b><span class="muted small">${t('updAllHint')}</span></div><button class="btn primary" data-updall>${t('updAllBtn')}</button></div>` : '') +
-    (app ? row(t(app.kind === 'android' ? 'updAndroid' : 'updDesktop'), app.v, appAvail, appAvail ? `<button class="btn ${both ? '' : 'primary'}" data-updapp>${t('updNow')}</button>` : '', appLatest) : '') +
+    // desktop and phone always show the same number: an up-to-date desktop app shows the release it belongs to
+    (app ? row(t(app.kind === 'android' ? 'updAndroid' : 'updDesktop'), app.kind === 'desktop' && !appAvail && latest && vNewer(latest, app.v) ? latest : app.v, appAvail, appAvail ? `<button class="btn ${both ? '' : 'primary'}" data-updapp>${t('updNow')}</button>` : '', appLatest) : '') +
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
