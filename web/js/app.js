@@ -400,7 +400,7 @@ document.addEventListener('keydown', (e) => {
 });
 function themePicker() {
   const cur = curTheme();
-  return `<div class="themesplus"><div><b>${t('themesPlus')}</b><small>${t('themesPlusHint')}</small></div>${sw('themesplus', !!prefs.themesPlus)}</div><div class="themes">${themeList().map(
+  return `<div class="themesplus"><div><b>${t('themesPlus')}</b><small>${t('themesPlusHint')}</small></div>${sw('themesplus', !!prefs.themesPlus, t('themesPlus'))}</div><div class="themes">${themeList().map(
     (k) => `<button type="button" class="themeopt ${k === cur ? 'on' : ''}" data-theme-pick="${k}"><span class="themeprev ${k}"><i></i><i></i><i></i><b></b></span><span class="themename">${t('theme_' + k)}</span></button>`
   ).join('')}</div>`;
 }
@@ -7009,9 +7009,9 @@ function devicesHtmlInner() {
     return (
       setRow(t('devOutput'), `<div class="devlist">${list.map((d) => line(DEV_ICON[d.kind] || 'speaker', d.name || t('dev_' + d.kind), d.active, A.setOutput ? `data-pickdev="${esc(String(d.id ?? ''))}"` : '')).join('') || line('phone', t('dev_phone'), true)}</div>`, { hint: t('devOutputHint'), wide: true, keys: 'bluetooth kopfhörer headphones lautsprecher speaker ausgabe output gerät device' }) +
       setRow(t('devSwitch'), `<div class="stack"><button class="btn" data-devout>${icon('speaker')}${t('devSwitchBtn')}</button><button class="btn" data-devbt>${icon('bluetooth')}${t('devBtSettings')}</button></div>`, { hint: t('devSwitchHint'), keys: 'bluetooth verbinden connect koppeln pair' }) +
-      setRow(t('devPause'), sw('devpause', A.getPlayPref('pauseOnDisconnect')), { hint: t('devPauseHint'), keys: 'bluetooth pause trennen disconnect' }) +
-      setRow(t('devResume'), sw('devresume', A.getPlayPref('resumeOnConnect')), { hint: t('devResumeHint'), keys: 'bluetooth weiter resume verbinden auto' }) +
-      setRow(t('devKeepApps'), sw('devkeepapps', A.getPlayPref('keepWithApps')), { hint: t('devKeepAppsHint'), keys: 'spiel game app pause stopp stop fokus focus weiter keep hintergrund background' }) +
+      setRow(t('devPause'), sw('devpause', A.getPlayPref('pauseOnDisconnect'), t('devPause')), { hint: t('devPauseHint'), keys: 'bluetooth pause trennen disconnect' }) +
+      setRow(t('devResume'), sw('devresume', A.getPlayPref('resumeOnConnect'), t('devResume')), { hint: t('devResumeHint'), keys: 'bluetooth weiter resume verbinden auto' }) +
+      setRow(t('devKeepApps'), sw('devkeepapps', A.getPlayPref('keepWithApps'), t('devKeepApps')), { hint: t('devKeepAppsHint'), keys: 'spiel game app pause stopp stop fokus focus weiter keep hintergrund background' }) +
       (A.resetAsks ? setRow(t('askAgain'), `<button class="btn" data-resetasks>${t('askAgainBtn')}</button>`, { hint: t('askAgainHint'), keys: 'erlaubnis permission fragen ask nein no mikrofon benachrichtigung notification' }) : '')
     );
   }
@@ -7699,7 +7699,7 @@ document.addEventListener('change', (e) => {
 function setCard(id, ic, title, rows) {
   return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><h3>${icon(ic)}<span>${title}</span></h3>${rows}</section>`;
 }
-const sw = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span></span></label>`;
+const sw = (id, on, label = '') => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}${label ? ` aria-label="${esc(label)}"` : ''}><span></span></label>`;
 // settings kept in prefs: a switch, a slider with its value, a row of choices
 const pct = (v) => Math.round(Number(v) * 100) + ' %';
 const pv = (k, d) => (prefs[k] ?? d);
@@ -7840,16 +7840,17 @@ async function renderSettings() {
       setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true }) +
       `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
       setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
-      setRow(t('oled'), sw('oledsw', !!prefs.oled), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
+      setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
       setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker green grün', wide: true }) +
       setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
-      setRow(t('dynColor'), sw('dyncolor', prefs.dynamic), { hint: t('dynColorHint'), keys: t('look') }) +
+      setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: t('look') }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
+      (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '') +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true })),
     setCard('playback', 'play', t('playback'),
-      setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay), { hint: t('autoplay'), keys: 'autoplay radio' }) +
+      setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
       setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, (v) => (Number(v) ? v + ' s' : t('off'))), { hint: t('crossfadeHint'), keys: 'crossfade überblendung übergang fade gapless' }) +
       setRow(t('normalize'), psw('normalize', false), { hint: t('normalizeHint'), keys: 'lautstärke normalisieren normalize volume loudness gleiche' }) +
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
@@ -8223,6 +8224,15 @@ document.addEventListener('click', async (e) => {
   } catch (err) {
     toast(errorText(err));
   }
+});
+document.addEventListener('change', (e) => {
+  // Linux app: drawing with or without the graphics card; the app restarts to switch (like Spotify's setting)
+  if (e.target.id === 'hwaccel') window.musikDesktop?.setGpu?.(e.target.checked);
+});
+// the Linux app could not switch (settings not writable, or a WEBKIT_DISABLE_COMPOSITING_MODE of the user's own wins)
+addEventListener('musik-gpu', (e) => {
+  document.querySelectorAll('#hwaccel').forEach((x) => (x.checked = !!window.musikDesktop?.gpu));
+  toast(t(e.detail === 'env' ? 'hwAccelEnv' : 'hwAccelFail'));
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'oledsw') {
@@ -9155,6 +9165,8 @@ function buildShell() {
   const nav = (key, ic, label) => `<a href="#/${key}" data-nav="${key}">${icon(ic)}<span>${label}</span></a>`;
   const frameless = !!window.musikDesktop?.frameless;
   document.documentElement.classList.toggle('frameless', frameless);
+  // Linux app drawing without a graphics card: Liquid Glass leaves out what costs most there (style.css, html.nogpu)
+  document.documentElement.classList.toggle('nogpu', window.musikDesktop?.gpu === false);
   $('#app').innerHTML = `
   ${`<div class="titlebar${frameless ? '' : ' tb-web'}" data-drag>
     <div class="tb-left"><button class="tb-more gonly" data-appmenu title="${t('gAppMenu')}">${icon('more')}</button><a class="tb-logo home-logo" href="#/home" title="${t('home')}" aria-label="${t('home')}"><span class="brandmark" aria-hidden="true"></span></a><button class="tb-btn" data-hist="-1" title="${t('back')}">${icon('back')}</button><button class="tb-btn fwd" data-hist="1" title="${t('forward')}">${icon('back')}</button></div>
