@@ -73,10 +73,11 @@ class FocusKeeper(
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
             if (stopped || !player.playWhenReady || System.currentTimeMillis() < graceUntil) return
+            // the snapshot arrives later through a handler and may be older than [ownTracks]: count what plays now
             // still waiting after a focus loss: decide the moment the other app's sound shows up, so a game
             // does not leave the music muted (Android 12+) for the whole wait
             if (decide != null) {
-                val now = count(configs)
+                val now = count(am.activePlaybackConfigurations)
                 if (now.media > base.media || now.game > base.game) {
                     cancelDecide()
                     judge(decideTransient)
@@ -85,7 +86,7 @@ class FocusKeeper(
             }
             if (!watching) return
             // a music, video or podcast app started after all: give way to it
-            val now = count(configs)
+            val now = count(am.activePlaybackConfigurations)
             if (foreign(now)) pauseFor(watchTransient) else lowerBase(now)
         }
     }

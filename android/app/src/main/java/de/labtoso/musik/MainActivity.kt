@@ -270,8 +270,11 @@ class MainActivity : ComponentActivity() {
             tries.forEach { o ->
                 done.submit {
                     val (state, rem) = probe(o, if (o == server) 3000 else 6000)
-                    // only the home server tells the address for on the go
-                    if (state == "ok" && o == server && rem != null && rem != server) prefs.edit().putString("remote", rem).apply()
+                    // only the home server tells the address for on the go. Saved on the main thread like connect(),
+                    // and only while this check still counts and its server is still the chosen one
+                    if (state == "ok" && o == server && rem != null && rem != server) main.post {
+                        if (gen == selection.get() && prefs.getString("server", null) == server) prefs.edit().putString("remote", rem).apply()
+                    }
                     if (state == "ok") o else null
                 }
             }
@@ -800,8 +803,13 @@ class MainActivity : ComponentActivity() {
             thread {
                 val (state, rem) = probe(server)
                 if (state != "ok") return@thread
-                if (rem != null && rem != server) prefs.edit().putString("remote", rem).apply()
-                else if (url.isBlank()) prefs.edit().remove("remote").apply()
+                // the address is taken from the server, which has just saved and checked it; on the main thread
+                // like connect(), and only while that server is still the chosen one
+                main.post {
+                    if (prefs.getString("server", null) != server) return@post
+                    if (rem != null && rem != server) prefs.edit().putString("remote", rem).apply()
+                    else if (url.isBlank()) prefs.edit().remove("remote").apply()
+                }
             }
         }
         // like the desktop app: only when something was downloaded, otherwise "offline" opens an empty app
