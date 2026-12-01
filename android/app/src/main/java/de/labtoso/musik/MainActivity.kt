@@ -68,6 +68,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var statusStrip: android.view.View
     private lateinit var navStrip: android.view.View
     private lateinit var rootView: android.widget.FrameLayout
+    private var safeTop = 0f
+    private var safeBottom = 0f
+
+    /** Hands the heights of the status bar and the gesture bar to the page (CSS px), which draws behind them. */
+    private fun pushSafeArea() {
+        if (!::web.isInitialized) return
+        web.evaluateJavascript("(function(s){s.setProperty('--safe-t','${safeTop}px');s.setProperty('--safe-b','${safeBottom}px');window.dispatchEvent(new Event('resize'));})(document.documentElement.style)", null)
+    }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         fileCallback?.onReceiveValue(uris.toTypedArray())
@@ -85,8 +93,20 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#111214")
-        window.navigationBarColor = Color.parseColor("#111214")
+        // edge to edge like Spotify: the page runs behind the status bar and the gesture bar, no black strips.
+        // The page keeps its text clear of them with --safe-t / --safe-b (set below from the real insets).
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        }
 
         web = WebView(this)
         // the page runs the queue (autoplay adds the next songs): it must stay alive while the music plays
@@ -110,12 +130,27 @@ class MainActivity : ComponentActivity() {
         root.addView(navStrip, android.widget.FrameLayout.LayoutParams(-1, 0, android.view.Gravity.BOTTOM))
         rootView = root
         setContentView(root)
+        // the wide/phone choice needs the real width: ask for the insets again whenever it changes (rotation, split screen)
+        root.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) ViewCompat.requestApplyInsets(v) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            frame.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            statusStrip.layoutParams = (statusStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = bars.top }
-            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            navStrip.layoutParams = (navStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = nav.bottom }
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val d = resources.displayMetrics.density
+            // the wide (desktop) layout from 900 CSS px has no room for the bars: there the frame keeps them clear as before
+            val wide = root.width > 0 && (root.width - bars.left - bars.right) / d >= 900f
+            if (wide) {
+                frame.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                safeTop = 0f
+                safeBottom = 0f
+            } else {
+                // phone: only the keyboard pushes the page up; behind the system bars the page itself is drawn
+                frame.setPadding(bars.left, 0, bars.right, ime.bottom)
+                safeTop = bars.top / d
+                safeBottom = if (ime.bottom > 0) 0f else bars.bottom / d
+            }
+            statusStrip.layoutParams = (statusStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = if (wide) bars.top else 0 }
+            navStrip.layoutParams = (navStrip.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = if (wide) bars.bottom else 0 }
+            pushSafeArea()
             WindowInsetsCompat.CONSUMED
         }
 
@@ -129,7 +164,16 @@ class MainActivity : ComponentActivity() {
         web.addJavascriptInterface(Bridge(), "MusikAndroid")
         audio.registerAudioDeviceCallback(deviceCallback, main)
         web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) = pushSafeArea()
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                // every page starts with light system icons (the pages are dark); the app page re-picks them from its colours
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+                // and dark strips under them (only visible in the wide layout) until the page reports its colours
+                statusStrip.setBackgroundColor(Color.parseColor("#111214"))
+                navStrip.setBackgroundColor(Color.parseColor("#111214"))
                 trustedPage = url != null && isTrusted(Uri.parse(url))
                 // a new page never inherits "screen stays on" from the room of the page before
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -747,22 +791,18 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun setLang(lang: String) {
             if (lang == "de" || lang == "en") prefs.edit().putString("langChosen", lang).apply()
         }
-        /** Colour of the top of the page behind the status bar; dark icons on a light colour. */
+        /** Colour of the top of the page (drawn behind the status bar): dark status icons on a light colour. */
         @JavascriptInterface fun setBars(color: String) = main.post {
             val c = runCatching { Color.parseColor(color) }.getOrNull() ?: return@post
-            statusStrip.setBackgroundColor(c)
-            @Suppress("DEPRECATION")
-            window.statusBarColor = c
+            statusStrip.setBackgroundColor(c) // only seen in the wide layout, where the strip has a height
             val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
             androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = lum > 0.6
         }
-        /** Colour of the bottom of the page behind the navigation bar (and the side edges); dark buttons on a light colour. */
+        /** Colour of the bottom of the page (drawn behind the gesture bar): dark handle on a light colour. */
         @JavascriptInterface fun setNavBar(color: String) = main.post {
             val c = runCatching { Color.parseColor(color) }.getOrNull() ?: return@post
             navStrip.setBackgroundColor(c)
             rootView.setBackgroundColor(c)
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = c
             val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
             androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = lum > 0.6
         }
