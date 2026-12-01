@@ -126,7 +126,72 @@ pub fn excluded_keys(db: &Connection, user_id: i64) -> HashSet<String> {
         .unwrap_or_default()
         .iter()
         .filter_map(|x| Some(song_key(x.get("artist")?.as_str()?, x.get("title")?.as_str()?)))
+        .chain(excluded_playlist_songs(db, user_id).1)
         .collect()
+}
+
+/// The songs of the playlists the user left out of the taste profile (settings: tastePlaylists,
+/// refs like "playlist:12", "import:5" or "likes", also as { ref, name }): local track ids and artist|title keys.
+/// Only the user's own playlists and the ones shared with them count.
+pub fn excluded_playlist_songs(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
+    let (mut ids, mut keys) = (HashSet::new(), HashSet::new());
+    for (tid, a, ti) in excluded_playlist_rows(db, user_id) {
+        ids.extend(tid);
+        keys.insert(song_key(&a, &ti));
+    }
+    (ids, keys)
+}
+
+/// (local track id, artist, title) of every song in the left-out playlists, without empty names.
+fn excluded_playlist_rows(db: &Connection, user_id: i64) -> Vec<(Option<i64>, String, String)> {
+    let refs: Vec<String> = db
+        .query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("tastePlaylists").and_then(|a| a.as_array()).cloned())
+        .unwrap_or_default()
+        .iter()
+        // "import:5" or { "ref": "import:5", "name": "…" }
+        .filter_map(|x| x.as_str().or_else(|| x.get("ref").and_then(|r| r.as_str())).map(str::to_string))
+        .take(500)
+        .collect();
+    let mut out = Vec::new();
+    for r in refs {
+        let (kind, id) = r.split_once(':').unwrap_or((r.as_str(), ""));
+        let id: i64 = id.parse().unwrap_or(0);
+        let rows: Vec<(Option<i64>, String, String)> = match kind {
+            "playlist" => rows_or_log(
+                db,
+                "SELECT t.id, t.artist, t.title FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id JOIN playlists p ON p.id = pt.playlist_id \
+                 WHERE pt.playlist_id = ?1 AND (p.user_id = ?2 OR EXISTS (SELECT 1 FROM playlist_members m WHERE m.playlist_id = p.id AND m.user_id = ?2))",
+                params![id, user_id],
+                |r| Ok((Some(r.get(0)?), r.get(1)?, r.get(2)?)),
+            ),
+            "import" => rows_or_log(
+                db,
+                "SELECT it.track_id, it.artist, it.title FROM import_items it JOIN imports i ON i.id = it.import_id WHERE i.id = ?1 AND i.user_id = ?2",
+                params![id, user_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            ),
+            "likes" => {
+                let mut v: Vec<(Option<i64>, String, String)> = rows_or_log(
+                    db,
+                    "SELECT t.id, t.artist, t.title FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = ?",
+                    [user_id],
+                    |r| Ok((Some(r.get(0)?), r.get(1)?, r.get(2)?)),
+                );
+                for d in rows_or_log(db, "SELECT data FROM ext_likes WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0)) {
+                    if let Ok(x) = serde_json::from_str::<Value>(&d) {
+                        v.push((None, x["artist"].as_str().unwrap_or("").to_string(), x["title"].as_str().unwrap_or("").to_string()));
+                    }
+                }
+                v
+            }
+            _ => Vec::new(),
+        };
+        out.extend(rows.into_iter().filter(|(_, a, ti)| !a.is_empty() && !ti.is_empty()));
+    }
+    out
 }
 
 /// The catalog's name for an artist is close enough to the asked one ("The Weeknd" ~ "Weeknd",
@@ -1062,6 +1127,25 @@ pub fn routes() -> Router<St> {
         .route("/catalog/radio", post(radio_route))
         .route("/catalog/foryou", get(foryou_route))
         .route("/catalog/playlists", get(playlists_route))
+        .route("/taste/excluded", get(excluded_route))
+}
+
+/// The songs of the playlists left out of the taste profile, so the app can skip them too
+/// (its own artist count for the start page).
+async fn excluded_route(State(st): State<St>, Auth(u, _): Auth) -> R {
+    let uid = u.id;
+    let out = tokio::task::spawn_blocking(move || {
+        let db = st.db.lock().unwrap();
+        let mut seen = HashSet::new();
+        excluded_playlist_rows(&db, uid)
+            .into_iter()
+            .filter(|(_, a, ti)| seen.insert(song_key(a, ti)))
+            .map(|(_, a, ti)| json!({ "artist": a, "title": ti }))
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "internal"))?;
+    Ok(Json(json!({ "songs": out })))
 }
 
 /// The song in the shape the catalog gives it (source, ext_id, title, artist, …).
@@ -1461,5 +1545,31 @@ mod tests {
         assert!(t.top_artists(2).contains(&"Jazzman".to_string()));
         // a song left out of the taste profile does not count through the import either
         assert!(names_close("Apache207", "Apache 207") && names_close("The Weeknd", "Weeknd") && !names_close("Mia Julia", "Mia"));
+    }
+
+    #[test]
+    fn excluded_playlists_leave_the_taste() {
+        let d = db();
+        d.execute_batch(
+            "INSERT INTO users (id, name, pass_hash, admin, created) VALUES (2,'b','x',0,0);
+             INSERT INTO imports (id, user_id, source, name, created, updated) VALUES (1,1,'spotify','party',0,0),(2,1,'spotify','rock',0,0),(3,2,'spotify','other',0,0);",
+        )
+        .unwrap();
+        for i in 0..5 {
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist) VALUES (1, ?, 'spotify', ?, 'Partyband')", params![i, format!("Party {i}")]).unwrap();
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist) VALUES (2, ?, 'spotify', ?, 'Rocker')", params![i, format!("Rock {i}")]).unwrap();
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist) VALUES (3, ?, 'spotify', ?, 'Rocker')", params![i, format!("Rock {i}")]).unwrap();
+            play(&d, "Partyband", &format!("Party {i}"), "complete", 200.0, NOW - DAY);
+            play(&d, "Rocker", &format!("Rock {i}"), "complete", 200.0, NOW - DAY);
+        }
+        let before = taste(&d, None, 1, NOW);
+        assert!(before.artists.get("partyband").copied().unwrap_or(0.0) > 5.0);
+        // the party playlist is left out: neither its plays nor the import count any more;
+        // someone else's import (3) can't be used to hide songs
+        d.execute("INSERT INTO user_settings (user_id, data) VALUES (1, ?)", [r#"{"tastePlaylists":[{"ref":"import:1","name":"party"},"import:3","bogus","playlist:x"]}"#]).unwrap();
+        let t = taste(&d, None, 1, NOW);
+        assert_eq!(t.artists.get("partyband").copied().unwrap_or(0.0), 0.0, "{:?}", t.artists);
+        assert!(t.artists["rocker"] > 5.0);
+        assert!(!excluded_keys(&d, 1).contains(&song_key("Rocker", "Rock 1")));
     }
 }
