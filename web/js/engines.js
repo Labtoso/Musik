@@ -405,15 +405,19 @@ export class DeezerAdapter extends Adapter {
   }
   async load(id, pos = 0, autoplay = true) {
     showStage('');
+    this.auto = autoplay;
     const r = await get('/api/catalog/preview/' + encodeURIComponent(id));
     this.a.src = r.preview;
     if (pos) this.a.currentTime = Math.min(pos, 29);
-    if (autoplay) await this.a.play().catch(() => this.emit('playing', { playing: false }));
+    // paused while the preview was being fetched: stay paused
+    if (this.auto) await this.a.play().catch(() => this.emit('playing', { playing: false }));
   }
   play() {
+    this.auto = true;
     this.a.play().catch(() => {});
   }
   pause() {
+    this.auto = false;
     this.a.pause();
   }
   seek(sec) {
