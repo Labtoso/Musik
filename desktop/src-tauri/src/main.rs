@@ -277,7 +277,13 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
         download("https://github.com/Labtoso/Musik/releases/latest/download/Streyn.AppImage", &new, win)?;
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|_| "write".to_string())?;
         std::fs::rename(&new, &target).map_err(|_| "write".to_string())?;
-        std::process::Command::new("sh").arg("-c").arg("sleep 1; exec \"$0\"").arg(&target).spawn().map_err(|_| "write".to_string())?;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c").arg("sleep 1; exec \"$0\"").arg(&target);
+        // the new version decides about the graphics card afresh; only what the user set himself goes along
+        for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            cmd.env_remove(k);
+        }
+        cmd.spawn().map_err(|_| "write".to_string())?;
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -673,15 +679,15 @@ fn main() {
                                 #[cfg(target_os = "linux")]
                                 "gpu" => {
                                     let on = query_param(url, "on") == "1";
-                                    let mut cfg = load_config(&wh);
-                                    if cfg.gpu != Some(on) {
-                                        cfg.gpu = Some(on);
-                                        if save_config(&wh, &cfg).is_ok() {
-                                            for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
-                                                std::env::remove_var(k);
-                                            }
-                                            wh.restart();
+                                    // through the shared settings lock, so the server, the address for on the go and
+                                    // the offline key stay as they are (also if the file cannot be read)
+                                    let changed = update_config(&wh, |c| std::mem::replace(&mut c.gpu, Some(on)) != Some(on));
+                                    if let Ok(true) = changed {
+                                        for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+                                            std::env::remove_var(k);
                                         }
+                                        // with the exit events, so the offline server ends together with this run
+                                        wh.request_restart();
                                     }
                                 }
                                 // outside links (Discord, Impressum, …) always in the system browser
