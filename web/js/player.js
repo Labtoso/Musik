@@ -69,6 +69,7 @@ class HtmlEngine extends EventTarget {
         // the same song again fades in too (crossfade)
         this.fadeIn = this.opts?.crossfade > 0;
         this.fadeK = this.fadeIn ? 0 : 1;
+        this.fadeInLen = 0;
         this.#applyVol();
         a.currentTime = 0;
         a.play().catch(() => {});
@@ -266,6 +267,8 @@ class HtmlEngine extends EventTarget {
     // fade in only when one song runs into the next, not when the user picks a song
     this.fadeIn = (reason === 'ended' || reason === 'repeat') && !pos && this.opts?.crossfade > 0;
     this.fadeK = this.fadeIn ? 0 : 1;
+    // after a crossfade the new song comes up exactly as fast as the old one goes down
+    this.fadeInLen = overlap ? this.overlapLen || 0 : 0;
     this.#applyVol();
     // songs from Spotify and the Deezer catalog: names and covers from there, the whole song from YouTube
     const viaYt = it.ext && !it.url && (it.ext.player === 'ytfind' || it.ext.source === 'deezer' || !!it._ytSkip?.length);
@@ -359,7 +362,8 @@ class HtmlEngine extends EventTarget {
     const rate = it.pod ? this.rate || 1 : 1;
     this.audio.defaultPlaybackRate = rate;
     this.audio.playbackRate = rate;
-    if (pos) {
+    if (pos && this.audio.readyState >= 1) this.audio.currentTime = pos;
+    else if (pos) {
       const seek = () => {
         this.#dropSeek();
         this.audio.currentTime = pos;
@@ -507,14 +511,24 @@ class HtmlEngine extends EventTarget {
     let dur = this.active ? this.active.duration || 0 : this.audio.duration;
     // a stream without a known length: the length the song has in the catalog
     if (!Number.isFinite(dur) || dur <= 0) dur = Number(cur?.duration) || 0;
-    if (!dur || dur < cf * 3) return this.fadeK !== 1 && ((this.fadeK = 1), this.#applyVol());
+    const ep = (x) => Math.sin((Math.max(0, Math.min(1, x)) * Math.PI) / 2);
+    // the fade in also for a short song (the old one may still be fading out above it)
+    const kIn = this.fadeIn ? ep(pos / (this.fadeInLen || cf)) : 1;
+    if (!dur || dur < cf * 3) {
+      if (Math.abs(kIn - (this.fadeK ?? 1)) >= 0.01 || (kIn === 1 && this.fadeK !== 1)) {
+        this.fadeK = kIn;
+        this.#applyVol();
+      }
+      return;
+    }
     const left = dur - pos;
     const ni = this.#nextIndex();
     const nx = this.items[ni];
     const mix = !this.active && cur?.url && !cur.pod && nx?.url && !nx.pod && ni !== this.index && !this.audio.paused;
     if (mix) {
       // load the next song a little ahead in the other player
-      if (left <= cf + 10 && this.spareUrl !== nx.url && this.spareBad !== nx.url) {
+      // (not while the other player still fades the previous song out)
+      if (left <= cf + 10 && !this.tail && this.spareUrl !== nx.url && this.spareBad !== nx.url) {
         const sp = this.#spareEl();
         this.spareUrl = nx.url;
         sp.volume = 0;
@@ -534,8 +548,7 @@ class HtmlEngine extends EventTarget {
       }
     }
     // fade in at the start (after a song ran into this one), fade out at the end when nothing overlaps
-    const ep = (x) => Math.sin((Math.max(0, Math.min(1, x)) * Math.PI) / 2);
-    const k = Math.min(ep(left / cf), this.fadeIn ? ep(pos / cf) : 1);
+    const k = Math.min(ep(left / cf), kIn);
     if (Math.abs(k - (this.fadeK ?? 1)) < 0.01) return;
     this.fadeK = Math.max(0, k);
     this.#applyVol();
