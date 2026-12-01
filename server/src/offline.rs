@@ -81,7 +81,7 @@ async fn session(State(st): State<St>) -> R {
     let uid = device_user(&db, "");
     // no wizard on the device: it only plays what was copied
     db.execute("INSERT INTO user_settings (user_id, data) VALUES (?, '{\"setupDone\":true}') ON CONFLICT(user_id) DO NOTHING", [uid]).ok();
-    let token = crate::auth::issue(&db, uid, "offline");
+    let token = crate::auth::issue(&db, uid, "offline")?;
     Ok(Json(json!({ "token": token, "user": crate::auth::user(&db, uid) })))
 }
 
@@ -153,7 +153,7 @@ async fn add(State(st): State<St>, h: HeaderMap, req: Request) -> R {
              ON CONFLICT(key) DO UPDATE SET state = 'loading', server = excluded.server, updated = excluded.updated",
             params![key, server, b.id, now_ms()],
         )
-        .ok();
+        .map_err(crate::api::db_err)?;
     }
     let st2 = st.clone();
     let k2 = key.clone();
@@ -359,7 +359,17 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
         let file = match have {
             Some(p) => p,
             None => {
-                let res = ag.get(&format!("{server}/api/stream/{tid}?t={token}")).call().map_err(|_| "error_network")?;
+                let res = match ag.get(&format!("{server}/api/stream/{tid}?t={token}")).call() {
+                    Ok(r) => r,
+                    // the song is gone from the server (deleted, file missing): skip it like a platform
+                    // song that cannot be found, instead of failing the whole list
+                    Err(ureq::Error::Status(404, _)) => {
+                        let _ = std::fs::remove_dir(&dir);
+                        st.db.lock().unwrap().execute("UPDATE offline_sets SET done = ? WHERE key = ?", params![i as i64 + 1, key]).ok();
+                        continue;
+                    }
+                    Err(_) => return Err("error_network"),
+                };
                 let ext = ext_for(res.header("Content-Type").unwrap_or(""));
                 let fname = format!("{} - {}.{ext}", clean(t["artist"].as_str().unwrap_or("")), clean(t["title"].as_str().unwrap_or("Song")));
                 let dest = dir.join(fname.trim_start_matches(" - "));
@@ -412,12 +422,13 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
                 "INSERT INTO playlists (user_id, name, description, created, updated) VALUES (?,?,?,?,?)",
                 params![uid, name, pl["description"].as_str().unwrap_or(""), now, now],
             )
-            .ok();
+            .map_err(|_| "error_disk")?;
             db.last_insert_rowid()
         }
     };
     if let Err(e) = crate::api::set_playlist_tracks(&mut db, lid, &ids) {
         eprintln!("offline: could not save the playlist: {e}");
+        return Err("error_disk");
     }
     if let Some(a) = art {
         db.execute(
@@ -429,12 +440,14 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
     }
     let total: u64 = files.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
     let tx = db.transaction().map_err(|_| "error_disk")?;
-    tx.execute("DELETE FROM offline_files WHERE set_key = ?", [key]).ok();
+    tx.execute("DELETE FROM offline_files WHERE set_key = ?", [key]).map_err(|_| "error_disk")?;
     for (i, p) in files.iter().enumerate() {
-        tx.execute("INSERT INTO offline_files (set_key, pos, path) VALUES (?,?,?)", params![key, i as i64, crate::library::path_str(p)]).ok();
+        tx.execute("INSERT INTO offline_files (set_key, pos, path) VALUES (?,?,?)", params![key, i as i64, crate::library::path_str(p)])
+            .map_err(|_| "error_disk")?;
     }
-    tx.execute("UPDATE offline_sets SET local_id = ?, bytes = ? WHERE key = ?", params![lid, total as i64, key]).ok();
-    tx.commit().ok();
+    tx.execute("UPDATE offline_sets SET local_id = ?, bytes = ? WHERE key = ?", params![lid, total as i64, key])
+        .map_err(|_| "error_disk")?;
+    tx.commit().map_err(|_| "error_disk")?;
     Ok(())
 }
 

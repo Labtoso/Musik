@@ -99,24 +99,27 @@ pub fn set_password(db: &Connection, user_id: i64, password: &str) -> Result<(),
     if password.chars().count() < 4 {
         return Err(AuthError(400, "password_short"));
     }
-    db.execute("UPDATE users SET pass_hash = ? WHERE id = ?", params![hash_password(password), user_id])
+    // new hash and the sign-out of old sessions land together, or not at all
+    let hash = hash_password(password);
+    let tx = db.unchecked_transaction().map_err(|_| AuthError(500, "error"))?;
+    tx.execute("UPDATE users SET pass_hash = ? WHERE id = ?", params![hash, user_id])
         .map_err(|_| AuthError(500, "error"))?;
-    db.execute("DELETE FROM tokens WHERE user_id = ?", [user_id]).ok();
-    Ok(())
+    tx.execute("DELETE FROM tokens WHERE user_id = ?", [user_id]).map_err(|_| AuthError(500, "error"))?;
+    tx.commit().map_err(|_| AuthError(500, "error"))
 }
 
 pub fn check_login(db: &Connection, name: &str, password: &str) -> Result<User, AuthError> {
     let row: Option<(i64, String)> = db
         .query_row("SELECT id, pass_hash FROM users WHERE name = ?", [name.trim()], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
-        .unwrap_or(None);
+        .map_err(|_| AuthError(500, "error"))?;
     match row {
-        Some((id, hash)) if verify_password(password, &hash) => Ok(user(db, id).unwrap()),
+        Some((id, hash)) if verify_password(password, &hash) => user(db, id).ok_or(AuthError(500, "error")),
         _ => Err(AuthError(401, "wrong_login")),
     }
 }
 
-pub fn issue(db: &Connection, user_id: i64, client: &str) -> String {
+pub fn issue(db: &Connection, user_id: i64, client: &str) -> Result<String, AuthError> {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     let token = hex::encode(bytes);
@@ -126,8 +129,8 @@ pub fn issue(db: &Connection, user_id: i64, client: &str) -> String {
         "INSERT INTO tokens (token, user_id, created, last_used, client) VALUES (?,?,?,?,?)",
         params![token, user_id, now, now, client],
     )
-    .ok();
-    token
+    .map_err(|_| AuthError(500, "error"))?;
+    Ok(token)
 }
 
 pub fn verify(db: &Connection, token: &str) -> Option<User> {
@@ -146,10 +149,10 @@ pub fn verify(db: &Connection, token: &str) -> Option<User> {
     user(db, uid)
 }
 
-pub fn logout(db: &Connection, token: &str) {
-    db.execute("DELETE FROM tokens WHERE token = ?", [token]).ok();
+pub fn logout(db: &Connection, token: &str) -> Result<(), AuthError> {
+    db.execute("DELETE FROM tokens WHERE token = ?", [token]).map(|_| ()).map_err(|_| AuthError(500, "error"))
 }
 
-pub fn delete_user(db: &Connection, id: i64) {
-    db.execute("DELETE FROM users WHERE id = ?", [id]).ok();
+pub fn delete_user(db: &Connection, id: i64) -> Result<(), AuthError> {
+    db.execute("DELETE FROM users WHERE id = ?", [id]).map(|_| ()).map_err(|_| AuthError(500, "error"))
 }

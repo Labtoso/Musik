@@ -121,7 +121,14 @@ async fn callback(State(st): State<St>, Query(q): Query<HashMap<String, String>>
         return page(false, "Missing code. · Code fehlt.");
     };
     let nonce = decode_state(&state).and_then(|v| v["n"].as_str().map(str::to_string)).unwrap_or_default();
-    let Some(p) = PENDING.lock().unwrap().get_or_insert_with(HashMap::new).remove(&nonce) else {
+    // old states are only pruned when a new sign-in starts: check the age here too
+    let Some(p) = PENDING
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .remove(&nonce)
+        .filter(|p| now_ms() - p.at < 15 * 60 * 1000)
+    else {
         return page(false, "This sign-in link has expired. Start again in the app. · Der Link ist abgelaufen, bitte in der App neu starten.");
     };
     let res = tokio::task::spawn_blocking(move || {
@@ -148,11 +155,15 @@ async fn callback(State(st): State<St>, Query(q): Query<HashMap<String, String>>
         return page(false, "Spotify did not send a token. · Spotify hat keinen Token geschickt.");
     };
     let exp = now_ms() + (v["expires_in"].as_i64().unwrap_or(3600) - 60) * 1000;
-    st.db.lock().unwrap().execute(
+    let saved = st.db.lock().unwrap().execute(
         "INSERT INTO spotify_tokens (user_id, client_id, access, refresh, exp) VALUES (?,?,?,?,?)
          ON CONFLICT(user_id) DO UPDATE SET client_id = excluded.client_id, access = excluded.access, refresh = excluded.refresh, exp = excluded.exp",
         params![p.user, p.client, access, v["refresh_token"].as_str().unwrap_or(""), exp],
-    ).ok();
+    );
+    if let Err(e) = saved {
+        eprintln!("spotify: could not save the sign-in: {e}");
+        return page(false, "The sign-in could not be saved. Start again in the app. · Die Anmeldung konnte nicht gespeichert werden, bitte in der App neu starten.");
+    }
     page(true, "You can close this window and go back to Streyn. · Du kannst dieses Fenster schließen und zurück zu Streyn gehen.")
 }
 
@@ -189,21 +200,33 @@ async fn status(State(st): State<St>, Auth(u, _): Auth) -> R {
 }
 
 /// A valid access token, refreshed with the stored refresh token when needed.
+/// "Signed out of Spotify" answers 404, never 401: a 401 means the Streyn session itself is gone
+/// and makes the app sign out of the server.
 async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
-    let row: Option<(String, String, String, i64)> = st
-        .db
-        .lock()
-        .unwrap()
-        .query_row("SELECT client_id, access, refresh, exp FROM spotify_tokens WHERE user_id = ?", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .optional()
-        .ok()
-        .flatten();
-    let Some((client, access, refresh, exp)) = row else { return Err(ApiError::new(404, "spotify_login")) };
+    // one refresh at a time: Spotify may hand out a new refresh token and retire the old one,
+    // so a second refresh running alongside would fail with the old token
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let read = |st: &St| -> Option<(String, String, String, i64)> {
+        st.db
+            .lock()
+            .unwrap()
+            .query_row("SELECT client_id, access, refresh, exp FROM spotify_tokens WHERE user_id = ?", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .optional()
+            .ok()
+            .flatten()
+    };
+    let Some((_, access, _, exp)) = read(&st) else { return Err(ApiError::new(404, "spotify_login")) };
+    if exp > now_ms() {
+        return Ok(Json(json!({ "access": access, "exp": exp })));
+    }
+    let _one = REFRESH.lock().await;
+    // another request may have refreshed it while this one waited
+    let Some((client, access, refresh, exp)) = read(&st) else { return Err(ApiError::new(404, "spotify_login")) };
     if exp > now_ms() {
         return Ok(Json(json!({ "access": access, "exp": exp })));
     }
     if refresh.is_empty() {
-        return Err(ApiError::new(401, "spotify_login"));
+        return Err(ApiError::new(404, "spotify_login"));
     }
     let r2 = refresh.clone();
     // only a refusal of the refresh token (400/401) means signing in again; network trouble,
@@ -214,14 +237,14 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
             .send_form(&[("grant_type", "refresh_token"), ("refresh_token", &r2), ("client_id", &client)])
         {
             Ok(r) => r.into_json::<Value>().map_err(|_| ApiError::new(502, "spotify_unreachable")),
-            Err(ureq::Error::Status(400 | 401, _)) => Err(ApiError::new(401, "spotify_login")),
+            Err(ureq::Error::Status(400 | 401, _)) => Err(ApiError::new(404, "spotify_login")),
             Err(_) => Err(ApiError::new(502, "spotify_unreachable")),
         }
     })
     .await
     .map_err(|_| ApiError::new(500, "internal"))??;
     let Some(access) = v["access_token"].as_str().map(str::to_string) else {
-        return Err(ApiError::new(401, "spotify_login"));
+        return Err(ApiError::new(404, "spotify_login"));
     };
     let exp = now_ms() + (v["expires_in"].as_i64().unwrap_or(3600) - 60) * 1000;
     let refresh = v["refresh_token"].as_str().map(str::to_string).unwrap_or(refresh);
