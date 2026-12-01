@@ -176,7 +176,7 @@ fn main() {
         let fresh = fresh && !had_old;
         let size: u64 = [APP_EXE, SERVER_EXE].iter().filter_map(|n| std::fs::metadata(dir.join(n)).ok()).map(|m| m.len()).sum();
         win::register(&dir, VERSION, size)?;
-        // the old program files only go once the new entry and the Start menu shortcut are in place
+        // the old program files only go once the new entry and all shortcuts point to the new place
         if win::shortcuts(&dir, fresh) {
             if let Some(old) = &old {
                 retire_old_install(old, &dir);

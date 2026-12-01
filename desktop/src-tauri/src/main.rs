@@ -35,8 +35,9 @@ fn load_config(app: &AppHandle) -> Config {
 /// overwrites it with empty settings.
 fn read_config(app: &AppHandle) -> std::io::Result<Config> {
     let p = config_path(app).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no config folder"))?;
-    match std::fs::read_to_string(&p) {
-        Ok(s) => match serde_json::from_str(&s) {
+    // bytes, not a string: invalid UTF-8 is damaged content like broken JSON
+    match std::fs::read(&p) {
+        Ok(s) => match serde_json::from_slice(&s) {
             Ok(c) => Ok(c),
             Err(_) => {
                 let mut bak = p.clone().into_os_string();
@@ -333,6 +334,11 @@ fn new_or_saved_off_key(app: &AppHandle) -> String {
     })
     .unwrap_or(fresh)
 }
+/// Key of this run for the app's own `musik-win://` calls, see `on_navigation`.
+fn nav_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(make_key)
+}
 fn make_key() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut k = String::new();
@@ -536,13 +542,15 @@ fn main() {
             dirs::init(app.handle());
             let handle = app.handle().clone();
             // Available on every page, also on the server's web app: switch back to the connect page.
+            // The key for the app's functions only goes to the top page (Windows runs this script in frames too).
             let init = format!(
-                "window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder'; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline'; }}, discord: function (j) {{ location.href = 'musik-win://discord?d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?u=' + encodeURIComponent(u); }} }};",
+                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }} }}; }})();",
+                nav_key(),
                 app.package_info().version.to_string(),
                 home_url(),
                 home_url(),
                 if server_bin().is_file() {
-                    "function (m, p, b, id) { location.href = 'musik-win://offline?m=' + encodeURIComponent(m) + '&p=' + encodeURIComponent(p) + '&b=' + encodeURIComponent(b || '') + '&cb=' + id; }"
+                    "function (m, p, b, id) { location.href = 'musik-win://offline?k=' + K + '&m=' + encodeURIComponent(m) + '&p=' + encodeURIComponent(p) + '&b=' + encodeURIComponent(b || '') + '&cb=' + id; }"
                 } else {
                     "null"
                 }
@@ -568,9 +576,12 @@ fn main() {
                     if url.scheme() == "musik-win" {
                         if let Some(w) = wh.get_webview_window("main") {
                             let cmd = url.host_str().unwrap_or("");
-                            // only Streyn's own pages may use the app's functions; an outside page (or a frame of
-                            // one) gets the window buttons and the way back, nothing else
-                            let own = w.url().map(|u| is_app_page(&wh, &u)).unwrap_or(false);
+                            // only Streyn's own pages may use the app's functions; an outside page gets the window
+                            // buttons and the way back, nothing else. The window's address does not tell which frame
+                            // navigates (on Linux frames come through here too), so the call must also carry the key
+                            // of this run, which only the init script of the top page knows: a frame of another
+                            // site cannot read it.
+                            let own = w.url().map(|u| is_app_page(&wh, &u)).unwrap_or(false) && query_param(url, "k") == nav_key();
                             if !own && !matches!(cmd, "min" | "max" | "close" | "drag" | "home") {
                                 return false;
                             }

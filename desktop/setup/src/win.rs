@@ -124,28 +124,30 @@ fn make_link(lnk: &Path, exe: &Path, dir: &Path) -> windows::core::Result<()> {
 
 /// Start menu shortcut every time (it points to the new file name), Desktop shortcut only on the
 /// first install, so a shortcut the user deleted does not come back with every update.
-/// Returns whether the Start menu shortcut is in place.
+/// Returns whether the Start menu shortcut is in place and every shortcut that already existed now
+/// points to the new file, so the old installation can go.
 pub fn shortcuts(dir: &Path, fresh: bool) -> bool {
     // SAFETY: plain COM initialisation of this thread; no reserved pointer is passed.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     let exe = dir.join(crate::APP_EXE);
-    let start_menu = known_folder(&FOLDERID_Programs).map(|p| make_link(&p.join("Streyn.lnk"), &exe, dir).is_ok()).unwrap_or(false);
+    let mut ok = known_folder(&FOLDERID_Programs).map(|p| make_link(&p.join("Streyn.lnk"), &exe, dir).is_ok()).unwrap_or(false);
     if let Some(d) = known_folder(&FOLDERID_Desktop) {
         let lnk = d.join("Streyn.lnk");
         // an existing Desktop shortcut is refreshed so it points to Streyn.exe
-        if fresh || lnk.exists() {
-            let _ = make_link(&lnk, &exe, dir);
+        let existed = lnk.exists();
+        if (fresh || existed) && make_link(&lnk, &exe, dir).is_err() && existed {
+            ok = false;
         }
     }
     // a Streyn the user pinned to the taskbar keeps working after the move to %APPDATA%\Streyn:
     // only an existing Streyn.lnk there is pointed to the new file, nothing is pinned by the setup
     if let Some(r) = known_folder(&FOLDERID_RoamingAppData) {
         let lnk = r.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Streyn.lnk");
-        if lnk.is_file() {
-            let _ = make_link(&lnk, &exe, dir);
+        if lnk.is_file() && make_link(&lnk, &exe, dir).is_err() {
+            ok = false;
         }
     }
-    start_menu
+    ok
 }
