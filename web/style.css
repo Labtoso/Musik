@@ -1912,6 +1912,9 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
   :root .player { z-index: 5; }
   :root .player:not([style*='position']) { position: relative; }
   body:has(.wiz) .shell::after { display: none; }
+  /* Green (1.40.1): Spotify's fade, not a block. Clear above the mini player, black from its lower half down, so the
+     black part is only as high as the tabs. Taps stay blocked like in every theme. */
+  [data-theme='green'] .shell::after { height: var(--band-h, 94px); background: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.55) 22px, rgba(0, 0, 0, 0.92) 44px, #000 60px) !important; }
 }
 
 /* the ring visualizer keeps its round cover in every theme (Liquid Glass corners must not square it off) */
