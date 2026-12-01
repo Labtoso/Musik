@@ -1263,39 +1263,44 @@ async fn update_playlist(
     req: Request,
 ) -> R {
     let b: PlaylistBody = body_json(req).await?;
-    let mut db = st.db.lock().unwrap();
-    let (id, _, mine) = open_playlist(&db, &u, id)?;
-    // check the songs before anything is written, so a refused request changes nothing
-    let ids = match b.track_ids {
-        Some(ids) => {
-            if !can_edit(&db, &u, id) {
-                return Err(ApiError::new(403, "read_only"));
+    // the database work blocks: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        let (id, _, mine) = open_playlist(&db, &u, id)?;
+        // check the songs before anything is written, so a refused request changes nothing
+        let ids = match b.track_ids {
+            Some(ids) => {
+                if !can_edit(&db, &u, id) {
+                    return Err(ApiError::new(403, "read_only"));
+                }
+                let ids = valid_ids(&db, &to_ids(&ids))?;
+                if ids.len() > PLAYLIST_MAX {
+                    return Err(ApiError::new(409, "playlist_full"));
+                }
+                Some(ids)
             }
-            let ids = valid_ids(&db, &to_ids(&ids))?;
-            if ids.len() > PLAYLIST_MAX {
-                return Err(ApiError::new(409, "playlist_full"));
+            None => None,
+        };
+        // name, description and songs change together or not at all
+        let tx = db.transaction().map_err(db_err)?;
+        if mine {
+            if let Some(n) = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                let n: String = n.chars().take(80).collect();
+                tx.execute("UPDATE playlists SET name = ?, updated = ? WHERE id = ?", params![n, now_ms(), id]).map_err(db_err)?;
             }
-            Some(ids)
+            if let Some(d) = b.description.as_deref() {
+                let d: String = d.trim().chars().take(300).collect();
+                tx.execute("UPDATE playlists SET description = ?, updated = ? WHERE id = ?", params![d, now_ms(), id]).map_err(db_err)?;
+            }
         }
-        None => None,
-    };
-    // name, description and songs change together or not at all
-    let tx = db.transaction().map_err(db_err)?;
-    if mine {
-        if let Some(n) = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            let n: String = n.chars().take(80).collect();
-            tx.execute("UPDATE playlists SET name = ?, updated = ? WHERE id = ?", params![n, now_ms(), id]).map_err(db_err)?;
+        if let Some(ids) = ids {
+            write_playlist_tracks(&tx, id, &ids).map_err(db_err)?;
         }
-        if let Some(d) = b.description.as_deref() {
-            let d: String = d.trim().chars().take(300).collect();
-            tx.execute("UPDATE playlists SET description = ?, updated = ? WHERE id = ?", params![d, now_ms(), id]).map_err(db_err)?;
-        }
-    }
-    if let Some(ids) = ids {
-        write_playlist_tracks(&tx, id, &ids).map_err(db_err)?;
-    }
-    tx.commit().map_err(db_err)?;
-    Ok(Json(json!({ "ok": true })))
+        tx.commit().map_err(db_err)?;
+        Ok(Json(json!({ "ok": true })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 async fn add_to_playlist(
     State(st): State<St>,
