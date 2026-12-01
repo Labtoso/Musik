@@ -164,8 +164,12 @@ pub fn parse_music(json: &Value) -> Vec<Value> {
         if kind != "MUSIC_VIDEO_TYPE_ATV" {
             continue;
         }
-        seen.insert(id.to_string());
         let title = text(cols[0]);
+        // a renderer without a title must not hide a full one with the same id
+        if title.is_empty() {
+            continue;
+        }
+        seen.insert(id.to_string());
         let meta: Vec<&Value> = cols.iter().skip(1).flat_map(|c| runs(c)).collect();
         let mut artists: Vec<String> = meta.iter().filter(|x| page_type(x) == "MUSIC_PAGE_TYPE_ARTIST").filter_map(|x| x["text"].as_str().map(String::from)).collect();
         let album = meta.iter().find(|x| page_type(x) == "MUSIC_PAGE_TYPE_ALBUM").and_then(|x| x["text"].as_str()).unwrap_or("").to_string();
@@ -186,9 +190,6 @@ pub fn parse_music(json: &Value) -> Vec<Value> {
                 _ => u.to_string(),
             })
             .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
-        if title.is_empty() {
-            continue;
-        }
         out.push(json!({ "id": id, "title": title, "artist": artists.join(", "), "album": album, "duration": duration, "cover": cover }));
     }
     out

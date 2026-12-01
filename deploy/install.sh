@@ -347,10 +347,8 @@ if [ "$TAILSCALE" = "1" ]; then
                "Open ${LINK:-https://login.tailscale.com/admin/acls} and confirm it." || break
         done
         rm -f "$FUNNEL_LOG"
-      elif [ "$PUBLIC" = "0" ] && grep -q '^PUBLIC_URL=' "$ENV_FILE" 2>/dev/null; then
-        tailscale funnel --https=8443 off >/dev/null 2>&1 || true
-        sed -i '/^PUBLIC_URL=/d' "$ENV_FILE"
       fi
+      # switching public links off happens below, where a failed "funnel off" is detected
     fi
     [ -n "$REMOTE" ] || echo "Using the Tailscale IP for now. Run streyn-update later to switch to https."
     if [ -z "$REMOTE" ]; then

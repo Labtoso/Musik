@@ -6,10 +6,11 @@ set -euo pipefail
 
 PORT=8484
 MUSIC=/DATA/Media/Music
+PORT_SET=0; MUSIC_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port) PORT="$2"; shift 2 ;;
-    --music) MUSIC="$2"; shift 2 ;;
+    --port) PORT="$2"; PORT_SET=1; shift 2 ;;
+    --music) MUSIC="$2"; MUSIC_SET=1; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -26,6 +27,22 @@ if [ ! -d "$DIR" ] && [ -d /DATA/AppData/musik ]; then
   $SUDO rm -f "$DIR/data/app/musik-server"
 fi
 FILE="$DIR/docker-compose.yml"
+# a rerun without options keeps the port and music folder of the existing installation
+if [ -f "$FILE" ]; then
+  if [ "$PORT_SET" = 0 ]; then
+    old="$(sed -n 's/^ *published: "\([0-9]*\)"$/\1/p' "$FILE" | head -n1)"
+    [ -n "$old" ] && PORT="$old"
+  fi
+  if [ "$MUSIC_SET" = 0 ]; then
+    old="$(awk '/^ *source: /{s=$0} /^ *target: \/music$/{sub(/^ *source: /,"",s); print s; exit}' "$FILE")"
+    # single-quoted YAML: drop the quotes, a doubled ' is one '
+    case "$old" in "'"*"'") old="${old#\'}"; old="${old%\'}"; old="${old//\'\'/\'}" ;; esac
+    [ -n "$old" ] && MUSIC="$old"
+  fi
+fi
+[[ "$PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Port must be a number." >&2; exit 1; }
+# Docker needs an absolute folder for the bind mount
+MUSIC="$(realpath -m -- "$MUSIC")"
 
 echo "==> Streyn for ZimaOS"
 $SUDO mkdir -p "$DIR/data" "$MUSIC"
