@@ -19,16 +19,58 @@ import java.net.URLEncoder
  */
 class StreynLibrary(private val ctx: Context) {
     private val prefs = ctx.getSharedPreferences("musik", Context.MODE_PRIVATE)
+    // kept as a field: the preferences only hold their listeners weakly
+    private val authListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "carToken" || key == "carServer") forget()
+    }
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(authListener)
+    }
+    fun close() = prefs.unregisterOnSharedPreferenceChangeListener(authListener)
 
-    private val origin get() = prefs.getString("carServer", "")?.trimEnd('/') ?: ""
-    private val token get() = prefs.getString("carToken", "") ?: ""
+    /** Server address and session read together, so a change in between never mixes two accounts. */
+    private data class Auth(val origin: String, val token: String)
+    private fun auth(): Auth? {
+        val o = prefs.getString("carServer", "")?.trimEnd('/') ?: ""
+        val t = prefs.getString("carToken", "") ?: ""
+        return if (o.isEmpty() || t.isEmpty()) null else Auth(o, t)
+    }
     private val quality get() = prefs.getString("carQ", "auto")?.takeIf { it.matches(Regex("^[a-z]{1,8}$")) } ?: "auto"
 
     /** Signed in: the app has handed over its server and session. */
-    fun ready(): Boolean = origin.isNotEmpty() && token.isNotEmpty()
+    fun ready(): Boolean = auth() != null
 
-    /** The lists of a browse node; null when the server can't be reached. Ids: see [children]. */
-    private fun get(path: String): Any? = runCatching {
+    /**
+     * The address of the same server that answers from where the phone is now: the one the app used last, or
+     * the address for on the go (Tailscale) the home server told the app about. Used for lists, sound and covers alike.
+     */
+    @Volatile private var live: Pair<String, String>? = null // (address the app gave, address that answered)
+    private fun originFor(a: Auth): String {
+        live?.let { (given, ok) -> if (given == a.origin) return ok }
+        val remote = prefs.getString("remote", null)?.trimEnd('/')
+        val home = prefs.getString("server", null)?.trimEnd('/')
+        // the address for on the go belongs to the home server only
+        val tries = listOfNotNull(a.origin, remote.takeIf { a.origin == home || a.origin == it }).distinct()
+        val ok = tries.firstOrNull { reachable(it) } ?: a.origin
+        live = a.origin to ok
+        return ok
+    }
+    private fun reachable(origin: String): Boolean = runCatching {
+        val c = URL("$origin/api/info").openConnection() as HttpURLConnection
+        c.connectTimeout = 2500
+        c.readTimeout = 3000
+        try { c.responseCode in 200..299 } finally { c.disconnect() }
+    }.getOrDefault(false)
+
+    /** The answer of the server as JSON; null when it can't be reached (the next call looks for the address again). */
+    private fun get(path: String): Any? {
+        val a = auth() ?: return null
+        val origin = originFor(a)
+        val r = fetch(origin, a.token, path)
+        if (r == null) live = null
+        return r
+    }
+    private fun fetch(origin: String, token: String, path: String): Any? = runCatching {
         val c = URL(origin + path).openConnection() as HttpURLConnection
         c.connectTimeout = 6000
         c.readTimeout = 15000
@@ -85,11 +127,13 @@ class StreynLibrary(private val ctx: Context) {
     fun search(query: String): List<MediaItem> {
         if (!ready()) return emptyList()
         val q = query.trim()
-        if (q.isEmpty()) return remember(SEARCH, recent().ifEmpty { likes() }.take(50))
+        // each search keeps its own list: results shown in the car stay playable after a later voice search
+        val key = SEARCH + ":" + Integer.toHexString(q.lowercase().hashCode())
+        if (q.isEmpty()) return remember(key, recent().ifEmpty { likes() }.take(50))
         val own = (get("/api/tracks?limit=10&q=${enc(q)}") as? JSONObject)?.optJSONArray("items").objects()
         val cat = (get("/api/catalog/search?q=${enc(q)}") as? JSONObject)?.optJSONArray("tracks").objects().map(::extOf)
         // the catalogue knows best what was meant ("Song by Artist"); own files with the same title come first
-        return remember(SEARCH, (own.take(3) + cat + own.drop(3)).mapNotNull(::itemOf).take(40))
+        return remember(key, (own.take(3) + cat + own.drop(3)).mapNotNull(::itemOf).take(40))
     }
 
     /** A song tapped in the car: the whole list it was in plays from there on, like Spotify. */
@@ -97,6 +141,22 @@ class StreynLibrary(private val ctx: Context) {
         val list = synchronized(lists) { lists.values.firstOrNull { l -> l.any { it.mediaId == mediaId } } } ?: return null
         val i = list.indexOfFirst { it.mediaId == mediaId }
         return if (i < 0) null else list to i
+    }
+
+    /** A folder by its id (the car asks for it before it subscribes to its songs); null when unknown. */
+    fun folderItem(id: String): MediaItem? = when {
+        id == ROOT -> root()
+        id == RECENT -> folder(RECENT, ctx.getString(R.string.car_recent))
+        id == LIKES -> folder(LIKES, ctx.getString(R.string.car_likes))
+        id == PLAYLISTS -> folder(PLAYLISTS, ctx.getString(R.string.car_playlists))
+        id.matches(Regex("^(pl|im):\\d{1,12}$")) -> folder(id, "")
+        else -> null
+    }
+
+    /** Signed out or another account: nothing shown for the old one stays playable. */
+    fun forget() {
+        synchronized(lists) { lists.clear() }
+        live = null
     }
 
     fun item(mediaId: String): MediaItem? = synchronized(lists) { lists.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.mediaId == mediaId } } }
@@ -166,6 +226,9 @@ class StreynLibrary(private val ctx: Context) {
 
     /** A song of the app (own file or from another platform) as a playable item; null when it can't play without the app's screen. */
     fun itemOf(t: JSONObject): MediaItem? {
+        val a = auth() ?: return null
+        val origin = originFor(a)
+        val token = a.token
         val title = t.optString("title")
         val artist = t.optString("artist")
         val ext = t.optJSONObject("ext")

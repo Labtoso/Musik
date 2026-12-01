@@ -7403,7 +7403,7 @@ function applyPresence(r) {
   }
   paintElsewhere();
   paintDevice();
-  const listSig = remoteDevs.map((d) => [d.device, d.name, d.playing, d._q[0]?.id].join('|')).join(',') + '#' + ctl;
+  const listSig = remoteDevs.map((d) => [d.device, d.name, d.kind, d.playing, d._q[0]?.id, d.display, d.viz].join('|')).join(',') + '#' + ctl;
   if (listSig !== devListSig) {
     devListSig = listSig;
     const sheet = $('.devsheet');
@@ -7590,16 +7590,40 @@ async function moveTo(id) {
 const ECHO_SHOW = /Silk\//.test(navigator.userAgent) && /\bAEO[A-Z0-9]{2,4}\b/.test(navigator.userAgent);
 const DISP_URL = /[?&]display\b/.test(location.search) || /^#\/?display\b/.test(location.hash);
 const DISP_MODES = ['off', 'bars', 'ring', 'wave', 'room'];
+// opened with ?display: switched on once (leaving it later stays off until the next such link)
+if (DISP_URL && prefs.display !== true) {
+  prefs.display = true;
+  savePrefs();
+}
 /** Display mode: switched on in the settings, opened with ?display, or an Echo Show (until switched off there). */
 function isDisplay() {
-  if (DISP_URL && prefs.display !== true) {
-    prefs.display = true;
-    savePrefs();
-  }
   return prefs.display ?? ECHO_SHOW;
 }
 const dispViz = () => (DISP_MODES.includes(prefs.dispViz) ? prefs.dispViz : 'bars');
 let dispArmed = false; // tapped once: the browser lets this page play sound from now on
+let dispLock = null; // the screen wake lock taken with that tap
+/** The screen of a display stays on (the browser drops the lock when the page is hidden: asked again when back). */
+function dispWake() {
+  navigator.wakeLock?.request('screen').then((l) => {
+    if (dispArmed && !dispLock) {
+      dispLock = l;
+      l.addEventListener?.('release', () => { if (dispLock === l) dispLock = null; });
+    } else l.release().catch(() => {});
+  }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && dispArmed && !dispLock) dispWake(); });
+/** Display mode ends (switched off, left, signed out): screen may sleep again, full screen and the room close. */
+function dispRelease() {
+  if (!dispArmed && !dispLock) return;
+  dispArmed = false;
+  try { window.MusikAndroid?.keepAwake?.(false); } catch {}
+  try { window.musikDesktop?.awake?.(false); } catch {}
+  try { dispLock?.release(); } catch {}
+  dispLock = null;
+  if (chill) closeChill();
+  if ($('#fs')?.classList.contains('open')) openFs(false);
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
 let dispSig = '';
 let dispClockT = 0;
 function dispVizHtml(d) {
@@ -7624,6 +7648,7 @@ function dispSync() {
     clearInterval(dispClockT);
     dispClockT = 0;
     dispSig = '';
+    dispRelease();
     return el?.remove();
   }
   const cur = localPlayer.current;
@@ -7671,7 +7696,7 @@ document.addEventListener('click', (e) => {
     document.documentElement.requestFullscreen?.().catch(() => {});
     try { window.MusikAndroid?.keepAwake?.(true); } catch {}
     try { window.musikDesktop?.awake?.(true); } catch {}
-    navigator.wakeLock?.request('screen').catch(() => {});
+    dispWake();
     dispSig = '';
     dispSync();
     presenceTick?.().catch?.(() => {});
@@ -7680,9 +7705,6 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-displeave]')) {
     prefs.display = false;
     savePrefs();
-    dispArmed = false;
-    if (chill) closeChill();
-    openFs(false);
     dispSync();
     presenceTick?.().catch?.(() => {});
     redrawDevices?.();
@@ -8310,6 +8332,8 @@ document.addEventListener('click', async (e) => {
         const res = await put('/api/me/password', { old: r.old, password: r.password, client: clientName() });
         conn.token = res.token;
         saveConn();
+        // the old session no longer works: the car and the assistant get the new one
+        carAuth();
         toast(t('saved'));
       }
     } else if (el.matches('[data-invite]')) {
@@ -9510,6 +9534,7 @@ async function boot() {
       if (e.status !== 401) return showLogin(t('serverUnreachable'));
       conn.token = null;
       saveConn();
+      carAuth();
     }
   }
   showLogin();

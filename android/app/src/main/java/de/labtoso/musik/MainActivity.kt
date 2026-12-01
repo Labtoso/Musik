@@ -504,7 +504,11 @@ class MainActivity : ComponentActivity() {
     /** A queue started by Android Auto or an assistant carries the songs in the app's own form: the page takes it over. */
     private fun adoptExternal(c: MediaController) {
         val n = c.mediaItemCount
-        if (n == 0) return
+        if (n == 0) {
+            // emptied: the same list from the car later is new again
+            adoptedSig = ""
+            return
+        }
         val tracks = JSONArray()
         val ids = StringBuilder()
         for (k in 0 until n) {

@@ -244,6 +244,15 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
+                // The library holds addresses with the session of the account: only this app, the system (notification,
+                // lock screen), Android Auto and the voice assistants may browse it. Other apps keep the plain play buttons.
+                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    if (trustedController(session, controller)) return super.onConnect(session, controller)
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS)
+                        .build()
+                }
+
                 override fun onGetLibraryRoot(
                     session: MediaLibrarySession,
                     browser: MediaSession.ControllerInfo,
@@ -273,7 +282,8 @@ class PlaybackService : MediaLibraryService() {
                     browser: MediaSession.ControllerInfo,
                     mediaId: String
                 ): ListenableFuture<LibraryResult<MediaItem>> {
-                    val it = library.item(mediaId) ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    val it = library.folderItem(mediaId) ?: library.item(mediaId)
+                        ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
                     return Futures.immediateFuture(LibraryResult.ofItem(it, null))
                 }
 
@@ -325,24 +335,32 @@ class PlaybackService : MediaLibraryService() {
                     startPositionMs: Long
                 ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     skipBudget = -1
+                    // one song tapped in the car: its whole list plays from there on, like Spotify (also when the car
+                    // sends the song back with its address)
+                    val tapped = mediaItems.singleOrNull()?.takeIf { it.requestMetadata.searchQuery == null }?.let { library.listFor(it.mediaId) }
+                    if (tapped != null) return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(tapped.first, tapped.second, startPositionMs))
                     if (mediaItems.none { needsLookup(it) }) {
                         return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
                     }
                     return io.submit<MediaSession.MediaItemsWithStartPosition> {
-                        // one song tapped in the car: its whole list plays from there on, like Spotify
-                        val one = mediaItems.singleOrNull()
-                        val whole = one?.takeIf { it.requestMetadata.searchQuery == null }?.let { library.listFor(it.mediaId) }
-                        if (whole != null) MediaSession.MediaItemsWithStartPosition(whole.first, whole.second, startPositionMs)
-                        else {
-                            val list = mediaItems.flatMap { resolve(it) }
-                            if (list.isEmpty()) MediaSession.MediaItemsWithStartPosition(list, C.INDEX_UNSET, C.TIME_UNSET)
-                            else MediaSession.MediaItemsWithStartPosition(list, startIndex.coerceIn(0, list.size - 1), startPositionMs)
-                        }
+                        val list = mediaItems.flatMap { resolve(it) }
+                        if (list.isEmpty()) MediaSession.MediaItemsWithStartPosition(list, C.INDEX_UNSET, C.TIME_UNSET)
+                        else MediaSession.MediaItemsWithStartPosition(list, startIndex.coerceIn(0, list.size - 1), startPositionMs)
                     }
                 }
             })
             .setSessionActivity(open)
             .build()
+    }
+
+    /** This app, the system UI, Android Auto, Google's assistant apps (Gemini, Google app) and Wear/Automotive hosts. */
+    private fun trustedController(session: MediaSession, c: MediaSession.ControllerInfo): Boolean {
+        if (c.uid == android.os.Process.myUid() || c.uid == android.os.Process.SYSTEM_UID) return true
+        if (session.isMediaNotificationController(c) || session.isAutoCompanionController(c) || session.isAutomotiveController(c)) return true
+        if (c.packageName !in TRUSTED_PACKAGES) return false
+        // the name must belong to the app that really connects (another app could claim it)
+        val owns = runCatching { packageManager.getPackagesForUid(c.uid)?.contains(c.packageName) == true }.getOrDefault(false)
+        return owns
     }
 
     /** An item from the car or an assistant: no address of its own (the app always sends one along). */
@@ -504,8 +522,19 @@ class PlaybackService : MediaLibraryService() {
         }
         session = null
         io.shutdownNow()
+        library.close()
         super.onDestroy()
     }
 }
+
+/** Android Auto, the Google app (Assistant), Gemini, Android's system UI and the Wear/Auto bridges. */
+private val TRUSTED_PACKAGES = setOf(
+    "com.google.android.projection.gearhead",
+    "com.google.android.googlequicksearchbox",
+    "com.google.android.apps.bard",
+    "com.android.systemui",
+    "com.google.android.carassistant",
+    "com.google.android.wearable.app",
+)
 
 private val FREQS = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
