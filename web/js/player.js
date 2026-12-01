@@ -229,6 +229,8 @@ class HtmlEngine extends EventTarget {
     this.#applyVol();
     // songs from Spotify and the Deezer catalog: names and covers from there, the whole song from YouTube
     const viaYt = it.ext && !it.url && (it.ext.player === 'ytfind' || it.ext.source === 'deezer' || !!it._ytSkip?.length);
+    // a pause or play while the song is still being looked up wins over the autoplay asked for at the start
+    this.want = autoplay;
     const kind = viaYt ? 'youtube' : it.ext?.player;
     const ad = it.ext && !it.url ? this.#adapter(kind) : null;
     if (this.active && this.active !== ad) this.active.stop();
@@ -252,7 +254,7 @@ class HtmlEngine extends EventTarget {
             if (!mine()) return;
             if (!vid) throw Object.assign(new Error('notfound'), { code: 'notfound' });
             this.ytVid = vid;
-            return ad.load(vid, pos, autoplay, '');
+            return ad.load(vid, pos, this.want, '');
           })
           .catch(async (e) => {
             if (!mine()) return;
@@ -264,7 +266,11 @@ class HtmlEngine extends EventTarget {
               this.active?.stop?.();
               this.active = dz;
               dz.setVolume?.(this.volume);
-              return dz.load(it.ext.id, pos, autoplay, it.ext.url).catch(() => {
+              return dz
+                .load(it.ext.id, pos, this.want, it.ext.url)
+                // paused while the preview was loading
+                .then(() => mine() && !this.want && dz.pause())
+                .catch(() => {
                 if (!mine()) return;
                 this.#emit('error', { message: setup ? code : 'song_not_on_ytm' });
                 this.#emit('playing', { playing: false });
@@ -275,7 +281,7 @@ class HtmlEngine extends EventTarget {
               const sp = this.#adapter('spotify');
               this.active = sp;
               sp.setVolume?.(this.volume);
-              return sp.load(it.ext.id, pos, autoplay);
+              return sp.load(it.ext.id, pos, this.want).then(() => mine() && !this.want && sp.pause());
             }
             this.#emit('error', { message: code });
             if (setup) {
@@ -366,11 +372,13 @@ class HtmlEngine extends EventTarget {
   }
   play() {
     if (this.index < 0 && this.items.length) return this.#load(0, 0, true, 'user');
+    this.want = true;
     if (this.active) return this.active.play();
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
     this.audio.play().catch(() => {});
   }
   pause() {
+    this.want = false;
     if (this.active) return this.active.pause();
     this.audio.pause();
   }
@@ -1187,7 +1195,7 @@ export class Player extends EventTarget {
   }
 
   // ---------- queue control ----------
-  playList(tracks, start = 0, { shuffle = false, at = 0, pin = false } = {}) {
+  playList(tracks, start = 0, { shuffle = false, at = 0, pin = false, autoplay = true } = {}) {
     if (!tracks.length) return;
     this.#finishListen('skip');
     // answers (autoplay, smart shuffle) asked for an earlier queue are thrown away
@@ -1213,7 +1221,7 @@ export class Player extends EventTarget {
     this.listen = null;
     this.#pickEngine(list);
     this.#applySpeed(list[idx]);
-    this.engine.setQueue(list.map(toItem), idx, shuffle ? 0 : at || 0, true);
+    this.engine.setQueue(list.map(toItem), idx, shuffle ? 0 : at || 0, autoplay);
     this.#emit('change');
   }
   /** Podcast speed (0.5× to 3×), kept on this device; songs always play at 1×. */
