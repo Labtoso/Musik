@@ -292,6 +292,14 @@ Object.assign(en, {
   gDocs: 'Streyn Help', gAbout: 'About Streyn', gVolUp: 'Volume up', gVolDown: 'Volume down', gNewPlaylist: 'New playlist', gPrefs: 'Settings', gFind: 'Search', gLyricsPreview: 'Lyrics preview', gAppMenu: 'Menu', gFollowers: '{n} followers'
 });
 
+// 1.39.0: Streyn Connect
+Object.assign(de, {
+  devMoveTo: 'Musik auf {name} abspielen', devReady: 'Bereit', devMoved: 'Wiedergabe auf {name}', devThisOne: 'Dieses Gerät, Musik hierher holen'
+});
+Object.assign(en, {
+  devMoveTo: 'Play music on {name}', devReady: 'Ready', devMoved: 'Playing on {name}', devThisOne: 'This device, bring the music here'
+});
+
 const dicts = { de, en };
 let lang = 'de';
 
