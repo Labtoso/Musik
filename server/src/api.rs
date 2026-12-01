@@ -1112,18 +1112,23 @@ pub const PLAYLIST_MAX: usize = 5000;
 /// Replaces the tracks of a playlist. On any error nothing changes (the transaction rolls back).
 pub fn set_playlist_tracks(db: &mut Connection, id: i64, ids: &[i64]) -> rusqlite::Result<()> {
     let tx = db.transaction()?;
-    tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?", [id])?;
+    write_playlist_tracks(&tx, id, ids)?;
+    tx.commit()
+}
+/// The writing part of [`set_playlist_tracks`], for a caller that already holds a transaction.
+pub fn write_playlist_tracks(db: &Connection, id: i64, ids: &[i64]) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?", [id])?;
     for (i, t) in ids.iter().take(PLAYLIST_MAX).enumerate() {
-        tx.execute(
+        db.execute(
             "INSERT INTO playlist_tracks (playlist_id, pos, track_id) VALUES (?,?,?)",
             params![id, i as i64, t],
         )?;
     }
-    tx.execute(
+    db.execute(
         "UPDATE playlists SET updated = ? WHERE id = ?",
         params![now_ms(), id],
     )?;
-    tx.commit()
+    Ok(())
 }
 pub fn db_err(e: rusqlite::Error) -> ApiError {
     eprintln!("database error: {e}");
@@ -1274,19 +1279,22 @@ async fn update_playlist(
         }
         None => None,
     };
+    // name, description and songs change together or not at all
+    let tx = db.transaction().map_err(db_err)?;
     if mine {
         if let Some(n) = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             let n: String = n.chars().take(80).collect();
-            db.execute("UPDATE playlists SET name = ?, updated = ? WHERE id = ?", params![n, now_ms(), id]).map_err(db_err)?;
+            tx.execute("UPDATE playlists SET name = ?, updated = ? WHERE id = ?", params![n, now_ms(), id]).map_err(db_err)?;
         }
         if let Some(d) = b.description.as_deref() {
             let d: String = d.trim().chars().take(300).collect();
-            db.execute("UPDATE playlists SET description = ?, updated = ? WHERE id = ?", params![d, now_ms(), id]).map_err(db_err)?;
+            tx.execute("UPDATE playlists SET description = ?, updated = ? WHERE id = ?", params![d, now_ms(), id]).map_err(db_err)?;
         }
     }
     if let Some(ids) = ids {
-        set_playlist_tracks(&mut db, id, &ids).map_err(db_err)?;
+        write_playlist_tracks(&tx, id, &ids).map_err(db_err)?;
     }
+    tx.commit().map_err(db_err)?;
     Ok(Json(json!({ "ok": true })))
 }
 async fn add_to_playlist(

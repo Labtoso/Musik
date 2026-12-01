@@ -283,6 +283,7 @@ pub fn parse_date(s: &str) -> i64 {
     let Some(mon) = mon else { return parse_iso(s) };
     // an unreadable year stays 0; only a valid two-digit year means 20xx
     let year: i64 = match p[2].parse::<i64>() {
+        Ok(y) if y < 0 => 0,
         Ok(y) if y < 100 => y + 2000,
         Ok(y) => y,
         Err(_) => 0,
