@@ -2314,7 +2314,12 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-playmix]')) {
     if (sourceActive('mix')) return player.toggle();
     try {
-      if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) await catalogMixSection(fyLoad?.h ?? null);
+      // the mix belongs to the page on screen: a late answer only counts while that page is still the one shown
+      const ctx = homeKept?.ctx ?? null;
+      if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) {
+        await catalogMixSection(fyLoad?.h ?? null, ctx);
+        if (ctx && homeKept?.ctx !== ctx) return;
+      }
       const mix = state.homeMixExt?.length ? state.homeMixExt : await blendedMix();
       if (!mix.length) return toast(t('coldHint'));
       player.playList(mix, 0);
