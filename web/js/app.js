@@ -1432,7 +1432,7 @@ document.addEventListener('click', (e) => {
   const isTouch = matchMedia('(hover: none)').matches;
   if (e.target.closest('.playbtn') || isTouch || e.detail >= 2) {
     const ok = tracks.filter((x) => !x._off);
-    player.playList(ok, ok.indexOf(tr));
+    player.playList(ok, ok.indexOf(tr), { shuffle: player.shuffled, pin: true });
     gCtx = { queue: player.queue, name: listEl.closest('#view') ? $('#view .detail-head h1')?.textContent || '' : '' };
   }
 });
@@ -1745,7 +1745,7 @@ document.addEventListener('click', (e) => {
   const c = e.target.closest('[data-cards] .card');
   if (!c) return;
   const list = state.lists?.[c.parentNode.dataset.cards];
-  if (list) player.playList(list, Number(c.dataset.i));
+  if (list) player.playList(list, Number(c.dataset.i), { shuffle: player.shuffled, pin: true });
 });
 
 // ---------- what was played from platforms, kept on this device for suggestions ----------
@@ -3210,7 +3210,7 @@ document.addEventListener('click', (e) => {
   if (p && sourcePlaying(location.hash + '|' + key)) return player.toggle();
   const list = state.detail?.[key];
   if (list?.length) {
-    player.playList(list, 0, { shuffle: !!s });
+    player.playList(list, 0, { shuffle: !!s || player.shuffled });
     markSource(location.hash + '|' + key);
   }
 });

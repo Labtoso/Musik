@@ -1187,7 +1187,7 @@ export class Player extends EventTarget {
   }
 
   // ---------- queue control ----------
-  playList(tracks, start = 0, { shuffle = false, at = 0 } = {}) {
+  playList(tracks, start = 0, { shuffle = false, at = 0, pin = false } = {}) {
     if (!tracks.length) return;
     this.#finishListen('skip');
     // answers (autoplay, smart shuffle) asked for an earlier queue are thrown away
@@ -1200,7 +1200,10 @@ export class Player extends EventTarget {
     this.shuffled = false;
     if (shuffle) {
       this.original = list.slice();
-      list = this.#localShuffle(list);
+      // pin: a song picked by hand plays first, the rest is shuffled (Spotify with shuffle on)
+      const first = pin ? list[start] : null;
+      list = this.#localShuffle(first ? list.filter((_, i) => i !== start) : list);
+      if (first) list.unshift(first);
       idx = 0;
       this.shuffled = true;
       if (!list.some((t) => t.ext)) this.#smartShuffle(list.map((t) => t.id), 0);
