@@ -485,13 +485,8 @@ fn own_import(db: &Connection, uid: i64, id: i64) -> Result<(), ApiError> {
     .ok_or_else(nf)
 }
 
-/// Replaces the items of an import. On any error nothing changes (the transaction rolls back).
-fn write_items(db: &mut Connection, id: i64, source: &str, items: &[ItemIn]) -> Result<(), ApiError> {
-    let tx = db.transaction().map_err(crate::api::db_err)?;
-    write_items_in(&tx, id, source, items)?;
-    tx.commit().map_err(crate::api::db_err)
-}
-/// The writing part of [`write_items`], for a caller that already holds a transaction.
+/// Replaces the items of an import, inside the caller's transaction: on any error nothing changes
+/// once the caller drops it.
 fn write_items_in(tx: &Connection, id: i64, source: &str, items: &[ItemIn]) -> Result<(), ApiError> {
     let m = Matcher::new(tx);
     tx.execute("DELETE FROM import_items WHERE import_id = ?", [id])
@@ -527,36 +522,44 @@ async fn create_import(State(st): State<St>, Auth(u, _): Auth, req: Request) -> 
     if name.is_empty() || b.items.is_empty() {
         return Err(ApiError::new(400, "empty_import"));
     }
-    let mut db = st.db.lock().unwrap();
-    let now = now_ms();
-    // the same playlist imported again updates the one already there instead of adding a copy
-    let url = clip(&b.url, 1000);
-    if !url.is_empty() {
-        let old: Option<i64> = db
-            .query_row("SELECT id FROM imports WHERE user_id = ? AND url = ? ORDER BY id LIMIT 1", params![u.id, url], |r| r.get(0))
-            .optional()
-            .unwrap_or(None);
-        if let Some(id) = old {
-            db.execute(
-                "UPDATE imports SET name = ?, cover = ?, meta = ? WHERE id = ?",
-                params![name, clip(&b.cover, 1000), meta_text(&b.meta), id],
-            )
-            .ok();
-            write_items(&mut db, id, &b.source, &b.items)?;
-            return Ok(Json(json!({ "id": id, "existing": true })));
+    // the database work (and the matcher it builds) blocks: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        let now = now_ms();
+        // the same playlist imported again updates the one already there instead of adding a copy
+        let url = clip(&b.url, 1000);
+        if !url.is_empty() {
+            let old: Option<i64> = db
+                .query_row("SELECT id FROM imports WHERE user_id = ? AND url = ? ORDER BY id LIMIT 1", params![u.id, url], |r| r.get(0))
+                .optional()
+                .unwrap_or(None);
+            if let Some(id) = old {
+                // name, cover and songs change together or not at all
+                let tx = db.transaction().map_err(crate::api::db_err)?;
+                tx.execute(
+                    "UPDATE imports SET name = ?, cover = ?, meta = ? WHERE id = ?",
+                    params![name, clip(&b.cover, 1000), meta_text(&b.meta), id],
+                )
+                .map_err(crate::api::db_err)?;
+                write_items_in(&tx, id, &b.source, &b.items)?;
+                tx.commit().map_err(crate::api::db_err)?;
+                return Ok(Json(json!({ "id": id, "existing": true })));
+            }
         }
-    }
-    // the new import and its songs are saved together: a failure leaves no empty import behind
-    let tx = db.transaction().map_err(crate::api::db_err)?;
-    tx.execute(
-        "INSERT INTO imports (user_id, source, name, url, cover, created, updated, meta) VALUES (?,?,?,?,?,?,?,?)",
-        params![u.id, clip(&b.source, 20), name, clip(&b.url, 1000), clip(&b.cover, 1000), now, now, meta_text(&b.meta)],
-    )
-    .map_err(crate::api::db_err)?;
-    let id = tx.last_insert_rowid();
-    write_items_in(&tx, id, &b.source, &b.items)?;
-    tx.commit().map_err(crate::api::db_err)?;
-    Ok(Json(json!({ "id": id })))
+        // the new import and its songs are saved together: a failure leaves no empty import behind
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        tx.execute(
+            "INSERT INTO imports (user_id, source, name, url, cover, created, updated, meta) VALUES (?,?,?,?,?,?,?,?)",
+            params![u.id, clip(&b.source, 20), name, clip(&b.url, 1000), clip(&b.cover, 1000), now, now, meta_text(&b.meta)],
+        )
+        .map_err(crate::api::db_err)?;
+        let id = tx.last_insert_rowid();
+        write_items_in(&tx, id, &b.source, &b.items)?;
+        tx.commit().map_err(crate::api::db_err)?;
+        Ok(Json(json!({ "id": id })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 async fn replace_import(
@@ -566,30 +569,34 @@ async fn replace_import(
     req: Request,
 ) -> R {
     let b: ImportIn = body_json_big(req).await?;
-    let mut db = st.db.lock().unwrap();
-    own_import(&db, u.id, id)?;
-    if !b.name.trim().is_empty() {
-        db.execute(
-            "UPDATE imports SET name = ? WHERE id = ?",
-            params![clip(&b.name, 120), id],
-        )
-        .ok();
-    }
-    if b.meta.is_object() {
-        db.execute("UPDATE imports SET meta = ? WHERE id = ?", params![meta_text(&b.meta), id]).ok();
-    }
-    if !b.cover.trim().is_empty() {
-        db.execute("UPDATE imports SET cover = ? WHERE id = ?", params![clip(&b.cover, 1000), id]).ok();
-    }
-    if !b.items.is_empty() {
-        let src: String = db
-            .query_row("SELECT source FROM imports WHERE id = ?", [id], |r| {
-                r.get(0)
-            })
-            .unwrap_or_default();
-        write_items(&mut db, id, &src, &b.items)?;
-    }
-    Ok(Json(json!({ "id": id })))
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        own_import(&db, u.id, id)?;
+        // name, meta, cover and songs change together or not at all
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        if !b.name.trim().is_empty() {
+            tx.execute("UPDATE imports SET name = ? WHERE id = ?", params![clip(&b.name, 120), id])
+                .map_err(crate::api::db_err)?;
+        }
+        if b.meta.is_object() {
+            tx.execute("UPDATE imports SET meta = ? WHERE id = ?", params![meta_text(&b.meta), id])
+                .map_err(crate::api::db_err)?;
+        }
+        if !b.cover.trim().is_empty() {
+            tx.execute("UPDATE imports SET cover = ? WHERE id = ?", params![clip(&b.cover, 1000), id])
+                .map_err(crate::api::db_err)?;
+        }
+        if !b.items.is_empty() {
+            let src: String = tx
+                .query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0))
+                .unwrap_or_default();
+            write_items_in(&tx, id, &src, &b.items)?;
+        }
+        tx.commit().map_err(crate::api::db_err)?;
+        Ok(Json(json!({ "id": id })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 /// Up to 16 MB, imports can be large.
@@ -2390,80 +2397,85 @@ async fn public_song(State(st): State<St>, Path((token, k)): Path<(String, usize
 /// Save a shared playlist / album / song into the own library: as a playlist when every song
 /// is on this server, otherwise as an imported playlist (platform songs stay playable there).
 async fn save_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<String>) -> R {
-    let mut db = st.db.lock().unwrap();
-    let (title, _, kind, tracks, ext) = resolve_share(&db, &token)?;
-    let now = now_ms();
-    // a single song goes to "Liked Songs", like the heart in the app
-    if kind == "track" {
-        if let Some(id) = tracks.first().and_then(|t| t["id"].as_i64()) {
-            db.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![u.id, id, now]).ok();
-            return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+    // the database work (and the matcher it builds) blocks: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        let (title, _, kind, tracks, ext) = resolve_share(&db, &token)?;
+        let now = now_ms();
+        // a single song goes to "Liked Songs", like the heart in the app
+        if kind == "track" {
+            if let Some(id) = tracks.first().and_then(|t| t["id"].as_i64()) {
+                db.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![u.id, id, now]).ok();
+                return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+            }
+            if let Some(e) = ext.first() {
+                let src = e["source"].as_str().unwrap_or("");
+                let ext_id = e["ext_id"].as_str().unwrap_or("");
+                let key = format!("{src}:{ext_id}");
+                let player = match src { "ytmusic" => "youtube", "spotify" => "ytfind", s => s };
+                let data = json!({ "id": key, "title": e["title"], "artist": e["artist"], "album": e["album"], "duration": e["duration"], "cover": e["cover"], "ext": { "source": src, "player": player, "id": ext_id, "url": e["url"] } });
+                db.execute(
+                    "INSERT INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?) ON CONFLICT(user_id, key) DO UPDATE SET data = excluded.data",
+                    params![u.id, key, data.to_string(), now],
+                )
+                .ok();
+                return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+            }
         }
-        if let Some(e) = ext.first() {
-            let src = e["source"].as_str().unwrap_or("");
-            let ext_id = e["ext_id"].as_str().unwrap_or("");
-            let key = format!("{src}:{ext_id}");
-            let player = match src { "ytmusic" => "youtube", "spotify" => "ytfind", s => s };
-            let data = json!({ "id": key, "title": e["title"], "artist": e["artist"], "album": e["album"], "duration": e["duration"], "cover": e["cover"], "ext": { "source": src, "player": player, "id": ext_id, "url": e["url"] } });
-            db.execute(
-                "INSERT INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?) ON CONFLICT(user_id, key) DO UPDATE SET data = excluded.data",
-                params![u.id, key, data.to_string(), now],
+        if ext.is_empty() {
+            let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
+            let tx = db.transaction().map_err(crate::api::db_err)?;
+            tx.execute(
+                "INSERT INTO playlists (user_id, name, created, updated) VALUES (?,?,?,?)",
+                params![u.id, clip(&title, 120), now, now],
             )
-            .ok();
-            return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
+            .map_err(crate::api::db_err)?;
+            let pid = tx.last_insert_rowid();
+            write_playlist_tracks(&tx, pid, &ids).map_err(crate::api::db_err)?;
+            tx.commit().map_err(crate::api::db_err)?;
+            return Ok(Json(
+                json!({ "kind": "playlist", "id": pid, "name": title, "tracks": ids.len() }),
+            ));
         }
-    }
-    if ext.is_empty() {
-        let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
+        let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let mut items: Vec<ItemIn> = tracks
+            .iter()
+            .map(|t| ItemIn {
+                source: "local".into(),
+                ext_id: String::new(),
+                title: s(&t["title"]),
+                artist: s(&t["artist"]),
+                album: s(&t["album"]),
+                duration: t["duration"].as_f64().unwrap_or(0.0),
+                cover: String::new(),
+                url: String::new(),
+            })
+            .collect();
+        items.extend(ext.iter().map(|e| ItemIn {
+            source: s(&e["source"]),
+            ext_id: s(&e["ext_id"]),
+            title: s(&e["title"]),
+            artist: s(&e["artist"]),
+            album: s(&e["album"]),
+            duration: e["duration"].as_f64().unwrap_or(0.0),
+            cover: s(&e["cover"]),
+            url: s(&e["url"]),
+        }));
         let tx = db.transaction().map_err(crate::api::db_err)?;
         tx.execute(
-            "INSERT INTO playlists (user_id, name, created, updated) VALUES (?,?,?,?)",
-            params![u.id, clip(&title, 120), now, now],
+            "INSERT INTO imports (user_id, source, name, url, cover, created, updated) VALUES (?,?,?,?,?,?,?)",
+            params![u.id, "share", clip(&title, 120), format!("/s/{token}"), "", now, now],
         )
         .map_err(crate::api::db_err)?;
-        let pid = tx.last_insert_rowid();
-        write_playlist_tracks(&tx, pid, &ids).map_err(crate::api::db_err)?;
+        let id = tx.last_insert_rowid();
+        write_items_in(&tx, id, "share", &items)?;
         tx.commit().map_err(crate::api::db_err)?;
-        return Ok(Json(
-            json!({ "kind": "playlist", "id": pid, "name": title, "tracks": ids.len() }),
-        ));
-    }
-    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let mut items: Vec<ItemIn> = tracks
-        .iter()
-        .map(|t| ItemIn {
-            source: "local".into(),
-            ext_id: String::new(),
-            title: s(&t["title"]),
-            artist: s(&t["artist"]),
-            album: s(&t["album"]),
-            duration: t["duration"].as_f64().unwrap_or(0.0),
-            cover: String::new(),
-            url: String::new(),
-        })
-        .collect();
-    items.extend(ext.iter().map(|e| ItemIn {
-        source: s(&e["source"]),
-        ext_id: s(&e["ext_id"]),
-        title: s(&e["title"]),
-        artist: s(&e["artist"]),
-        album: s(&e["album"]),
-        duration: e["duration"].as_f64().unwrap_or(0.0),
-        cover: s(&e["cover"]),
-        url: s(&e["url"]),
-    }));
-    let tx = db.transaction().map_err(crate::api::db_err)?;
-    tx.execute(
-        "INSERT INTO imports (user_id, source, name, url, cover, created, updated) VALUES (?,?,?,?,?,?,?)",
-        params![u.id, "share", clip(&title, 120), format!("/s/{token}"), "", now, now],
-    )
-    .map_err(crate::api::db_err)?;
-    let id = tx.last_insert_rowid();
-    write_items_in(&tx, id, "share", &items)?;
-    tx.commit().map_err(crate::api::db_err)?;
-    Ok(Json(
-        json!({ "kind": "import", "id": id, "name": title, "tracks": items.len() }),
-    ))
+        Ok(Json(
+            json!({ "kind": "import", "id": id, "name": title, "tracks": items.len() }),
+        ))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 fn share_track_id(st: &St, token: &str, i: usize) -> Result<i64, ApiError> {

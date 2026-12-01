@@ -237,21 +237,32 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
             .send_form(&[("grant_type", "refresh_token"), ("refresh_token", &r2), ("client_id", &client)])
         {
             Ok(r) => r.into_json::<Value>().map_err(|_| ApiError::new(502, "spotify_unreachable")),
-            Err(ureq::Error::Status(400 | 401, _)) => Err(ApiError::new(404, "spotify_login")),
+            // only "invalid_grant" says the refresh token itself is dead; another refusal (a wrong client id)
+            // still means signing in again here, but keeps the stored tokens
+            Err(ureq::Error::Status(400 | 401, r)) => {
+                let dead = r.into_json::<Value>().ok().is_some_and(|v| v["error"] == "invalid_grant");
+                Err(ApiError::new(404, if dead { "spotify_dead" } else { "spotify_login" }))
+            }
             Err(_) => Err(ApiError::new(502, "spotify_unreachable")),
         }
     })
     .await
     .map_err(|_| ApiError::new(500, "internal"))?;
-    let refused = |st: &St| {
-        // the refresh token is dead: forget it, so the status no longer says connected and no
-        // further request tries it again (a sign-in made meanwhile has another token and stays)
-        st.db.lock().unwrap().execute("DELETE FROM spotify_tokens WHERE user_id = ? AND refresh = ?", params![u.id, refresh]).ok();
-        ApiError::new(404, "spotify_login")
-    };
     let v = match res {
         Ok(v) => v,
-        Err(ApiError(code, "spotify_login")) if code.as_u16() == 404 => return Err(refused(&st)),
+        Err(ApiError(_, "spotify_dead")) => {
+            // the refresh token is dead: forget it, so the status no longer says connected and no
+            // further request tries it again (a sign-in made meanwhile has another token and stays)
+            let (st, uid) = (st.clone(), u.id);
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = st.db.lock().unwrap().execute("DELETE FROM spotify_tokens WHERE user_id = ? AND refresh = ?", params![uid, refresh]) {
+                    eprintln!("spotify: could not remove the refused token: {e}");
+                }
+            })
+            .await
+            .ok();
+            return Err(ApiError::new(404, "spotify_login"));
+        }
         Err(e) => return Err(e),
     };
     let Some(access) = v["access_token"].as_str().map(str::to_string) else {
@@ -259,14 +270,23 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
     };
     let exp = now_ms() + (v["expires_in"].as_i64().unwrap_or(3600) - 60) * 1000;
     let refresh = v["refresh_token"].as_str().map(str::to_string).unwrap_or(refresh);
-    st.db
-        .lock()
-        .unwrap()
-        .execute("UPDATE spotify_tokens SET access = ?, refresh = ?, exp = ? WHERE user_id = ?", params![access, refresh, exp, u.id])
-        .map_err(|e| {
-            eprintln!("spotify: could not save the refreshed token: {e}");
-            ApiError::new(500, "internal")
-        })?;
+    let (st2, uid, a2) = (st.clone(), u.id, access.clone());
+    tokio::task::spawn_blocking(move || {
+        st2.db
+            .lock()
+            .unwrap()
+            .execute("UPDATE spotify_tokens SET access = ?, refresh = ?, exp = ? WHERE user_id = ?", params![a2, refresh, exp, uid])
+            .map(|_| ())
+    })
+    .await
+    .map_err(|e| {
+        eprintln!("spotify: saving the refreshed token stopped: {e}");
+        ApiError::new(500, "internal")
+    })?
+    .map_err(|e| {
+        eprintln!("spotify: could not save the refreshed token: {e}");
+        ApiError::new(500, "internal")
+    })?;
     Ok(Json(json!({ "access": access, "exp": exp })))
 }
 
