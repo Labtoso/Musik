@@ -34,7 +34,8 @@ export function pickColor(img) {
   let best = null;
   for (let i = 0; i < 36; i++) {
     const w = bins[(i + 35) % 36].w * 0.5 + bins[i].w + bins[(i + 1) % 36].w * 0.5;
-    if (!best || w > best.w) best = { w, i };
+    // on a tie the bin that holds colour itself wins over an empty neighbour
+    if (!best || w > best.w || (w === best.w && bins[i].w > bins[best.i].w)) best = { w, i };
   }
   const b = bins[best.i];
   if (!b.w || b.w < 2) return null; // no colour at all in the cover: the chosen accent stays

@@ -27,6 +27,23 @@
 <div id="boot" aria-hidden="true"><i class="bm"></i><b></b></div>
 <div id="toast" class="toast" role="status"></div>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js" id="appjs"></script>
+<script>
+// a script that cannot be loaded or fails while starting: say so instead of spinning forever (a normal start removes #boot)
+(function () {
+  function fail() {
+    var b = document.getElementById('boot');
+    if (!b || b.dataset.failed || window.__streynUp) return;
+    b.dataset.failed = '1';
+    b.removeAttribute('aria-hidden');
+    b.setAttribute('role', 'alert');
+    b.innerHTML = '<div style="text-align:center;font:15px/1.5 system-ui,sans-serif;padding:24px"><p style="margin:0 0 14px">Streyn could not start.</p><button type="button" style="font:inherit;padding:8px 18px;border-radius:999px;border:0;background:#8c6cff;color:#fff;cursor:pointer">Reload</button></div>';
+    b.querySelector('button').onclick = function () { location.reload(); };
+  }
+  var s = document.getElementById('appjs');
+  if (s) s.addEventListener('error', fail);
+  addEventListener('error', function (e) { if (!window.__streynUp && (e.target && e.target.tagName === 'SCRIPT' || e.error)) fail(); }, true);
+})();
+</script>
 </body>
 </html>
