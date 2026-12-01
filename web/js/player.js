@@ -154,6 +154,8 @@ class HtmlEngine extends EventTarget {
   unlock() {
     const a = this.audio;
     if (this.#graph()) this.ctx.resume?.().catch(() => {});
+    // a song sent here before the tap was refused by the browser: it starts now, inside the tap
+    if (a.src && a.paused && this.want && !a.src.startsWith('data:')) return void a.play().catch(() => {});
     if (a.src || !a.paused) return;
     a.muted = true;
     a.src = SILENT_WAV;
@@ -1021,8 +1023,9 @@ export class Player extends EventTarget {
     this.queueSeq = (this.queueSeq || 0) + 1;
     this.shuffleSeq = (this.shuffleSeq || 0) + 1;
     if (this.engine !== this.nativeEngine) {
-      // a song from another platform in the app view stops: the phone's player plays now
-      if (this.engine !== this.dormant) this.engine.pause();
+      // a song from another platform in the app view stops for good (also a skip after an error that waits): the phone's player plays now
+      if (this.engine === this.htmlEngine) this.htmlEngine.setQueue([], -1, 0, false);
+      else if (this.engine !== this.dormant) this.engine.pause();
       this.dormant = null;
       this.engine = this.nativeEngine;
     }
