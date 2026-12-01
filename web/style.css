@@ -1608,9 +1608,14 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .tl-row small { color: var(--muted); }
 /* other devices of the account */
 .ds-acc h4 { margin-top: 18px; }
-.ds-row.acc { display: flex; align-items: center; gap: 12px; cursor: default; }
+.ds-row.acc { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.ds-row.acc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ds-row.acc small { color: var(--muted); }
+.ds-row.acc small:has(.ic) { color: var(--accent); }
+.ds-cur .ds-sub { color: var(--accent); opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-cur.remote > .ic { animation: ds-fade 0.3s both; }
 .ds-row.acc > span { flex: 1; min-width: 0; }
-.ds-row.acc small { display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--accent); }
+.ds-row.acc small { display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ds-row.acc small .ic { width: 12px; height: 12px; flex: none; }
 #elsewhere { position: fixed; z-index: 40; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar) + 14px); display: flex; align-items: center; gap: 12px; width: min(560px, calc(100% - 28px)); padding: 8px 8px 8px 14px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 22%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.6); animation: ds-fade 0.3s both; }
 #elsewhere > .ic { color: var(--accent); flex: none; }
