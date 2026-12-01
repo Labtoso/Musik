@@ -180,8 +180,6 @@ export function fsMorph(el, open, from) {
   el.style.transition = 'none';
   el.style.transform = 'none';
   el.style.visibility = 'visible';
-  // the content inside settles a moment later, as if the glass had to fill first
-  if (open) for (const c of el.children) c.animate([{ opacity: 0, transform: 'translateY(26px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'backwards' });
   anim.finished.then(() => {
     // a newer morph owns the styles now
     if (fsAnim !== anim) return;
@@ -189,6 +187,11 @@ export function fsMorph(el, open, from) {
     anim.cancel();
     fsAnim = null;
   }, () => {});
+  // the content inside settles a moment later, as if the glass had to fill first
+  // a content animation that cannot start only loses its fade, the cleanup above is already in place
+  try {
+    if (open) for (const c of el.children) c.animate([{ opacity: 0, transform: 'translateY(26px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'backwards' });
+  } catch { /* the glass morph still runs */ }
 }
 
 // back to the theme's own state while transitions are still off, so the closed player does not slide out a second time
