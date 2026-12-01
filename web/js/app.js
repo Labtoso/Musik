@@ -1304,8 +1304,10 @@ async function tastePlKeys() {
   const sig = JSON.stringify([conn.server, conn.token, refs]);
   if (tastePlCache.sig !== sig || Date.now() - tastePlCache.at > 60000) {
     const r = await get('/api/taste/excluded').catch(() => null);
-    // an answer for an account that has signed out in the meantime is dropped
-    if (!r || JSON.stringify([conn.server, conn.token, refs]) !== sig) return tastePlCache.sig === sig ? tastePlCache.keys : new Set();
+    // an answer for another account, or for a list that changed while it was on its way, is dropped
+    const now = JSON.stringify([conn.server, conn.token, tastePls().map((x) => x.ref)]);
+    if (r && now !== sig) return tastePlKeys();
+    if (!r) return tastePlCache.sig === sig ? tastePlCache.keys : new Set();
     tastePlCache = { sig, at: Date.now(), keys: new Set((r.songs || []).map((x) => tasteKey(x))) };
   }
   return tastePlCache.keys;

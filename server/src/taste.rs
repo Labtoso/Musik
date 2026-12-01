@@ -1143,7 +1143,8 @@ async fn excluded_route(State(st): State<St>, Auth(u, _): Auth) -> R {
         let mut seen = HashSet::new();
         excluded_playlist_rows(&db, uid)
             .into_iter()
-            .filter(|(_, a, ti)| !a.is_empty() && !ti.is_empty() && seen.insert(song_key(a, ti)))
+            // the app makes its own keys from these, so only exact repeats are left out
+            .filter(|(_, a, ti)| !a.is_empty() && !ti.is_empty() && seen.insert((a.to_lowercase(), ti.to_lowercase())))
             .map(|(_, a, ti)| json!({ "artist": a, "title": ti }))
             .collect::<Vec<Value>>()
     })
