@@ -422,7 +422,6 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
             }
         }
     }
-    imported_playlists(db, user_id, &left_out, &mut t);
     // party songs only count as taste when some of them were really played or liked
     let party_songs = t
         .known
@@ -432,6 +431,8 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
         .count();
     let party_artists = t.artists.iter().filter(|(a, s)| **s > 1.5 && PARTY_ARTISTS.contains(&a.as_str())).count();
     t.party_ok = party_songs >= 3 || party_artists >= 1;
+    // after the party check: a party playlist that only sits in the library does not open the door for them
+    imported_playlists(db, user_id, &left_out, &mut t);
     let mut r: Vec<(String, f64)> = repeat.into_iter().filter(|(_, n)| *n >= 2.0).collect();
     r.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
     t.repeat = r;
@@ -612,7 +613,8 @@ pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], context: &[Seed], exc
         let w = 1.0 / (1.0 + i as f64 * 0.5);
         match artists.iter_mut().find(|a| main_artist(&a.0) == k) {
             Some(a) => a.1 += w * 0.5,
-            None => artists.push((first_name(&s.artist), w)),
+            // the full name ("Earth, Wind & Fire"); the lookup falls back to the first name
+            None => artists.push((s.artist.trim().to_string(), w)),
         }
     }
     artists.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -650,7 +652,7 @@ pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], context: &[Seed], exc
         return vec![];
     }
     let found: Vec<Option<ArtistRef>> =
-        parallel(artists.iter().map(|(n, _)| Box::new(move || cat.find_artist(n)) as Box<dyn FnOnce() -> _ + Send>).collect());
+        parallel(artists.iter().map(|(n, _)| Box::new(move || find_full_or_first(cat, n)) as Box<dyn FnOnce() -> _ + Send>).collect());
     let mut jobs: Vec<Box<dyn FnOnce() -> (f64, Vec<Song>) + Send>> = Vec::new();
     for (i, a) in found.iter().enumerate() {
         let Some(a) = a.clone() else { continue };
@@ -719,6 +721,12 @@ pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], context: &[Seed], exc
         })
         .collect();
     spread(pool, limit, 2, &mut taken).into_iter().map(|s| s.v).collect()
+}
+
+/// The artist by the full name first (bands like "Earth, Wind & Fire"), else by the first named one.
+fn find_full_or_first(cat: &dyn Catalog, name: &str) -> Option<ArtistRef> {
+    let first = first_name(name);
+    cat.find_artist(name).or_else(|| (first != name).then(|| cat.find_artist(&first)).flatten())
 }
 
 /// "A, B & C" → "A".
