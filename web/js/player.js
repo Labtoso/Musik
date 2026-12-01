@@ -24,33 +24,47 @@ export const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 class HtmlEngine extends EventTarget {
   constructor() {
     super();
-    this.audio = new Audio();
-    audioOut.add(this.audio);
-    this.audio.preload = 'auto';
-    this.audio.crossOrigin = 'anonymous';
+    // two players: while one song fades out (crossfade) the next one already plays in the other
+    this.els = [this.#makeAudio(), this.#makeAudio()];
+    this.audio = this.els[0];
+    this.tail = null; // { el, from, at, len }: the song that fades out under the next one
+    this.spareUrl = ''; // what the other player already loads (the next song, shortly before the crossfade)
     this.adapters = {};
     this.active = null; // adapter of another platform, or null for <audio>
     this.volume = 1;
     this.items = [];
     this.index = -1;
     this.repeat = 'off';
-    const a = this.audio;
-    a.addEventListener('timeupdate', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
-    a.addEventListener('durationchange', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
-    a.addEventListener('play', () => this.#emit('playing', { playing: true }));
-    a.addEventListener('pause', () => this.#emit('playing', { playing: false }));
-    a.addEventListener('waiting', () => this.#emit('buffering', { buffering: true }));
-    a.addEventListener('playing', () => this.#emit('buffering', { buffering: false }));
-    a.addEventListener('error', () => {
-      if (this.index < 0) return;
+  }
+  /** An <audio> element whose events only count while it holds the current song. */
+  #makeAudio() {
+    const a = new Audio();
+    audioOut.add(a);
+    a.preload = 'auto';
+    a.crossOrigin = 'anonymous';
+    const on = (type, fn) => a.addEventListener(type, (ev) => a === this.audio && fn(ev));
+    on('timeupdate', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
+    on('durationchange', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
+    on('play', () => this.#emit('playing', { playing: true }));
+    on('pause', () => this.#emit('playing', { playing: false }));
+    on('waiting', () => this.#emit('buffering', { buffering: true }));
+    on('playing', () => this.#emit('buffering', { buffering: false }));
+    on('error', () => {
+      if (this.index < 0 || !a.getAttribute('src')) return;
       const cur = this.items[this.index];
       if (cur?.streamed && cur.url) return this.#streamFailed(cur);
       this.#emit('error', { message: 'playback' });
       // skip broken files instead of stopping
       this.#skipAfterError(800);
     });
-    a.addEventListener('playing', () => (this.fails = 0));
-    a.addEventListener('ended', () => {
+    on('playing', () => (this.fails = 0));
+    // the next song failed to load ahead: it gets its normal start (with its own error handling) instead
+    a.addEventListener('error', () => {
+      if (a === this.audio || !this.spareUrl || !a.getAttribute('src')) return;
+      this.spareBad = this.spareUrl;
+      this.spareUrl = '';
+    });
+    on('ended', () => {
       if (this.repeat === 'one') {
         // the same song again fades in too (crossfade)
         this.fadeIn = this.opts?.crossfade > 0;
@@ -63,6 +77,25 @@ class HtmlEngine extends EventTarget {
       }
       this.#advance('ended');
     });
+    return a;
+  }
+  /** The <audio> element that does not hold the current song. */
+  #spareEl() {
+    return this.els[0] === this.audio ? this.els[1] : this.els[0];
+  }
+  /** Empties a player that is not needed any more. */
+  #clear(el) {
+    el.pause();
+    if (!el.getAttribute('src')) return;
+    el.removeAttribute('src');
+    el.load();
+  }
+  /** Ends the fade-out of the previous song at once (the user skipped, paused or picked something). */
+  #killTail() {
+    const t = this.tail;
+    if (!t) return;
+    this.tail = null;
+    this.#clear(t.el);
   }
   #emit(type, detail) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
@@ -155,7 +188,6 @@ class HtmlEngine extends EventTarget {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
       audioOut.add(this.ctx);
-      const src = this.ctx.createMediaElementSource(this.audio);
       this.pre = this.ctx.createGain();
       this.filters = EQ_FREQS.map((f, i) => {
         const b = this.ctx.createBiquadFilter();
@@ -171,9 +203,13 @@ class HtmlEngine extends EventTarget {
       this.fft = new Uint8Array(this.analyser.frequencyBinCount);
       this.comp = this.ctx.createDynamicsCompressor();
       this.makeup = this.ctx.createGain();
-      [src, this.pre, ...this.filters, this.comp, this.makeup, this.analyser].reduce((a, b) => (a.connect(b), b)).connect(this.ctx.destination);
+      [this.pre, ...this.filters, this.comp, this.makeup, this.analyser].reduce((a, b) => (a.connect(b), b)).connect(this.ctx.destination);
+      // both players (crossfade) run through the same equalizer
+      for (const el of this.els) {
+        this.ctx.createMediaElementSource(el).connect(this.pre);
+        el.addEventListener('play', () => this.ctx.state === 'suspended' && this.ctx.resume());
+      }
       this.#normalize();
-      this.audio.addEventListener('play', () => this.ctx.state === 'suspended' && this.ctx.resume());
       return true;
     } catch {
       this.ctx = null;
@@ -217,9 +253,13 @@ class HtmlEngine extends EventTarget {
       }
     }, 1500);
   }
-  #load(i, pos, autoplay, reason) {
+  /** overlap: the song that played so far keeps going and fades out under this one (crossfade). */
+  #load(i, pos, autoplay, reason, overlap = false) {
     const it = this.items[i];
     if (!it) return;
+    if (!overlap) this.#killTail();
+    // how loud the song that fades out is right now (the fade below already belongs to the new song)
+    const tailFrom = this.audio.volume;
     this.index = i;
     this.loadId = (this.loadId || 0) + 1;
     this.#dropSeek();
@@ -300,7 +340,21 @@ class HtmlEngine extends EventTarget {
     this.active = null;
     showStage('');
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
-    this.audio.src = it.url;
+    const spare = this.#spareEl();
+    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error) {
+      // the other player already loaded this song: it starts there at once, the old one fades out or stops
+      const old = this.audio;
+      this.audio = spare;
+      if (overlap) this.tail = { el: old, from: tailFrom, at: performance.now(), len: this.overlapLen || 1 };
+      else this.#clear(old);
+      if (spare.currentTime) spare.currentTime = 0;
+    } else {
+      if (spare.getAttribute('src')) this.#clear(spare);
+      this.audio.src = it.url;
+    }
+    this.spareUrl = '';
+    // the volume (and fade) now belongs to the player that holds this song
+    this.#applyVol();
     // podcasts play at their own speed, songs always at normal speed
     const rate = it.pod ? this.rate || 1 : 1;
     this.audio.defaultPlaybackRate = rate;
@@ -337,11 +391,14 @@ class HtmlEngine extends EventTarget {
       this.index = -1;
       this.loadId = (this.loadId || 0) + 1;
       this.#dropSeek();
+      this.#killTail();
       this.active?.stop();
       this.active = null;
       showStage('');
       this.audio.removeAttribute('src');
       this.audio.load();
+      this.#clear(this.#spareEl());
+      this.spareUrl = '';
     }
   }
   insert(at, items) {
@@ -379,11 +436,13 @@ class HtmlEngine extends EventTarget {
   }
   pause() {
     this.want = false;
+    this.#killTail();
     if (this.active) return this.active.pause();
     this.audio.pause();
   }
   seek(sec) {
     if (!Number.isFinite(sec)) return;
+    this.#killTail();
     if (this.active) return this.active.seek(sec);
     this.audio.currentTime = sec;
   }
@@ -408,24 +467,78 @@ class HtmlEngine extends EventTarget {
   /** { crossfade: seconds, normalize: bool } */
   setOptions(o) {
     this.opts = o;
-    if (o.normalize && !this.ctx && !this.#graph()) return;
-    this.#normalize();
+    // same loudness needs the audio graph; without one (refused) the crossfade still works
+    if (!o.normalize || this.ctx || this.#graph()) this.#normalize();
     clearInterval(this.fadeTimer);
     this.fadeK = 1;
     this.#applyVol();
-    if (o.crossfade > 0) {
-      // songs fade out at their end and in at their start, so changes are soft
-      this.fadeTimer = setInterval(() => {
-        const cf = this.opts.crossfade;
-        const pos = this.position;
-        const dur = this.active ? this.active.duration || 0 : this.audio.duration || 0;
-        if (!dur || dur < cf * 3) return this.fadeK !== 1 && ((this.fadeK = 1), this.#applyVol());
-        const k = Math.min(1, (dur - pos) / cf, this.fadeIn ? pos / cf : 1);
-        if (Math.abs(k - (this.fadeK ?? 1)) < 0.01) return;
-        this.fadeK = Math.max(0, k);
-        this.#applyVol();
-      }, 60);
+    if (!(o.crossfade > 0)) {
+      this.#killTail();
+      if (this.spareUrl) this.#clear(this.#spareEl());
+      this.spareUrl = '';
+      return;
     }
+    this.fadeTimer = setInterval(() => this.#fadeTick(), 50);
+  }
+  /** Where the queue goes when this song ends (-1: nowhere). */
+  #nextIndex() {
+    if (this.repeat === 'one') return -1;
+    if (this.index + 1 < this.items.length) return this.index + 1;
+    return this.repeat === 'all' && this.items.length > 1 ? 0 : -1;
+  }
+  /**
+   * Crossfade like Spotify: the last seconds of a song and the first ones of the next play at the same time,
+   * one getting quieter, the other louder. The next song is loaded a little before, in the other player.
+   * Songs from other platforms (their own players) and podcasts only fade out and in.
+   */
+  #fadeTick() {
+    const cf = this.opts?.crossfade || 0;
+    // the song that fades out under the next one
+    const t = this.tail;
+    if (t) {
+      const k = 1 - (performance.now() - t.at) / 1000 / t.len;
+      if (k <= 0 || t.el.ended || t.el.paused) this.#killTail();
+      // equal power: together the two songs stay as loud as one
+      else t.el.volume = Math.max(0, Math.min(1, Math.min(t.from, this.volume) * Math.sin((k * Math.PI) / 2)));
+    }
+    if (!cf) return;
+    const cur = this.items[this.index];
+    const pos = this.position;
+    let dur = this.active ? this.active.duration || 0 : this.audio.duration;
+    // a stream without a known length: the length the song has in the catalog
+    if (!Number.isFinite(dur) || dur <= 0) dur = Number(cur?.duration) || 0;
+    if (!dur || dur < cf * 3) return this.fadeK !== 1 && ((this.fadeK = 1), this.#applyVol());
+    const left = dur - pos;
+    const ni = this.#nextIndex();
+    const nx = this.items[ni];
+    const mix = !this.active && cur?.url && !cur.pod && nx?.url && !nx.pod && ni !== this.index && !this.audio.paused;
+    if (mix) {
+      // load the next song a little ahead in the other player
+      if (left <= cf + 10 && this.spareUrl !== nx.url && this.spareBad !== nx.url) {
+        const sp = this.#spareEl();
+        this.spareUrl = nx.url;
+        sp.volume = 0;
+        sp.defaultPlaybackRate = sp.playbackRate = 1;
+        sp.src = nx.url;
+        sp.load();
+      }
+      if (left <= cf && left > 0.3 && this.spareUrl === nx.url && !this.tail) {
+        const sp = this.#spareEl();
+        // only when the next song can start now; otherwise the old one fades out alone and 'ended' moves on
+        if (sp.readyState >= 3) {
+          this.overlapLen = left;
+          this.#load(ni, 0, true, 'ended', true);
+          this.overlapLen = 0;
+          return;
+        }
+      }
+    }
+    // fade in at the start (after a song ran into this one), fade out at the end when nothing overlaps
+    const ep = (x) => Math.sin((Math.max(0, Math.min(1, x)) * Math.PI) / 2);
+    const k = Math.min(ep(left / cf), this.fadeIn ? ep(pos / cf) : 1);
+    if (Math.abs(k - (this.fadeK ?? 1)) < 0.01) return;
+    this.fadeK = Math.max(0, k);
+    this.#applyVol();
   }
   /** Same loudness for every song: a gentle compressor with make-up gain in the WebAudio chain. */
   #normalize() {

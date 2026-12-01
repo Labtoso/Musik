@@ -474,9 +474,11 @@ class MainActivity : ComponentActivity() {
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
-            val r = when (reason) {
-                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "ended"
-                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+            val r = when {
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "ended"
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+                // the crossfade moved on to the next song: it ran into it, nobody skipped
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && android.os.SystemClock.elapsedRealtime() - PlaybackService.crossfadeAt < 1_500 -> "ended"
                 else -> "user"
             }
             emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", r))
@@ -624,6 +626,8 @@ class MainActivity : ComponentActivity() {
                 .setIsPlayable(true)
                 .setIsBrowsable(false)
                 .apply { if (art.isNotEmpty()) setArtworkUri(Uri.parse(art)) }
+                // podcast episodes do not crossfade
+                .apply { if (o.optBoolean("pod")) setExtras(android.os.Bundle().apply { putBoolean("pod", true) }) }
                 .build()
             MediaItem.Builder()
                 .setMediaId(o.optString("id", i.toString()))
