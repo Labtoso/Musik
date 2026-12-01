@@ -2582,7 +2582,10 @@ async function runSearch(q) {
   const box = $('#results');
   if (!box) return;
   const seq = ++searchSeq;
-  if (!q.trim()) return browseView(box);
+  if (!q.trim()) {
+    srDone('searching');
+    return browseView(box);
+  }
   const mode = searchMode();
   const lq = q.trim().toLowerCase();
   const data = { q, mode, tracks: [], artists: [], albums: [], playlists: [], cat: null, ytm: [], note: '', pods: { shows: [], episodes: [] } };
@@ -2685,10 +2688,15 @@ function srSay(text) {
   const el = document.getElementById('srlive');
   if (el && el.textContent !== text) el.textContent = text;
 }
+/** clears the spoken text only while it still belongs to this kind of loading (a page load running at the same time keeps its own) */
+function srDone(key) {
+  const el = document.getElementById('srlive');
+  if (el && el.textContent === t(key)) el.textContent = '';
+}
 function drawSearch(box, loading, done = false) {
   const d = state.search;
   if (!d || !$('#results')) return;
-  srSay('');
+  srDone('searching');
   const cat = d.cat || { tracks: [], artists: [], albums: [], playlists: [] };
   // Spotify / catalog songs first (names and covers like on Spotify), YouTube Music songs after (same song only once)
   const key = (x) => norm(`${artistName(x).split(',')[0]} ${x.title}`);
@@ -3585,7 +3593,10 @@ function addSongsDialog(id) {
   });
   const search = async (q) => {
     const my = ++seq;
-    if (!q.trim()) return (box.innerHTML = `<p class="muted small">${t('addSongsHint')}</p>`);
+    if (!q.trim()) {
+      srDone('searching');
+      return (box.innerHTML = `<p class="muted small">${t('addSongsHint')}</p>`);
+    }
     box.innerHTML = loaderHtml('searching', true);
     const [mine, cat] = await Promise.all([
       get('/api/tracks?limit=20&q=' + encodeURIComponent(q)).then((r) => r.items || []).catch(() => []),
@@ -3594,7 +3605,7 @@ function addSongsDialog(id) {
         .catch(() => [])
     ]);
     if (my !== seq) return;
-    srSay('');
+    srDone('searching');
     const seen = new Set();
     found = [...mine, ...cat].filter((x) => {
       const k = norm(`${artistName(x)} ${x.title}`);
@@ -5207,7 +5218,7 @@ async function render() {
       return;
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
-    srSay('');
+    srDone('loadingPage');
     main.innerHTML = html;
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
@@ -5228,7 +5239,7 @@ async function render() {
     }
   } catch (e) {
     if (seq !== renderSeq) return;
-    srSay('');
+    srDone('loadingPage');
     main.innerHTML = `<p class="muted empty">${esc(errorText(e))}</p>`;
   }
 }
