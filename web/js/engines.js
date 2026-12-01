@@ -110,17 +110,21 @@ export class YouTubeAdapter extends Adapter {
   }
   async load(id, pos = 0, autoplay = true) {
     const my = (this.loadSeq = (this.loadSeq || 0) + 1);
+    this.auto = autoplay;
     showStage('yt');
     const p = await this.#player();
     // replaced by a newer load or stopped while the player was starting
     if (my !== this.loadSeq) return;
-    if (autoplay) p.loadVideoById({ videoId: id, startSeconds: pos || 0 });
+    // paused or started again while the player was starting
+    if (this.auto) p.loadVideoById({ videoId: id, startSeconds: pos || 0 });
     else p.cueVideoById({ videoId: id, startSeconds: pos || 0 });
   }
   play() {
+    this.auto = true;
     this.p?.playVideo();
   }
   pause() {
+    this.auto = false;
     this.p?.pauseVideo();
   }
   seek(sec) {
