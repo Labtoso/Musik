@@ -1181,7 +1181,7 @@ export class Player extends EventTarget {
   }
 
   // ---------- queue control ----------
-  playList(tracks, start = 0, { shuffle = false, at = 0 } = {}) {
+  playList(tracks, start = 0, { shuffle = false, at = 0, autoplay = true } = {}) {
     if (!tracks.length) return;
     this.#finishListen('skip');
     // answers (autoplay, smart shuffle) asked for an earlier queue are thrown away
@@ -1204,7 +1204,7 @@ export class Player extends EventTarget {
     this.listen = null;
     this.#pickEngine(list);
     this.#applySpeed(list[idx]);
-    this.engine.setQueue(list.map(toItem), idx, shuffle ? 0 : at || 0, true);
+    this.engine.setQueue(list.map(toItem), idx, shuffle ? 0 : at || 0, autoplay);
     this.#emit('change');
   }
   /** Podcast speed (0.5× to 3×), kept on this device; songs always play at 1×. */

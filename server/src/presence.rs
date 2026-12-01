@@ -21,6 +21,8 @@ const WAIT_MS: u64 = 25_000;
 const MAX_ITEMS: usize = 100;
 /// Serialised size of one command.
 const MAX_CMD_BYTES: usize = 96 * 1024;
+/// Serialised size of the song (with its next songs) in one heartbeat.
+const MAX_TRACK_BYTES: usize = 48 * 1024;
 const MAX_DEVICES: usize = 20;
 const MAX_CMDS: usize = 10;
 /// Open long polls per account (a few per device, for reconnects that overlap).
@@ -93,7 +95,15 @@ fn answer(acc: &mut Acc, dev: &str, now: i64) -> Value {
             v
         })
         .collect();
-    json!({ "devices": others, "commands": cmds, "v": ver, "now": now })
+    // rises with every answer and is handed out under the map lock, so an app can drop answers that overtook each other;
+    // it starts from the clock, so after a server restart the numbers keep rising for apps that are still open
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let floor = u64::try_from(now).unwrap_or(0).saturating_mul(1000);
+    let prev = SEQ
+        .fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |p| Some((p + 1).max(floor)))
+        .unwrap_or(0);
+    let seq = (prev + 1).max(floor);
+    json!({ "devices": others, "commands": cmds, "v": ver, "now": now, "seq": seq })
 }
 
 /// Heartbeat: { device, name, kind, playing, position, duration, volume, shuffle, repeat, track: {..., next: [...]} }.
@@ -117,7 +127,7 @@ async fn report(Auth(u, _): Auth, req: Request) -> R {
             "volume": b["volume"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0),
             "shuffle": b["shuffle"].as_bool().unwrap_or(false),
             "repeat": repeat,
-            "track": if b["track"].is_object() { b["track"].clone() } else { Value::Null },
+            "track": track_of(&b["track"]),
             "at": now,
         });
         let d = acc.devs.entry(dev.clone()).or_default();
@@ -182,6 +192,24 @@ async fn wait(Auth(u, _): Auth, req: Request) -> R {
             continue; // deadline: the next turn answers with what there is
         }
     }
+}
+
+/// The song a heartbeat reports, at most MAX_TRACK_BYTES: a list of next songs that is too long is dropped first,
+/// then the song itself.
+fn track_of(v: &Value) -> Value {
+    if !v.is_object() {
+        return Value::Null;
+    }
+    let mut t = v.clone();
+    if t.to_string().len() > MAX_TRACK_BYTES {
+        if let Some(o) = t.as_object_mut() {
+            o.remove("next");
+        }
+    }
+    if t.to_string().len() > MAX_TRACK_BYTES {
+        return Value::Null;
+    }
+    t
 }
 
 /// "all" or "one", anything else counts as off.
@@ -287,5 +315,9 @@ mod tests {
         assert_eq!(l["index"], 0);
         let big: Vec<Value> = (0..500).map(|i| json!({ "id": i })).collect();
         assert_eq!(parse_cmd(&json!({ "cmd": "queue", "items": big }), 1).unwrap()["items"].as_array().unwrap().len(), MAX_ITEMS);
+        let long = "x".repeat(MAX_TRACK_BYTES);
+        assert!(track_of(&json!({ "id": 1, "next": [{ "title": long }] }))["next"].is_null());
+        assert!(track_of(&json!({ "id": 1, "title": long })).is_null());
+        assert_eq!(track_of(&json!({ "id": 1 }))["id"], 1);
     }
 }
