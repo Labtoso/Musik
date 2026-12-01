@@ -90,6 +90,8 @@ class PlaybackService : MediaSessionService() {
             if (PlaybackService.player?.isPlaying == true) ui.postDelayed(this, 10_000)
         }
     }
+    /** A new song came while paused: its Glyph flash waits for the moment it starts playing. */
+    private var glyphFlashDue = false
     /** Hands the player's state to the Glyph lights (the player may only be asked on this thread). */
     private fun glyphSync() {
         val p = PlaybackService.player ?: return
@@ -208,7 +210,10 @@ class PlaybackService : MediaSessionService() {
                     player.prepare()
                 }
                 saveSpot()
-                if (mediaItem != null && reason != androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) GlyphLights.newSong()
+                // the Glyph flash follows the start of the new song: now if it already plays, else at the next play
+                if (mediaItem != null) {
+                    if (player.isPlaying) GlyphLights.newSong() else glyphFlashDue = true
+                }
                 glyphSync()
             }
             override fun onPlaybackStateChanged(playbackState: Int) = glyphSync()
@@ -224,6 +229,10 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 VizTap.playing(isPlaying)
                 glyphSync()
+                if (isPlaying && glyphFlashDue) {
+                    glyphFlashDue = false
+                    GlyphLights.newSong()
+                }
                 ui.removeCallbacks(spotTick)
                 if (!isPlaying) {
                     saveSpot()
