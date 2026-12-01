@@ -3485,9 +3485,29 @@ views.likes = async () => {
   );
 };
 
+// sort of the open playlist (desktop Green, like the original): custom order or by a column, kept for the session
+var plSort = 'custom'; // var: gSync may run before this line during start
+var plOpenId = null;
+const PL_SORTS = ['custom', 'title', 'artist', 'album', 'added', 'duration'];
+const plSortLabel = (k) => (k === 'custom' ? t('plCustom') : k === 'title' ? t('sortTitle') : k === 'duration' ? t('col_duration') : t(k));
+function plSorted(tracks) {
+  if (plSort === 'custom') return tracks;
+  const by = {
+    title: (x) => String(x.title || '').toLowerCase(),
+    artist: (x) => String(x.artist || '').toLowerCase(),
+    album: (x) => String(x.album || '').toLowerCase(),
+    added: (x) => -(x.added || 0),
+    duration: (x) => x.duration || 0
+  }[plSort];
+  return tracks.slice().sort((a, b) => { const A = by(a), B = by(b); return A < B ? -1 : A > B ? 1 : 0; });
+}
 views.playlist = async (params, id) => {
   const pl = await get(`/api/playlists/${id}`);
-  state.detail = { pl: pl.tracks };
+  if (!gOn()) plSort = 'custom';
+  plOpenId = id;
+  const shown = plSorted(pl.tracks);
+  const custom = plSort === 'custom';
+  state.detail = { pl: shown };
   const who = pl.mine === false ? `${esc(t('sharedBy', { name: pl.owner }))} · ` : '';
   const edit = pl.canEdit !== false;
   // people in the playlist: contributors can change it, listeners only listen. The owner switches roles on a tap.
@@ -3515,10 +3535,42 @@ views.playlist = async (params, id) => {
         (pl.mine !== false && pl.tracks.length ? `<button class="icon-btn lg m-only" data-pledit="playlist:${pl.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') +
         `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>` +
         // desktop Green: Add and Name and details as chips under the toolbar, like the original
+        // desktop Green: search in the playlist and the sort on the right, like the original
+        (gOn() && pl.tracks.length ? `<div class="g-plfind"><label class="g-plsearch">${icon('search')}<input type="search" data-plfilter placeholder="${t('plSearch')}" aria-label="${t('plSearch')}"></label><button class="g-plsort" data-plsort title="${t('plSortBy')}">${esc(plSortLabel(plSort))}${icon('sort')}</button></div>` : '') +
         (gOn() && edit && pl.mine !== false ? `<div class="g-chips"><button class="chip" data-pladd="${pl.id}">${icon('plus')}${t('add')}</button><button class="chip" data-edit="playlist:${pl.id}">${icon('edit')}${t('editDetails')}</button></div>` : '')
-    }) + members + readOnly + trackList(pl.tracks, { playlist: true, playlistId: edit ? pl.id : null, reorder: pl.mine !== false })
+    }) + members + readOnly + trackList(shown, { playlist: true, playlistId: edit ? pl.id : null, reorder: custom && pl.mine !== false }) + (gOn() ? `<p class="muted g-plnone" hidden>${t('plNoMatch')}</p>` : '')
   );
 };
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-plsort]');
+  if (!b) return;
+  menu(b, PL_SORTS.map((k) => ({ label: plSortLabel(k), icon: k === plSort ? 'check' : undefined, run: async () => {
+    // the search text stays and filters the newly sorted list again
+    const q = $('[data-plfilter]')?.value || '';
+    const hash = location.hash;
+    plSort = k;
+    await render();
+    if (location.hash !== hash) return; // the user moved on while it rendered
+    const inp = $('[data-plfilter]');
+    if (inp && q) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  } })));
+});
+// the search box hides the rows that do not match; the list itself (and play order) stays as it is
+document.addEventListener('input', (e) => {
+  const inp = e.target.closest('[data-plfilter]');
+  if (!inp) return;
+  const q = inp.value.trim().toLowerCase();
+  const list = $('#view .tracks[data-list]');
+  if (!list) return;
+  let shown = 0;
+  list.querySelectorAll('.row:not(.thead)').forEach((r) => {
+    const hit = !q || r.textContent.toLowerCase().includes(q);
+    r.hidden = !hit;
+    if (hit) shown++;
+  });
+  const none = $('#view .g-plnone');
+  if (none) none.hidden = shown > 0;
+});
 // songs preloaded before: the button then only fetches what was added since
 const preloadedIds = (() => {
   try { return new Set(JSON.parse(localStorage.getItem('musik.preloaded') || '[]')); } catch { return new Set(); }
@@ -6599,7 +6651,8 @@ async function togglePin(ref) {
   toast(t(set.has(ref) ? 'unpinned' : 'pinned'));
 }
 async function refTracks(kind, id) {
-  if (kind === 'playlist') return (await get(`/api/playlists/${id}`)).tracks;
+  // the open playlist keeps the order it is shown in (desktop Green sort), others their saved order
+  if (kind === 'playlist') { const tr = (await get(`/api/playlists/${id}`)).tracks; return String(id) === String(plOpenId) && decodeURIComponent(location.hash.split('?')[0]) === '#/playlist/' + id ? plSorted(tr) : tr; }
   if (kind === 'import') return playableItems((await getImport(id)).items).filter(Boolean);
   if (kind === 'album') {
     const [album, artist] = id.split('\u0001');
@@ -8325,6 +8378,8 @@ function gSync() {
   const on = gOn();
   const was = root.classList.contains('gdesk');
   root.classList.toggle('gdesk', on);
+  // the playlist sort belongs to desktop Green: leaving it brings back the custom order
+  if (!on) plSort = 'custom';
   gApplyZoom();
   root.classList.toggle('glib-min', on && !!prefs.gLibMin);
   if (typeof rszApply === 'function') requestAnimationFrame(rszApply);
