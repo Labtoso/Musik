@@ -1785,7 +1785,8 @@ document.addEventListener('click', (e) => {
   more.textContent = t(short ? 'seeMore' : 'seeLess');
 });
 /** "Mix für dich" from the catalog when the own files give too little: the Daily Mixes woven together. */
-async function catalogMixSection(h) {
+/** ctx: the start page build this mix belongs to; its result stays with that build and only reaches the play button when that page is shown */
+async function catalogMixSection(h, ctx = null) {
   const r = await loadForYou(h);
   const lists = [...(r?.mixes || []).map((m) => m.tracks), r?.discover || [], r?.onRepeat || []].filter((l) => l.length);
   const out = [];
@@ -1796,7 +1797,11 @@ async function catalogMixSection(h) {
       const k = x && `${x.artist}|${x.title}`.toLowerCase();
       if (x && !seen.has(k)) seen.add(k), out.push(extTrack(x));
     }
-  state.homeMixExt = out;
+  if (!ctx) state.homeMixExt = out;
+  else {
+    ctx.mixExt = out;
+    if (homeKept?.ctx === ctx) state.homeMixExt = out;
+  }
   if (!out.length) return '';
   return `<section class="sec home-mix"><div class="sec-head"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(out.slice(0, 30))}</section>`;
 }
@@ -2113,6 +2118,8 @@ function homeSkeleton() {
   return `<div class="home-sk" aria-busy="true"><div class="sk sk-title"></div><div class="quick">${'<div class="qt sk-qt"><div class="sk sk-qcover"></div><div class="sk sk-line"></div></div>'.repeat(6)}</div><div class="sk sk-h"></div>${row(6)}<div class="sk sk-h"></div>${row(6, true)}</div>`;
 }
 function dropHome() {
+  // builds still running belong to the old state (e.g. a setting changed): they are not kept any more
+  homeGen++;
   homeKept = null;
 }
 views.home = async () => {
@@ -2131,16 +2138,16 @@ views.home = async () => {
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
 let homeGen = 0;
-function keepHome({ html, gen, user, lang, lists, mix, mixExt }) {
+function keepHome({ html, gen, user, lang, lists, mix, ctx }) {
   if (gen !== homeGen || user !== conn.user?.id || lang !== getLang()) return null;
   for (const [id, part] of laterDone) html = html.replace(`<div id="${id}"></div>`, part);
-  return (homeKept = { html, lists, mix, mixExt, at: Date.now(), lang, user });
+  return (homeKept = { html, lists, mix, ctx, at: Date.now(), lang, user });
 }
 /** puts the songs that belong to a built page back in place and gives its html */
 function useHome(k) {
   state.lists = Object.assign(state.lists || {}, k.lists);
   state.homeMix = k.mix;
-  state.homeMixExt = k.mixExt;
+  state.homeMixExt = k.ctx?.mixExt ?? null;
   return k.html;
 }
 // only used when the outside catalog takes longer than HOME_WAIT: the page shows without it and it slides in when ready
@@ -2150,11 +2157,7 @@ function laterSection(make) {
     .then((html) => {
       laterDone.set(id, html);
       if (laterDone.size > 6) laterDone.delete(laterDone.keys().next().value);
-      if (homeKept?.html.includes(id)) {
-        homeKept.html = homeKept.html.replace(`<div id="${id}"></div>`, html);
-        // a late catalog mix belongs to this kept page too, so coming back keeps it playable
-        if (state.homeMixExt?.length) homeKept.mixExt = state.homeMixExt;
-      }
+      if (homeKept?.html.includes(id)) homeKept.html = homeKept.html.replace(`<div id="${id}"></div>`, html);
       const slot = document.getElementById(id);
       if (slot) {
         slot.outerHTML = html;
@@ -2225,17 +2228,18 @@ function preloadCovers(html, max = 18, ms = 1600) {
 }
 async function buildHome() {
   const gen = ++homeGen, user = conn.user?.id, lang = getLang();
-  const html = await buildHomeHtml();
+  const ctx = { mixExt: null };
+  const html = await buildHomeHtml(ctx);
   // the song lists and the mix behind this page, taken right when it was built, so a later or older build can't swap them
   const lists = {};
   for (const m of html.matchAll(/data-(?:list|cards)="([^"]+)"/g)) if (state.lists?.[m[1]]) lists[m[1]] = state.lists[m[1]];
-  const mix = state.homeMix, mixExt = state.homeMixExt;
+  const mix = state.homeMix;
   // the page on screen keeps its own songs: put the kept page's lists straight back until this build is the one shown
   if (homeKept && homeKept.user === conn.user?.id) useHome(homeKept);
   await preloadCovers(html);
-  return { html, gen, user, lang, lists, mix, mixExt };
+  return { html, gen, user, lang, lists, mix, ctx };
 }
-async function buildHomeHtml() {
+async function buildHomeHtml(ctx) {
   fyLoad = null;
   topLoad = null;
   // everything that does not need the answer of /api/home starts right away, side by side
@@ -2246,7 +2250,7 @@ async function buildHomeHtml() {
   const recentExt = extHistory().slice(0, 12).map(histTrack);
   if (!lib.tracks) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
-    const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null), () => forYouSections(null)])]);
+    const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
     const [mixPart, fy] = parts;
     let html = pageHead(greeting(), homeReloadBtn());
     html += `<div class="quick">${likedTile()}${pins}</div>`;
@@ -2260,13 +2264,12 @@ async function buildHomeHtml() {
     return html + (fy || empty);
   }
   state.homeMix = h.mix;
-  state.homeMixExt = null;
   // too few own songs for a real mix (e.g. mostly Spotify listening): the mix comes from the catalog instead, never an empty list
   const ownMix = h.mix.length >= 8;
   // own server (fast) and the outside catalog (slower) are waited for together
   const [[pinHtml, all], [mixPart, fyPart]] = await Promise.all([
     Promise.all([pinsP, h.topArtists.length ? artistsP : []]),
-    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h)), () => forYouSections(h)])
+    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h, ctx)), () => forYouSections(h)])
   ]);
   // quick tiles: the mix plus albums played lately and new ones
   const quick = [];
