@@ -82,8 +82,8 @@
 [data-theme='green'] .icon-btn:hover { color: #fff; background: transparent; transform: scale(1.04); }
 [data-theme='green'] .icon-btn:active { transform: none; color: var(--g-sub); }
 [data-theme='green'] .icon-btn.on { color: var(--accent); }
-[data-theme='green'][data-accent='green'] .icon-btn.on:hover { color: var(--g-green-hi); }
-[data-theme='green']:not([data-accent='green']) .icon-btn.on:hover { filter: brightness(1.15); }
+[data-theme='green'][data-accent='green'] .icon-btn.on:not(.like):hover { color: var(--g-green-hi); }
+[data-theme='green']:not([data-accent='green']) .icon-btn.on:not(.like):hover { filter: brightness(1.15); }
 [data-theme='green'] .link { color: var(--g-sub); font-weight: 700; font-size: 14px; }
 [data-theme='green'] .link:hover { color: #fff; text-decoration: underline; }
 [data-theme='green'] a.alink:hover, [data-theme='green'] .row .sub a:hover, [data-theme='green'] .alb a:hover { color: #fff; text-decoration: underline; }
