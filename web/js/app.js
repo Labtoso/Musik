@@ -435,11 +435,21 @@ document.addEventListener('click', (e) => {
 });
 
 /** After Green or its extras switch changes: the extras follow, and the switch shows only while Green is on. */
+let lastPure = gPure();
 function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   chillSync();
   vizSync();
   miniVizSync();
+  // the default song columns depend on plain Green: when that flips, refresh the column chips, the kept start page and the page shown
+  const pure = gPure();
+  if (pure !== lastPure && !Array.isArray(prefs.cols)) {
+    const c = cols();
+    document.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', c.has(b.dataset.col)));
+    dropHome();
+    render();
+  }
+  lastPure = pure;
 }
 
 // ---------- Liquid Glass: light bends at the rim of a pane ----------
@@ -7639,12 +7649,6 @@ function prefChanged(k) {
   if (k === 'greenExtras') {
     applyPrefs();
     gPureSync();
-    // the default song columns depend on this switch: refresh the column chips and the page behind
-    if (!Array.isArray(prefs.cols)) {
-      const c = cols();
-      document.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', c.has(b.dataset.col)));
-      render();
-    }
   }
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'mixStream') saveTaste();
