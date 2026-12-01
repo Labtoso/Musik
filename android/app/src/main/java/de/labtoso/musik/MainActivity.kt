@@ -743,11 +743,13 @@ class MainActivity : ComponentActivity() {
         }
         /** Nothing phones: which Glyph lights there are and whether they answer (supported=false elsewhere). */
         @JavascriptInterface fun glyphInfo(): String {
+            if (!trustedPage) return "{}"
             GlyphLights.start(applicationContext)
             return GlyphLights.info()
         }
         /** Glyph settings from the app; GlyphLights listens for the key. Only known fields are kept. */
         @JavascriptInterface fun setGlyph(json: String) {
+            if (!trustedPage) return
             val i = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
             val o = org.json.JSONObject()
                 .put("on", i.optBoolean("on", false))
@@ -758,7 +760,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString("glyph", o.toString()).apply()
             GlyphLights.start(applicationContext)
         }
-        @JavascriptInterface fun glyphTest() = GlyphLights.test(applicationContext)
+        @JavascriptInterface fun glyphTest() { if (trustedPage) GlyphLights.test(applicationContext) }
         @JavascriptInterface fun setEq(json: String) {
             // PlaybackService listens for this key and applies it to the system equalizer
             prefs.edit().putString("eq", json).apply()
