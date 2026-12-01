@@ -401,7 +401,7 @@ html .toast.show.out[data-style='island'] .t-ic, html .toast.show.out[data-style
 .set-sub[hidden] { display: none; }
 .set-sub .set-top { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .set-sub-hint { margin: 0; }
-.set-sub-body { flex: 1; overflow-y: auto; }
+.set-sub-body { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .set-sub .tastelist { max-height: none; margin: 0; gap: 6px; }
 @keyframes set-sub-in { from { opacity: 0; translate: 28px 0; } }
 @media (prefers-reduced-motion: reduce) { .set-sub { animation-duration: 0.01s; } }
