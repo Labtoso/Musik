@@ -269,7 +269,8 @@ class HtmlEngine extends EventTarget {
     this.fadeK = this.fadeIn ? 0 : 1;
     // after a crossfade the new song comes up exactly as fast as the old one goes down
     this.fadeInLen = overlap ? this.overlapLen || 0 : 0;
-    this.#applyVol();
+    // (with an overlap the old song keeps its level: the volume is set once the new player holds the song)
+    if (!overlap) this.#applyVol();
     // songs from Spotify and the Deezer catalog: names and covers from there, the whole song from YouTube
     const viaYt = it.ext && !it.url && (it.ext.player === 'ytfind' || it.ext.source === 'deezer' || !!it._ytSkip?.length);
     // a pause or play while the song is still being looked up wins over the autoplay asked for at the start
@@ -371,7 +372,15 @@ class HtmlEngine extends EventTarget {
       this.pendingSeek = seek;
       this.audio.addEventListener('loadedmetadata', seek);
     }
-    if (autoplay) this.audio.play().catch(() => this.#emit('playing', { playing: false }));
+    if (autoplay) {
+      const load = this.loadId;
+      this.audio.play().catch(() => {
+        if (load !== this.loadId) return;
+        // the new song did not start: the old one must not go on fading out alone
+        this.#killTail();
+        this.#emit('playing', { playing: false });
+      });
+    }
     this.#emit('index', { index: i, reason });
   }
   /** Forget the start position of a song that is being replaced. */
@@ -447,6 +456,8 @@ class HtmlEngine extends EventTarget {
   seek(sec) {
     if (!Number.isFinite(sec)) return;
     this.#killTail();
+    // after a seek the end of the song may crossfade again
+    this.mixLost = 0;
     if (this.active) return this.active.seek(sec);
     this.audio.currentTime = sec;
   }
@@ -536,10 +547,12 @@ class HtmlEngine extends EventTarget {
         sp.src = nx.url;
         sp.load();
       }
-      if (left <= cf && left > 0.3 && this.spareUrl === nx.url && !this.tail) {
+      if (left <= cf && left > 0.3 && this.spareUrl === nx.url && !this.tail && this.mixLost !== this.loadId) {
         const sp = this.#spareEl();
         // only when the next song can start now; otherwise the old one fades out alone and 'ended' moves on
-        if (sp.readyState >= 3) {
+        // (decided once: a crossfade that starts late would begin with an already quieter song)
+        if (sp.readyState < 3) this.mixLost = this.loadId;
+        else {
           this.overlapLen = left;
           this.#load(ni, 0, true, 'ended', true);
           this.overlapLen = 0;
