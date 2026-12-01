@@ -40,6 +40,8 @@ export function loadSettings() {
       // start from the defaults, so nothing of another account that was signed in before stays behind
       for (const k of Object.keys(settings)) delete settings[k];
       Object.assign(settings, settingsDefaults(), s, unsavedSettings);
+      // platforms switched meanwhile are laid over the loaded ones one by one, not in place of them
+      if (unsavedSettings.sources) settings.sources = { ...(s.sources || {}), ...unsavedSettings.sources };
       unsavedSettings = {};
       settingsLoaded = true;
     } catch {}

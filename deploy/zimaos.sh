@@ -37,10 +37,21 @@ unquote() {
   esac
   printf '%s' "$v"
 }
+# awk: the value after "key:", a quoted one up to its closing quote, an unquoted one without a # comment
+VAL='function val(l) {
+  sub(/^ *(- +)?[a-z_]+: */, "", l)
+  if (l ~ /^"/) { match(l, /^"[^"]*"/); l = substr(l, 1, RLENGTH) }
+  else if (l ~ /^\047/) { match(l, /^\047([^\047]|\047\047)*\047/); l = substr(l, 1, RLENGTH) }
+  else sub(/[ \t]+#.*$/, "", l)
+  sub(/[ \t]+$/, "", l)
+  return l
+}'
 # a rerun without options keeps the port and music folder of the existing installation
 if [ -f "$FILE" ]; then
   if [ "$PORT_SET" = 0 ]; then
-    raw="$(sed -n 's/^ *published: *\(.*[^ ]\) *$/\1/p' "$FILE" | head -n1)"
+    raw="$(awk "$VAL"'
+      /^ *(- +)?published: / { print val($0); exit }
+    ' "$FILE")"
     old="$(unquote "$raw")" || old=""
     if ! [[ "$old" =~ ^[0-9]{1,5}$ ]]; then
       echo "Could not read the port of the existing installation in $FILE. Run again with --port <port>." >&2
@@ -50,8 +61,7 @@ if [ -f "$FILE" ]; then
   fi
   if [ "$MUSIC_SET" = 0 ]; then
     # the source of the list entry (mount) whose target is /music, whatever order its keys have
-    raw="$(awk '
-      function val(l) { sub(/^ *(- +)?[a-z]+: */, "", l); sub(/ +$/, "", l); return l }
+    raw="$(awk "$VAL"'
       /^ *- / { s = ""; t = "" }
       /^ *(- +)?source: / { s = val($0) }
       /^ *(- +)?target: / { t = val($0); gsub(/^["\047]|["\047]$/, "", t) }
@@ -62,7 +72,8 @@ if [ -f "$FILE" ]; then
       echo "Could not read the music folder of the existing installation in $FILE. Run again with --music <folder>." >&2
       exit 1
     fi
-    MUSIC="$old"
+    # Compose reads a relative folder from the folder of the compose file
+    case "$old" in /*) MUSIC="$old" ;; *) MUSIC="$DIR/$old" ;; esac
   fi
 fi
 [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Port must be a number." >&2; exit 1; }

@@ -3085,12 +3085,14 @@ views.spalbum = async (params) => {
   const tracks = r.items.map(extTrack);
   const cid = 'spalbum:' + id;
   if (r.cover) extCovers.set(cid, r.cover);
-  state.detail = { spalbum: tracks };
   const url = 'https://open.spotify.com/album/' + id;
+  // asked before the songs are published: a page's songs and save data are set together, right before it is shown
+  const saveBtn = tracks.length ? await albumSaveBtn(url) : '';
+  state.detail = { spalbum: tracks };
   state.spPending = { source: 'spotify', name: r.name, cover: r.cover || '', items: r.items || [], url, album: true, meta: { kind: 'album', artist: r.artist || '' } };
   const total = tracks.reduce((n, x) => n + (x.duration || 0), 0);
   const who = r.artistId ? `<a href="#/spartist?id=${r.artistId}"><b>${esc(r.artist)}</b></a>` : `<b>${esc(r.artist)}</b>`;
-  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${srcBadge('spotify')} ${who}${r.year ? ' · ' + r.year : ''} · ${songCount(tracks.length)}, ${fmtLong(total)}`, actions: tracks.length ? listActions('spalbum') + offBtn('spa_' + id, 'spalbum', r.name || '') + (await albumSaveBtn(url)) : '' });
+  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${srcBadge('spotify')} ${who}${r.year ? ' · ' + r.year : ''} · ${songCount(tracks.length)}, ${fmtLong(total)}`, actions: tracks.length ? listActions('spalbum') + offBtn('spa_' + id, 'spalbum', r.name || '') + saveBtn : '' });
   html += trackList(tracks);
   if (r.label) html += `<p class="muted small credits">${esc(r.label)}</p>`;
   return html;
