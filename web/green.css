@@ -983,3 +983,16 @@
    ========================================================================== */
 .gpure .discord-btn, .gpure .src.logo, .gpure #fs-chill,
 .gpure .fs-bottom [data-act='viz'], .gpure .player [data-act='viz'], .gpure #player > canvas.miniviz { display: none !important; }
+/* plain Green: the toolbar keeps only what the original has (play, shuffle, download, invite, more); details are edited from the title or the more menu */
+.gpure .toolbar [data-preload], .gpure .toolbar .icon-btn[data-edit] { display: none !important; }
+/* own playlists on the desktop: Add and Name and details as chips below the toolbar; the + icon moves there */
+.g-chips { display: none; }
+.gdesk[data-theme='green'] .detail-head .toolbar { flex-wrap: wrap; row-gap: 16px; }
+.gdesk[data-theme='green'] .detail-head .toolbar:has(.g-chips) > [data-pladd] { display: none; }
+.gdesk[data-theme='green'] .g-chips { display: flex; gap: 8px; flex-basis: 100%; }
+.gdesk[data-theme='green'] .g-chips .chip {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07); color: #fff; font-size: 14px; font-weight: 700; line-height: 1; cursor: pointer; transition: background 0.1s, transform 0.1s;
+}
+.gdesk[data-theme='green'] .g-chips .chip:hover { background: rgba(255, 255, 255, 0.12); transform: scale(1.04); }
+.gdesk[data-theme='green'] .g-chips .chip .ic { width: 16px; height: 16px; }
