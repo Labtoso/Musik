@@ -1247,7 +1247,7 @@ button.dev:hover { background: var(--surface2); }
 @media (min-width: 900px) { .devsheet-wrap { align-items: center; } .fs-dev, .ds-grip { display: none; } }
 @media (max-width: 899px) {
   .devsheet-wrap { padding: 0; }
-  .modal.devsheet { max-width: none; border-radius: 18px 18px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .modal.devsheet { max-width: none; border-radius: 18px 18px 0 0; padding-bottom: calc(20px + var(--safe-b, 0px)); }
 }
 [data-theme='glass'] .ds-cur { background: rgba(255, 255, 255, 0.1); }
 
@@ -1568,11 +1568,11 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .chill.pinned.calm .ch-ui > .ch-np { opacity: 1; }
 .chill.calm { cursor: none; }
 .chill .ch-ui > * { pointer-events: auto; }
-.chill .ch-close { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; width: 44px; height: 44px; border-radius: 50%; background: rgba(10, 11, 16, 0.45); color: #fff; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-.chill .ch-pin { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 66px; width: 44px; height: 44px; border-radius: 50%; background: rgba(10, 11, 16, 0.45); color: rgba(255, 255, 255, 0.55); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.chill .ch-close { position: absolute; top: calc(14px + var(--safe-t, 0px)); right: 14px; width: 44px; height: 44px; border-radius: 50%; background: rgba(10, 11, 16, 0.45); color: #fff; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.chill .ch-pin { position: absolute; top: calc(14px + var(--safe-t, 0px)); right: 66px; width: 44px; height: 44px; border-radius: 50%; background: rgba(10, 11, 16, 0.45); color: rgba(255, 255, 255, 0.55); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .chill .ch-pin.on { background: #fff; color: #000; }
 .chill .ch-pin svg { transform: rotate(35deg); }
-.chill .ch-np { position: absolute; left: 18px; bottom: calc(18px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 10px; max-width: min(520px, calc(100% - 36px)); border-radius: 18px; background: rgba(10, 11, 16, 0.5); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
+.chill .ch-np { position: absolute; left: 18px; bottom: calc(18px + var(--safe-b, 0px)); display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 10px; max-width: min(520px, calc(100% - 36px)); border-radius: 18px; background: rgba(10, 11, 16, 0.5); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
 .chill .ch-cover { width: 56px; height: 56px; flex: none; border-radius: 10px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
 .chill .ch-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .chill .ch-meta { min-width: 0; flex: 1; display: grid; gap: 2px; }
@@ -1897,7 +1897,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 .ce-chip.on { background: var(--text); color: var(--bg); }
 @media (max-width: 520px) {
   .modal-wrap:has(.modal.ce) { padding: 0; align-items: stretch; }
-  .modal.ce { width: 100%; max-height: none; height: 100%; border-radius: 0; }
+  .modal.ce { width: 100%; max-height: none; height: 100%; border-radius: 0; padding: var(--safe-t, 0px) 0 var(--safe-b, 0px); }
   .ce-stage { padding: 4px 34px 12px; }
   .ce-panel { flex: 1; }
 }
@@ -1912,6 +1912,9 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
   :root .player { z-index: 5; }
   :root .player:not([style*='position']) { position: relative; }
   body:has(.wiz) .shell::after { display: none; }
+  /* Green (1.40.1): Spotify's fade, not a block. Clear above the mini player, black from its lower half down, so the
+     black part is only as high as the tabs. Taps stay blocked like in every theme. */
+  [data-theme='green'] .shell::after { height: var(--band-h, 94px); background: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.55) 22px, rgba(0, 0, 0, 0.92) 44px, #000 60px) !important; }
 }
 
 /* the ring visualizer keeps its round cover in every theme (Liquid Glass corners must not square it off) */

@@ -494,16 +494,23 @@
   [data-theme='green'] .detail-head .toolbar .btn.follow .ic { display: none; }
   [data-theme='green'] .mback { background: rgba(0, 0, 0, 0.5); }
 
-  /* tab bar: icons over small labels on a fade to black */
+  /* tab bar like Spotify's app (1.40.1): 24 px icons over 10 px labels, tight padding, no strip of its own.
+     The fade behind mini player and tabs is the shell band below; the tabs sit right on it. */
   [data-theme='green'] .bottomnav {
-    margin: 0; border: 0; border-radius: 0; height: auto; padding: 8px 0 calc(8px + var(--safe-b));
-    background: linear-gradient(180deg, rgba(18, 18, 18, 0) 0, rgba(0, 0, 0, 0.75) 35%, rgba(0, 0, 0, 0.95) 70%);
+    margin: 0; border: 0; border-radius: 0; height: auto; padding: 4px 0 calc(2px + var(--safe-b));
+    background: transparent;
   }
   [data-theme='green'] .navblob { display: none; }
-  [data-theme='green'] .bottomnav a { flex-direction: column; gap: 4px; font-size: 10px; font-weight: 600; color: var(--g-sub); }
-  [data-theme='green'] .bottomnav a .ic { width: 24px; height: 24px; }
+  [data-theme='green'] .bottomnav a { flex-direction: column; gap: 2px; font-size: 10px; line-height: 12px; font-weight: 400; letter-spacing: 0.01em; color: var(--g-sub); padding: 2px 0; }
+  [data-theme='green'] .bottomnav a .ic { width: 24px; height: 24px; transition: transform 0.1s; }
   [data-theme='green'] .bottomnav a.on, [data-theme='green'] .bottomnav a.on .ic { color: #fff; transform: none; }
+  [data-theme='green'] .bottomnav a.on { font-weight: 700; }
+  /* the open tab uses Spotify's solid icon: filled house, heavier glass and shelf */
+  [data-theme='green'] .bottomnav a.on[data-nav='home'] .ic path { fill: currentColor; }
+  [data-theme='green'] .bottomnav a.on .ic { stroke-width: 2.6; }
   [data-theme='green'] .bottomnav a:active .ic { transform: scale(0.9); }
+  /* Spotify's mini player has no skip button: devices, add, play/pause (skip = swipe) */
+  @media (pointer: coarse) { [data-theme='green'] #mini [data-act='next'] { display: none; } }
 
   /* mini player: a low card tinted from the cover */
   [data-theme='green'] .player {
@@ -969,3 +976,10 @@
 .gdesk .player { padding-bottom: 4px; }
 .gdesk .np { padding-left: 0; gap: 12px; }
 .gdesk .np .title { font-weight: 600; }
+
+/* ==========================================================================
+   Green = plain Spotify (1.40.1): Streyn's extras stay hidden unless "Streyn extras in Green" is on (html.gpure).
+   Only Green; the other themes keep everything.
+   ========================================================================== */
+.gpure .discord-btn, .gpure .src.logo, .gpure #fs-chill,
+.gpure .fs-bottom [data-act='viz'], .gpure .player [data-act='viz'], .gpure #player > canvas.miniviz { display: none !important; }
