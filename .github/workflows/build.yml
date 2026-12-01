@@ -191,19 +191,19 @@ jobs:
       - name: Protect connect page
         shell: bash
         run: npm ci --prefix tools/protect --no-audit --no-fund && node tools/protect/protect.mjs desktop/ui
-      # Desktop and phone always carry the same number: the desktop app takes VERSION like the APK.
-      # Within one version a rebuild reuses the exact app file already published, so a re-run
-      # never swaps a file Windows has already checked.
+      # The Windows app file is only rebuilt when the desktop app itself changes (DESKTOP_VERSION).
+      # Otherwise the exact file of the last release goes into the new installer: a file Windows
+      # already knows keeps its reputation, a new unsigned file is checked from scratch every time.
       - name: Build
         shell: bash
         working-directory: desktop
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          DV=$(tr -d ' \n\r' < ../VERSION)
-          H=$(cd .. && git ls-files -s desktop/src-tauri desktop/ui desktop/package.json desktop/package-lock.json tools/protect VERSION | git hash-object --stdin | cut -c1-10)
+          DV=$(tr -d ' \n\r' < ../DESKTOP_VERSION)
+          H=$(cd .. && git ls-files -s desktop/src-tauri desktop/ui desktop/package.json desktop/package-lock.json tools/protect DESKTOP_VERSION | git hash-object --stdin | cut -c1-10)
           RAW="streyn-desktop-$DV-$H-windows-x64.exe"
-          # the offline-mode server inside the installer is pinned the same way (same file within one version)
+          # the offline-mode server inside the installer is pinned the same way (same file until DESKTOP_VERSION changes)
           SRV="streyn-desktop-server-$DV-windows-x64.exe"
           SIDECAR="src-tauri/binaries/streyn-server-${{ matrix.triple }}${{ matrix.ext }}"
           # the setup itself is pinned too: same app, same offline server, same setup code = the very same
@@ -225,7 +225,7 @@ jobs:
             if grep -qx "$RAW" <<< "$names"; then
               gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$RAW" -D prev && reuse=1
             elif grep -q "^streyn-desktop-$DV-" <<< "$names"; then
-              echo "::warning::The desktop app changed but VERSION is still $DV. Raise VERSION so installed apps get the change."
+              echo "::warning::The desktop app changed but DESKTOP_VERSION is still $DV. Raise DESKTOP_VERSION so installed apps get the change."
             fi
           fi
           if [ "${{ matrix.name }}" = windows ]; then
