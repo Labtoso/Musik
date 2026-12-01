@@ -1383,7 +1383,7 @@ function keepList(store, key) {
     listBorn.delete(k);
   }
 }
-function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false } = {}) {
+function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, albumPage = false } = {}) {
   if (!tracks.length) return `<p class="muted empty">${t('empty')}</p>`;
   const id = 'tl' + Math.random().toString(36).slice(2, 8);
   state.lists = state.lists || {};
@@ -1399,7 +1399,8 @@ function trackList(tracks, { numbers = false, album = true, reasons = false, pla
   const mid = ['40px', 'minmax(0, 1fr)', c.has('source') ? '108px' : '72px', c.has('duration') && '52px', '36px'].filter(Boolean).join(' ');
   // Green on the desktop: Spotify's table, with a number column and a header line
   const gt = gOn();
-  const nolead = numbers || !c.has('cover');
+  // Spotify's album pages list the songs without their covers
+  const nolead = numbers || !c.has('cover') || albumPage;
   const gcols = ['16px', !nolead && '40px', 'minmax(0, 6fr)', showAlb && 'minmax(0, 4fr)', ...extra.map(() => 'minmax(0, 3fr)'), '32px', c.has('duration') && '48px', '32px'].filter(Boolean).join(' ');
   const head = gt ? `<div class="row thead" aria-hidden="true"><span class="gix">#</span><div class="lead"></div><div class="main">${t('gTitle')}</div>${showAlb ? `<div class="alb">${t('col_album')}</div>` : ''}${extra.map((k) => `<div class="alb xcol">${t('col_' + k)}</div>`).join('')}<div class="acts"></div>${c.has('duration') ? `<div class="dur">${icon('clock')}</div>` : ''}<span></span></div>` : '';
   return `<div class="tracks ${c.has('cover') ? '' : 'nocover'}${gt ? ' gtable' + (nolead ? ' nolead' : '') : ''}" style="--cols:${full};--cols-mid:${mid};--gcols:${gcols}" data-list="${id}" ${playlistId ? `data-playlist="${playlistId}"` : ''} ${reorder ? 'data-reorder' : ''}>${head}${tracks
@@ -1553,6 +1554,16 @@ document.addEventListener('click', (e) => {
   const h = e.target.closest('[data-hist]');
   if (h) return history.go(Number(h.dataset.hist));
 });
+// back and forward turn grey when there is nowhere to go, like in Spotify's title bar
+function histButtons() {
+  const nav = window.navigation;
+  if (!nav || typeof nav.canGoBack !== 'boolean') return;
+  document.querySelector('.tb-btn[data-hist="-1"]')?.classList.toggle('off', !nav.canGoBack);
+  document.querySelector('.tb-btn[data-hist="1"]')?.classList.toggle('off', !nav.canGoForward);
+}
+addEventListener('hashchange', () => setTimeout(histButtons));
+addEventListener('popstate', () => setTimeout(histButtons));
+setTimeout(histButtons, 1000);
 // desktop title bar: type right there, like Spotify; the search page follows without taking the focus
 document.addEventListener('input', (e) => {
   if (e.target.id !== 'tbq') return;
@@ -2917,7 +2928,7 @@ function artistPage(p, params) {
   // the same song from several records (album, deluxe, remaster) shows once
   const heard = new Set();
   const pop = p.tracks.filter((x) => { const k = sameSong(x.title); return !heard.has(k) && heard.add(k); }).slice(0, 10);
-  if (pop.length) html += `<section class="sec"><div class="sec-head"><h2>${t('popular')}</h2></div><div class="pop${pop.length > 5 ? ' short' : ''}">${trackList(pop)}${pop.length > 5 ? `<button class="link morebtn" data-popmore>${t('seeMore')}</button>` : ''}</div></section>`;
+  if (pop.length) html += `<section class="sec"><div class="sec-head"><h2>${t('popular')}</h2></div><div class="pop${pop.length > 5 ? ' short' : ''}">${trackList(pop, gOn() ? { album: false } : {})}${pop.length > 5 ? `<button class="link morebtn" data-popmore>${t('seeMore')}</button>` : ''}</div></section>`;
   const all = (what, n) => (n > 6 ? `<a class="link" data-showall href="${p.base}&show=${what}">${t('showAll')}</a>` : '');
   if (p.releases.length) html += `<section class="sec"><div class="sec-head"><h2>${t('discography')}</h2>${all('discography', p.releases.length)}</div>${relChips(p.releases, f)}<div id="disco-cards">${releaseCards(relList(p.releases, f).slice(0, 14))}</div></section>`;
   if (p.related?.length) html += section(t('fansAlsoLike'), artistCards(p.related.slice(0, 12), true), all('related', p.related.length));
@@ -3363,9 +3374,11 @@ views.album = async (params) => {
       coverId: r.tracks[0]?.id,
       kind: t('album'),
       title: r.album || t('unknownAlbum'),
-      sub: `<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' · ' + year : ''} · ${songCount(r.tracks.length)} · ${fmtTime(total)}`,
+      sub: gOn()
+        ? `${gAvatar(r.tracks.find((x) => x.artist === r.artist)?.id)}<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' • ' + year : ''} • ${songCount(r.tracks.length)}, ${gDur(total)}`
+        : `<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' · ' + year : ''} · ${songCount(r.tracks.length)} · ${fmtTime(total)}`,
       actions: listActions('album') + shareBtn('album', { album: r.album, artist: r.artist }, r.album)
-    }) + trackList(r.tracks, { album: false })
+    }) + trackList(r.tracks, { album: false, albumPage: true })
   );
 };
 
@@ -3447,7 +3460,9 @@ views.playlist = async (params, id) => {
       coverId: artKey('playlist', pl.id, pl.art) || pl.tracks[0]?.id,
       kind: t('playlist'),
       title: pl.name,
-      sub: `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${who}${songCount(pl.tracks.length)} · ${fmtTime(pl.tracks.reduce((s, x) => s + x.duration, 0))}`,
+      sub: gOn()
+        ? `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${gAvatar(null, pl.owner)}<b>${esc(pl.owner || '')}</b> • ${songCount(pl.tracks.length)}${pl.tracks.length ? ', ' + gDur(pl.tracks.reduce((s, x) => s + x.duration, 0)) : ''}`
+        : `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${who}${songCount(pl.tracks.length)} · ${fmtTime(pl.tracks.reduce((s, x) => s + x.duration, 0))}`,
       edit: pl.mine !== false ? `playlist:${pl.id}` : '',
       // like Spotify: one big play button, the rest as quiet icons
       actions: `<button class="btn primary" data-playkey="pl">${icon('play')}${t('playAll')}</button>` +
@@ -4250,6 +4265,18 @@ async function previewImport(job) {
     const b = $('#importprev') || box;
     b.innerHTML = `<p class="err">${esc(errorText(err))}</p>`;
   }
+}
+/** Spotify's length of a record: "49 Min. 15 Sek." under an hour, "2 Std. 55 Min." above. */
+function gDur(sec) {
+  sec = Math.round(sec || 0);
+  if (sec >= 3600) return fmtLong(sec);
+  return sec % 60 ? t('minSec', { m: Math.floor(sec / 60), s: sec % 60 }) : t('minutes', { m: sec / 60 });
+}
+/** The small round picture before the name of the artist or owner in a Green page head. */
+function gAvatar(coverId, name) {
+  if (coverId) return `<span class="gav">${coverImg(coverId, 'xs round')}</span>`;
+  if (name) return `<span class="gav gav-l">${esc(String(name).slice(0, 1).toUpperCase())}</span>`;
+  return '';
 }
 function fmtLong(sec) {
   const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
@@ -5881,12 +5908,14 @@ async function renderSidebarPlaylists() {
     const item = (ref, href, cov, name, sub) =>
       hidden.has(ref) ? '' : `<a href="${href}" class="side-pl" data-ref="${ref}">${coverImg(cov, 'xs')}<span class="spl-t"><b>${esc(name)}</b><small>${sub}</small></span></a>`;
     for (const im of imps) if (im.cover && !im.art) extCovers.set('impc:' + im.id, im.cover);
+    // Green writes it like Spotify: "Playlist • owner"
+    const g = gOn(), dot = g ? ' • ' : ' · ';
     const all = [
-      ...lists.map((p) => ['playlist:' + p.id, () => item('playlist:' + p.id, '#/playlist/' + p.id, artKey('playlist', p.id, p.art) || p.cover_id, p.name, `${t('playlist')} · ${songCount(p.tracks)}`)]),
-      ...imps.map((im) => ['import:' + im.id, () => item('import:' + im.id, '#/imported/' + im.id, artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), im.name, `${im.kept || t('src_' + im.source) === 'src_' + im.source ? t('playlist') : t('src_' + im.source)} · ${songCount(im.total)}`)])
+      ...lists.map((p) => ['playlist:' + p.id, () => item('playlist:' + p.id, '#/playlist/' + p.id, artKey('playlist', p.id, p.art) || p.cover_id, p.name, `${t('playlist')}${dot}${g ? esc(p.owner || userName()) : songCount(p.tracks)}`)]),
+      ...imps.map((im) => ['import:' + im.id, () => item('import:' + im.id, '#/imported/' + im.id, artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), im.name, `${im.kept || t('src_' + im.source) === 'src_' + im.source ? t('playlist') : t('src_' + im.source)}${dot}${songCount(im.total)}`)])
     ];
     // the yearly top songs below, like Spotify keeps them in the library (no drag, no menu: they are made, not owned)
-    const tops = (await loadTopSongs()).map((y) => `<a href="#/topsongs/${y.year}" class="side-pl gen">${coverImg(y.cover, 'xs')}<span class="spl-t"><b>${esc(y.title)}</b><small>${t('playlist')} · ${esc(t('forUser', { name: userName() }))}</small></span></a>`);
+    const tops = (await loadTopSongs()).map((y) => `<a href="#/topsongs/${y.year}" class="side-pl gen">${coverImg(y.cover, 'xs')}<span class="spl-t"><b>${esc(y.title)}</b><small>${t('playlist')}${dot}${esc(t('forUser', { name: userName() }))}</small></span></a>`);
     box.innerHTML = byPlOrder(all, (x) => x[0]).map((x) => x[1]()).join('') + tops.join('') + (await sidePodcasts());
     box.dataset.sortpl = '';
   } catch {
@@ -7873,6 +7902,8 @@ function gSync() {
   gChipFilter();
   // song lists get (or lose) the table head with the number column
   if (was !== on && $('#view')?.children.length) render();
+  // the library writes its lines in Spotify's way while Green is on
+  if (was !== on && $('#side-playlists')?.children.length) renderSidebarPlaylists();
 }
 addEventListener('resize', () => {
   if (gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
@@ -7909,7 +7940,7 @@ function gRenderPanel() {
   box.innerHTML = `${gHead(t('gFriends'))}<div class="gp-scroll"><p class="gp-intro">${t('gFriendsText')}</p><div class="gp-friends">${accountDevicesHtml() || `<p class="muted small">${t('devNone')}</p>`}</div></div>`;
 }
 const gHead = (title, extra = '', big = false) =>
-  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('expand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
+  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
 
 // what is playing: the list or album the song came from, else the artist
 function gContext(tr) {
@@ -8196,7 +8227,7 @@ async function gSideExtras() {
   if (!gOn()) return gChipFilter();
   if (!box.querySelector('.gliked')) {
     const n = await get('/api/likes').then((l) => (Array.isArray(l) ? l.length : 0) + (extLikes?.size || 0)).catch(() => 0);
-    box.insertAdjacentHTML('afterbegin', `<a href="#/likes" class="side-pl gliked" data-kind="playlist" data-ref=""><div class="cover xs liked">${icon('heartFill')}</div><span class="gside-play" aria-hidden="true">${icon('play')}</span><span class="spl-t"><b>${esc(settings.likesName || t('likes'))}</b><small>${t('playlist')} · ${songCount(n)}</small></span></a>`);
+    box.insertAdjacentHTML('afterbegin', `<a href="#/likes" class="side-pl gliked" data-kind="playlist" data-ref=""><div class="cover xs liked">${icon('heartFill')}</div><span class="gside-play" aria-hidden="true">${icon('play')}</span><span class="spl-t"><b>${esc(settings.likesName || t('likes'))}</b><small>${t('playlist')} • ${songCount(n)}</small></span></a>`);
   }
   const fol = await loadFollows().catch(() => []);
   if (box.querySelector('.side-pl[data-kind="artist"]')) box.querySelectorAll('.side-pl[data-kind="artist"]').forEach((x) => x.remove());
@@ -8619,7 +8650,7 @@ function buildShell() {
       <div class="side-top"><button class="icon-btn" data-settings title="${t('settings')}">${icon('gear')}</button><a class="logo home-logo" href="#/home" title="${t('home')}"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></a>${discordBtn('side-discord')}</div>
       <nav class="side-nav">${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}${nav('likes', 'heart', t('likes'))}${nav('queue', 'queue', t('queue'))}</nav>
       <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('newPlaylist')}">${icon('plus')}</button></div>
-      <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('expand')}</a></div>
+      <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside', 'gl-min')}${icon('libopen', 'gl-max')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('gexpand')}</a></div>
       <div class="glib-chips gonly"><button class="chip" data-glibchip="playlist">${t('gChipPl')}</button><button class="chip" data-glibchip="album">${t('gChipAl')}</button><button class="chip" data-glibchip="artist">${t('gChipAr')}</button><button class="chip" data-glibchip="podcast">${t('gChipPod')}</button></div>
       <div id="side-playlists" class="side-pls"></div>
     </aside>
