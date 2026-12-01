@@ -149,3 +149,58 @@ export function morphOut(el, anchor) {
 }
 
 // The tab bar stays full while scrolling, like in the standard theme (Sebastian 2026-11-17).
+
+// ---------- the big player grows out of the mini player and shrinks back into it, like an iOS 26 sheet from its control ----------
+let fsAnim = null;
+/** Opens or closes the full-screen player `el` as a glass shape that grows from (or melts into) the mini player `from`. */
+export function fsMorph(el, open, from) {
+  if (!on() || reduced() || !el || !from) return;
+  const r = from.getBoundingClientRect();
+  if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight) return;
+  const W = innerWidth, H = innerHeight;
+  const rad = Math.min(parseFloat(getComputedStyle(from).borderTopLeftRadius) || 28, r.height / 2);
+  const small = `inset(${r.top.toFixed(1)}px ${(W - r.right).toFixed(1)}px ${(H - r.bottom).toFixed(1)}px ${r.left.toFixed(1)}px round ${rad}px)`;
+  const big = 'inset(0px 0px 0px 0px round 0px)';
+  fsAnim?.cancel();
+  // the slide of the other themes is held while the shape morphs; visibility stays on until the shape is gone
+  el.style.transition = 'none';
+  el.style.transform = 'none';
+  el.style.visibility = 'visible';
+  const frames = open
+    ? [{ clipPath: small, opacity: 0.5 }, { opacity: 1, offset: 0.35 }, { clipPath: big, opacity: 1 }]
+    : [{ clipPath: big, opacity: 1 }, { clipPath: small, opacity: 0.2 }];
+  fsAnim = el.animate(frames, open ? { duration: 480, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' } : { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  // the content inside settles a moment later, as if the glass had to fill first
+  if (open) for (const c of el.children) c.animate([{ opacity: 0, transform: 'translateY(26px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'backwards' });
+  const done = () => {
+    el.style.transition = '';
+    el.style.transform = '';
+    el.style.visibility = '';
+    fsAnim = null;
+  };
+  fsAnim.finished.then(done, () => {});
+}
+
+// ---------- a newly picked chip, tab or segment lands like a drop: it squashes, overshoots and settles ----------
+const DROP = '.chip, .sf, .tab, .seg button';
+addEventListener('click', (e) => {
+  if (!on() || reduced()) return;
+  const el = e.target.closest?.(DROP);
+  if (!el) return;
+  // the row is often drawn again on a click (a new page for a tab link), so look for the picked one by what it points at
+  const href = el.getAttribute('href');
+  const dat = [...el.attributes].find((x) => x.name.startsWith('data-'));
+  const key = href ? `[href="${CSS.escape(href)}"]` : dat ? `[${dat.name}="${CSS.escape(dat.value)}"]` : null;
+  let n = 0;
+  const look = () => {
+    const t = el.isConnected && el.classList.contains('on') ? el : key ? document.querySelector(`:is(${DROP}).on${key}`) : null;
+    if (!t) return void (++n < 45 && requestAnimationFrame(look));
+    t.animate([
+      { scale: '1.12 0.9' },
+      { scale: '0.96 1.05', offset: 0.45 },
+      { scale: '1.01 0.99', offset: 0.75 },
+      { scale: '1 1' },
+    ], { duration: 460, easing: 'cubic-bezier(0.3, 0.7, 0.4, 1)' });
+  };
+  requestAnimationFrame(look);
+}, true);
