@@ -137,12 +137,14 @@ pub fn excluded_playlist_songs(db: &Connection, user_id: i64) -> (HashSet<i64>, 
     let (mut ids, mut keys) = (HashSet::new(), HashSet::new());
     for (tid, a, ti) in excluded_playlist_rows(db, user_id) {
         ids.extend(tid);
-        keys.insert(song_key(&a, &ti));
+        if !a.is_empty() && !ti.is_empty() {
+            keys.insert(song_key(&a, &ti));
+        }
     }
     (ids, keys)
 }
 
-/// (local track id, artist, title) of every song in the left-out playlists, without empty names.
+/// (local track id, artist, title) of every song in the left-out playlists (names may be empty for local files).
 fn excluded_playlist_rows(db: &Connection, user_id: i64) -> Vec<(Option<i64>, String, String)> {
     let refs: Vec<String> = db
         .query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
@@ -154,6 +156,8 @@ fn excluded_playlist_rows(db: &Connection, user_id: i64) -> Vec<(Option<i64>, St
         // "import:5" or { "ref": "import:5", "name": "…" }
         .filter_map(|x| x.as_str().or_else(|| x.get("ref").and_then(|r| r.as_str())).map(str::to_string))
         .take(500)
+        .collect::<std::collections::BTreeSet<String>>()
+        .into_iter()
         .collect();
     let mut out = Vec::new();
     for r in refs {
@@ -189,7 +193,7 @@ fn excluded_playlist_rows(db: &Connection, user_id: i64) -> Vec<(Option<i64>, St
             }
             _ => Vec::new(),
         };
-        out.extend(rows.into_iter().filter(|(_, a, ti)| !a.is_empty() && !ti.is_empty()));
+        out.extend(rows.into_iter().filter(|(tid, a, ti)| tid.is_some() || (!a.is_empty() && !ti.is_empty())));
     }
     out
 }
@@ -1139,7 +1143,7 @@ async fn excluded_route(State(st): State<St>, Auth(u, _): Auth) -> R {
         let mut seen = HashSet::new();
         excluded_playlist_rows(&db, uid)
             .into_iter()
-            .filter(|(_, a, ti)| seen.insert(song_key(a, ti)))
+            .filter(|(_, a, ti)| !a.is_empty() && !ti.is_empty() && seen.insert(song_key(a, ti)))
             .map(|(_, a, ti)| json!({ "artist": a, "title": ti }))
             .collect::<Vec<Value>>()
     })

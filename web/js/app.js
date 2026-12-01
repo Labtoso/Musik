@@ -1295,15 +1295,18 @@ async function setTastePlExcluded(ref, name, on) {
   if (box) box.innerHTML = tasteListHtml();
   document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
 }
-// the songs of those playlists as taste keys, for the app's own artist count (fetched once per change)
-let tastePlCache = { sig: null, keys: new Set() };
+// the songs of those playlists as taste keys, for the app's own artist count; kept a minute per
+// account and list, so a new like or a changed shared playlist is picked up on the next start page
+let tastePlCache = { sig: null, at: 0, keys: new Set() };
 async function tastePlKeys() {
-  const sig = JSON.stringify(tastePls().map((x) => x.ref));
-  if (sig === '[]') return new Set();
-  if (tastePlCache.sig !== sig) {
+  const refs = tastePls().map((x) => x.ref);
+  if (!refs.length) return new Set();
+  const sig = JSON.stringify([conn.server, conn.token, refs]);
+  if (tastePlCache.sig !== sig || Date.now() - tastePlCache.at > 60000) {
     const r = await get('/api/taste/excluded').catch(() => null);
-    if (!r) return tastePlCache.keys;
-    tastePlCache = { sig, keys: new Set((r.songs || []).map((x) => tasteKey(x))) };
+    // an answer for an account that has signed out in the meantime is dropped
+    if (!r || JSON.stringify([conn.server, conn.token, refs]) !== sig) return tastePlCache.sig === sig ? tastePlCache.keys : new Set();
+    tastePlCache = { sig, at: Date.now(), keys: new Set((r.songs || []).map((x) => tasteKey(x))) };
   }
   return tastePlCache.keys;
 }
@@ -1937,7 +1940,7 @@ async function favouriteArtists(h) {
     const imps = await get('/api/imports').catch(() => []);
     for (const im of imps.filter((im) => !tastePlExcluded('import:' + im.id)).slice(0, 3)) {
       const r = await get('/api/imports/' + im.id).catch(() => null);
-      r?.items?.slice(0, 40).forEach((x) => add(x.artist, 1));
+      r?.items?.slice(0, 40).forEach((x) => !skip.has(tasteKey(x)) && add(x.artist, 1));
     }
   }
   return [...score.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 4);
