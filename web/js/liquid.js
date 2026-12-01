@@ -176,7 +176,8 @@ export function fsMorph(el, open, from) {
   const anim = fsAnim;
   const done = () => {
     // back to the theme's own state while transitions are still off, so the closed player does not slide out a second time
-    el.style.transform = '';
+    // a swipe that is running owns the transform: the swipe clears it when it ends
+    if (!el.classList.contains('dragging') && !el.classList.contains('settling')) el.style.transform = '';
     el.style.visibility = '';
     void el.offsetWidth;
     el.style.transition = '';
