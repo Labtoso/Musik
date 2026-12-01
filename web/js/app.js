@@ -717,6 +717,8 @@ function applyDyn(tr, force = false) {
       root.style.setProperty('--accent2', p.accent2);
       root.style.setProperty('--accent-ink', p.ink);
     } else customAccent();
+    // the mini player (maybe in its own window) takes the colours of the cover too
+    if (typeof gMiniPaint === 'function') gMiniPaint();
     if (prefs.dynamic || green) {
       root.style.setProperty('--dyn-bg', p.bg);
       root.classList.toggle('dyn', !!prefs.dynamic);
@@ -7969,7 +7971,8 @@ document.addEventListener(
       gSetPanel('queue');
       // a panel that cannot show (hidden by the layout) must not swallow the click: then the queue page opens
       const box = document.getElementById('gpanel');
-      if (gPanelMode() === 'queue' && (!box || !box.offsetWidth)) pageToggle('queue');
+      // (and pressed again there, the page closes again)
+      if ((!box || !box.offsetWidth) && (gPanelMode() === 'queue' || state.route === 'queue')) pageToggle('queue');
       return;
     }
     if (el.closest('.gconnect') || (panelFits && el.closest('#player .extra [data-devsheet]'))) {
