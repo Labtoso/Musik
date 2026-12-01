@@ -1832,7 +1832,8 @@ document.addEventListener('click', (e) => {
   more.textContent = t(short ? 'seeMore' : 'seeLess');
 });
 /** "Mix für dich" from the catalog when the own files give too little: the Daily Mixes woven together. */
-async function catalogMixSection(h) {
+/** ctx: the start page build this mix belongs to; its result stays with that build and only reaches the play button when that page is shown */
+async function catalogMixSection(h, ctx = null) {
   const r = await loadForYou(h);
   const lists = [...(r?.mixes || []).map((m) => m.tracks), r?.discover || [], r?.onRepeat || []].filter((l) => l.length);
   const out = [];
@@ -1843,7 +1844,11 @@ async function catalogMixSection(h) {
       const k = x && `${x.artist}|${x.title}`.toLowerCase();
       if (x && !seen.has(k)) seen.add(k), out.push(extTrack(x));
     }
-  state.homeMixExt = out;
+  if (!ctx) state.homeMixExt = out;
+  else {
+    ctx.mixExt = out;
+    if (shownHome?.ctx === ctx) state.homeMixExt = out;
+  }
   if (!out.length) return '';
   return `<section class="sec home-mix"><div class="sec-head"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(out.slice(0, 30))}</section>`;
 }
@@ -2054,7 +2059,9 @@ async function reloadHome() {
   // like a web page that loads again: the old page stays, dims while the new one is fetched, then the new one fades in
   v.classList.add('reloading');
   try {
-    const html = keepHome(await buildHome()).html;
+    const kept = keepHome(await buildHome());
+    if (!kept) return;
+    const html = state.route === 'home' ? showHome(kept) : useHome(kept);
     if (state.route === 'home') {
       v.innerHTML = html;
       tintAll(v);
@@ -2151,26 +2158,52 @@ document.addEventListener('click', async (e) => {
   document.addEventListener('touchend', end);
   document.addEventListener('touchcancel', end);
 })();
+/** grey stand-in of the start page while it is built, so it appears in one piece instead of bit by bit */
+function homeSkeleton() {
+  const card = (round) => `<div class="sk-card"><div class="sk sk-cover${round ? ' round' : ''}"></div><div class="sk sk-line"></div><div class="sk sk-line short"></div></div>`;
+  const row = (n, round) => `<div class="sk-row">${card(round).repeat(n)}</div>`;
+  return `<div class="home-sk" aria-busy="true"><div class="sk sk-title"></div><div class="quick">${'<div class="qt sk-qt"><div class="sk sk-qcover"></div><div class="sk sk-line"></div></div>'.repeat(6)}</div><div class="sk sk-h"></div>${row(6)}<div class="sk sk-h"></div>${row(6, true)}</div>`;
+}
 function dropHome() {
+  // builds still running belong to the old state (e.g. a setting changed): they are not kept any more
+  homeGen++;
   homeKept = null;
 }
 views.home = async () => {
   if (homeKept && homeKept.lang === getLang() && homeKept.user === conn.user?.id) {
-    state.homeMix = homeKept.mix;
+    const html = showHome(homeKept);
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
-      buildHome().then((html) => keepHome(html)).catch(() => homeKept && (homeKept.busy = false));
+      buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
     }
-    return homeKept.html;
+    return html;
   }
-  return keepHome(await buildHome()).html;
+  const r = await buildHome();
+  // a newer build (pull to refresh) finished first: show that one instead of this outdated page
+  return showHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
 };
 const laterDone = new Map();
-function keepHome(html) {
+// every build gets a number and remembers whose page it is: an older build or one for another account is never kept
+let homeGen = 0;
+function keepHome({ html, gen, user, lang, lists, mix, ctx }) {
+  if (gen !== homeGen || user !== conn.user?.id || lang !== getLang()) return null;
   for (const [id, part] of laterDone) html = html.replace(`<div id="${id}"></div>`, part);
-  return (homeKept = { html, mix: state.homeMix, at: Date.now(), lang: getLang(), user: conn.user?.id });
+  return (homeKept = { html, lists, mix, ctx, at: Date.now(), lang, user });
 }
-// the suggestions come from an outside catalog and take longest: the page shows without them and they slide in when ready
+/** puts the songs that belong to a built page back in place and gives its html */
+// the start page actually on screen (the kept one can be newer after a quiet refresh in the background)
+let shownHome = null;
+function showHome(k) {
+  shownHome = k;
+  return useHome(k);
+}
+function useHome(k) {
+  state.lists = Object.assign(state.lists || {}, k.lists);
+  state.homeMix = k.mix;
+  state.homeMixExt = k.ctx?.mixExt ?? null;
+  return k.html;
+}
+// only used when the outside catalog takes longer than HOME_WAIT: the page shows without it and it slides in when ready
 function laterSection(make) {
   const id = 'later' + Math.random().toString(36).slice(2, 8);
   make()
@@ -2218,28 +2251,79 @@ async function pinnedTiles() {
 }
 // always first on the start page, like Spotify: the liked songs
 const likedTile = () => `<a class="qt" href="#/likes"><div class="cover liked">${icon('heartFill')}</div><span>${t('likes')}</span></a>`;
+// The start page is built in one go: everything is fetched at the same time and the page only appears once all of it
+// is there (plus the pictures of the first screen), so nothing pops in afterwards. Only when the outside catalog is
+// unusually slow does the page show without it after HOME_WAIT, and the suggestions then slide in when they arrive.
+const HOME_WAIT = 8000;
+const HOME_LATE = Symbol('late');
+async function allOrLate(makers) {
+  const ps = makers.map((make) => make().catch(() => ''));
+  let timer = 0;
+  const late = new Promise((r) => (timer = setTimeout(() => r(HOME_LATE), HOME_WAIT)));
+  const got = await Promise.race([Promise.all(ps), late]);
+  clearTimeout(timer);
+  if (got !== HOME_LATE) return got;
+  const out = ps.map((p) => laterSection(() => p));
+  out.all = Promise.all(ps);
+  return out;
+}
+/** waits until the first pictures of the page are loaded (at most ms), so the page appears with its covers */
+function preloadCovers(html, max = 18, ms = 1600) {
+  const urls = [...new Set([...html.matchAll(/<img [^>]*?src="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')))].slice(0, max);
+  if (!urls.length) return Promise.resolve();
+  const one = (u) =>
+    new Promise((r) => {
+      const im = new Image();
+      im.onload = im.onerror = () => r();
+      im.src = u;
+    });
+  return Promise.race([Promise.all(urls.map(one)), new Promise((r) => setTimeout(r, ms))]);
+}
 async function buildHome() {
+  const gen = ++homeGen, user = conn.user?.id, lang = getLang();
+  const ctx = { mixExt: null };
+  const html = await buildHomeHtml(ctx);
+  // the song lists and the mix behind this page, taken right when it was built, so a later or older build can't swap them
+  const lists = {};
+  for (const m of html.matchAll(/data-(?:list|cards)="([^"]+)"/g)) if (state.lists?.[m[1]]) lists[m[1]] = state.lists[m[1]];
+  const mix = state.homeMix;
+  // the page on screen keeps its own songs: put its lists straight back until this build is the one shown
+  if (shownHome && shownHome.user === conn.user?.id) useHome(shownHome);
+  await preloadCovers(html);
+  return { html, gen, user, lang, lists, mix, ctx };
+}
+async function buildHomeHtml(ctx) {
   fyLoad = null;
   topLoad = null;
+  // everything that does not need the answer of /api/home starts right away, side by side
+  loadTopSongs();
+  const pinsP = pinnedTiles().catch(() => '');
+  const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
   const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
   const recentExt = extHistory().slice(0, 12).map(histTrack);
   if (!lib.tracks) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
+    const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
+    const [mixPart, fy] = parts;
     let html = pageHead(greeting(), homeReloadBtn());
-    html += `<div class="quick">${likedTile()}${await pinnedTiles()}</div>`;
-    const mixPart = await catalogMixSection(null);
+    html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
     if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
-    const fy = (await forYouSections(null)) + '';
+    const empty = `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
+    // catalog too slow: its slots fill in later, and the empty state follows only if both stay empty
+    if (parts.all) return html + fy + laterSection(() => parts.all.then(([m, f]) => (m || f ? '' : empty)));
     if (mixPart && !fy) return html;
-    html += fy || `<div class="emptystate">${icon('note', 'big')}<p>${t('emptyStart')}</p><div class="stack"><a class="btn primary" href="#/search">${icon('search')}${t('search')}</a><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><button class="btn" data-upload>${icon('upload')}${t('upload')}</button></div></div>`;
-    return html;
+    return html + (fy || empty);
   }
   state.homeMix = h.mix;
-  state.homeMixExt = null;
   // too few own songs for a real mix (e.g. mostly Spotify listening): the mix comes from the catalog instead, never an empty list
   const ownMix = h.mix.length >= 8;
+  // own server (fast) and the outside catalog (slower) are waited for together
+  const [[pinHtml, all], [mixPart, fyPart]] = await Promise.all([
+    Promise.all([pinsP, h.topArtists.length ? artistsP : []]),
+    allOrLate([() => (ownMix ? Promise.resolve('') : catalogMixSection(h, ctx)), () => forYouSections(h)])
+  ]);
   // quick tiles: the mix plus albums played lately and new ones
   const quick = [];
   const seenAlb = new Set();
@@ -2250,7 +2334,6 @@ async function buildHome() {
     quick.push(x);
   }
   let html = pageHead(greeting(), homeReloadBtn());
-  const pinHtml = await pinnedTiles();
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -2261,16 +2344,15 @@ async function buildHome() {
     <button class="btn primary" data-playmix>${icon('play')}${t('playAll')}</button></div>`;
   html += ownMix
     ? `<section class="sec home-mix"><div class="sec-head m-only"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(h.mix, { reasons: true })}</section>`
-    : laterSection(() => catalogMixSection(h));
+    : mixPart;
   const recentAll = [...h.recent, ...recentExt].slice(0, 14);
   if (recentAll.length) html += section(t('recent'), trackCards(recentAll, 'recent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
   if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
-  html += laterSection(() => forYouSections(h));
+  html += fyPart;
   if (h.rediscover.length) html += section(t('rediscover'), trackCards(h.rediscover, 'rediscover'));
   if (h.newAlbums.length) html += section(t('newAlbums'), albumCards(h.newAlbums));
   if (h.topArtists.length) {
-    const all = await cached('artists', () => get('/api/artists')).catch(() => []);
-    const cov = Object.fromEntries(all.map((a) => [a.name, a.cover_id]));
+    const cov = Object.fromEntries((Array.isArray(all) ? all : []).map((a) => [a.name, a.cover_id]));
     html += section(
       t('yourArtists'),
       `<div class="cards">${h.topArtists
@@ -2285,7 +2367,12 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-playmix]')) {
     if (sourceActive('mix')) return player.toggle();
     try {
-      if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) await catalogMixSection(fyLoad?.h ?? null);
+      // the mix belongs to the page on screen: a late answer only counts while that page is still the one shown
+      const ctx = shownHome?.ctx ?? null;
+      if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) {
+        await catalogMixSection(fyLoad?.h ?? null, ctx);
+        if (ctx && shownHome?.ctx !== ctx) return;
+      }
       const mix = state.homeMixExt?.length ? state.homeMixExt : await blendedMix();
       if (!mix.length) return toast(t('coldHint'), 'info');
       player.playList(mix, 0);
@@ -5022,7 +5109,7 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = '<div class="loading"></div>';
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading"></div>';
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
