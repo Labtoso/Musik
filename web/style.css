@@ -1626,6 +1626,8 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .tl-row > div { min-width: 0; display: grid; }
 .tl-row b, .tl-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-row small { color: var(--muted); }
+.tastelist .tl-head { margin: 10px 2px 2px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.tastelist .tl-head:first-child { margin-top: 0; }
 /* other devices of the account */
 .ds-acc h4 { margin-top: 18px; }
 .ds-row.acc { display: flex; align-items: center; gap: 12px; cursor: pointer; }
