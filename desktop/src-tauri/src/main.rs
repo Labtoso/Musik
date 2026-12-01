@@ -47,7 +47,8 @@ fn linux_gfx(cfg: &Config) -> bool {
     if !on {
         set("WEBKIT_DISABLE_COMPOSITING_MODE");
     }
-    on && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
+    // WebKitGTK reads any value but "0" as "off"
+    on && std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE").map_or(true, |v| v == "0")
 }
 
 /// The variables set by linux_gfx: taken away again before a restart, so the new run decides afresh.
@@ -682,12 +683,20 @@ fn main() {
                                     // through the shared settings lock, so the server, the address for on the go and
                                     // the offline key stay as they are (also if the file cannot be read)
                                     let changed = update_config(&wh, |c| std::mem::replace(&mut c.gpu, Some(on)) != Some(on));
-                                    if let Ok(true) = changed {
-                                        for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
-                                            std::env::remove_var(k);
+                                    match changed {
+                                        Ok(true) => {
+                                            for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+                                                std::env::remove_var(k);
+                                            }
+                                            // with the exit events, so the offline server ends together with this run
+                                            wh.request_restart();
                                         }
-                                        // with the exit events, so the offline server ends together with this run
-                                        wh.request_restart();
+                                        Ok(false) => {}
+                                        // not saved (no write access to the settings): the switch shows the old state again
+                                        Err(e) => {
+                                            eprintln!("hardware acceleration setting not saved: {e}");
+                                            let _ = w.eval(&format!("document.querySelectorAll('#hwaccel').forEach(function (x) {{ x.checked = {}; }})", !on));
+                                        }
                                     }
                                 }
                                 // outside links (Discord, Impressum, …) always in the system browser
