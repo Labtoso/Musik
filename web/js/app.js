@@ -8777,7 +8777,7 @@ function gAppMenu(btn) {
     ]],
     ['gHelp', [
       [t('gDocs'), () => openExt('https://musik.labtoso.de/docs/')],
-      ['Discord', () => openExt(DISCORD_URL)],
+      ...(gPure() ? [] : [['Discord', () => openExt(DISCORD_URL)]]),
       [t('gAbout'), () => openSettings('updates')]
     ]]
   ];

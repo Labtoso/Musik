@@ -166,6 +166,11 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) = pushSafeArea()
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                // every page starts with light system icons (the pages are dark); the app page re-picks them from its colours
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
                 trustedPage = url != null && isTrusted(Uri.parse(url))
                 // a new page never inherits "screen stays on" from the room of the page before
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
