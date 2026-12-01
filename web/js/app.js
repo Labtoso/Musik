@@ -2684,14 +2684,21 @@ function loaderHtml(key, small = false) {
   srSay(t(key));
   return `<div class="loading${small ? ' sm' : ''}" aria-hidden="true"></div>`;
 }
+let srTimer = 0;
+let srPending = '';
 function srSay(text) {
   const el = document.getElementById('srlive');
-  if (el && el.textContent !== text) el.textContent = text;
+  if (!el) return;
+  // emptied first and filled a moment later, so the same text is read again; a newer call cancels the pending one
+  clearTimeout(srTimer);
+  el.textContent = '';
+  srPending = text;
+  if (text) srTimer = setTimeout(() => ((el.textContent = text), (srPending = '')), 50);
 }
 /** clears the spoken text only while it still belongs to this kind of loading (a page load running at the same time keeps its own) */
 function srDone(key) {
   const el = document.getElementById('srlive');
-  if (el && el.textContent === t(key)) el.textContent = '';
+  if (el && (el.textContent || srPending) === t(key)) srSay('');
 }
 function drawSearch(box, loading, done = false) {
   const d = state.search;
@@ -3575,7 +3582,14 @@ function addSongsDialog(id) {
   let found = [];
   let seq = 0;
   let timer = 0;
-  const close = () => (wrap.remove(), render());
+  const close = () => {
+    // a search still running must not touch the page behind the closed dialog
+    seq++;
+    clearTimeout(timer);
+    srDone('searching');
+    wrap.remove();
+    render();
+  };
   wrap.addEventListener('click', async (e) => {
     if (e.target === wrap || e.target.closest('[data-x]')) return close();
     const b = e.target.closest('[data-asadd]');
