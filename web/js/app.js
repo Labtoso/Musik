@@ -7699,6 +7699,14 @@ function glyphStatus(g = glyphInfo()) {
 function glyphCard() {
   const g = glyphInfo();
   if (!g.supported) return '';
+  // the phone keeps the Glyph settings (the same for every server address); the card shows what it uses
+  const o = g.opts || {};
+  prefs.glyphOn = !!o.on;
+  prefs.glyphMode = GLYPH_MODES.includes(o.mode) ? o.mode : 'viz';
+  prefs.glyphBright = Number(o.bright ?? 0.8);
+  prefs.glyphSens = Number(o.sens ?? 1);
+  prefs.glyphFlash = o.flash ?? true;
+  if (prefs.glyphOn && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
   return setCard('glyph', 'bolt', t('glyph'),
     setRow(t('glyphOn'), psw('glyphOn', false), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
     `<div class="glyph-only" ${prefs.glyphOn ? '' : 'hidden'}>` +
@@ -7718,16 +7726,23 @@ function glyphUi() {
     if (el) el.innerHTML = glyphStatus();
   };
   paint();
-  setTimeout(paint, 1200);
-  setTimeout(paint, 3500);
+  glyphPoll();
+}
+/** While the lights are on but the phone's Glyph service has not answered yet: look again each second for up to 15 s. */
+let glyphPollT = 0;
+function glyphPoll(tries = 15) {
+  clearTimeout(glyphPollT);
+  const el = $('#glyphst');
+  if (!el || !prefs.glyphOn) return;
+  const g = glyphInfo();
+  el.innerHTML = glyphStatus(g);
+  if ((g.ready && g.authorized) || tries <= 0) return;
+  glyphPollT = setTimeout(() => glyphPoll(tries - 1), 1000);
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('[data-glyphtest]')) return;
   window.MusikAndroid?.glyphTest?.();
-  setTimeout(() => {
-    const el = $('#glyphst');
-    if (el) el.innerHTML = glyphStatus();
-  }, 900);
+  setTimeout(() => glyphPoll(3), 900);
 });
 function setCard(id, ic, title, rows) {
   return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><h3>${icon(ic)}<span>${title}</span></h3>${rows}</section>`;
@@ -9315,7 +9330,6 @@ function startApp() {
     player.setVolume(prefs.volume ?? 1);
     if (prefs.eq) player.setEq(prefs.eq);
     player.setOptions(playOptions());
-    if (prefs.glyphOn !== undefined) glyphSync();
     buildShell();
     bindPlayer();
     // like Spotify: after the app was closed completely it still knows the song, the position and the queue

@@ -160,7 +160,7 @@ object VizTap {
      */
     fun bands(): String {
         val out = IntArray(BANDS)
-        if (!compute(out)) return ""
+        if (!bandsInto(out)) return ""
         val sb = StringBuilder(BANDS * 4)
         for (i in 0 until BANDS) {
             if (i > 0) sb.append(',')
@@ -170,17 +170,19 @@ object VizTap {
     }
 
     /**
-     * The same levels for the Glyph lights. When the app's visualizer worked them out a moment ago they
-     * are reused, so the smoothing runs at the same pace whether one or both of them look.
+     * The same levels as an array (Glyph lights and bands()). Whoever asks within 30 ms of the last
+     * reckoning gets that result, so the screen and the lights together never run the FFT more often
+     * and the smoothing keeps its pace whether one or both of them look.
      */
     fun bandsInto(out: IntArray): Boolean {
         synchronized(lock) {
+            if (pausedAt != 0L) return false
             if (lastOk && System.nanoTime() - lastAt < 30_000_000L) {
                 System.arraycopy(last, 0, out, 0, min(out.size, BANDS))
                 return true
             }
+            return compute(out)
         }
-        return compute(out)
     }
 
     private val last = IntArray(BANDS)
