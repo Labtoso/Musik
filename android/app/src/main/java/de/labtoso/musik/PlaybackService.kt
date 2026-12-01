@@ -217,6 +217,9 @@ class PlaybackService : MediaSessionService() {
                             fadeInLen = tailLen
                             crossfadeAt = tailAt
                             crossfadeTo = p.nextMediaItemIndex
+                            // the next song starts silent and fades in (not at full volume until the next tick)
+                            lastK = 0f
+                            applyVol(p)
                             p.seekToNextMediaItem()
                             ui.postDelayed(this, 50)
                             return
@@ -258,7 +261,10 @@ class PlaybackService : MediaSessionService() {
         if (key == "playopts") applyOpts()
         // another output picked while a song fades out: the fading song moves along
         if (key == "outputId") tail?.let { pickOutput(it) }
-        if (key == "play_pauseOnDisconnect") (session?.player as? ExoPlayer)?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
+        if (key == "play_pauseOnDisconnect") {
+            (session?.player as? ExoPlayer)?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
+            tail?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
+        }
     }
     /** When headphones or a Bluetooth device went away while music was playing (0 = not the case). */
     private var lostAt = 0L
