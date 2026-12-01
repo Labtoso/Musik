@@ -3547,8 +3547,10 @@ document.addEventListener('click', (e) => {
   menu(b, PL_SORTS.map((k) => ({ label: plSortLabel(k), icon: k === plSort ? 'check' : undefined, run: async () => {
     // the search text stays and filters the newly sorted list again
     const q = $('[data-plfilter]')?.value || '';
+    const hash = location.hash;
     plSort = k;
     await render();
+    if (location.hash !== hash) return; // the user moved on while it rendered
     const inp = $('[data-plfilter]');
     if (inp && q) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
   } })));
@@ -6650,7 +6652,7 @@ async function togglePin(ref) {
 }
 async function refTracks(kind, id) {
   // the open playlist keeps the order it is shown in (desktop Green sort), others their saved order
-  if (kind === 'playlist') { const tr = (await get(`/api/playlists/${id}`)).tracks; return String(id) === String(plOpenId) ? plSorted(tr) : tr; }
+  if (kind === 'playlist') { const tr = (await get(`/api/playlists/${id}`)).tracks; return String(id) === String(plOpenId) && decodeURIComponent(location.hash.split('?')[0]) === '#/playlist/' + id ? plSorted(tr) : tr; }
   if (kind === 'import') return playableItems((await getImport(id)).items).filter(Boolean);
   if (kind === 'album') {
     const [album, artist] = id.split('\u0001');
