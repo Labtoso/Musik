@@ -691,11 +691,14 @@ fn main() {
                                             // with the exit events, so the offline server ends together with this run
                                             wh.request_restart();
                                         }
-                                        Ok(false) => {}
+                                        // already saved like this: an own WEBKIT_DISABLE_COMPOSITING_MODE decides
+                                        Ok(false) => {
+                                            let _ = w.eval("dispatchEvent(new CustomEvent('musik-gpu', { detail: 'env' }))");
+                                        }
                                         // not saved (no write access to the settings): the switch shows the old state again
                                         Err(e) => {
                                             eprintln!("hardware acceleration setting not saved: {e}");
-                                            let _ = w.eval(&format!("document.querySelectorAll('#hwaccel').forEach(function (x) {{ x.checked = {}; }})", !on));
+                                            let _ = w.eval("dispatchEvent(new CustomEvent('musik-gpu', { detail: 'save' }))");
                                         }
                                     }
                                 }
