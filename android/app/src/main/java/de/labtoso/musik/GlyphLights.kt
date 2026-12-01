@@ -110,11 +110,10 @@ object GlyphLights {
     @Volatile private var lit = false
 
     // what the player does, handed over from the main thread (the player may only be asked there)
-    @Volatile private var playing = false
-    @Volatile private var posMs = 0L
-    @Volatile private var durMs = 0L
-    @Volatile private var speed = 1f
-    @Volatile private var posAt = 0L
+    /** One handover from the player, published as a whole so a frame never mixes old and new values. */
+    private class Snap(val playing: Boolean, val posMs: Long, val durMs: Long, val speed: Float, val at: Long)
+    @Volatile private var snap = Snap(false, 0L, 0L, 1f, 0L)
+    private val playing get() = snap.playing
     @Volatile private var flashAt = 0L
 
     // smoothed light values between frames
@@ -140,6 +139,8 @@ object GlyphLights {
             o.put("matrix", l == null)
             o.put("ready", connected)
             o.put("authorized", authorized)
+            val p = opts
+            o.put("opts", JSONObject().put("on", p.on).put("mode", p.mode).put("bright", p.bright.toDouble()).put("sens", p.sens.toDouble()).put("flash", p.flash))
         }
         return o.toString()
     }
@@ -179,7 +180,7 @@ object GlyphLights {
             levels = FloatArray(lay!!.size)
             val m = GlyphManager.getInstance(c)
             gm = m
-            runCatching {
+            val ok = runCatching {
                 m.init(object : GlyphManager.Callback {
                     override fun onServiceConnected(name: ComponentName) {
                         authorized = runCatching { m.register(lay!!.device) }.getOrDefault(false)
@@ -192,12 +193,17 @@ object GlyphLights {
                         runCatching { m.closeSession() }
                     }
                 })
+            }.isSuccess
+            if (!ok) {
+                // the next start() tries again instead of waiting forever for a service that never binds
+                runCatching { m.unInit() }
+                gm = null
             }
         } else mat?.let { (device, len) ->
             levels = FloatArray(len)
             val m = GlyphMatrixManager.getInstance(c)
             mm = m
-            runCatching {
+            val ok = runCatching {
                 m.init(object : GlyphMatrixManager.Callback {
                     override fun onServiceConnected(name: ComponentName) {
                         authorized = runCatching { m.register(device) }.getOrDefault(false)
@@ -208,6 +214,10 @@ object GlyphLights {
                         connected = false
                     }
                 })
+            }.isSuccess
+            if (!ok) {
+                runCatching { m.unInit() }
+                mm = null
             }
         }
     }
@@ -247,12 +257,8 @@ object GlyphLights {
 
     /** From the main thread: playing or not, where in the song, how long it is. */
     fun player(isPlaying: Boolean, position: Long, duration: Long, rate: Float) {
-        posMs = position
-        durMs = if (duration > 0) duration else 0
-        speed = if (rate > 0) rate else 1f
-        posAt = SystemClock.elapsedRealtime()
-        val was = playing
-        playing = isPlaying
+        val was = snap.playing
+        snap = Snap(isPlaying, position, if (duration > 0) duration else 0, if (rate > 0) rate else 1f, SystemClock.elapsedRealtime())
         if (was != isPlaying) kick()
     }
 
@@ -289,7 +295,15 @@ object GlyphLights {
                 return
             }
             val audio = playing && o.mode != "progress"
-            VizTap.glyphWanted = audio
+            // under the same lock as unbind(): a frame that runs while the lights are being switched off
+            // can not switch the sound copy back on after unbind() stopped it
+            synchronized(this@GlyphLights) {
+                if (gm == null && mm == null) {
+                    VizTap.glyphWanted = false
+                    return
+                }
+                VizTap.glyphWanted = audio
+            }
             if (!playing && !flashing && !testing) {
                 // fade out quickly, then switch the lights off for real
                 if (lit) {
@@ -300,7 +314,7 @@ object GlyphLights {
                     }
                     if (any) {
                         push(levels, o.bright)
-                        h?.postDelayed(this, FRAME_MS)
+                        next(FRAME_MS)
                         return
                     }
                     off()
@@ -311,7 +325,14 @@ object GlyphLights {
             push(levels, o.bright)
             lit = true
             // the progress alone moves slowly: a few frames a second are enough there
-            h?.postDelayed(this, if (o.mode == "progress" && !flashing && !testing) 250L else FRAME_MS)
+            next(if (o.mode == "progress" && !flashing && !testing) 250L else FRAME_MS)
+        }
+
+        /** One chain of frames only: a kick() that came in while this frame ran is replaced by the next one. */
+        private fun next(delay: Long) {
+            val hh = h ?: return
+            hh.removeCallbacks(this)
+            hh.postDelayed(this, delay)
         }
     }
 
@@ -328,10 +349,10 @@ object GlyphLights {
 
     /** Song position now, moved on from the last handover while it plays. */
     private fun progress(): Float {
-        val d = durMs
-        if (d <= 0) return 0f
-        val p = posMs + if (playing) ((SystemClock.elapsedRealtime() - posAt) * speed).toLong() else 0L
-        return (p.toFloat() / d).coerceIn(0f, 1f)
+        val sn = snap
+        if (sn.durMs <= 0) return 0f
+        val p = sn.posMs + if (sn.playing) ((SystemClock.elapsedRealtime() - sn.at) * sn.speed).toLong() else 0L
+        return (p.toFloat() / sn.durMs).coerceIn(0f, 1f)
     }
 
     /** Fills bandBuf with the spectrum heard right now; false while there is none (start, seek, pause). */
