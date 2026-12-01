@@ -456,8 +456,10 @@ class HtmlEngine extends EventTarget {
   seek(sec) {
     if (!Number.isFinite(sec)) return;
     this.#killTail();
-    // after a seek the end of the song may crossfade again
-    this.mixLost = 0;
+    // a seek back before the fade out lets the end crossfade again (not one inside it: the song is quieter there already)
+    const cf = this.opts?.crossfade || 0;
+    const dur = this.active ? this.active.duration || 0 : this.audio.duration;
+    if (!Number.isFinite(dur) || sec < dur - cf) this.mixLost = 0;
     if (this.active) return this.active.seek(sec);
     this.audio.currentTime = sec;
   }
