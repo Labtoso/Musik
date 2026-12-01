@@ -1313,8 +1313,10 @@ async function tastePlKeys() {
   return tastePlCache.keys;
 }
 async function tasteSkip() {
+  const pl = await tastePlKeys();
+  // read after the wait, so a song left out meanwhile is in it too
   const skip = new Set(tasteList().map((x) => x.key));
-  for (const k of await tastePlKeys()) skip.add(k);
+  for (const k of pl) skip.add(k);
   return skip;
 }
 const tasteListHtml = () => {
