@@ -27,17 +27,42 @@ if [ ! -d "$DIR" ] && [ -d /DATA/AppData/musik ]; then
   $SUDO rm -f "$DIR/data/app/musik-server"
 fi
 FILE="$DIR/docker-compose.yml"
+# a YAML scalar without its quotes ('' in single quotes is one '); fails for what this script cannot read safely
+unquote() {
+  local v="$1"
+  case "$v" in
+    "'"*"'") v="${v#\'}"; v="${v%\'}"; v="${v//\'\'/\'}" ;;
+    '"'*'"') v="${v#\"}"; v="${v%\"}"; case "$v" in *\\*|*'"'*) return 1 ;; esac ;;
+    "'"*|'"'*|*"'"|*'"') return 1 ;;
+  esac
+  printf '%s' "$v"
+}
 # a rerun without options keeps the port and music folder of the existing installation
 if [ -f "$FILE" ]; then
   if [ "$PORT_SET" = 0 ]; then
-    old="$(sed -n 's/^ *published: "\([0-9]*\)"$/\1/p' "$FILE" | head -n1)"
-    [ -n "$old" ] && PORT="$old"
+    raw="$(sed -n 's/^ *published: *\(.*[^ ]\) *$/\1/p' "$FILE" | head -n1)"
+    old="$(unquote "$raw")" || old=""
+    if ! [[ "$old" =~ ^[0-9]{1,5}$ ]]; then
+      echo "Could not read the port of the existing installation in $FILE. Run again with --port <port>." >&2
+      exit 1
+    fi
+    PORT="$old"
   fi
   if [ "$MUSIC_SET" = 0 ]; then
-    old="$(awk '/^ *source: /{s=$0} /^ *target: \/music$/{sub(/^ *source: /,"",s); print s; exit}' "$FILE")"
-    # single-quoted YAML: drop the quotes, a doubled ' is one '
-    case "$old" in "'"*"'") old="${old#\'}"; old="${old%\'}"; old="${old//\'\'/\'}" ;; esac
-    [ -n "$old" ] && MUSIC="$old"
+    # the source of the list entry (mount) whose target is /music, whatever order its keys have
+    raw="$(awk '
+      function val(l) { sub(/^ *(- +)?[a-z]+: */, "", l); sub(/ +$/, "", l); return l }
+      /^ *- / { s = ""; t = "" }
+      /^ *(- +)?source: / { s = val($0) }
+      /^ *(- +)?target: / { t = val($0); gsub(/^["\047]|["\047]$/, "", t) }
+      s != "" && t == "/music" { print s; exit }
+    ' "$FILE")"
+    old="$(unquote "$raw")" || old=""
+    if [ -z "$old" ]; then
+      echo "Could not read the music folder of the existing installation in $FILE. Run again with --music <folder>." >&2
+      exit 1
+    fi
+    MUSIC="$old"
   fi
 fi
 [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Port must be a number." >&2; exit 1; }
