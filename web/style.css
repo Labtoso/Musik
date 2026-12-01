@@ -188,9 +188,20 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .hero p { margin: 0; }
 .emptystate { display: grid; place-items: center; gap: 14px; text-align: center; padding: 80px 20px; max-width: 420px; margin: 0 auto; }
 .empty { padding: 16px 0; }
-.loading { height: 3px; width: 120px; border-radius: 3px; background: var(--surface2); position: relative; overflow: hidden; margin: 40px 0; }
-.loading::after { content: ''; position: absolute; inset: 0; width: 40%; background: var(--accent); animation: load 0.9s ease-in-out infinite; }
-@keyframes load { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+/* loading look of the app start (index.html #boot): the Streyn mark pulsing inside a turning ring, in the accent colour of every theme */
+.loading { display: grid; place-items: center; min-height: min(60vh, 520px); animation: ldIn 0.25s ease 0.12s both; }
+.loading::before, .loading::after { content: ''; grid-area: 1 / 1; }
+.loading::before { width: 58px; height: 58px; background: var(--accent); -webkit-mask: url(logo.svg) center / contain no-repeat; mask: url(logo.svg) center / contain no-repeat; animation: bootp 1.4s ease-in-out infinite; }
+.loading::after { width: 104px; height: 104px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--text) 8%, transparent); border-top-color: var(--accent); animation: boots 0.9s linear infinite; }
+/* smaller one inside a page (search results while they come in) */
+.loading.sm { min-height: 140px; }
+.loading.sm::before { width: 30px; height: 30px; }
+.loading.sm::after { width: 56px; height: 56px; border-width: 2px; }
+@keyframes boots { to { transform: rotate(360deg); } }
+@keyframes bootp { 50% { transform: scale(0.88); opacity: 0.7; } }
+/* short loads stay calm: the loader fades in only if the page takes a moment */
+@keyframes ldIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .loading::before, .loading::after { animation: none; } }
 
 /* ---------- track rows ---------- */
 .tracks { display: flex; flex-direction: column; }
