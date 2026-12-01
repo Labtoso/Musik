@@ -50,6 +50,8 @@ class FocusKeeper(
     /** Whether the loss that [decide] waits on was a short one. */
     private var decideTransient = false
     private var stopped = false
+    /** Paused for a recording while focus was lost for good: ask for focus again when the recording ends. */
+    private var resumeAfterRecording = false
     /** Audio outputs our own player has open right now; they are taken out of every count. */
     private var ownTracks = 0
     /** Our player just opened or closed an output: the system's list may lag behind until then. */
@@ -101,10 +103,25 @@ class FocusKeeper(
                 player.play()
                 return
             }
+            // focus was lost for good before (a game) and the music kept playing: no focus comes back by itself,
+            // so ask for it again once the recording is over, unless another music app plays now
+            if (resumeAfterRecording && !held && resumeOnGain && !inCall()) {
+                resumeAfterRecording = false
+                val now = count(am.activePlaybackConfigurations)
+                if (now.media > base.media) return
+                if (am.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
+                held = true
+                base = now
+                resumeOnGain = false
+                player.play()
+                return
+            }
             if (!player.playWhenReady || !keepOn || configs.none(::realRecording)) return
             // paused until the recording is over: carry on when focus comes back, or (focus still held)
-            // when the recording ends, see the check above
+            // when the recording ends, see the checks above
+            val noGainComing = !held && ((watching && !watchTransient) || (decide != null && !decideTransient))
             pauseFor(transient = true)
+            resumeAfterRecording = noGainComing
         }
     }
 
@@ -124,6 +141,7 @@ class FocusKeeper(
         if (stopped) return
         if (play) {
             resumeOnGain = false
+            resumeAfterRecording = false
             if (!held) obtain()
         } else if (!resumeOnGain) {
             release()
@@ -166,6 +184,7 @@ class FocusKeeper(
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 held = true
+                resumeAfterRecording = false
                 cancelDecide()
                 watching = false
                 // what plays now next to us is the new starting point for the next loss
@@ -269,6 +288,7 @@ class FocusKeeper(
     fun stop() {
         stopped = true
         resumeOnGain = false
+        resumeAfterRecording = false
         main.removeCallbacks(recheck)
         release()
         runCatching { am.unregisterAudioPlaybackCallback(playbackCallback) }

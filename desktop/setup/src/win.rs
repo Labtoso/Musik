@@ -140,6 +140,9 @@ pub fn shortcuts(dir: &Path, fresh: bool) -> bool {
         if (fresh || existed) && make_link(&lnk, &exe, dir).is_err() && existed {
             ok = false;
         }
+    } else {
+        // folder not reachable (redirected Desktop offline): a shortcut there may still point to the old place
+        ok = false;
     }
     // a Streyn the user pinned to the taskbar keeps working after the move to %APPDATA%\Streyn:
     // only an existing Streyn.lnk there is pointed to the new file, nothing is pinned by the setup
@@ -148,6 +151,8 @@ pub fn shortcuts(dir: &Path, fresh: bool) -> bool {
         if lnk.is_file() && make_link(&lnk, &exe, dir).is_err() {
             ok = false;
         }
+    } else {
+        ok = false;
     }
     ok
 }

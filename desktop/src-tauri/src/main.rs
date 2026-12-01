@@ -149,6 +149,8 @@ async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> Strin
     let state = tauri::async_runtime::spawn_blocking(move || {
         let (state, remote) = probe(&o, 6);
         if state == "ok" {
+            // kept for this run too, so the server opened below counts as Streyn's own even if the save fails
+            *CONNECTED.lock().unwrap_or_else(|e| e.into_inner()) = [Some(o.clone()), remote.clone()];
             // a failed save only means the address is asked again on the next start
             let _ = update_config(&app, |c| {
                 c.server = Some(o.clone());
@@ -288,8 +290,11 @@ fn is_app_page(app: &AppHandle, url: &Url) -> bool {
         return true;
     }
     let cfg = load_config(app);
-    [cfg.server, cfg.remote].iter().flatten().any(|s| s.trim_end_matches('/') == origin)
+    let connected = CONNECTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    [cfg.server, cfg.remote].iter().chain(connected.iter()).flatten().any(|s| s.trim_end_matches('/') == origin)
 }
+/// The server (and its address for on the go) connected to in this run, see `connect`.
+static CONNECTED: std::sync::Mutex<[Option<String>; 2]> = std::sync::Mutex::new([None, None]);
 
 /// Shown on top of an outside page if one ever ends up in the app window: one arrow back to Streyn.
 const BACK_BUTTON: &str = r#"(function () {
