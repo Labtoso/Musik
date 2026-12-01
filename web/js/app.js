@@ -872,7 +872,7 @@ function artistRefs(tr) {
 }
 function artistLinks(tr) {
   const refs = artistRefs(tr);
-  return refs.length ? refs.map((a) => `<a class="alink" href="${a.href}">${esc(a.name)}</a>`).join(', ') : esc(artistName(tr));
+  return refs.length ? refs.map((a) => `<a class="alink" href="${esc(a.href)}">${esc(a.name)}</a>`).join(', ') : esc(artistName(tr));
 }
 function artistText(tr) {
   const refs = artistRefs(tr);
@@ -6975,7 +6975,7 @@ let localPlayer = null; // the player of this device; `player` is the same one s
 let ctl = null; // the device of the account this app steers right now
 let ctlOff = ''; // a device the person took the music back from: not steered again by itself while it plays
 let presV = 0; // newest change of the other devices this app knows
-let presNow = 0; // server time of the newest answer applied
+let presSeq = 0; // sequence of the newest server answer applied
 let cmdChain = Promise.resolve(); // commands from other devices, one after another
 let devListSig = '';
 let remoteEmitting = false; // the player events below come from another device, not from this one
@@ -6992,6 +6992,12 @@ function remoteTrack(x) {
   rest.title = String(rest.title ?? '');
   rest.artist = String(rest.artist ?? '');
   rest.duration = Number(rest.duration) || 0;
+  if (rest.pod) {
+    // an episode: only the fields the app uses, in their own types (show is a number, it lands in links)
+    const p = rest.pod;
+    if (typeof p !== 'object' || !Number.isSafeInteger(Number(p.show)) || !(typeof p.ep === 'string' || Number.isSafeInteger(p.ep))) return null;
+    rest.pod = { show: Number(p.show), ep: p.ep, showTitle: String(p.showTitle ?? ''), author: String(p.author ?? ''), date: Number(p.date) || 0, cover: typeof p.cover === 'string' && /^https:\/\//.test(p.cover) ? p.cover : '', desc: '', pos: Number(p.pos) || 0, done: !!p.done };
+  }
   if ((rest.ext || rest.pod) && typeof rest.cover === 'string' && /^https:\/\//.test(rest.cover)) extCovers.set(rest.id, rest.cover);
   return rest;
 }
@@ -7037,16 +7043,8 @@ async function resolveAligned(items) {
 async function resolveItems(items) {
   return (await resolveAligned(items)).filter(Boolean);
 }
-/** After a new list started: jump to the spot and keep it paused if asked, only while that very song is still on. */
-function afterStart(p, song, pos, playing) {
-  const once = () => {
-    p.removeEventListener('state', once);
-    const same = () => p.current && p.current.id === song.id;
-    if (pos > 2 && (!song.duration || pos < song.duration - 2)) setTimeout(() => same() && p.seek(pos), 300);
-    if (!playing) setTimeout(() => same() && p.pause(), 350);
-  };
-  p.addEventListener('state', once);
-}
+/** Where a moved song starts: its spot, unless that is at the very start or end. */
+const startAt = (song, pos) => (pos > 2 && (!song.duration || pos < song.duration - 2) ? pos : 0);
 /** Sends songs to another device and has it play them from `start` on (also at a spot in the song). */
 function sendLoad(id, tracks, start = 0, { pos = 0, playing = true, shuffle = false, repeat = 'off' } = {}) {
   let list = tracks.slice();
@@ -7140,7 +7138,7 @@ function setCtl(id) {
   if ($('.devsheet')) fillDevSheet();
 }
 /** Commands from another device of the account for this one. */
-async function runCmd(c) {
+async function runCmd(c, tok = conn.token) {
   const p = localPlayer;
   if (!p) return;
   const at = (n) => p.index + n;
@@ -7163,7 +7161,7 @@ async function runCmd(c) {
     case 'clearq': return p.clearUpcoming();
     case 'queue': {
       const list = await resolveItems(c.items || []);
-      if (!list.length) return;
+      if (!list.length || conn.token !== tok) return;
       return c.next ? p.playNext(list) : p.add(list, false);
     }
     case 'load': {
@@ -7175,10 +7173,11 @@ async function runCmd(c) {
       const at = Math.min(Math.max(0, Number(c.index) || 0), items.length - 1);
       const start = Math.min(res.slice(0, at).filter(Boolean).length, list.length - 1);
       const exact = !!res[at];
+      if (conn.token !== tok) return;
       setCtl(null);
-      p.playList(list, start);
+      // starts right at the spot, and paused when it was paused there (nothing plays for a moment first)
+      p.playList(list, start, { at: startAt(list[start], exact ? Number(c.pos) || 0 : 0), autoplay: c.playing !== false });
       for (let i = 0; i < 3 && p.repeat !== (c.repeat || 'off'); i++) p.cycleRepeat();
-      afterStart(p, list[start], exact ? Number(c.pos) || 0 : 0, c.playing !== false);
       return;
     }
   }
@@ -7191,10 +7190,12 @@ function applyPresence(r) {
   const was = sig(before);
   const wasSong = before?._q[0]?.id;
   // commands always run (the server handed them out once), one after another: a load finishes before the next one
-  for (const c of r.commands || []) cmdChain = cmdChain.then(() => runCmd(c)).catch(() => {});
+  // bound to the session they came with: after signing out nothing of the old account runs here
+  const tok = conn.token;
+  for (const c of r.commands || []) cmdChain = cmdChain.then(() => conn.token === tok && runCmd(c, tok)).catch(() => {});
   // a heartbeat answer that arrives after a newer long poll answer must not bring the old state back
-  if ((r.now || 0) < presNow) return;
-  presNow = r.now || 0;
+  if (r.seq && r.seq <= presSeq) return;
+  presSeq = r.seq || presSeq;
   presV = r.v || 0;
   remoteDevs = (r.devices || []).map((d) => {
     d.recv = now;
@@ -7245,6 +7246,18 @@ async function presenceTick() {
   }
   presenceWait();
 }
+/** Signed out or another account: nothing of the old one stays on screen or steers anything. */
+function resetPresence() {
+  remoteDevs = [];
+  presSeq = 0;
+  presV = 0;
+  devListSig = '';
+  ctlOff = '';
+  elsewhereHidden = '';
+  cmdChain = Promise.resolve();
+  if (ctl) setCtl(null);
+  paintElsewhere();
+}
 /** Long poll: the server answers as soon as another device changes or a command for this one waits. */
 let presWaiting = false;
 async function presenceWait() {
@@ -7256,9 +7269,7 @@ async function presenceWait() {
       try {
         const r = await api('POST', '/api/presence/wait', { device: DEV_ID, v: presV, n: remoteDevs.length }, { timeout: 35000 });
         if (conn.token !== tok) {
-          remoteDevs = [];
-          presNow = 0;
-          if (ctl) setCtl(null);
+          resetPresence();
           continue;
         }
         applyPresence(r);
@@ -7340,9 +7351,8 @@ async function takeOver(id, again = true) {
   d.playing = false;
   ctlOff = id;
   setCtl(null);
-  localPlayer.playList(list, 0);
+  localPlayer.playList(list, 0, { at: startAt(list[0], pos), autoplay: playing });
   for (let i = 0; i < 3 && localPlayer.repeat !== (d.repeat || 'off'); i++) localPlayer.cycleRepeat();
-  afterStart(localPlayer, list[0], pos, playing);
   paintElsewhere();
   $('.devsheet') && fillDevSheet();
   toast(t('devTookOver', { name: d.name }));
@@ -7356,7 +7366,8 @@ async function moveTo(id) {
   let r = { ok: true };
   if (src && src.device !== id && src._q.length) {
     r = await sendLoad(id, src._q, 0, { pos: remotePos(src), playing: src.playing, repeat: src.repeat || 'off' });
-    if (r?.ok) remoteCmd(src.device, 'pause');
+    // the other device keeps playing when it does not take the pause: say so instead of claiming the move
+    if (r?.ok && src.playing && !(await remoteCmd(src.device, 'pause'))?.ok) toast(t('devFailed', { name: src.name }), 'err');
   } else if (!src && p.current) {
     r = await sendLoad(id, p.queue.slice(Math.max(0, p.index - 15)), Math.min(15, p.index), { pos: p.position || 0, playing: p.playing || !p.dormant, repeat: p.repeat || 'off' });
     if (r?.ok) p.pause();
@@ -8050,6 +8061,8 @@ function logout() {
   conn.user = null;
   saveConn();
   state.cache = {};
+  // first let go of a steered device: the pause below is for this device
+  resetPresence();
   if (player) {
     player.pause();
     player.dropEvents();
