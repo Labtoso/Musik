@@ -27,22 +27,31 @@ import kotlin.math.sqrt
  */
 @OptIn(UnstableApi::class)
 object VizTap {
-    /** Only copy sound while a visualizer is on screen; switching on starts with fresh time marks. */
+    /** Only copy sound while a visualizer is on screen (or the Glyph lights show it); switching on starts with fresh time marks. */
     @Volatile var wanted = false
         set(v) {
-            if (v && !field) synchronized(lock) {
-                // the ring went stale while off: start over so no old sound reaches the first window
-                marks.clear()
-                written = 0
-                mag.fill(0.0)
-            }
+            if (v && !active()) restart()
             field = v
         }
+    /** The Glyph lights on the back of Nothing phones want the sound too (see GlyphLights). */
+    @Volatile var glyphWanted = false
+        set(v) {
+            if (v && !active()) restart()
+            field = v
+        }
+    private fun active() = wanted || glyphWanted
+    private fun restart() = synchronized(lock) {
+        // the ring went stale while off: start over so no old sound reaches the first window
+        marks.clear()
+        written = 0
+        mag.fill(0.0)
+        lastOk = false
+    }
 
     private const val FFT = 2048
     private const val RING = 1 shl 17 // about 2.7 s at 48 kHz
     private const val MASK = RING - 1
-    private const val BANDS = 64
+    const val BANDS = 64
     // same scale as the browser's analyser (minDecibels / maxDecibels / smoothingTimeConstant)
     private const val MIN_DB = -100.0
     private const val MAX_DB = -30.0
@@ -88,12 +97,13 @@ object VizTap {
             marks.clear()
             ring.fill(0f)
             mag.fill(0.0)
+            lastOk = false
             bufferNs = trackBufferNs(rate, channels)
         }
     }
 
     fun handleBuffer(buffer: ByteBuffer) {
-        if (!wanted) return
+        if (!active()) return
         val b = buffer.duplicate().order(ByteOrder.nativeOrder())
         synchronized(lock) {
             val ch = channels
@@ -126,6 +136,7 @@ object VizTap {
             marks.clear()
             written = 0 // the first window after a seek holds only new sound
             mag.fill(0.0)
+            lastOk = false
         }
     }
 
@@ -148,11 +159,41 @@ object VizTap {
      * a log scale. Empty while there is nothing to show yet (start, seek, pause, foreign sound).
      */
     fun bands(): String {
+        val out = IntArray(BANDS)
+        if (!compute(out)) return ""
+        val sb = StringBuilder(BANDS * 4)
+        for (i in 0 until BANDS) {
+            if (i > 0) sb.append(',')
+            sb.append(out[i])
+        }
+        return sb.toString()
+    }
+
+    /**
+     * The same levels for the Glyph lights. When the app's visualizer worked them out a moment ago they
+     * are reused, so the smoothing runs at the same pace whether one or both of them look.
+     */
+    fun bandsInto(out: IntArray): Boolean {
         synchronized(lock) {
-            if (pausedAt != 0L || marks.isEmpty()) return ""
+            if (lastOk && System.nanoTime() - lastAt < 30_000_000L) {
+                System.arraycopy(last, 0, out, 0, min(out.size, BANDS))
+                return true
+            }
+        }
+        return compute(out)
+    }
+
+    private val last = IntArray(BANDS)
+    private var lastAt = 0L
+    private var lastOk = false
+
+    private fun compute(out: IntArray): Boolean {
+        synchronized(lock) {
+            lastOk = false
+            if (pausedAt != 0L || marks.isEmpty()) return false
             // the sound written to the buffer `bufferNs` ago is what plays now
             val target = System.nanoTime() - bufferNs
-            if (marks.first()[0] > target) return ""
+            if (marks.first()[0] > target) return false
             var idx = written
             for (k in marks.indices.reversed()) {
                 val m = marks[k]
@@ -162,7 +203,7 @@ object VizTap {
                     break
                 }
             }
-            if (idx < FFT || written - idx > RING - FFT) return ""
+            if (idx < FFT || written - idx > RING - FFT) return false
             // window the last FFT samples before the heard moment
             val start = idx - FFT
             for (i in 0 until FFT) {
@@ -179,7 +220,6 @@ object VizTap {
             val lo = ln(40.0)
             val hi = ln(16000.0)
             val n = FFT / 2
-            val sb = StringBuilder(BANDS * 4)
             for (i in 0 until BANDS) {
                 val f0 = exp(lo + (hi - lo) * i / BANDS)
                 val f1 = exp(lo + (hi - lo) * (i + 1) / BANDS)
@@ -189,10 +229,12 @@ object VizTap {
                 for (k in b0..b1) if (mag[k] > peak) peak = mag[k]
                 val db = if (peak > 0) 20 * log10(peak) else MIN_DB
                 val v = ((db - MIN_DB) / (MAX_DB - MIN_DB)).coerceIn(0.0, 1.0)
-                if (i > 0) sb.append(',')
-                sb.append((v * 255).toInt())
+                last[i] = (v * 255).toInt()
             }
-            return sb.toString()
+            System.arraycopy(last, 0, out, 0, min(out.size, BANDS))
+            lastAt = System.nanoTime()
+            lastOk = true
+            return true
         }
     }
 

@@ -741,6 +741,24 @@ class MainActivity : ComponentActivity() {
             // crossfade and same song volume, picked up by the PlaybackService
             prefs.edit().putString("playopts", json).apply()
         }
+        /** Nothing phones: which Glyph lights there are and whether they answer (supported=false elsewhere). */
+        @JavascriptInterface fun glyphInfo(): String {
+            GlyphLights.start(applicationContext)
+            return GlyphLights.info()
+        }
+        /** Glyph settings from the app; GlyphLights listens for the key. Only known fields are kept. */
+        @JavascriptInterface fun setGlyph(json: String) {
+            val i = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
+            val o = org.json.JSONObject()
+                .put("on", i.optBoolean("on", false))
+                .put("mode", i.optString("mode", "viz").takeIf { it in GlyphLights.MODES } ?: "viz")
+                .put("bright", i.optDouble("bright", 0.8).coerceIn(0.05, 1.0))
+                .put("sens", i.optDouble("sens", 1.0).coerceIn(0.3, 2.5))
+                .put("flash", i.optBoolean("flash", true))
+            prefs.edit().putString("glyph", o.toString()).apply()
+            GlyphLights.start(applicationContext)
+        }
+        @JavascriptInterface fun glyphTest() = GlyphLights.test(applicationContext)
         @JavascriptInterface fun setEq(json: String) {
             // PlaybackService listens for this key and applies it to the system equalizer
             prefs.edit().putString("eq", json).apply()

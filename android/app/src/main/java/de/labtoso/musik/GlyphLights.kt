@@ -1,0 +1,526 @@
+package de.labtoso.musik
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import com.nothing.ketchum.Common
+import com.nothing.ketchum.Glyph
+import com.nothing.ketchum.GlyphManager
+import com.nothing.ketchum.GlyphMatrixManager
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * The lights on the back of Nothing phones (Glyph Interface), driven by what plays in Streyn.
+ *
+ * Modes (picked in the settings):
+ *  - viz      the real spectrum of the song, spread over the light strips and zones (bass .. treble)
+ *  - progress how far the song is, on the long light strip (on Phone (3) a ring)
+ *  - pulse    every light breathes with the bass of the song
+ *  - level    a level meter: the loudness fills the strips, with a short peak mark
+ *  - combo    progress on the long strip, the spectrum on all other lights
+ * plus an optional short flash when a new song starts.
+ *
+ * Only the official Glyph Developer Kit (com.nothing.ketchum) is used: it talks to Nothing's own
+ * system service. On every other phone nothing here runs. The sound comes from VizTap (a copy of what
+ * the player decodes), so the lights never move on their own.
+ */
+object GlyphLights {
+    private const val MAX = 4000 // brightest value the SDK itself uses for a light
+    private const val MATRIX_MAX = 4095
+    private const val FRAME_MS = 40L
+
+    /** One strip of lights, listed from its start (bottom) to its end, with the part of the spectrum it shows. */
+    private class Strip(val ch: IntArray, val lo: Float, val hi: Float)
+
+    /** Where the lights of one phone sit. dots = single lights and the part of the spectrum each shows. */
+    private class Layout(val device: String, val name: String, val size: Int, val strips: List<Strip>, val dots: List<Pair<Int, Float>>)
+
+    private fun range(a: Int, b: Int) = (a..b).toList().toIntArray()
+
+    private fun layout(): Layout? = runCatching {
+        when {
+            Common.is20111() -> Layout(Glyph.DEVICE_20111, "Phone (1)", 15,
+                listOf(Strip(range(7, 14), 0f, 1f)),
+                listOf(2 to 0.02f, 3 to 0.06f, 4 to 0.10f, 5 to 0.14f, 0 to 0.55f, 1 to 0.75f, 6 to 0.95f))
+            Common.is22111() -> Layout(Glyph.DEVICE_22111, "Phone (2)", 33,
+                listOf(Strip(range(3, 18), 0f, 1f), Strip(range(25, 32), 0f, 0.6f)),
+                listOf(19 to 0.02f, 20 to 0.06f, 21 to 0.10f, 22 to 0.14f, 23 to 0.18f, 0 to 0.55f, 1 to 0.65f, 2 to 0.78f, 24 to 0.92f))
+            Common.is23111() || Common.is23113() -> Layout(if (Common.is23113()) Glyph.DEVICE_23113 else Glyph.DEVICE_23111,
+                if (Common.is23113()) "Phone (2a) Plus" else "Phone (2a)", 26,
+                listOf(Strip(range(0, 23), 0f, 1f)),
+                listOf(25 to 0.03f, 24 to 0.6f))
+            Common.is24111() -> Layout(Glyph.DEVICE_24111, "Phone (3a)", 36,
+                // A runs from its top (20) to its bottom (30): listed bottom first
+                listOf(Strip(range(0, 19), 0f, 1f), Strip(range(20, 30).reversedArray(), 0f, 0.45f), Strip(range(31, 35), 0.45f, 1f)),
+                emptyList())
+            Common.is25131() -> Layout(Glyph.DEVICE_25131, "Phone (4b)", 4, listOf(Strip(range(0, 3).reversedArray(), 0f, 1f)), emptyList())
+            Common.is25111() && !Common.is25111p() -> Layout(Glyph.DEVICE_25111, "Phone (4a)", 6, listOf(Strip(range(0, 5).reversedArray(), 0f, 1f)), emptyList())
+            else -> null
+        }
+    }.getOrNull()
+
+    /** Phones with a dot matrix instead of strips: Phone (3) and Phone (4a) Pro. Side length of the square. */
+    private fun matrix(): Pair<String, Int>? = runCatching {
+        when {
+            Common.is23112() -> Glyph.DEVICE_23112 to Glyph.DEVICE_23112_MATRIX_LENGTH
+            Common.is25111p() -> Glyph.DEVICE_25111p to Glyph.DEVICE_25111p_MATRIX_LENGTH
+            else -> null
+        }
+    }.getOrNull()
+
+    /** Settings from the app (JSON in the "glyph" preference). */
+    private class Opts(val on: Boolean, val mode: String, val bright: Float, val sens: Float, val flash: Boolean)
+
+    private fun readOpts(p: SharedPreferences): Opts {
+        val o = runCatching { JSONObject(p.getString("glyph", null) ?: "{}") }.getOrNull() ?: JSONObject()
+        val mode = o.optString("mode", "viz").takeIf { it in MODES } ?: "viz"
+        return Opts(
+            o.optBoolean("on", false),
+            mode,
+            o.optDouble("bright", 0.8).toFloat().coerceIn(0.05f, 1f),
+            o.optDouble("sens", 1.0).toFloat().coerceIn(0.3f, 2.5f),
+            o.optBoolean("flash", true)
+        )
+    }
+
+    val MODES = setOf("viz", "progress", "pulse", "level", "combo")
+
+    private var ctx: Context? = null
+    private var prefs: SharedPreferences? = null
+    private var thread: HandlerThread? = null
+    private var h: Handler? = null
+    private var gm: GlyphManager? = null
+    private var mm: GlyphMatrixManager? = null
+    private var lay: Layout? = null
+    private var mat: Pair<String, Int>? = null
+    @Volatile private var connected = false
+    @Volatile private var authorized = false
+    @Volatile private var opts = Opts(false, "viz", 0.8f, 1f, true)
+    @Volatile private var lit = false
+
+    // what the player does, handed over from the main thread (the player may only be asked there)
+    @Volatile private var playing = false
+    @Volatile private var posMs = 0L
+    @Volatile private var durMs = 0L
+    @Volatile private var speed = 1f
+    @Volatile private var posAt = 0L
+    @Volatile private var flashAt = 0L
+
+    // smoothed light values between frames
+    private var levels = FloatArray(0)
+    private var pulse = 0f
+    private var lvl = 0f
+    private var peak = 0f
+    private var peakAt = 0L
+    private val bandBuf = IntArray(VizTap.BANDS)
+
+    /** A Nothing phone with Glyph lights and Android 14+ (what the SDK needs). */
+    fun supported(): Boolean = Build.VERSION.SDK_INT >= 34 && Build.MANUFACTURER.equals("Nothing", true) && (layout() != null || matrix() != null)
+
+    /** For the settings: which phone, whether the lights answer, and the current choices. */
+    fun info(): String {
+        val o = JSONObject()
+        val sup = supported()
+        o.put("supported", sup)
+        if (sup) {
+            val l = layout()
+            val m = matrix()
+            o.put("name", l?.name ?: if (m?.first == Glyph.DEVICE_23112) "Phone (3)" else "Phone (4a) Pro")
+            o.put("matrix", l == null)
+            o.put("ready", connected)
+            o.put("authorized", authorized)
+        }
+        return o.toString()
+    }
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        if (key == "glyph") apply(p)
+    }
+
+    /** Called by PlaybackService (and the settings): binds Nothing's Glyph service once, if wanted. */
+    @Synchronized fun start(c: Context) {
+        if (!supported()) return
+        if (ctx == null) {
+            ctx = c.applicationContext
+            prefs = c.applicationContext.getSharedPreferences("musik", Context.MODE_PRIVATE).also {
+                it.registerOnSharedPreferenceChangeListener(prefListener)
+            }
+        }
+        apply(prefs!!)
+    }
+
+    @Synchronized private fun apply(p: SharedPreferences) {
+        opts = readOpts(p)
+        if (opts.on) bind() else unbind()
+        kick()
+    }
+
+    @Synchronized private fun bind() {
+        val c = ctx ?: return
+        if (thread == null) {
+            thread = HandlerThread("streyn-glyph").also { it.start() }
+            h = Handler(thread!!.looper)
+        }
+        if (gm != null || mm != null) return
+        lay = layout()
+        mat = if (lay == null) matrix() else null
+        if (lay != null) {
+            levels = FloatArray(lay!!.size)
+            val m = GlyphManager.getInstance(c)
+            gm = m
+            runCatching {
+                m.init(object : GlyphManager.Callback {
+                    override fun onServiceConnected(name: ComponentName) {
+                        authorized = runCatching { m.register(lay!!.device) }.getOrDefault(false)
+                        runCatching { m.openSession() }
+                        connected = true
+                        kick()
+                    }
+                    override fun onServiceDisconnected(name: ComponentName) {
+                        connected = false
+                        runCatching { m.closeSession() }
+                    }
+                })
+            }
+        } else mat?.let { (device, len) ->
+            levels = FloatArray(len)
+            val m = GlyphMatrixManager.getInstance(c)
+            mm = m
+            runCatching {
+                m.init(object : GlyphMatrixManager.Callback {
+                    override fun onServiceConnected(name: ComponentName) {
+                        authorized = runCatching { m.register(device) }.getOrDefault(false)
+                        connected = true
+                        kick()
+                    }
+                    override fun onServiceDisconnected(name: ComponentName) {
+                        connected = false
+                    }
+                })
+            }
+        }
+    }
+
+    @Synchronized private fun unbind() {
+        h?.removeCallbacksAndMessages(null)
+        VizTap.glyphWanted = false
+        val g = gm
+        val m = mm
+        gm = null
+        mm = null
+        if (g != null) {
+            runCatching { g.turnOff() }
+            runCatching { g.closeSession() }
+            runCatching { g.unInit() }
+        }
+        if (m != null) {
+            runCatching { m.closeAppMatrix() }
+            runCatching { m.turnOff() }
+            runCatching { m.unInit() }
+        }
+        connected = false
+        authorized = false
+        lit = false
+    }
+
+    /** PlaybackService is going away: lights off, service unbound, thread ended. */
+    @Synchronized fun stop() {
+        unbind()
+        prefs?.unregisterOnSharedPreferenceChangeListener(prefListener)
+        prefs = null
+        ctx = null
+        thread?.quitSafely()
+        thread = null
+        h = null
+    }
+
+    /** From the main thread: playing or not, where in the song, how long it is. */
+    fun player(isPlaying: Boolean, position: Long, duration: Long, rate: Float) {
+        posMs = position
+        durMs = if (duration > 0) duration else 0
+        speed = if (rate > 0) rate else 1f
+        posAt = SystemClock.elapsedRealtime()
+        val was = playing
+        playing = isPlaying
+        if (was != isPlaying) kick()
+    }
+
+    /** A new song started: short flash, if switched on. */
+    fun newSong() {
+        if (!opts.flash) return
+        flashAt = SystemClock.elapsedRealtime()
+        kick()
+    }
+
+    /** Button in the settings: all lights flash once so you can see they answer. */
+    fun test(c: Context) {
+        start(c)
+        flashAt = SystemClock.elapsedRealtime()
+        testUntil = flashAt + 900
+        kick()
+    }
+    @Volatile private var testUntil = 0L
+
+    private fun kick() {
+        val hh = h ?: return
+        hh.removeCallbacks(frame)
+        hh.post(frame)
+    }
+
+    private val frame = object : Runnable {
+        override fun run() {
+            val o = opts
+            val now = SystemClock.elapsedRealtime()
+            val flashing = now - flashAt < 600
+            val testing = now < testUntil
+            if (!connected || !authorized || (!o.on && !testing)) {
+                VizTap.glyphWanted = false
+                return
+            }
+            val audio = playing && o.mode != "progress"
+            VizTap.glyphWanted = audio
+            if (!playing && !flashing && !testing) {
+                // fade out quickly, then switch the lights off for real
+                if (lit) {
+                    var any = false
+                    for (i in levels.indices) {
+                        levels[i] *= 0.6f
+                        if (levels[i] > 0.01f) any = true
+                    }
+                    if (any) {
+                        push(levels, o.bright)
+                        h?.postDelayed(this, FRAME_MS)
+                        return
+                    }
+                    off()
+                }
+                return
+            }
+            render(o, now, flashing || testing)
+            push(levels, o.bright)
+            lit = true
+            // the progress alone moves slowly: a few frames a second are enough there
+            h?.postDelayed(this, if (o.mode == "progress" && !flashing && !testing) 250L else FRAME_MS)
+        }
+    }
+
+    private fun off() {
+        levels.fill(0f)
+        pulse = 0f
+        lvl = 0f
+        peak = 0f
+        cols.fill(0f)
+        runCatching { gm?.turnOff() }
+        runCatching { mm?.closeAppMatrix() }
+        lit = false
+    }
+
+    /** Song position now, moved on from the last handover while it plays. */
+    private fun progress(): Float {
+        val d = durMs
+        if (d <= 0) return 0f
+        val p = posMs + if (playing) ((SystemClock.elapsedRealtime() - posAt) * speed).toLong() else 0L
+        return (p.toFloat() / d).coerceIn(0f, 1f)
+    }
+
+    /** Fills bandBuf with the spectrum heard right now; false while there is none (start, seek, pause). */
+    private fun spectrum(): Boolean = VizTap.bandsInto(bandBuf)
+
+    /** Strength (0..1) of the spectrum around position x (0 = 40 Hz .. 1 = 16 kHz). */
+    private fun band(x: Float, sens: Float): Float {
+        val n = bandBuf.size
+        val f = (x.coerceIn(0f, 1f) * (n - 1))
+        val i = f.toInt()
+        val j = min(n - 1, i + 1)
+        val k = f - i
+        val v = (bandBuf[i] * (1 - k) + bandBuf[j] * k) / 255f
+        // a little more contrast than the bars on screen: quiet parts stay dark, the beat stands out
+        return (v * sens).coerceIn(0f, 1f).pow(1.6f)
+    }
+
+    private fun bass(sens: Float): Float {
+        var s = 0f
+        for (i in 0 until 8) s += bandBuf[i]
+        return ((s / 8f / 255f) * sens).coerceIn(0f, 1f).pow(2f)
+    }
+
+    private fun loud(sens: Float): Float {
+        var s = 0f
+        for (v in bandBuf) s += v
+        return ((s / bandBuf.size / 255f) * 1.3f * sens).coerceIn(0f, 1f).pow(1.4f)
+    }
+
+    /** Attack fast, fall slow, like the bars in the app. */
+    private fun ease(old: Float, new: Float): Float = if (new > old) old + (new - old) * 0.7f else old + (new - old) * 0.25f
+
+    private fun render(o: Opts, now: Long, flashing: Boolean) {
+        val has = playing && o.mode != "progress" && spectrum()
+        if (!has) bandBuf.fill(0)
+        val l = lay
+        if (l != null) renderStrips(l, o, now, has) else mat?.let { renderMatrix(it.second, o, now, has) }
+        if (flashing) {
+            // the flash lies on top and fades out within 600 ms
+            val k = (1f - (now - flashAt) / 600f).coerceIn(0f, 1f)
+            for (i in levels.indices) levels[i] = max(levels[i], k)
+        }
+    }
+
+    private fun fillStrip(s: Strip, v: Float, out: FloatArray) {
+        val n = s.ch.size
+        val x = v * n
+        for (i in 0 until n) out[s.ch[i]] = (x - i).coerceIn(0f, 1f)
+    }
+
+    private var target = FloatArray(64)
+    private var tmpBuf = FloatArray(64)
+    private fun scratch(n: Int): FloatArray {
+        if (tmpBuf.size < n) tmpBuf = FloatArray(n)
+        tmpBuf.fill(0f)
+        return tmpBuf
+    }
+
+    private fun renderStrips(l: Layout, o: Opts, now: Long, has: Boolean) {
+        if (target.size < l.size) target = FloatArray(l.size)
+        val t = target
+        t.fill(0f)
+        when (o.mode) {
+            "progress" -> {
+                fillStrip(l.strips[0], progress(), t)
+                for (i in 0 until l.size) levels[i] = t[i]
+                return
+            }
+            "pulse" -> {
+                pulse = ease(pulse, bass(o.sens))
+                for (i in 0 until l.size) t[i] = pulse
+            }
+            "level" -> {
+                val v = loud(o.sens)
+                if (v >= peak) { peak = v; peakAt = now } else if (now - peakAt > 600) peak = max(v, peak - 0.02f)
+                lvl = ease(lvl, v)
+                val e = lvl
+                for (s in l.strips) {
+                    fillStrip(s, e, t)
+                    val pi = ((peak * s.ch.size).roundToInt() - 1).coerceIn(0, s.ch.size - 1)
+                    if (peak > 0.05f) t[s.ch[pi]] = max(t[s.ch[pi]], 0.9f)
+                }
+                for ((ch, _) in l.dots) t[ch] = e
+                for (i in 0 until l.size) levels[i] = t[i]
+                return
+            }
+            else -> { // viz and combo
+                for ((si, s) in l.strips.withIndex()) {
+                    if (si == 0 && o.mode == "combo") continue
+                    val n = s.ch.size
+                    for (i in 0 until n) t[s.ch[i]] = band(s.lo + (s.hi - s.lo) * (if (n > 1) i / (n - 1f) else 0.5f), o.sens)
+                }
+                for ((ch, x) in l.dots) t[ch] = band(x, o.sens)
+                if (o.mode == "combo") {
+                    val s = l.strips[0]
+                    // only one strip (4a, 4b): progress, breathing with the bass
+                    val k = if (l.strips.size == 1 && l.dots.isEmpty()) 0.45f + 0.55f * bass(o.sens) else 1f
+                    val tmp = scratch(l.size)
+                    fillStrip(s, progress(), tmp)
+                    for (c in s.ch) t[c] = tmp[c] * k
+                    for (c in s.ch) levels[c] = t[c]
+                }
+            }
+        }
+        for (i in 0 until l.size) {
+            if (o.mode == "combo" && i in l.strips[0].ch) continue
+            levels[i] = ease(levels[i], t[i])
+        }
+        if (!has && o.mode != "progress") for (i in 0 until l.size) if (o.mode != "combo" || i !in l.strips[0].ch) levels[i] *= 0.8f
+    }
+
+    // ---------- dot matrix (Phone (3)): one value per dot, row by row ----------
+    private var cols = FloatArray(0)
+
+    private fun renderMatrix(n: Int, o: Opts, now: Long, has: Boolean) {
+        if (levels.size != n * n) levels = FloatArray(n * n)
+        if (cols.size != n) cols = FloatArray(n)
+        val c = (n - 1) / 2f
+        val r = n / 2f
+        val px = FloatArray(n * n)
+        fun inside(x: Int, y: Int): Float {
+            val d = sqrt((x - c) * (x - c) + (y - c) * (y - c))
+            return d / r
+        }
+        fun ring(p: Float) {
+            // clockwise from 12 o'clock on the outer edge
+            for (y in 0 until n) for (x in 0 until n) {
+                val d = inside(x, y)
+                if (d < 0.8f || d > 1.02f) continue
+                var a = (atan2((x - c).toDouble(), (c - y).toDouble()) / (2 * PI)).toFloat()
+                if (a < 0) a += 1f
+                if (a <= p) px[y * n + x] = 1f
+            }
+        }
+        fun bars(inner: Float) {
+            // one bar per column, mirrored up and down from the middle, only inside the circle
+            for (x in 0 until n) {
+                val f = band(x / (n - 1f), o.sens)
+                cols[x] = ease(cols[x], f)
+                val half = cols[x] * r * inner
+                for (y in 0 until n) {
+                    if (inside(x, y) > inner) continue
+                    val dy = kotlin.math.abs(y - c)
+                    if (dy <= half) px[y * n + x] = 1f - 0.5f * (dy / max(1f, r))
+                }
+            }
+        }
+        when (o.mode) {
+            "progress" -> ring(progress())
+            "pulse" -> {
+                pulse = ease(pulse, bass(o.sens))
+                for (y in 0 until n) for (x in 0 until n) {
+                    val d = inside(x, y)
+                    if (d <= 1f) px[y * n + x] = ((pulse * 1.1f - d) * 4f).coerceIn(0f, 1f) * pulse.coerceAtLeast(0.15f)
+                }
+            }
+            "level" -> {
+                val v = loud(o.sens)
+                if (v >= peak) { peak = v; peakAt = now } else if (now - peakAt > 600) peak = max(v, peak - 0.02f)
+                pulse = ease(pulse, v)
+                val top = n - 1 - pulse * (n - 1)
+                val pk = (n - 1 - peak * (n - 1)).roundToInt()
+                for (y in 0 until n) for (x in 0 until n) {
+                    if (inside(x, y) > 1f) continue
+                    if (y >= top) px[y * n + x] = 0.85f
+                    if (y == pk && peak > 0.05f) px[y * n + x] = 1f
+                }
+            }
+            "combo" -> {
+                ring(progress())
+                bars(0.7f)
+            }
+            else -> bars(1f)
+        }
+        for (i in px.indices) levels[i] = if (o.mode == "progress" || o.mode == "level" || o.mode == "combo") px[i] else ease(levels[i], px[i])
+        if (!has && o.mode != "progress") for (i in levels.indices) if (o.mode != "combo" || px[i] < 1f) levels[i] *= 0.8f
+    }
+
+    private var out = IntArray(0)
+
+    private fun push(v: FloatArray, bright: Float) {
+        val g = gm
+        val m = mm
+        val top = if (m != null) MATRIX_MAX else MAX
+        if (out.size != v.size) out = IntArray(v.size)
+        for (i in v.indices) out[i] = (v[i].coerceIn(0f, 1f) * bright * top).toInt()
+        runCatching {
+            if (g != null) g.setFrameColors(out)
+            else m?.setAppMatrixFrame(out)
+        }
+    }
+}
