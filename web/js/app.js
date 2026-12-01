@@ -629,7 +629,7 @@ const navBlob = (() => {
     blob = nav?.querySelector('.navblob');
     if (nav && nav !== watched && window.ResizeObserver) {
       watched = nav;
-      new ResizeObserver(() => { if (!drag && nav.offsetWidth) { w = 0; place(false); } }).observe(nav);
+      new ResizeObserver(() => { if (nav.offsetWidth) remeasure(); }).observe(nav);
     }
     if (!blob || !nav.offsetWidth) return;
     const list = items();
@@ -698,12 +698,18 @@ const navBlob = (() => {
       e.stopPropagation();
     }
   }, true);
-  addEventListener('resize', () => { w = 0; place(false); });
-  // back from the background (phone app, other tab) or a late layout: measure again so the pill is always there
-  const again = () => { w = 0; cancelAnimationFrame(raf); raf = 0; x = 0; place(false); };
-  document.addEventListener('visibilitychange', () => document.hidden || again());
-  addEventListener('pageshow', again);
-  addEventListener('focus', again);
+  // back from the background (phone app, other tab), a resize or a late layout: measure again so the pill is always there.
+  // A slide that is running keeps going to the new spot: these events often come together with the tap (the app gets
+  // focus, the bars around it change), and jumping there would swallow the slide
+  function remeasure() {
+    if (drag) return;
+    w = 0;
+    place(!!raf);
+  }
+  addEventListener('resize', remeasure);
+  document.addEventListener('visibilitychange', () => document.hidden || remeasure());
+  addEventListener('pageshow', remeasure);
+  addEventListener('focus', remeasure);
   return { place };
 })();
 // Colours from the current cover: the accent when "From cover" is picked, the background tint when dynamic colours are on
