@@ -717,8 +717,6 @@ function applyDyn(tr, force = false) {
       root.style.setProperty('--accent2', p.accent2);
       root.style.setProperty('--accent-ink', p.ink);
     } else customAccent();
-    // the mini player (maybe in its own window) takes the colours of the cover too
-    if (typeof gMiniPaint === 'function') gMiniPaint();
     if (prefs.dynamic || green) {
       root.style.setProperty('--dyn-bg', p.bg);
       root.classList.toggle('dyn', !!prefs.dynamic);
@@ -726,6 +724,8 @@ function applyDyn(tr, force = false) {
       root.style.removeProperty('--dyn-bg');
       root.classList.remove('dyn');
     }
+    // the mini player (maybe in its own window) takes the colours of the cover too
+    if (typeof gMiniPaint === 'function') gMiniPaint();
     paintBars?.();
   });
 }
