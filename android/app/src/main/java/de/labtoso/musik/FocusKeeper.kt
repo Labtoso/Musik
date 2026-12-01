@@ -60,6 +60,12 @@ class FocusKeeper(
         val now = count(am.activePlaybackConfigurations)
         if (!watching) base = now
         else if (player.playWhenReady && foreign(now)) pauseFor(watchTransient)
+        else lowerBase(now)
+    }
+
+    /** A foreign music or video stream ended while we kept playing: the next one that starts must count as new. */
+    private fun lowerBase(now: Counts) {
+        if (now.media < base.media) base = base.copy(media = now.media)
     }
 
     private val keepOn get() = prefs.getBoolean("play_keepWithApps", true)
@@ -74,12 +80,13 @@ class FocusKeeper(
                 if (now.media > base.media || now.game > base.game) {
                     cancelDecide()
                     judge(decideTransient)
-                }
+                } else lowerBase(now)
                 return
             }
             if (!watching) return
             // a music, video or podcast app started after all: give way to it
-            if (foreign(count(configs))) pauseFor(watchTransient)
+            val now = count(configs)
+            if (foreign(now)) pauseFor(watchTransient) else lowerBase(now)
         }
     }
 
@@ -94,8 +101,9 @@ class FocusKeeper(
                 return
             }
             if (!player.playWhenReady || !keepOn || configs.none(::realRecording)) return
-            // focus already lost to the recording app: carry on once it gives focus back
-            pauseFor(transient = !held)
+            // paused until the recording is over: carry on when focus comes back, or (focus still held)
+            // when the recording ends, see the check above
+            pauseFor(transient = true)
         }
     }
 
@@ -214,6 +222,7 @@ class FocusKeeper(
         // video players without a content type look like this too; a new game sound next to it means a game
         val unknown = now.unknown > base.unknown && now.game <= base.game
         if (media || (!transient && unknown)) return pauseFor(transient)
+        lowerBase(now)
         // a game or an app sound: keep playing
         watching = true
         watchTransient = transient
