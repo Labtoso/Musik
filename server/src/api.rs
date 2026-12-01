@@ -370,7 +370,7 @@ async fn set_public(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
         .lock()
         .unwrap()
         .execute("INSERT INTO kv (k, v) VALUES ('public_url', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [&url])
-        .ok();
+        .map_err(db_err)?;
     Ok(Json(json!({ "public": public_url(&st) })))
 }
 async fn set_remote(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
@@ -384,19 +384,24 @@ async fn set_remote(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
         .lock()
         .unwrap()
         .execute("INSERT INTO kv (k, v) VALUES ('remote_url', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [&url])
-        .ok();
+        .map_err(db_err)?;
     Ok(Json(json!({ "remote": remote_url(&st) })))
 }
 
 async fn setup(State(st): State<St>, req: Request) -> R {
     let b: Login = body_json(req).await?;
-    let db = st.db.lock().unwrap();
-    if !auth::needs_setup(&db) {
-        return Err(ApiError::new(409, "already_setup"));
-    }
-    let u = auth::create_user(&db, &b.name, &b.password, true)?;
-    let token = auth::issue(&db, u.id, &b.client);
-    Ok(Json(json!({ "token": token, "user": u })))
+    // password hashing is CPU heavy: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let db = st.db.lock().unwrap();
+        if !auth::needs_setup(&db) {
+            return Err(ApiError::new(409, "already_setup"));
+        }
+        let u = auth::create_user(&db, &b.name, &b.password, true)?;
+        let token = auth::issue(&db, u.id, &b.client)?;
+        Ok(Json(json!({ "token": token, "user": u })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 /// Failed sign-ins per account name: after 10 failures within 15 minutes the name is locked
@@ -468,7 +473,7 @@ async fn login(State(st): State<St>, req: Request) -> R {
             Err(_) => true,
         };
         let u = res?;
-        Ok((auth::issue(&db, u.id, &b.client), u))
+        Ok((auth::issue(&db, u.id, &b.client)?, u))
     })
     .await
     .map_err(|_| ApiError::new(500, "error"))?;
@@ -477,7 +482,7 @@ async fn login(State(st): State<St>, req: Request) -> R {
 }
 
 async fn logout(State(st): State<St>, Auth(_, token): Auth) -> R {
-    auth::logout(&st.db.lock().unwrap(), &token);
+    auth::logout(&st.db.lock().unwrap(), &token)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -503,11 +508,17 @@ async fn update_me(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
 
 async fn change_password(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     let b: PwChange = body_json(req).await?;
-    let db = st.db.lock().unwrap();
-    auth::check_login(&db, &u.name, &b.old)?;
-    auth::set_password(&db, u.id, &b.password)?;
-    let token = auth::issue(&db, u.id, &b.client);
-    Ok(Json(json!({ "token": token, "user": u })))
+    // two password hashes: off the async workers
+    tokio::task::spawn_blocking(move || -> R {
+        let db = st.db.lock().unwrap();
+        // a wrong old password is not a lost session: 401 would sign the app out
+        auth::check_login(&db, &u.name, &b.old).map_err(|e| if e.0 == 401 { ApiError::new(403, "wrong_login") } else { e.into() })?;
+        auth::set_password(&db, u.id, &b.password)?;
+        let token = auth::issue(&db, u.id, &b.client)?;
+        Ok(Json(json!({ "token": token, "user": u })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
 }
 
 async fn list_users(State(st): State<St>, Auth(u, _): Auth) -> R {
@@ -518,7 +529,9 @@ async fn list_users(State(st): State<St>, Auth(u, _): Auth) -> R {
 async fn add_user(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     admin(&u)?;
     let b: NewUser = body_json(req).await?;
-    let nu = auth::create_user(&st.db.lock().unwrap(), &b.name, &b.password, b.admin)?;
+    let nu = tokio::task::spawn_blocking(move || auth::create_user(&st.db.lock().unwrap(), &b.name, &b.password, b.admin))
+        .await
+        .map_err(|_| ApiError::new(500, "error"))??;
     Ok(Json(json!(nu)))
 }
 
@@ -527,7 +540,7 @@ async fn del_user(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -
     if id == u.id {
         return Err(ApiError::new(400, "cannot_delete_self"));
     }
-    auth::delete_user(&st.db.lock().unwrap(), id);
+    auth::delete_user(&st.db.lock().unwrap(), id)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1027,7 +1040,7 @@ async fn like(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R 
         "INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)",
         params![u.id, id, now_ms()],
     )
-    .ok();
+    .map_err(db_err)?;
     Ok(Json(json!({ "liked": true })))
 }
 async fn unlike(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
@@ -1038,7 +1051,7 @@ async fn unlike(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> 
             "DELETE FROM likes WHERE user_id = ? AND track_id = ?",
             params![u.id, id],
         )
-        .ok();
+        .map_err(db_err)?;
     Ok(Json(json!({ "liked": false })))
 }
 
@@ -1087,14 +1100,13 @@ fn edit_playlist(db: &Connection, u: &User, id: i64) -> Result<(i64, String, boo
     }
     Ok(r)
 }
-fn playlist_ids(db: &Connection, id: i64) -> Vec<i64> {
+/// A read error is returned (not a shorter list), so a caller never writes back a truncated playlist.
+fn playlist_ids(db: &Connection, id: i64) -> Result<Vec<i64>, ApiError> {
     let mut s = db
         .prepare("SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY pos")
-        .unwrap();
-    s.query_map([id], |r| r.get(0))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect()
+        .map_err(db_err)?;
+    let rows = s.query_map([id], |r| r.get(0)).map_err(db_err)?;
+    rows.collect::<rusqlite::Result<Vec<i64>>>().map_err(db_err)
 }
 pub const PLAYLIST_MAX: usize = 5000;
 /// Replaces the tracks of a playlist. On any error nothing changes (the transaction rolls back).
@@ -1170,6 +1182,9 @@ async fn create_playlist(State(st): State<St>, Auth(u, _): Auth, req: Request) -
         Some(ids) => Some(valid_ids(&db, &to_ids(&ids))?),
         None => None,
     };
+    if ids.as_ref().is_some_and(|i| i.len() > PLAYLIST_MAX) {
+        return Err(ApiError::new(409, "playlist_full"));
+    }
     let tx = db.transaction().map_err(db_err)?;
     tx.execute(
         "INSERT INTO playlists (user_id, name, description, created, updated) VALUES (?,?,?,?,?)",
@@ -1187,7 +1202,7 @@ async fn create_playlist(State(st): State<St>, Auth(u, _): Auth, req: Request) -
 async fn get_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
     let db = st.db.lock().unwrap();
     let (id, name, mine) = open_playlist(&db, &u, id)?;
-    let ids = playlist_ids(&db, id);
+    let ids = playlist_ids(&db, id)?;
     let (description, owner): (String, String) = db
         .query_row(
             "SELECT p.description, COALESCE((SELECT name FROM users WHERE id = p.user_id), '') FROM playlists p WHERE p.id = ?",
@@ -1215,7 +1230,7 @@ async fn remove_member(State(st): State<St>, Auth(u, _): Auth, Path((id, uid)): 
     if !mine && uid != u.id {
         return Err(nf());
     }
-    db.execute("DELETE FROM playlist_members WHERE playlist_id = ? AND user_id = ?", params![id, uid]).ok();
+    db.execute("DELETE FROM playlist_members WHERE playlist_id = ? AND user_id = ?", params![id, uid]).map_err(db_err)?;
     Ok(Json(json!({ "ok": true })))
 }
 /// The owner makes someone a contributor ('edit') or a listener ('listen').
@@ -1228,7 +1243,12 @@ async fn set_member_role(State(st): State<St>, Auth(u, _): Auth, Path((id, uid))
     };
     let db = st.db.lock().unwrap();
     let (id, _) = own_playlist(&db, &u, id)?;
-    db.execute("UPDATE playlist_members SET role = ? WHERE playlist_id = ? AND user_id = ?", params![role, id, uid]).ok();
+    let n = db
+        .execute("UPDATE playlist_members SET role = ? WHERE playlist_id = ? AND user_id = ?", params![role, id, uid])
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(nf());
+    }
     Ok(Json(json!({ "ok": true, "role": role })))
 }
 async fn update_playlist(
@@ -1240,21 +1260,31 @@ async fn update_playlist(
     let b: PlaylistBody = body_json(req).await?;
     let mut db = st.db.lock().unwrap();
     let (id, _, mine) = open_playlist(&db, &u, id)?;
+    // check the songs before anything is written, so a refused request changes nothing
+    let ids = match b.track_ids {
+        Some(ids) => {
+            if !can_edit(&db, &u, id) {
+                return Err(ApiError::new(403, "read_only"));
+            }
+            let ids = valid_ids(&db, &to_ids(&ids))?;
+            if ids.len() > PLAYLIST_MAX {
+                return Err(ApiError::new(409, "playlist_full"));
+            }
+            Some(ids)
+        }
+        None => None,
+    };
     if mine {
         if let Some(n) = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             let n: String = n.chars().take(80).collect();
-            db.execute("UPDATE playlists SET name = ?, updated = ? WHERE id = ?", params![n, now_ms(), id]).ok();
+            db.execute("UPDATE playlists SET name = ?, updated = ? WHERE id = ?", params![n, now_ms(), id]).map_err(db_err)?;
         }
         if let Some(d) = b.description.as_deref() {
             let d: String = d.trim().chars().take(300).collect();
-            db.execute("UPDATE playlists SET description = ?, updated = ? WHERE id = ?", params![d, now_ms(), id]).ok();
+            db.execute("UPDATE playlists SET description = ?, updated = ? WHERE id = ?", params![d, now_ms(), id]).map_err(db_err)?;
         }
     }
-    if let Some(ids) = b.track_ids {
-        if !can_edit(&db, &u, id) {
-            return Err(ApiError::new(403, "read_only"));
-        }
-        let ids = valid_ids(&db, &to_ids(&ids))?;
+    if let Some(ids) = ids {
         set_playlist_tracks(&mut db, id, &ids).map_err(db_err)?;
     }
     Ok(Json(json!({ "ok": true })))
@@ -1268,7 +1298,7 @@ async fn add_to_playlist(
     let b: PlaylistBody = body_json(req).await?;
     let mut db = st.db.lock().unwrap();
     let (id, _, _) = edit_playlist(&db, &u, id)?;
-    let mut ids = playlist_ids(&db, id);
+    let mut ids = playlist_ids(&db, id)?;
     ids.extend(valid_ids(&db, &to_ids(&b.track_ids.unwrap_or_default()))?);
     if ids.len() > PLAYLIST_MAX {
         return Err(ApiError::new(409, "playlist_full"));
@@ -1279,7 +1309,7 @@ async fn add_to_playlist(
 async fn delete_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
     let db = st.db.lock().unwrap();
     let (id, _) = own_playlist(&db, &u, id)?;
-    db.execute("DELETE FROM playlists WHERE id = ?", [id]).ok();
+    db.execute("DELETE FROM playlists WHERE id = ?", [id]).map_err(db_err)?;
     Ok(Json(json!({ "ok": true })))
 }
 

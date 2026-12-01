@@ -78,10 +78,18 @@ async fn signup(State(st): State<St>, Path(token): Path<String>, req: Request) -
     let st2 = st.clone();
     tokio::task::spawn_blocking(move || -> R {
         let db = st2.db.lock().unwrap();
-        open_invite(&db, &token)?;
-        let u = crate::auth::create_user(&db, &b.name, &b.password, false)?;
-        db.execute("UPDATE invites SET used_by = ? WHERE token = ?", params![u.id, token]).ok();
-        let session = crate::auth::issue(&db, u.id, if b.client.is_empty() { "Invite" } else { &b.client });
+        // account, used mark and session in one go: a failed step leaves the invite unused
+        let tx = db.unchecked_transaction().map_err(|_| ApiError::new(500, "internal"))?;
+        open_invite(&tx, &token)?;
+        let u = crate::auth::create_user(&tx, &b.name, &b.password, false)?;
+        let n = tx
+            .execute("UPDATE invites SET used_by = ? WHERE token = ? AND used_by IS NULL", params![u.id, token])
+            .map_err(|_| ApiError::new(500, "internal"))?;
+        if n != 1 {
+            return Err(ApiError::new(410, "invite_used"));
+        }
+        let session = crate::auth::issue(&tx, u.id, if b.client.is_empty() { "Invite" } else { &b.client })?;
+        tx.commit().map_err(|_| ApiError::new(500, "internal"))?;
         Ok(Json(json!({ "token": session, "user": u })))
     })
     .await

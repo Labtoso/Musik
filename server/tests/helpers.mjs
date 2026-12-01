@@ -45,10 +45,11 @@ export async function startServer(opts = {}) {
   if (opts.files) for (const f of opts.files) writeWav(path.join(music, f), 2);
   const port = await freePort();
   const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: path.join(root, 'data'), MUSIC_DIRS: music, SCAN_INTERVAL: '0' };
-  // never pick up a WEB_DIR from the environment of the test run
-  if (opts.webDir) env.WEB_DIR = opts.webDir;
-  else delete env.WEB_DIR;
-  const proc = spawn(BIN, [], { env, cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
+  // never pick up a WEB_DIR from the environment of the test run (or from a .env file:
+  // an empty value is set, so the server uses its built-in files)
+  env.WEB_DIR = opts.webDir || '';
+  // stdout is never read: a pipe would fill up and stall the server
+  const proc = spawn(BIN, [], { env, cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
   // registered right away, so neither a failed start nor an early exit is missed
   let spawnError = null;
   proc.once('error', (e) => (spawnError = e));
