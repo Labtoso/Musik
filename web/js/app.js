@@ -1,7 +1,7 @@
 import { audioOut, conn, saveConn, normalizeServer, detectSameOrigin, sameInfo, api, get, post, put, del, coverUrl, upload, setUnauthorizedHandler, ApiError, extCovers, keepPodArt } from './api.js';
 import { LOGOS } from './logos.js';
 import { Player, EQ_FREQS, warmSongs, preloadSongs, streams } from './player.js';
-import { settings, loadSettings, saveSettings, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
+import { settings, loadSettings, saveSettings, resetSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
 import { placeStage } from './engines.js';
 import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
@@ -1283,8 +1283,11 @@ document.addEventListener('change', (e) => {
   discordLast = '';
   discordSync();
 });
+// the slider reports every step of a drag: only the value it stops at goes to the server, so no late answer of an older step wins
+let tasteT = 0;
 function saveTaste() {
-  if (conn.token) saveSettings({ mixStream: Number(prefs.mixStream ?? 0.3) }).catch(() => {});
+  clearTimeout(tasteT);
+  tasteT = setTimeout(() => conn.token && saveSettings({ mixStream: Number(prefs.mixStream ?? 0.3) }).catch(() => {}), 400);
 }
 async function startRadio(tr) {
   try {
@@ -1340,7 +1343,7 @@ async function toggleLike(tr) {
             const list = box && state.lists?.[box.dataset.list];
             if (list) list.splice(Number(r.dataset.i), 1);
             r.remove();
-            box?.querySelectorAll('.row').forEach((x, i) => (x.dataset.i = i));
+            box?.querySelectorAll('.row:not(.thead)').forEach((x, i) => (x.dataset.i = i));
           }
           if (state.detail?.likes) state.detail.likes = state.detail.likes.filter((x) => String(x.id) !== String(tr.id));
           const sub = document.querySelector('#view .detail-head .dh-text > .muted:not(.kind)');
@@ -1380,7 +1383,7 @@ function keepList(store, key) {
     listBorn.delete(k);
   }
 }
-function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false } = {}) {
+function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, albumPage = false } = {}) {
   if (!tracks.length) return `<p class="muted empty">${t('empty')}</p>`;
   const id = 'tl' + Math.random().toString(36).slice(2, 8);
   state.lists = state.lists || {};
@@ -1396,7 +1399,8 @@ function trackList(tracks, { numbers = false, album = true, reasons = false, pla
   const mid = ['40px', 'minmax(0, 1fr)', c.has('source') ? '108px' : '72px', c.has('duration') && '52px', '36px'].filter(Boolean).join(' ');
   // Green on the desktop: Spotify's table, with a number column and a header line
   const gt = gOn();
-  const nolead = numbers || !c.has('cover');
+  // Spotify's album pages list the songs without their covers
+  const nolead = numbers || !c.has('cover') || albumPage;
   const gcols = ['16px', !nolead && '40px', 'minmax(0, 6fr)', showAlb && 'minmax(0, 4fr)', ...extra.map(() => 'minmax(0, 3fr)'), '32px', c.has('duration') && '48px', '32px'].filter(Boolean).join(' ');
   const head = gt ? `<div class="row thead" aria-hidden="true"><span class="gix">#</span><div class="lead"></div><div class="main">${t('gTitle')}</div>${showAlb ? `<div class="alb">${t('col_album')}</div>` : ''}${extra.map((k) => `<div class="alb xcol">${t('col_' + k)}</div>`).join('')}<div class="acts"></div>${c.has('duration') ? `<div class="dur">${icon('clock')}</div>` : ''}<span></span></div>` : '';
   return `<div class="tracks ${c.has('cover') ? '' : 'nocover'}${gt ? ' gtable' + (nolead ? ' nolead' : '') : ''}" style="--cols:${full};--cols-mid:${mid};--gcols:${gcols}" data-list="${id}" ${playlistId ? `data-playlist="${playlistId}"` : ''} ${reorder ? 'data-reorder' : ''}>${head}${tracks
@@ -1453,7 +1457,7 @@ document.addEventListener('click', (e) => {
   const isTouch = matchMedia('(hover: none)').matches;
   if (e.target.closest('.playbtn') || isTouch || e.detail >= 2) {
     const ok = tracks.filter((x) => !x._off);
-    player.playList(ok, ok.indexOf(tr));
+    player.playList(ok, ok.indexOf(tr), { shuffle: player.shuffled, pin: true });
     gCtx = { queue: player.queue, name: listEl.closest('#view') ? $('#view .detail-head h1')?.textContent || '' : '' };
   }
 });
@@ -1550,6 +1554,16 @@ document.addEventListener('click', (e) => {
   const h = e.target.closest('[data-hist]');
   if (h) return history.go(Number(h.dataset.hist));
 });
+// back and forward turn grey when there is nowhere to go, like in Spotify's title bar
+function histButtons() {
+  const nav = window.navigation;
+  if (!nav || typeof nav.canGoBack !== 'boolean') return;
+  document.querySelector('.tb-btn[data-hist="-1"]')?.classList.toggle('off', !nav.canGoBack);
+  document.querySelector('.tb-btn[data-hist="1"]')?.classList.toggle('off', !nav.canGoForward);
+}
+addEventListener('hashchange', () => setTimeout(histButtons));
+addEventListener('popstate', () => setTimeout(histButtons));
+setTimeout(histButtons, 1000);
 // desktop title bar: type right there, like Spotify; the search page follows without taking the focus
 document.addEventListener('input', (e) => {
   if (e.target.id !== 'tbq') return;
@@ -1767,7 +1781,7 @@ document.addEventListener('click', (e) => {
   const c = e.target.closest('[data-cards] .card');
   if (!c) return;
   const list = state.lists?.[c.parentNode.dataset.cards];
-  if (list) player.playList(list, Number(c.dataset.i));
+  if (list) player.playList(list, Number(c.dataset.i), { shuffle: player.shuffled, pin: true });
 });
 
 // ---------- what was played from platforms, kept on this device for suggestions ----------
@@ -2661,7 +2675,7 @@ function drawSearch(box, loading, done = false) {
       ? `<div class="noresult"><h3>${t(d.note)}</h3><div class="stack"><a class="btn primary" href="#/sources">${t('spotifyConnect')}</a></div></div>`
       : loading || !done
         ? `<p class="muted small">${t('searching')}</p>`
-        : `<div class="noresult"><h3>${t('noResultsFor', { q: d.q })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
+        : `<div class="noresult"><h3>${t('noResultsFor', { q: esc(d.q) })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
     return;
   }
   let html = chips;
@@ -2695,8 +2709,8 @@ function drawSearch(box, loading, done = false) {
     const order = best?.kind === 'show' ? ['show', 'episode', 'artist', 'album', 'playlist'] : best?.kind === 'playlist' ? ['playlist', 'artist', 'album', 'show', 'episode'] : best?.kind === 'album' ? ['album', 'artist', 'show', 'playlist', 'episode'] : ['artist', 'album', 'show', 'playlist', 'episode'];
     for (const k of order) html += secs[k]();
   } else if (f === 'songs') html += trackList(songs);
-  else if (f === 'podcasts') html += pods.shows.length ? plainAlbumCards(pods.shows) : done ? `<p class="muted empty">${t('noResultsFor', { q: d.q })}</p>` : '';
-  else if (f === 'episodes') html += pods.episodes.length ? episodeList(pods.episodes, { showName: true }) : done ? `<p class="muted empty">${t('noResultsFor', { q: d.q })}</p>` : '';
+  else if (f === 'podcasts') html += pods.shows.length ? plainAlbumCards(pods.shows) : done ? `<p class="muted empty">${t('noResultsFor', { q: esc(d.q) })}</p>` : '';
+  else if (f === 'episodes') html += pods.episodes.length ? episodeList(pods.episodes, { showName: true }) : done ? `<p class="muted empty">${t('noResultsFor', { q: esc(d.q) })}</p>` : '';
   else if (f === 'artists') html += artistCards(artists);
   else if (f === 'albums') html += plainAlbumCards(albums);
   else html += plainAlbumCards(playlists);
@@ -2792,9 +2806,11 @@ async function spCategoryPlaylists(id, name) {
     // categories Spotify no longer hands out to apps: its search finds the same playlists by name
     for (const q of [name, name + ' spotify']) {
       if (out.length >= 60) break;
-      for (const off of [0, 50]) {
+      // Spotify's search gives at most 10 hits a page to apps like this one (a larger limit fails as a whole)
+      for (const off of [0, 10, 20, 30, 40, 50]) {
+        if (out.length >= 60) break;
         try {
-          const j = await spotify.api(`/search?type=playlist&limit=50&offset=${off}&market=from_token&q=${encodeURIComponent(q)}`);
+          const j = await spotify.api(`/search?type=playlist&limit=10&offset=${off}&market=from_token&q=${encodeURIComponent(q)}`);
           add(j?.playlists?.items || []);
         } catch {
           break;
@@ -2802,7 +2818,8 @@ async function spCategoryPlaylists(id, name) {
       }
     }
     const isSp = (p) => /^spotify$/i.test(p.owner);
-    return { src: 'spotify', list: [...out.filter(isSp), ...out.filter((p) => !isSp(p))] };
+    if (out.length) return { src: 'spotify', list: [...out.filter(isSp), ...out.filter((p) => !isSp(p))] };
+    // nothing usable from Spotify: the public catalog fills the category instead of an empty page
   }
   const r = await get('/api/catalog/playlists?q=' + encodeURIComponent(name)).catch(() => []);
   return { src: 'deezer', list: r };
@@ -2911,7 +2928,7 @@ function artistPage(p, params) {
   // the same song from several records (album, deluxe, remaster) shows once
   const heard = new Set();
   const pop = p.tracks.filter((x) => { const k = sameSong(x.title); return !heard.has(k) && heard.add(k); }).slice(0, 10);
-  if (pop.length) html += `<section class="sec"><div class="sec-head"><h2>${t('popular')}</h2></div><div class="pop${pop.length > 5 ? ' short' : ''}">${trackList(pop)}${pop.length > 5 ? `<button class="link morebtn" data-popmore>${t('seeMore')}</button>` : ''}</div></section>`;
+  if (pop.length) html += `<section class="sec"><div class="sec-head"><h2>${t('popular')}</h2></div><div class="pop${pop.length > 5 ? ' short' : ''}">${trackList(pop, gOn() ? { album: false } : {})}${pop.length > 5 ? `<button class="link morebtn" data-popmore>${t('seeMore')}</button>` : ''}</div></section>`;
   const all = (what, n) => (n > 6 ? `<a class="link" data-showall href="${p.base}&show=${what}">${t('showAll')}</a>` : '');
   if (p.releases.length) html += `<section class="sec"><div class="sec-head"><h2>${t('discography')}</h2>${all('discography', p.releases.length)}</div>${relChips(p.releases, f)}<div id="disco-cards">${releaseCards(relList(p.releases, f).slice(0, 14))}</div></section>`;
   if (p.related?.length) html += section(t('fansAlsoLike'), artistCards(p.related.slice(0, 12), true), all('related', p.related.length));
@@ -3022,10 +3039,12 @@ views.calbum = async (params) => {
   const tracks = (r.items || []).map(extTrack);
   const cid = 'dzalbum:' + params.get('id');
   if (r.cover) extCovers.set(cid, r.cover);
-  state.detail = { calbum: tracks };
   const url = 'https://www.deezer.com/album/' + params.get('id');
+  // asked before the songs are published: a page's songs and save data are set together, right before it is shown
+  const saveBtn = tracks.length ? await albumSaveBtn(url) : '';
+  state.detail = { calbum: tracks };
   state.spPending = { source: 'deezer', name: r.name, cover: r.cover || '', items: r.items || [], url, album: true, meta: { kind: 'album', artist: tracks[0]?.artist || '' } };
-  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${esc(tracks[0]?.artist || '')} · ${songCount(tracks.length)}`, actions: tracks.length ? listActions('calbum') + (await albumSaveBtn(url)) : '' });
+  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${esc(tracks[0]?.artist || '')} · ${songCount(tracks.length)}`, actions: tracks.length ? listActions('calbum') + saveBtn : '' });
   html += section(t('tracks'), trackList(tracks));
   return html;
 };
@@ -3066,12 +3085,14 @@ views.spalbum = async (params) => {
   const tracks = r.items.map(extTrack);
   const cid = 'spalbum:' + id;
   if (r.cover) extCovers.set(cid, r.cover);
-  state.detail = { spalbum: tracks };
   const url = 'https://open.spotify.com/album/' + id;
+  // asked before the songs are published: a page's songs and save data are set together, right before it is shown
+  const saveBtn = tracks.length ? await albumSaveBtn(url) : '';
+  state.detail = { spalbum: tracks };
   state.spPending = { source: 'spotify', name: r.name, cover: r.cover || '', items: r.items || [], url, album: true, meta: { kind: 'album', artist: r.artist || '' } };
   const total = tracks.reduce((n, x) => n + (x.duration || 0), 0);
   const who = r.artistId ? `<a href="#/spartist?id=${r.artistId}"><b>${esc(r.artist)}</b></a>` : `<b>${esc(r.artist)}</b>`;
-  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${srcBadge('spotify')} ${who}${r.year ? ' · ' + r.year : ''} · ${songCount(tracks.length)}, ${fmtLong(total)}`, actions: tracks.length ? listActions('spalbum') + offBtn('spa_' + id, 'spalbum', r.name || '') + (await albumSaveBtn(url)) : '' });
+  let html = detailHeader({ coverId: cid, kind: t('album'), title: r.name, sub: `${srcBadge('spotify')} ${who}${r.year ? ' · ' + r.year : ''} · ${songCount(tracks.length)}, ${fmtLong(total)}`, actions: tracks.length ? listActions('spalbum') + offBtn('spa_' + id, 'spalbum', r.name || '') + saveBtn : '' });
   html += trackList(tracks);
   if (r.label) html += `<p class="muted small credits">${esc(r.label)}</p>`;
   return html;
@@ -3294,7 +3315,7 @@ document.addEventListener('click', async (e) => {
 
 function detailHeader({ coverId, kind, title, sub, round = false, actions = '', edit = '', badge = '' }) {
   const cover = coverImg(coverId, 'xl' + (round ? ' round' : ''));
-  return `<button class="mback" data-back title="${t('back')}">${icon('back')}</button><div class="detail-head" ${coverId ? `data-tint="${coverUrl(coverId)}"` : ''}>${edit ? `<button class="dh-cover" data-edit="${edit}" title="${t('editDetails')}">${cover}<span class="dh-over">${icon('edit')}${t('choosePhoto')}</span></button>` : cover}<div class="dh-text"><div class="muted kind">${esc(kind)}</div><h1${edit ? ` class="editable" data-edit="${edit}" title="${t('editDetails')}"` : ''}>${badge}${esc(title)}</h1><div class="muted">${sub}</div>
+  return `<button class="mback" data-back title="${t('back')}">${icon('back')}</button><div class="detail-head" ${coverId ? `data-tint="${esc(coverUrl(coverId))}"` : ''}>${edit ? `<button class="dh-cover" data-edit="${edit}" title="${t('editDetails')}">${cover}<span class="dh-over">${icon('edit')}${t('choosePhoto')}</span></button>` : cover}<div class="dh-text"><div class="muted kind">${esc(kind)}</div><h1${edit ? ` class="editable" data-edit="${edit}" title="${t('editDetails')}"` : ''}>${badge}${esc(title)}</h1><div class="muted">${sub}</div>
     <div class="toolbar">${actions}</div></div></div>`;
 }
 
@@ -3314,7 +3335,7 @@ document.addEventListener('click', (e) => {
   if (p && sourcePlaying(location.hash + '|' + key)) return player.toggle();
   const list = state.detail?.[key];
   if (list?.length) {
-    player.playList(list, 0, { shuffle: !!s });
+    player.playList(list, 0, { shuffle: !!s || player.shuffled });
     markSource(location.hash + '|' + key);
   }
 });
@@ -3355,9 +3376,11 @@ views.album = async (params) => {
       coverId: r.tracks[0]?.id,
       kind: t('album'),
       title: r.album || t('unknownAlbum'),
-      sub: `<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' · ' + year : ''} · ${songCount(r.tracks.length)} · ${fmtTime(total)}`,
+      sub: gOn()
+        ? `${gAvatar(r.tracks.find((x) => x.artist === r.artist)?.id)}<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' • ' + year : ''} • ${songCount(r.tracks.length)}, ${gDur(total)}`
+        : `<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' · ' + year : ''} · ${songCount(r.tracks.length)} · ${fmtTime(total)}`,
       actions: listActions('album') + shareBtn('album', { album: r.album, artist: r.artist }, r.album)
-    }) + trackList(r.tracks, { album: false })
+    }) + trackList(r.tracks, { album: false, albumPage: true })
   );
 };
 
@@ -3439,7 +3462,9 @@ views.playlist = async (params, id) => {
       coverId: artKey('playlist', pl.id, pl.art) || pl.tracks[0]?.id,
       kind: t('playlist'),
       title: pl.name,
-      sub: `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${who}${songCount(pl.tracks.length)} · ${fmtTime(pl.tracks.reduce((s, x) => s + x.duration, 0))}`,
+      sub: gOn()
+        ? `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${gAvatar(null, pl.owner)}<b>${esc(pl.owner || '')}</b> • ${songCount(pl.tracks.length)}${pl.tracks.length ? ', ' + gDur(pl.tracks.reduce((s, x) => s + x.duration, 0)) : ''}`
+        : `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${who}${songCount(pl.tracks.length)} · ${fmtTime(pl.tracks.reduce((s, x) => s + x.duration, 0))}`,
       edit: pl.mine !== false ? `playlist:${pl.id}` : '',
       // like Spotify: one big play button, the rest as quiet icons
       actions: `<button class="btn primary" data-playkey="pl">${icon('play')}${t('playAll')}</button>` +
@@ -3744,7 +3769,7 @@ async function paintOffline() {
     return;
   }
   if (loading) offTimer = setTimeout(paintOffline, 700);
-  else if (set && set.state !== 'ready' && b.dataset.was === 'loading') toast(t('offError'));
+  else if (set && set.state !== 'ready' && b.dataset.was === 'loading') toast(t('offError'), 'err');
   b.dataset.was = set?.state || '';
 }
 document.addEventListener('click', async (e) => {
@@ -3757,7 +3782,7 @@ document.addEventListener('click', async (e) => {
       await offline.remove(b.dataset.key);
     } else {
       const r = await offline.add(b.dataset.offpl, b.dataset.offname, state.detail?.[b.dataset.offlist] || []);
-      if (!r) return toast(t('offError'));
+      if (!r) return toast(t('offError'), 'err');
     }
     return paintOffline();
   }
@@ -4204,10 +4229,16 @@ function importStatus(text, pct) {
   el.querySelector('.bar i').style.width = Math.max(3, Math.min(100, pct || 0)) + '%';
   el.classList.add('show');
 }
+let importSeq = 0;
 async function previewImport(job) {
   const box = $('#importprev');
   if (!box) return;
+  // only the import started last may show its progress and its preview (a slow link must not replace a file picked later)
+  const my = ++importSeq;
+  const mine = () => my === importSeq;
+  state.pendingImport = null;
   const progress = (n, total) => {
+    if (!mine()) return;
     const pct = total ? (n / total) * 100 : null;
     importStatus(t('importLoading', { n, total: total || '…' }), pct);
     const b = $('#importprev');
@@ -4217,6 +4248,7 @@ async function previewImport(job) {
   importStatus(t('importing'));
   try {
     const data = await job(progress);
+    if (!mine()) return;
     if (!data.items?.length) throw new Error('empty_import');
     importStatus(null);
     state.pendingImport = data;
@@ -4230,10 +4262,23 @@ async function previewImport(job) {
       <div class="stack"><button class="btn primary" data-impsave>${icon('check')}${t('importSave')}</button></div>
       <ol class="implist">${data.items.slice(0, 30).map((x) => `<li><b>${esc(x.title)}</b> <span class="muted">${esc(x.artist || '')}</span></li>`).join('')}${data.items.length > 30 ? '<li class="muted">…</li>' : ''}</ol></div>`;
   } catch (err) {
+    if (!mine()) return;
     importStatus(null);
     const b = $('#importprev') || box;
     b.innerHTML = `<p class="err">${esc(errorText(err))}</p>`;
   }
+}
+/** Spotify's length of a record: "49 Min. 15 Sek." under an hour, "2 Std. 55 Min." above. */
+function gDur(sec) {
+  sec = Math.round(sec || 0);
+  if (sec >= 3600) return fmtLong(sec);
+  return sec % 60 ? t('minSec', { m: Math.floor(sec / 60), s: sec % 60 }) : t('minutes', { m: sec / 60 });
+}
+/** The small round picture before the name of the artist or owner in a Green page head. */
+function gAvatar(coverId, name) {
+  if (coverId) return `<span class="gav">${coverImg(coverId, 'xs round')}</span>`;
+  if (name) return `<span class="gav gav-l">${esc(String(name).slice(0, 1).toUpperCase())}</span>`;
+  return '';
 }
 function fmtLong(sec) {
   const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
@@ -4627,9 +4672,11 @@ function podLeft(e) {
   return left >= 3600 ? t('podLeftH', { h: Math.floor(left / 3600), m: Math.round((left % 3600) / 60) }) : t('podLeft', { m: Math.max(1, Math.round(left / 60)) });
 }
 /** Live state of an episode: what the player knows beats what the page was drawn with. */
+// episodes marked as played by hand while they play: that stays true until they are marked unplayed or started again
+const podMarked = new Set();
 function epNow(e) {
   const cur = player?.current;
-  if (cur?.pod && cur.pod.ep === e.id && Number(cur.pod.show) === Number(e.show)) return { ...e, pos: player.position || e.pos, duration: player.duration || e.duration, done: false };
+  if (cur?.pod && cur.pod.ep === e.id && Number(cur.pod.show) === Number(e.show)) return { ...e, pos: player.position || e.pos, duration: player.duration || e.duration, done: podMarked.has(`${Number(e.show)}:${e.id}`) };
   const m = podMemo.get(`${e.show}:${e.id}`);
   return m ? { ...e, ...m } : e;
 }
@@ -4683,6 +4730,7 @@ function playEpisode(list, i, show) {
   const e = list[i];
   if (!e) return;
   if (isCurrentEp(e)) return player.toggle();
+  podMarked.delete(`${Number(e.show)}:${e.id}`);
   const x = epNow(e);
   const sameShow = list.filter((y) => Number(y.show) === Number(e.show));
   const after = show ? sameShow.filter((y) => y.date > e.date && !epNow(y).done).sort((a, b) => a.date - b.date).slice(0, 10) : [];
@@ -4740,7 +4788,9 @@ function epMenu(anchor, e, show) {
   ]);
 }
 async function markEpisode(e, done) {
-  podMemo.set(`${e.show}:${e.id}`, { done, pos: done ? 0 : 0 });
+  podMemo.set(`${e.show}:${e.id}`, { done, pos: 0 });
+  if (done) podMarked.add(`${Number(e.show)}:${e.id}`);
+  else podMarked.delete(`${Number(e.show)}:${e.id}`);
   paintEpisodes();
   await put('/api/podcasts/progress', { show: Number(e.show), ep: e.id, pos: 0, dur: e.duration || 0, done, meta: epMetaFor(e) });
   toast(t(done ? 'podMarkedPlayed' : 'podMarkedUnplayed'));
@@ -4972,7 +5022,8 @@ let podSavedAt = 0;
 let sleepTimer = { id: 0, end: false, at: 0 };
 function savePodPos(tr, pos, dur, keepalive = false) {
   if (!tr?.pod || !conn.token) return;
-  const done = dur > 0 && pos >= dur - Math.min(30, dur * 0.1); // short episodes: the last tenth
+  // marked as played by hand: the regular saves while it plays must not undo that
+  const done = podMarked.has(`${Number(tr.pod.show)}:${tr.pod.ep}`) || (dur > 0 && pos >= dur - Math.min(30, dur * 0.1)); // short episodes: the last tenth
   podMemo.set(`${tr.pod.show}:${tr.pod.ep}`, { pos: done ? 0 : pos, duration: dur, done });
   const body = { show: tr.pod.show, ep: tr.pod.ep, pos, dur, done, meta: { title: tr.title, showTitle: tr.pod.showTitle, author: tr.pod.author, cover: tr.pod.cover, date: tr.pod.date, desc: String(tr.pod.desc || '').slice(0, 300) } };
   if (keepalive) {
@@ -5090,7 +5141,7 @@ function go(hash) {
 }
 const TABS = ['home', 'search', 'library'];
 let renderSeq = 0;
-let shownRender = { seq: 0, detail: undefined }; // the render on screen and the song lists its buttons use
+let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
   closeMenu();
   const hash = location.hash || '#/home';
@@ -5116,12 +5167,13 @@ async function render() {
   try {
     const html = await view(params, id);
     if (seq !== renderSeq) {
-      // a slow page that lost the race must not leave its songs behind the buttons of the newer page on screen;
-      // only while that page is the newest one, so a render still on its way keeps the songs it set
-      if (shownRender.seq === renderSeq) state.detail = shownRender.detail;
+      // a slow page that lost the race must not leave its songs (or its save data) behind the buttons of the page on screen.
+      // Views set them only after their last wait, right before they return, so a newer render still on its way has not set its own yet
+      state.detail = shownRender.detail;
+      state.spPending = shownRender.spPending;
       return;
     }
-    shownRender = { seq, detail: state.detail };
+    shownRender = { seq, detail: state.detail, spPending: state.spPending };
     main.innerHTML = html;
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
@@ -5171,6 +5223,8 @@ document.addEventListener('pointerdown', warmUnder, true);
 document.addEventListener('pointerover', (e) => e.pointerType === 'mouse' && warmUnder(e), true);
 addEventListener('hashchange', () => {
   if ($('#settings')?.classList.contains('open')) closeSettings();
+  // a page opened from the big player (its menu: artist, album) must not open hidden behind it
+  if ($('#fs')?.classList.contains('open')) openFs(false, true);
   closeProfile();
   render();
 });
@@ -5299,9 +5353,19 @@ function pageToggle(name) {
   const covered = !!($('#settings')?.classList.contains('open') || $('#fs')?.classList.contains('open') || document.querySelector('.profile-wrap'));
   if ($('#settings')?.classList.contains('open')) closeSettings();
   closeProfile();
-  if ($('#fs')?.classList.contains('open')) openFs(false);
-  if (state.route === name && !covered) return go(prevPage && !prevPage.startsWith('#/' + name) ? prevPage : '#/home');
-  go('#/' + name);
+  const nav = () => {
+    if (state.route === name && !covered) return go(prevPage && !prevPage.startsWith('#/' + name) ? prevPage : '#/home');
+    go('#/' + name);
+  };
+  if ($('#fs')?.classList.contains('open')) {
+    // closing goes back in the history first; the page opens once that step is done (like the artist link)
+    const back = !!history.state?.fs;
+    if (back) addEventListener('popstate', () => setTimeout(nav, 0), { once: true });
+    openFs(false);
+    if (!back) nav();
+    return;
+  }
+  nav();
 }
 function bindPlayer() {
   document.addEventListener('click', (e) => {
@@ -5399,8 +5463,11 @@ function bindPlayer() {
     const l = e.target.closest('#fs a.alink');
     if (!l) return;
     e.preventDefault();
+    const href = l.getAttribute('href');
+    // closing goes back in the history first; the artist page opens once that step is done
+    if (history.state?.fs) addEventListener('popstate', () => setTimeout(() => (location.hash = href), 0), { once: true });
+    else setTimeout(() => (location.hash = href), 0);
     openFs(false);
-    setTimeout(() => (location.hash = l.getAttribute('href')), 0);
   });
   document.addEventListener('click', (e) => {
     const mini = e.target.closest('#mini');
@@ -5521,7 +5588,8 @@ function watchFsCover() {
   fsFit = new ResizeObserver(() => fitFsCover());
   fsFit.observe(box);
 }
-function openFs(open) {
+function openFs(open, fromHistory = false) {
+  const was = $('#fs').classList.contains('open');
   $('#fs').classList.toggle('open', open);
   // the big player's bar and times are not kept up to date while it is closed (see renderTime)
   if (open) renderTime();
@@ -5534,7 +5602,9 @@ function openFs(open) {
   paintBars();
   placeStage();
   setTimeout(placeStage, 350);
-  if (open) history.pushState({ fs: 1 }, '');
+  if (open && !was) history.pushState({ fs: 1 }, '');
+  // closed by a button, a swipe or a key: take back its history entry too, so the next back press is not a dead one
+  if (!open && was && !fromHistory && history.state?.fs) history.back();
 }
 // ---------- chillscreen: the room from the website, with its camera moves, around the song that plays ----------
 let chill = null;
@@ -5823,7 +5893,8 @@ function toggleFsQueue() {
   });
 })();
 addEventListener('popstate', () => {
-  if ($('#fs').classList.contains('open')) openFs(false);
+  // back from a layer above the big player (chillscreen) lands on its entry again: it stays open then
+  if ($('#fs').classList.contains('open') && !history.state?.fs) openFs(false, true);
 });
 
 // Android back button
@@ -5855,12 +5926,14 @@ async function renderSidebarPlaylists() {
     const item = (ref, href, cov, name, sub) =>
       hidden.has(ref) ? '' : `<a href="${href}" class="side-pl" data-ref="${ref}">${coverImg(cov, 'xs')}<span class="spl-t"><b>${esc(name)}</b><small>${sub}</small></span></a>`;
     for (const im of imps) if (im.cover && !im.art) extCovers.set('impc:' + im.id, im.cover);
+    // Green writes it like Spotify: "Playlist • owner"
+    const g = gOn(), dot = g ? ' • ' : ' · ';
     const all = [
-      ...lists.map((p) => ['playlist:' + p.id, () => item('playlist:' + p.id, '#/playlist/' + p.id, artKey('playlist', p.id, p.art) || p.cover_id, p.name, `${t('playlist')} · ${songCount(p.tracks)}`)]),
-      ...imps.map((im) => ['import:' + im.id, () => item('import:' + im.id, '#/imported/' + im.id, artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), im.name, `${im.kept || t('src_' + im.source) === 'src_' + im.source ? t('playlist') : t('src_' + im.source)} · ${songCount(im.total)}`)])
+      ...lists.map((p) => ['playlist:' + p.id, () => item('playlist:' + p.id, '#/playlist/' + p.id, artKey('playlist', p.id, p.art) || p.cover_id, p.name, `${t('playlist')}${dot}${g ? esc(p.owner || userName()) : songCount(p.tracks)}`)]),
+      ...imps.map((im) => ['import:' + im.id, () => item('import:' + im.id, '#/imported/' + im.id, artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), im.name, `${im.kept || t('src_' + im.source) === 'src_' + im.source ? t('playlist') : t('src_' + im.source)}${dot}${songCount(im.total)}`)])
     ];
     // the yearly top songs below, like Spotify keeps them in the library (no drag, no menu: they are made, not owned)
-    const tops = (await loadTopSongs()).map((y) => `<a href="#/topsongs/${y.year}" class="side-pl gen">${coverImg(y.cover, 'xs')}<span class="spl-t"><b>${esc(y.title)}</b><small>${t('playlist')} · ${esc(t('forUser', { name: userName() }))}</small></span></a>`);
+    const tops = (await loadTopSongs()).map((y) => `<a href="#/topsongs/${y.year}" class="side-pl gen">${coverImg(y.cover, 'xs')}<span class="spl-t"><b>${esc(y.title)}</b><small>${t('playlist')}${dot}${esc(t('forUser', { name: userName() }))}</small></span></a>`);
     box.innerHTML = byPlOrder(all, (x) => x[0]).map((x) => x[1]()).join('') + tops.join('') + (await sidePodcasts());
     box.dataset.sortpl = '';
   } catch {
@@ -6036,7 +6109,7 @@ function cropImage(file) {
   return new Promise((res) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage')), res(null));
+    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage'), 'err'), res(null));
     img.onload = () => {
       const wrap = document.createElement('div');
       wrap.className = 'modal-wrap';
@@ -7462,12 +7535,19 @@ async function devSheet() {
 async function pickDevice(id) {
   const A = window.MusikAndroid;
   if (A?.setOutput) A.setOutput(Number(id) || 0);
-  else {
-    prefs.sink = id === 'default' ? '' : id;
-    savePrefs();
-    await audioOut.set(prefs.sink);
-  }
+  else await setSink(id);
   redrawDevices();
+}
+/** The browser output: kept only once every player really switched (a device that just went away refuses). */
+async function setSink(id) {
+  const sink = id === 'default' ? '' : id;
+  try {
+    await audioOut.set(sink);
+    prefs.sink = sink;
+    savePrefs();
+  } catch {
+    toast(t('error'), 'err');
+  }
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', () => loadOutputs(false).then(redrawDevices));
 document.addEventListener('click', async (e) => {
@@ -7486,9 +7566,7 @@ document.addEventListener('click', async (e) => {
   }
   const s = e.target.closest('[data-sink]');
   if (s) {
-    prefs.sink = s.dataset.sink === 'default' ? '' : s.dataset.sink;
-    savePrefs();
-    await audioOut.set(prefs.sink);
+    await setSink(s.dataset.sink);
     redrawDevices();
   }
 });
@@ -7602,7 +7680,7 @@ function wallChoose() {
       applyWall();
       wallRefresh();
     };
-    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage')));
+    img.onerror = () => (URL.revokeObjectURL(url), toast(t('badImage'), 'err'));
     img.src = url;
   };
   inp.click();
@@ -7854,7 +7932,8 @@ async function updateFlow() {
     bar.className = 'updbar';
     bar.innerHTML = `${icon('download')}<span><b>${t('updAppOld')}</b> ${t('updAppOldHint', { app: app.v, server: info.version })}</span><button class="btn sm primary" data-updapp>${t('updNow')}</button><button class="icon-btn sm" data-x title="${t('close')}">${icon('close')}</button>`;
     bar.querySelector('[data-x]').onclick = () => bar.remove();
-    bar.querySelector('[data-updapp]').onclick = () => { bar.remove(); openSettings('updates'); updateApp(); };
+    // the settings' own [data-updapp] handler must not start the same update a second time
+    bar.querySelector('[data-updapp]').onclick = (e) => { e.stopPropagation(); bar.remove(); openSettings('updates'); updateApp(); };
     $('#content')?.prepend(bar);
   }
 }
@@ -8058,7 +8137,7 @@ function pickUpload() {
         await upload(f, show);
         ok++;
       } catch {
-        toast(t('uploadFailed', { name: f.name }));
+        toast(t('uploadFailed', { name: f.name }), 'err');
       }
     }
     if (box()) box().textContent = '';
@@ -8084,6 +8163,8 @@ function logout() {
   state.cache = {};
   // first let go of a steered device: the pause below is for this device
   resetPresence();
+  // the next account starts from the defaults, nothing unsaved of this one goes into it
+  resetSettings();
   if (player) {
     player.pause();
     player.dropEvents();
@@ -8210,6 +8291,8 @@ function gSync() {
   gChipFilter();
   // song lists get (or lose) the table head with the number column
   if (was !== on && $('#view')?.children.length) render();
+  // the library writes its lines in Spotify's way while Green is on
+  if (was !== on && $('#side-playlists')?.children.length) renderSidebarPlaylists();
 }
 addEventListener('resize', () => {
   if (gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
@@ -8246,7 +8329,7 @@ function gRenderPanel() {
   box.innerHTML = `${gHead(t('gFriends'))}<div class="gp-scroll"><p class="gp-intro">${t('gFriendsText')}</p><div class="gp-friends">${accountDevicesHtml() || `<p class="muted small">${t('devNone')}</p>`}</div></div>`;
 }
 const gHead = (title, extra = '', big = false) =>
-  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('expand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
+  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
 
 // what is playing: the list or album the song came from, else the artist
 function gContext(tr) {
@@ -8533,7 +8616,7 @@ async function gSideExtras() {
   if (!gOn()) return gChipFilter();
   if (!box.querySelector('.gliked')) {
     const n = await get('/api/likes').then((l) => (Array.isArray(l) ? l.length : 0) + (extLikes?.size || 0)).catch(() => 0);
-    box.insertAdjacentHTML('afterbegin', `<a href="#/likes" class="side-pl gliked" data-kind="playlist" data-ref=""><div class="cover xs liked">${icon('heartFill')}</div><span class="gside-play" aria-hidden="true">${icon('play')}</span><span class="spl-t"><b>${esc(settings.likesName || t('likes'))}</b><small>${t('playlist')} · ${songCount(n)}</small></span></a>`);
+    box.insertAdjacentHTML('afterbegin', `<a href="#/likes" class="side-pl gliked" data-kind="playlist" data-ref=""><div class="cover xs liked">${icon('heartFill')}</div><span class="gside-play" aria-hidden="true">${icon('play')}</span><span class="spl-t"><b>${esc(settings.likesName || t('likes'))}</b><small>${t('playlist')} • ${songCount(n)}</small></span></a>`);
   }
   const fol = await loadFollows().catch(() => []);
   if (box.querySelector('.side-pl[data-kind="artist"]')) box.querySelectorAll('.side-pl[data-kind="artist"]').forEach((x) => x.remove());
@@ -8958,7 +9041,7 @@ function buildShell() {
       <div class="side-top"><button class="icon-btn" data-settings title="${t('settings')}">${icon('gear')}</button><a class="logo home-logo" href="#/home" title="${t('home')}"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></a>${discordBtn('side-discord')}</div>
       <nav class="side-nav">${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}${nav('likes', 'heart', t('likes'))}${nav('queue', 'queue', t('queue'))}</nav>
       <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('newPlaylist')}">${icon('plus')}</button></div>
-      <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('expand')}</a></div>
+      <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside', 'gl-min')}${icon('libopen', 'gl-max')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('gexpand')}</a></div>
       <div class="glib-chips gonly"><button class="chip" data-glibchip="playlist">${t('gChipPl')}</button><button class="chip" data-glibchip="album">${t('gChipAl')}</button><button class="chip" data-glibchip="artist">${t('gChipAr')}</button><button class="chip" data-glibchip="podcast">${t('gChipPod')}</button></div>
       <div id="side-playlists" class="side-pls"></div>
     </aside>
@@ -9101,7 +9184,8 @@ function startApp() {
       loadExtLikes().then(() => renderPlayer());
       setTimeout(() => autoUpdateCheck(), 4000);
       setTimeout(() => updateFlow().catch(() => {}), 1500);
-      if (!settings.setupDone && !state.joined && !/^#\/(welcome|join)\b/.test(location.hash) && !['welcome', 'join'].includes(state.route)) go('#/welcome');
+      // only an account whose settings were read can be new: a failed load must not start the setup again
+      if (settingsReady() && !settings.setupDone && !state.joined && !/^#\/(welcome|join)\b/.test(location.hash) && !['welcome', 'join'].includes(state.route)) go('#/welcome');
       else render();
     })
     .catch(() => render());
@@ -9161,6 +9245,7 @@ async function boot() {
 
 // the loading animation of index.html fades once the app (or the sign-in) stands
 boot().finally(() => {
+  window.__streynUp = true;
   const b = document.getElementById('boot');
   if (!b) return;
   b.classList.add('out');

@@ -39,6 +39,11 @@ fn load_env_file(file: &Path) {
                 continue;
             }
             let v = v.trim().trim_matches('"').trim_matches('\'');
+            // set_var panics on a NUL byte: report the key and skip it
+            if v.contains('\0') {
+                eprintln!(".env: {k} contains a NUL byte, ignored");
+                continue;
+            }
             if std::env::var_os(k).is_none() {
                 std::env::set_var(k, v);
             }
@@ -120,7 +125,9 @@ fn main() {
         .filter(|d| d.join("index.html").is_file());
     let scan_minutes: u64 = var("SCAN_INTERVAL")
         .and_then(|v| v.parse().ok())
-        .unwrap_or(30);
+        .unwrap_or(30u64)
+        // at most a week: larger values would overflow the interval
+        .min(7 * 24 * 60);
     // installs from before the rename still say Musik
     let name = var("SERVER_NAME").filter(|n| n.trim() != "Musik").unwrap_or_else(|| "Streyn".into());
     let remote = var("REMOTE_URL")

@@ -281,10 +281,13 @@ pub fn parse_date(s: &str) -> i64 {
         .position(|m| p[1].to_ascii_lowercase().starts_with(m))
         .map(|i| i as i64 + 1);
     let Some(mon) = mon else { return parse_iso(s) };
-    let mut year: i64 = p[2].parse().unwrap_or(0);
-    if year < 100 {
-        year += 2000;
-    }
+    // an unreadable year stays 0; only a valid two-digit year means 20xx
+    let year: i64 = match p[2].parse::<i64>() {
+        Ok(y) if y < 0 => 0,
+        Ok(y) if y < 100 => y + 2000,
+        Ok(y) => y,
+        Err(_) => 0,
+    };
     let (mut h, mut mi, mut se) = (0, 0, 0);
     if let Some(t) = p.get(3) {
         let v: Vec<i64> = t.split(':').map(|x| x.parse().unwrap_or(0)).collect();

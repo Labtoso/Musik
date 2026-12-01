@@ -790,6 +790,8 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
   .searchbar input { color: #111; font-weight: 600; }
   .searchbar input::placeholder { color: #555; font-weight: 500; }
   .searchbar:focus-within { box-shadow: none; }
+  /* keyboard focus stays visible on the light search field */
+  .searchbar:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .smode { margin: 14px 0 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .smode::-webkit-scrollbar, .sfilters::-webkit-scrollbar { display: none; }
   .sfilters { margin: 10px 0 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }

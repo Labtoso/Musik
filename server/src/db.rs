@@ -126,10 +126,10 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     conn.execute_batch(crate::taste::SCHEMA)?;
     conn.execute_batch(crate::invite::SCHEMA)?;
     conn.execute_batch(crate::podcast::SCHEMA)?;
-    // columns added later (fails harmlessly when they exist)
-    let _ = conn.execute("ALTER TABLE imports ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'", []);
-    let _ = conn.execute("ALTER TABLE imports ADD COLUMN kept INTEGER NOT NULL DEFAULT 0", []);
-    let _ = conn.execute("ALTER TABLE playlists ADD COLUMN description TEXT NOT NULL DEFAULT ''", []);
+    // columns added later: only added when missing, and a failing ALTER stops the start
+    add_column(&conn, "imports", "meta", "ALTER TABLE imports ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'")?;
+    add_column(&conn, "imports", "kept", "ALTER TABLE imports ADD COLUMN kept INTEGER NOT NULL DEFAULT 0")?;
+    add_column(&conn, "playlists", "description", "ALTER TABLE playlists ADD COLUMN description TEXT NOT NULL DEFAULT ''")?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS playlist_members (
            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -138,7 +138,7 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
            PRIMARY KEY (playlist_id, user_id));",
     )?;
     // 'edit' = contributor (adds and removes songs), 'listen' = listener (only listens)
-    let _ = conn.execute("ALTER TABLE playlist_members ADD COLUMN role TEXT NOT NULL DEFAULT 'edit'", []);
+    add_column(&conn, "playlist_members", "role", "ALTER TABLE playlist_members ADD COLUMN role TEXT NOT NULL DEFAULT 'edit'")?;
     // after every update the remembered YouTube matches are looked up again (better matching each time)
     conn.execute_batch("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
     let seen: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'version'", [], |r| r.get(0)).ok();
@@ -147,6 +147,19 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
         conn.execute("INSERT INTO kv (k, v) VALUES ('version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [crate::api::VERSION])?;
     }
     Ok(conn)
+}
+
+/// Runs the fixed `alter` statement once, when `table` has no column `col` yet.
+fn add_column(conn: &Connection, table: &str, col: &str, alter: &str) -> rusqlite::Result<()> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?",
+        [table, col],
+        |r| r.get(0),
+    )?;
+    if n == 0 {
+        conn.execute(alter, [])?;
+    }
+    Ok(())
 }
 
 pub fn now_ms() -> i64 {

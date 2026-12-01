@@ -244,8 +244,10 @@ class HtmlEngine extends EventTarget {
       }
       ad.setVolume?.(this.volume);
       if (viaYt) {
-        // name and artist from Spotify, the sound from YouTube
-        const mine = () => this.items[this.index] === it;
+        // name and artist from Spotify, the sound from YouTube; only for this very load
+        // (A, then B, then A again: the first lookup of A must not start A at its old position)
+        const load = this.loadId;
+        const mine = () => this.loadId === load && this.items[this.index] === it;
         this.ytVid = '';
         findOnYouTube(it.ext.source + ':' + it.ext.id, it, it._ytSkip || [])
           .then((vid) => {
@@ -1172,6 +1174,10 @@ export class Player extends EventTarget {
       }
       // the queue was replaced (or autoplay switched off) while the server was asked
       if (seq !== this.queueSeq || !this.autoplay) return;
+      // songs added by hand while the server was asked are not added a second time
+      const songKey = (t) => (typeof t.id === 'number' ? 'id:' + t.id : 'n:' + String(t.title || '').toLowerCase() + '|' + String(t.artist || '').toLowerCase());
+      const have = new Set(this.queue.map(songKey));
+      more = (more || []).filter((t) => t && !have.has(songKey(t)) && have.add(songKey(t)));
       if (more.length) {
         this.add(more, false);
         // the next song after the one that ended: songs added by hand meanwhile come first
@@ -1189,7 +1195,7 @@ export class Player extends EventTarget {
   }
 
   // ---------- queue control ----------
-  playList(tracks, start = 0, { shuffle = false, at = 0, autoplay = true } = {}) {
+  playList(tracks, start = 0, { shuffle = false, at = 0, pin = false, autoplay = true } = {}) {
     if (!tracks.length) return;
     this.#finishListen('skip');
     // answers (autoplay, smart shuffle) asked for an earlier queue are thrown away
@@ -1202,7 +1208,10 @@ export class Player extends EventTarget {
     this.shuffled = false;
     if (shuffle) {
       this.original = list.slice();
-      list = this.#localShuffle(list);
+      // pin: a song picked by hand plays first, the rest is shuffled (Spotify with shuffle on)
+      const first = pin ? list[start] : null;
+      list = this.#localShuffle(first ? list.filter((_, i) => i !== start) : list);
+      if (first) list.unshift(first);
       idx = 0;
       this.shuffled = true;
       if (!list.some((t) => t.ext)) this.#smartShuffle(list.map((t) => t.id), 0);

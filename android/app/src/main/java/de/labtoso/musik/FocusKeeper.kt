@@ -50,6 +50,8 @@ class FocusKeeper(
     /** Whether the loss that [decide] waits on was a short one. */
     private var decideTransient = false
     private var stopped = false
+    /** Paused for a recording while focus was lost for good: ask for focus again when the recording ends. */
+    private var resumeAfterRecording = false
     /** Audio outputs our own player has open right now; they are taken out of every count. */
     private var ownTracks = 0
     /** Our player just opened or closed an output: the system's list may lag behind until then. */
@@ -60,6 +62,12 @@ class FocusKeeper(
         val now = count(am.activePlaybackConfigurations)
         if (!watching) base = now
         else if (player.playWhenReady && foreign(now)) pauseFor(watchTransient)
+        else lowerBase(now)
+    }
+
+    /** A foreign music or video stream ended while we kept playing: the next one that starts must count as new. */
+    private fun lowerBase(now: Counts) {
+        if (now.media < base.media) base = base.copy(media = now.media)
     }
 
     private val keepOn get() = prefs.getBoolean("play_keepWithApps", true)
@@ -67,19 +75,21 @@ class FocusKeeper(
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
             if (stopped || !player.playWhenReady || System.currentTimeMillis() < graceUntil) return
+            // the snapshot arrives later through a handler and may be older than [ownTracks]: count what plays now
             // still waiting after a focus loss: decide the moment the other app's sound shows up, so a game
             // does not leave the music muted (Android 12+) for the whole wait
             if (decide != null) {
-                val now = count(configs)
+                val now = count(am.activePlaybackConfigurations)
                 if (now.media > base.media || now.game > base.game) {
                     cancelDecide()
                     judge(decideTransient)
-                }
+                } else lowerBase(now)
                 return
             }
             if (!watching) return
             // a music, video or podcast app started after all: give way to it
-            if (foreign(count(configs))) pauseFor(watchTransient)
+            val now = count(am.activePlaybackConfigurations)
+            if (foreign(now)) pauseFor(watchTransient) else lowerBase(now)
         }
     }
 
@@ -93,9 +103,25 @@ class FocusKeeper(
                 player.play()
                 return
             }
+            // focus was lost for good before (a game) and the music kept playing: no focus comes back by itself,
+            // so ask for it again once the recording is over, unless another music app plays now
+            if (resumeAfterRecording && !held && resumeOnGain && !inCall()) {
+                resumeAfterRecording = false
+                val now = count(am.activePlaybackConfigurations)
+                if (now.media > base.media) return
+                if (am.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
+                held = true
+                base = now
+                resumeOnGain = false
+                player.play()
+                return
+            }
             if (!player.playWhenReady || !keepOn || configs.none(::realRecording)) return
-            // focus already lost to the recording app: carry on once it gives focus back
-            pauseFor(transient = !held)
+            // paused until the recording is over: carry on when focus comes back, or (focus still held)
+            // when the recording ends, see the checks above
+            val noGainComing = !held && ((watching && !watchTransient) || (decide != null && !decideTransient))
+            pauseFor(transient = true)
+            resumeAfterRecording = noGainComing
         }
     }
 
@@ -115,6 +141,7 @@ class FocusKeeper(
         if (stopped) return
         if (play) {
             resumeOnGain = false
+            resumeAfterRecording = false
             if (!held) obtain()
         } else if (!resumeOnGain) {
             release()
@@ -157,6 +184,7 @@ class FocusKeeper(
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 held = true
+                resumeAfterRecording = false
                 cancelDecide()
                 watching = false
                 // what plays now next to us is the new starting point for the next loss
@@ -214,6 +242,7 @@ class FocusKeeper(
         // video players without a content type look like this too; a new game sound next to it means a game
         val unknown = now.unknown > base.unknown && now.game <= base.game
         if (media || (!transient && unknown)) return pauseFor(transient)
+        lowerBase(now)
         // a game or an app sound: keep playing
         watching = true
         watchTransient = transient
@@ -259,6 +288,7 @@ class FocusKeeper(
     fun stop() {
         stopped = true
         resumeOnGain = false
+        resumeAfterRecording = false
         main.removeCallbacks(recheck)
         release()
         runCatching { am.unregisterAudioPlaybackCallback(playbackCallback) }

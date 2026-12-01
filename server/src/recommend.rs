@@ -362,7 +362,8 @@ impl Recommender {
     fn score(&self, t: &Track, p: &Profile, ctx: &Ctx, collab: &HashMap<i64, f64>) -> (f64, &'static str) {
         let now = (self.now)();
         let ak = artist_key(t);
-        let genre = split_genres(&t.genre).iter().map(|g| *p.genre_aff_n.get(g).unwrap_or(&0.0)).fold(0.0f64, f64::max);
+        // max over the genres the profile knows, so a disliked genre keeps its negative weight
+        let genre = split_genres(&t.genre).iter().filter_map(|g| p.genre_aff_n.get(g).copied()).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v)))).unwrap_or(0.0);
         let parts: [(&'static str, f64); 5] = [
             ("artist", 1.0 * p.artist_aff_n.get(&ak).copied().unwrap_or(0.0)),
             ("genre", 0.6 * genre),
