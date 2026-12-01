@@ -20,6 +20,52 @@ struct Config {
     /// key for the server this app starts for offline mode
     #[serde(default)]
     off_key: Option<String>,
+    /// Linux: draw with the graphics card (Settings > Hardware acceleration); None = decided by the app
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gpu: Option<bool>,
+}
+
+/// Linux: how WebKitGTK draws the page, set before the first web view exists.
+/// Without a working graphics driver WebKitGTK still composites every frame with OpenGL, which then runs on the
+/// processor (Mesa llvmpipe): even an empty page scrolls at under 20 frames per second in a large window, in every
+/// theme. Drawing without compositing is more than twice as fast there. With a graphics card it stays on, unless
+/// the user switched it off in the settings. Returns whether the graphics card is used.
+#[cfg(target_os = "linux")]
+fn linux_gfx(cfg: &Config) -> bool {
+    let set = |k: &'static str| {
+        // a value the user set himself always wins
+        if std::env::var_os(k).is_none() {
+            std::env::set_var(k, "1");
+            GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).push(k);
+        }
+    };
+    // NVIDIA's own driver and WebKitGTK's DMA-BUF renderer: very slow drawing or a blank window
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        set("WEBKIT_DISABLE_DMABUF_RENDERER");
+    }
+    let on = cfg.gpu.unwrap_or_else(has_gpu);
+    if !on {
+        set("WEBKIT_DISABLE_COMPOSITING_MODE");
+    }
+    // WebKitGTK reads any value but "0" as "off"
+    on && std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE").map_or(true, |v| v == "0")
+}
+
+/// The variables set by linux_gfx: taken away again before a restart, so the new run decides afresh.
+#[cfg(target_os = "linux")]
+static GFX_SET: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// A graphics card this user may draw with: a DRM render node (/dev/dri/renderD*) that opens for reading and writing.
+#[cfg(target_os = "linux")]
+fn has_gpu() -> bool {
+    std::fs::read_dir("/dev/dri")
+        .map(|d| {
+            d.flatten().any(|e| {
+                e.file_name().to_string_lossy().starts_with("renderD")
+                    && std::fs::OpenOptions::new().read(true).write(true).open(e.path()).is_ok()
+            })
+        })
+        .unwrap_or(false)
 }
 
 fn config_path(_app: &AppHandle) -> Option<PathBuf> {
@@ -232,7 +278,13 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
         download("https://github.com/Labtoso/Musik/releases/latest/download/Streyn.AppImage", &new, win)?;
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|_| "write".to_string())?;
         std::fs::rename(&new, &target).map_err(|_| "write".to_string())?;
-        std::process::Command::new("sh").arg("-c").arg("sleep 1; exec \"$0\"").arg(&target).spawn().map_err(|_| "write".to_string())?;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c").arg("sleep 1; exec \"$0\"").arg(&target);
+        // the new version decides about the graphics card afresh; only what the user set himself goes along
+        for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            cmd.env_remove(k);
+        }
+        cmd.spawn().map_err(|_| "write".to_string())?;
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -546,10 +598,15 @@ fn main() {
             // folders like Spotify's, files of earlier versions moved over before anything reads them
             dirs::init(app.handle());
             let handle = app.handle().clone();
+            // Linux: graphics card or not, before the web view starts (the settings show and switch it)
+            #[cfg(target_os = "linux")]
+            let gpu = if linux_gfx(&load_config(&handle)) { "true" } else { "false" };
+            #[cfg(not(target_os = "linux"))]
+            let gpu = "null";
             // Available on every page, also on the server's web app: switch back to the connect page.
             // The key for the app's functions only goes to the top page (Windows runs this script in frames too).
             let init = format!(
-                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }} }}; }})();",
+                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; }})();",
                 nav_key(),
                 app.package_info().version.to_string(),
                 home_url(),
@@ -558,7 +615,8 @@ fn main() {
                     "function (m, p, b, id) { location.href = 'musik-win://offline?k=' + K + '&m=' + encodeURIComponent(m) + '&p=' + encodeURIComponent(p) + '&b=' + encodeURIComponent(b || '') + '&cb=' + id; }"
                 } else {
                     "null"
-                }
+                },
+                gpu
             );
             let wh = app.handle().clone();
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
@@ -617,6 +675,32 @@ fn main() {
                                     let _on = query_param(url, "on") == "1";
                                     #[cfg(windows)]
                                     let _ = wh.run_on_main_thread(move || win::keep_display_on(_on));
+                                }
+                                // Settings > Hardware acceleration (Linux): remembered, then the app starts again with it
+                                #[cfg(target_os = "linux")]
+                                "gpu" => {
+                                    let on = query_param(url, "on") == "1";
+                                    // through the shared settings lock, so the server, the address for on the go and
+                                    // the offline key stay as they are (also if the file cannot be read)
+                                    let changed = update_config(&wh, |c| std::mem::replace(&mut c.gpu, Some(on)) != Some(on));
+                                    match changed {
+                                        Ok(true) => {
+                                            for k in GFX_SET.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+                                                std::env::remove_var(k);
+                                            }
+                                            // with the exit events, so the offline server ends together with this run
+                                            wh.request_restart();
+                                        }
+                                        // already saved like this: an own WEBKIT_DISABLE_COMPOSITING_MODE decides
+                                        Ok(false) => {
+                                            let _ = w.eval("dispatchEvent(new CustomEvent('musik-gpu', { detail: 'env' }))");
+                                        }
+                                        // not saved (no write access to the settings): the switch shows the old state again
+                                        Err(e) => {
+                                            eprintln!("hardware acceleration setting not saved: {e}");
+                                            let _ = w.eval("dispatchEvent(new CustomEvent('musik-gpu', { detail: 'save' }))");
+                                        }
+                                    }
                                 }
                                 // outside links (Discord, Impressum, …) always in the system browser
                                 "open" => open_browser(&query_param(url, "u")),
