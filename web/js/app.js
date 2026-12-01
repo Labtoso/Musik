@@ -5591,11 +5591,11 @@ function watchFsCover() {
   fsFit = new ResizeObserver(() => fitFsCover());
   fsFit.observe(box);
 }
-function openFs(open, fromHistory = false) {
+function openFs(open, fromHistory = false, animate = true) {
   const was = $('#fs').classList.contains('open');
   $('#fs').classList.toggle('open', open);
   // Liquid Glass: the big player grows out of the mini player and melts back into it
-  if (open !== was) fsMorph($('#fs'), open, $('.player'));
+  if (animate && open !== was) fsMorph($('#fs'), open, $('.player'));
   // the big player's bar and times are not kept up to date while it is closed (see renderTime)
   if (open) renderTime();
   if (open) fitFsCover();
@@ -5803,7 +5803,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && chill) c
     setTimeout(() => {
       f.classList.remove('settling');
       f.style.transform = '';
-      if (want !== f.classList.contains('open')) openFs(want);
+      // the swipe already moved the player there, so no Liquid Glass morph on top of it
+      if (want !== f.classList.contains('open')) openFs(want, false, false);
     }, 260);
   };
   document.addEventListener('pointerup', up, true);

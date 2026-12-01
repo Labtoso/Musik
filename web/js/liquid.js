@@ -169,16 +169,21 @@ export function fsMorph(el, open, from) {
   const frames = open
     ? [{ clipPath: small, opacity: 0.5 }, { opacity: 1, offset: 0.35 }, { clipPath: big, opacity: 1 }]
     : [{ clipPath: big, opacity: 1 }, { clipPath: small, opacity: 0.2 }];
-  fsAnim = el.animate(frames, open ? { duration: 480, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' } : { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  // closing keeps its last frame until the styles are back, so the full-size player never flashes up for a frame
+  fsAnim = el.animate(frames, open ? { duration: 480, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' } : { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' });
   // the content inside settles a moment later, as if the glass had to fill first
   if (open) for (const c of el.children) c.animate([{ opacity: 0, transform: 'translateY(26px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'backwards' });
+  const anim = fsAnim;
   const done = () => {
-    el.style.transition = '';
+    // back to the theme's own state while transitions are still off, so the closed player does not slide out a second time
     el.style.transform = '';
     el.style.visibility = '';
-    fsAnim = null;
+    void el.offsetWidth;
+    el.style.transition = '';
+    anim.cancel();
+    if (fsAnim === anim) fsAnim = null;
   };
-  fsAnim.finished.then(done, () => {});
+  anim.finished.then(done, () => {});
 }
 
 // ---------- a newly picked chip, tab or segment lands like a drop: it squashes, overshoots and settles ----------
