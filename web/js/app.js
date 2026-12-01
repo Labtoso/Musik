@@ -2997,7 +2997,7 @@ views.findartist = async (params) => {
   }
   // the lookup takes the place of this stop in the history, so "back" returns to where the name was clicked
   location.replace(to || `#/search?q=${encodeURIComponent(name)}`);
-  return '<div class="loading" role="status"></div>';
+  return `<div class="loading" role="status" aria-label="${t('loadingPage')}"></div>`;
 };
 const relatedCards = (list) => (list || []).map((a) => {
   const id = 'dzartist:' + a.id;
@@ -5000,7 +5000,7 @@ views.spshow = async (params) => {
   const same = (r.shows || []).find((s) => podFold(s.title) === podFold(name));
   if (same) {
     location.replace(`#/podcast/${same.id}`);
-    return '<div class="loading" role="status"></div>';
+    return `<div class="loading" role="status" aria-label="${t('loadingPage')}"></div>`;
   }
   const cid = 'spshow:' + id;
   const cover = spImg(x?.images);
@@ -5184,7 +5184,7 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading" role="status"></div>';
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : `<div class="loading" role="status" aria-label="${t('loadingPage')}"></div>`;
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
