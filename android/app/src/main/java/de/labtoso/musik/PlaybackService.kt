@@ -109,8 +109,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         // same audio session: the equalizer and "same song volume" work on it too
         if (audioSession > 0) t.setAudioSessionId(audioSession)
-        val pick = prefs.getInt("outputId", 0)
-        if (pick != 0) (getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == pick }?.let { t.setPreferredAudioDevice(it) }
+        pickOutput(t)
         t.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
                 if (tail !== t) return
@@ -131,6 +130,13 @@ class PlaybackService : MediaSessionService() {
         tailIndex = p.currentMediaItemIndex
         tailRun = false
         tailAligned = false
+    }
+
+    /** The output picked in the app (null = Android decides), also for the second player. */
+    private fun pickOutput(t: ExoPlayer) {
+        val pick = prefs.getInt("outputId", 0)
+        val dev = if (pick == 0) null else (getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == pick }
+        if (pick == 0 || dev != null) t.setPreferredAudioDevice(dev)
     }
 
     /** Brings the muted second player to the main player's position. */
@@ -241,6 +247,8 @@ class PlaybackService : MediaSessionService() {
             PlaybackService.player?.let { applyVol(it) }
         }
         if (key == "playopts") applyOpts()
+        // another output picked while a song fades out: the fading song moves along
+        if (key == "outputId") tail?.let { pickOutput(it) }
         if (key == "play_pauseOnDisconnect") (session?.player as? ExoPlayer)?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
     }
     /** When headphones or a Bluetooth device went away while music was playing (0 = not the case). */
