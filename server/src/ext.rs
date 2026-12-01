@@ -387,23 +387,27 @@ pub struct Matcher {
     by_title: HashMap<String, Vec<Local>>,
 }
 impl Matcher {
+    /// Never panics: when the tracks can't be read, nothing matches locally.
     pub fn new(db: &Connection) -> Self {
+        Self::try_new(db).unwrap_or_else(|e| {
+            eprintln!("matcher: could not read tracks: {e}");
+            Matcher { by_title: HashMap::new() }
+        })
+    }
+    pub fn try_new(db: &Connection) -> rusqlite::Result<Self> {
         let mut by_title: HashMap<String, Vec<Local>> = HashMap::new();
-        let mut st = db
-            .prepare("SELECT id, title, artist, album_artist, duration FROM tracks")
-            .unwrap();
-        let rows = st
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, f64>(4)?,
-                ))
-            })
-            .unwrap();
-        for (id, title, artist, aa, duration) in rows.filter_map(Result::ok) {
+        let mut st = db.prepare("SELECT id, title, artist, album_artist, duration FROM tracks")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, f64>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, title, artist, aa, duration) = row?;
             let mut artists = artist_tokens(&artist);
             artists.extend(artist_tokens(&aa));
             by_title.entry(norm(&title)).or_default().push(Local {
@@ -412,7 +416,7 @@ impl Matcher {
                 duration,
             });
         }
-        Matcher { by_title }
+        Ok(Matcher { by_title })
     }
     pub fn find(&self, title: &str, artist: &str, duration: f64) -> Option<i64> {
         let cands = self.by_title.get(&norm(title))?;
@@ -488,7 +492,7 @@ fn own_import(db: &Connection, uid: i64, id: i64) -> Result<(), ApiError> {
 /// Replaces the items of an import, inside the caller's transaction: on any error nothing changes
 /// once the caller drops it.
 fn write_items_in(tx: &Connection, id: i64, source: &str, items: &[ItemIn]) -> Result<(), ApiError> {
-    let m = Matcher::new(tx);
+    let m = Matcher::try_new(tx).map_err(crate::api::db_err)?;
     tx.execute("DELETE FROM import_items WHERE import_id = ?", [id])
         .map_err(crate::api::db_err)?;
     for (i, it) in items.iter().take(10000).enumerate() {
