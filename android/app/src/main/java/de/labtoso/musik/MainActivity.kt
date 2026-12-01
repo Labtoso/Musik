@@ -474,11 +474,14 @@ class MainActivity : ComponentActivity() {
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
+            // the crossfade's own switch to exactly this song (taken once): it ran into it, nobody skipped
+            val xfade = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && PlaybackService.crossfadeTo == c.currentMediaItemIndex &&
+                android.os.SystemClock.elapsedRealtime() - PlaybackService.crossfadeAt < 3_000
+            PlaybackService.crossfadeTo = -1
             val r = when {
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "ended"
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
-                // the crossfade moved on to the next song: it ran into it, nobody skipped
-                reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && android.os.SystemClock.elapsedRealtime() - PlaybackService.crossfadeAt < 1_500 -> "ended"
+                xfade -> "ended"
                 else -> "user"
             }
             emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", r))
