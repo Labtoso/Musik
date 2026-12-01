@@ -7,7 +7,7 @@ import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { colorFromUrl } from './dyncolor.js';
-import { lensSettle, morphIn, morphOut } from './liquid.js';
+import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
 
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
@@ -592,7 +592,10 @@ const navBlob = (() => {
   const draw = () => {
     // stretched in the direction of travel, flatter the faster it moves, like a drop of liquid
     const sp = Math.min(Math.abs(v) / 2600, 0.42);
-    const lift = drag?.moved ? 1.14 : 1;
+    // tapped to another tab, the drop lifts off as a lens while it travels and settles back when it lands (iOS 26)
+    const far = Math.min(1, Math.abs(target - x) / 40);
+    nav.classList.toggle('moving', !drag?.moved && far > 0.15);
+    const lift = drag?.moved ? 1.14 : 1 + 0.1 * far;
     blob.style.transform = `translate3d(${x - w / 2}px, -50%, 0) scale(${(1 + sp) * lift}, ${(1 - sp * 0.42) * lift})`;
   };
   const tick = (now) => {
@@ -5601,9 +5604,17 @@ function watchFsCover() {
   fsFit = new ResizeObserver(() => fitFsCover());
   fsFit.observe(box);
 }
-function openFs(open, fromHistory = false) {
+function openFs(open, fromHistory = false, animate = true) {
   const was = $('#fs').classList.contains('open');
   $('#fs').classList.toggle('open', open);
+  // Liquid Glass: the big player grows out of the mini player and melts back into it
+  // a failed morph must never stop the history bookkeeping below
+  if (open !== was) {
+    try {
+      if (animate) fsMorph($('#fs'), open, $('.player'));
+      else fsStop($('#fs'));
+    } catch (e) { console.warn('fsMorph', e); }
+  }
   // the big player's bar and times are not kept up to date while it is closed (see renderTime)
   if (open) renderTime();
   if (open) fitFsCover();
@@ -5812,7 +5823,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && chill) c
     setTimeout(() => {
       f.classList.remove('settling');
       f.style.transform = '';
-      if (want !== f.classList.contains('open')) openFs(want);
+      // the swipe already moved the player there, so no Liquid Glass morph on top of it
+      if (want !== f.classList.contains('open')) openFs(want, false, false);
     }, 260);
   };
   document.addEventListener('pointerup', up, true);
