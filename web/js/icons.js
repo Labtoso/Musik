@@ -2,6 +2,7 @@
 const P = {
   // Green theme on the desktop (Spotify layout)
   libside: '<path d="M4.5 4.5v15M8.5 4.5v15"/><rect x="12" y="4.5" width="8" height="15" rx="1.5"/>',
+  gexpand: '<path d="M14 4.5h5.5V10M19.5 4.5 13.5 10.5M10 19.5H4.5V14M4.5 19.5l6-6"/>',
   libopen: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/>',
   npv: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/><path d="M7 10.5l3 1.75-3 1.75z" fill="currentColor" stroke="none"/>',
   pip: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><rect x="11.5" y="11.5" width="6.5" height="5" rx="1" fill="currentColor" stroke="none"/>',
