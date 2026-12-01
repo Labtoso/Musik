@@ -150,6 +150,9 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
         PlaybackService.player = player
+        // the volume set in the app, also after the process was restarted (not 100 % for the first song)
+        userVol = prefs.getFloat("userVol", 1f).coerceIn(0f, 1f)
+        applyVol(player)
         focus = FocusKeeper(this, player, prefs) { k ->
             if (k != duckK) {
                 duckK = k
