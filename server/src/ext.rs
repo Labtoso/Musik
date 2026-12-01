@@ -344,7 +344,7 @@ pub fn norm(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn fold(c: char) -> char {
+pub(crate) fn fold(c: char) -> char {
     match c {
         'à' | 'á' | 'â' | 'ã' | 'å' | 'ā' => 'a',
         'ä' => 'a',
