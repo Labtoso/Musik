@@ -514,8 +514,9 @@ function lensFilter(id, w, h, r, bezel, scale, split = 0, mag = 1) {
 const glassPanes = (() => {
   // every floating layer is real glass: it bends what lies under its rim (Chromium: Windows app, Android, browsers)
   // [selector, key, frost blur]: bars stay almost clear so the bend at the rim is plainly visible, big sheets frost more for reading
-  // bars are clear glass like Apple's tab bar: you see what lies under them, bent at the rim, only a breath of blur (Sebastian: never just blur)
-  const PANES = [['.bottomnav', 'nav', 2], ['.player', 'player', 2], ['.toast', 'toast', 3], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
+  // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
+  // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
+  const PANES = [['.bottomnav', 'nav', 5], ['.player', 'player', 5], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -530,7 +531,8 @@ const glassPanes = (() => {
       const bezel = Math.max(14, Math.min(30, Math.min(w, h) * 0.34));
       lensFilter('lg-' + key, w, h, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, bezel, bezel * 2.8, 0.07);
     }
-    el.style.backdropFilter = `url(#lg-${key}) blur(${frost}px) saturate(1.8) brightness(1.06)`;
+    // frost first, then the lens: the rim bends the softened colours, so the bend stays sharp instead of being blurred away
+    el.style.backdropFilter = `blur(${frost}px) saturate(1.5) url(#lg-${key}) brightness(1.04)`;
     // a pane that just appeared materialises: its rim bends the light strongly at first and settles into clear glass
     if (!seen.has(el)) {
       seen.add(el);
@@ -547,7 +549,7 @@ const glassPanes = (() => {
     }
   };
   new MutationObserver((list) => {
-    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
+    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
   }).observe(document.body, { childList: true, subtree: true });
   /** Switching to Liquid Glass: every bar materialises at once. */
   const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
