@@ -161,30 +161,43 @@ export function fsMorph(el, open, from) {
   const rad = Math.min(parseFloat(getComputedStyle(from).borderTopLeftRadius) || 28, r.height / 2);
   const small = `inset(${r.top.toFixed(1)}px ${(W - r.right).toFixed(1)}px ${(H - r.bottom).toFixed(1)}px ${r.left.toFixed(1)}px round ${rad}px)`;
   const big = 'inset(0px 0px 0px 0px round 0px)';
-  fsAnim?.cancel();
   const frames = open
     ? [{ clipPath: small, opacity: 0.5 }, { opacity: 1, offset: 0.35 }, { clipPath: big, opacity: 1 }]
     : [{ clipPath: big, opacity: 1 }, { clipPath: small, opacity: 0.2 }];
-  // closing keeps its last frame until the styles are back, so the full-size player never flashes up for a frame
-  fsAnim = el.animate(frames, open ? { duration: 480, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' } : { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' });
+  // a morph that is still running hands over cleanly, so its styles never stay behind
+  fsAnim?.cancel();
+  fsAnim = null;
+  let anim;
+  try {
+    // closing keeps its last frame until the styles are back, so the full-size player never flashes up for a frame
+    anim = el.animate(frames, open ? { duration: 480, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' } : { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' });
+  } catch {
+    fsReset(el);
+    return;
+  }
+  fsAnim = anim;
   // only once the animation runs: the slide of the other themes is held while the shape morphs, visibility stays on until the shape is gone
   el.style.transition = 'none';
   el.style.transform = 'none';
   el.style.visibility = 'visible';
   // the content inside settles a moment later, as if the glass had to fill first
   if (open) for (const c of el.children) c.animate([{ opacity: 0, transform: 'translateY(26px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'backwards' });
-  const anim = fsAnim;
-  const done = () => {
-    // back to the theme's own state while transitions are still off, so the closed player does not slide out a second time
-    // a swipe that is running owns the transform: the swipe clears it when it ends
-    if (!el.classList.contains('dragging') && !el.classList.contains('settling')) el.style.transform = '';
-    el.style.visibility = '';
-    void el.offsetWidth;
-    el.style.transition = '';
+  anim.finished.then(() => {
+    // a newer morph owns the styles now
+    if (fsAnim !== anim) return;
+    fsReset(el);
     anim.cancel();
-    if (fsAnim === anim) fsAnim = null;
-  };
-  anim.finished.then(done, () => {});
+    fsAnim = null;
+  }, () => {});
+}
+
+// back to the theme's own state while transitions are still off, so the closed player does not slide out a second time
+function fsReset(el) {
+  // a swipe that is running owns the transform: the swipe clears it when it ends
+  if (!el.classList.contains('dragging') && !el.classList.contains('settling')) el.style.transform = '';
+  el.style.visibility = '';
+  void el.offsetWidth;
+  el.style.transition = '';
 }
 
 // ---------- a newly picked chip, tab or segment lands like a drop: it squashes, overshoots and settles ----------
