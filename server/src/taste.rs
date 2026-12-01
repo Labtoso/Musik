@@ -68,6 +68,51 @@ fn genre_key(id: u32) -> &'static str {
     GENRES.iter().find(|x| x.1 == id).map(|x| x.0).unwrap_or("")
 }
 
+// ---------- party songs ----------
+//
+// The catalog's artist radio and its playlist search like to throw in Ballermann / après-ski /
+// drinking songs ("Sauflieder"), because they are popular everywhere. They only come up for people
+// who actually listen to them (or while a party playlist is playing).
+
+/// Lower case, accents folded, everything else than letters and digits a space.
+fn plain(s: &str) -> String {
+    let t: String = s.to_lowercase().chars().map(crate::ext::fold).map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    format!(" {} ", t.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Words in a title or album name that mark a party / drinking song (whole words, folded).
+const PARTY_WORDS: &[&str] = &[
+    "ballermann", "mallorca", "malle", "apres ski", "apresski", "oktoberfest", "wiesn", "saufen", "sauflied",
+    "saufi", "schlagerparty", "partyschlager", "bierkonig", "megapark", "karneval", "fasching", "huttengaudi", "huttenparty",
+    "skihutte", "zeltfest", "malle anja",
+];
+/// Artists that make almost only party / drinking songs (folded main artist names).
+const PARTY_ARTISTS: &[&str] = &[
+    "ikke huftgold", "mia julia", "lorenz buffel", "peter wackel", "mickie krause", "jurgen drews", "ina colada", "almklausi",
+    "tim toupet", "markus becker", "dj robin", "schurze", "julian sommer", "mallorca cowboys", "zipfelbuben", "dj otzi",
+    "anton aus tirol", "isi gluck", "honk", "jurgen milski", "willi herren", "michael wendler", "tobee", "stefan sturmer",
+    "matze knop", "melanie muller", "die draufganger", "dorfrocker", "malle anja", "krumel", "lollies", "bierkapitan",
+    "dj mox", "partyshaker",
+];
+
+/// A Ballermann / après-ski / drinking song?
+pub fn is_party(artist: &str, title: &str, album: &str) -> bool {
+    let a = main_artist(artist);
+    if PARTY_ARTISTS.contains(&a.as_str()) {
+        return true;
+    }
+    let text = plain(&format!("{title} {album}"));
+    PARTY_WORDS.iter().any(|w| text.contains(&format!(" {w} ")))
+}
+fn song_is_party(s: &Song) -> bool {
+    is_party(s.v["artist"].as_str().unwrap_or(""), s.v["title"].as_str().unwrap_or(""), s.v["album"].as_str().unwrap_or(""))
+}
+/// A playlist of the catalog made for parties ("Ballermann Hits", "Après Ski 2025", "Sauflieder" …).
+fn party_playlist(title: &str) -> bool {
+    let t = plain(title);
+    is_party("", title, "") || [" party ", " party hits ", " sauf", " feiern ", " schlager "].iter().any(|w| t.contains(w))
+}
+
 // ---------- songs ----------
 
 /// The first named artist: "A, B & C feat. D" → "a".
@@ -81,6 +126,15 @@ pub fn excluded_keys(db: &Connection, user_id: i64) -> HashSet<String> {
         .iter()
         .filter_map(|x| Some(song_key(x.get("artist")?.as_str()?, x.get("title")?.as_str()?)))
         .collect()
+}
+
+/// The catalog's name for an artist is close enough to the asked one ("The Weeknd" ~ "Weeknd",
+/// "Apache 207" ~ "Apache207"), so a search hit is the same artist and not someone else.
+fn names_close(found: &str, asked: &str) -> bool {
+    let (f, a) = (norm(found).replace(' ', ""), norm(asked).replace(' ', ""));
+    let strip = |s: &str| s.strip_prefix("the").map(str::to_string).unwrap_or_else(|| s.to_string());
+    let (f, a) = (strip(&f), strip(&a));
+    !f.is_empty() && !a.is_empty() && (f == a || (a.len() >= 4 && f.starts_with(&a)) || (f.len() >= 4 && a.starts_with(&f)))
 }
 
 pub fn main_artist(a: &str) -> String {
@@ -182,8 +236,9 @@ impl Catalog for Deezer {
     fn find_artist(&self, name: &str) -> Option<ArtistRef> {
         let list = dz_artists(cached(&format!("https://api.deezer.com/search/artist?limit=5&q={}", urlencode(name))));
         let want = norm(name);
-        // the exact name wins, else the first hit (the catalog sorts by fans)
-        list.iter().find(|a| norm(&a.name) == want).or(list.first()).cloned()
+        // the exact name wins, else the first hit (the catalog sorts by fans) if its name is close;
+        // a wrong artist would fill whole rows and mixes with music of a different corner
+        list.iter().find(|a| norm(&a.name) == want).or_else(|| list.first().filter(|a| names_close(&a.name, name))).cloned()
     }
     fn related(&self, id: &str) -> Vec<ArtistRef> {
         dz_artists(cached(&format!("https://api.deezer.com/artist/{id}/related?limit=20")))
@@ -238,6 +293,8 @@ pub struct Taste {
     pub repeat: Vec<(String, f64)>,
     /// genre id → how much of it plays from the own files (genre tags), for the genre mixes
     pub lib_genres: HashMap<u32, f64>,
+    /// party / drinking songs are part of this person's taste (they play or like some)
+    pub party_ok: bool,
 }
 
 impl Taste {
@@ -364,10 +421,55 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
             }
         }
     }
+    imported_playlists(db, user_id, &left_out, &mut t);
+    // party songs only count as taste when some of them were really played or liked
+    let party_songs = t
+        .known
+        .iter()
+        .filter(|(k, _)| t.songs.get(*k).copied().unwrap_or(0.0) > 0.5)
+        .filter(|(_, v)| is_party(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")))
+        .count();
+    let party_artists = t.artists.iter().filter(|(a, s)| **s > 1.5 && PARTY_ARTISTS.contains(&a.as_str())).count();
+    t.party_ok = party_songs >= 3 || party_artists >= 1;
     let mut r: Vec<(String, f64)> = repeat.into_iter().filter(|(_, n)| *n >= 2.0).collect();
     r.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
     t.repeat = r;
     t
+}
+
+/// All imported playlists count towards the taste, each by how much of it is really played:
+/// a playlist that only sits there gives its artists a small push, one that runs every day a big one.
+fn imported_playlists(db: &Connection, user_id: i64, left_out: &HashSet<String>, t: &mut Taste) {
+    let items: Vec<(i64, String, String)> = rows_or_log(
+        db,
+        "SELECT i.id, it.artist, it.title FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? AND it.artist != '' ORDER BY i.id, it.pos",
+        [user_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    );
+    let mut lists: std::collections::BTreeMap<i64, Vec<(String, String)>> = std::collections::BTreeMap::new();
+    for (id, a, ti) in items {
+        let key = song_key(&a, &ti);
+        if !left_out.contains(&key) {
+            lists.entry(id).or_default().push((a, key));
+        }
+    }
+    for list in lists.values() {
+        // how much of this playlist was played lately (plays and likes of its songs, already decayed)
+        let heard: f64 = list.iter().map(|(_, k)| t.songs.get(k).copied().unwrap_or(0.0).max(0.0)).sum();
+        let listened = (heard / (list.len() as f64 * 0.3).clamp(5.0, 40.0)).min(1.0);
+        let w = 0.2 + 1.3 * listened;
+        let mut per_artist: HashMap<String, (String, f64)> = HashMap::new();
+        for (a, _) in list {
+            let e = per_artist.entry(main_artist(a)).or_insert_with(|| (a.clone(), 0.0));
+            e.1 += 1.0;
+        }
+        // in name order, so the first spelling kept for an artist does not depend on HashMap order
+        let mut per_artist: Vec<(String, (String, f64))> = per_artist.into_iter().collect();
+        per_artist.sort_by(|a, b| a.0.cmp(&b.0));
+        for (_, (name, n)) in per_artist {
+            t.add_artist(&name, (w * n.sqrt()).min(4.0));
+        }
+    }
 }
 
 // ---------- scoring + spreading ----------
@@ -379,13 +481,19 @@ struct Cand {
 }
 
 /// What a song is worth to this person right now. None = leave it out.
-fn judge(t: &Taste, s: &Song, now: i64) -> Option<f64> {
+/// `party`: party / drinking songs may come up (they are part of the taste or a party playlist plays).
+fn judge(t: &Taste, s: &Song, now: i64, party: bool) -> Option<f64> {
     let song = t.songs.get(&s.key).copied().unwrap_or(0.0);
     if song <= -1.5 {
         return None; // skipped again and again
     }
+    // a party song nobody here asked for (a song they play themselves always stays)
+    if !party && song <= 0.5 && !t.liked.contains(&s.key) && song_is_party(s) {
+        return None;
+    }
     let art = t.artist_score(&s.artist);
-    let mut v = 0.8 * art + 0.25 * (s.rank / 900_000.0).min(1.0);
+    // the taste decides, popularity only breaks ties (else the same chart hits come up for everyone)
+    let mut v = 0.9 * art + 0.15 * (s.rank / 900_000.0).min(1.0);
     if song < 0.0 {
         v += 0.5 * song; // skipped once
     }
@@ -445,9 +553,12 @@ fn spread(mut pool: Vec<Cand>, limit: usize, per_artist: usize, taken: &mut Hash
 }
 
 fn add_cands(pool: &mut HashMap<String, Cand>, t: &Taste, list: Vec<Song>, weight: f64, now: i64, rng: &mut StdRng) {
+    add_cands_party(pool, t, list, weight, now, rng, t.party_ok)
+}
+fn add_cands_party(pool: &mut HashMap<String, Cand>, t: &Taste, list: Vec<Song>, weight: f64, now: i64, rng: &mut StdRng, party: bool) {
     let n = list.len().max(1) as f64;
     for (i, s) in list.into_iter().enumerate() {
-        let Some(j) = judge(t, &s, now) else { continue };
+        let Some(j) = judge(t, &s, now, party) else { continue };
         // earlier in the catalog's own list = fits better
         let score = weight * (1.0 - 0.5 * i as f64 / n) + j + rng.gen::<f64>() * 0.12;
         match pool.get_mut(&s.key) {
@@ -480,7 +591,12 @@ pub struct Seed {
 
 /// Songs that keep the mood of the last songs: the catalog's radio of their artists, the
 /// artists' best songs and songs of similar artists, scored against the taste.
-pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], exclude: &HashSet<String>, limit: usize, now: i64, seed: u64) -> Vec<Value> {
+///
+/// `context`: the songs of the list that is playing (the playlist or album someone started, without
+/// the songs autoplay added). Its artists steer the radio as much as the last songs, so after a
+/// playlist the music keeps that playlist's style instead of drifting off with one song.
+#[allow(clippy::too_many_arguments)]
+pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], context: &[Seed], exclude: &HashSet<String>, limit: usize, now: i64, seed: u64) -> Vec<Value> {
     let mut rng = StdRng::seed_from_u64(seed);
     // most recent seed counts most
     let mut artists: Vec<(String, f64)> = Vec::new();
@@ -492,18 +608,46 @@ pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], exclude: &HashSet<Str
         let w = 1.0 / (1.0 + i as f64 * 0.5);
         match artists.iter_mut().find(|a| main_artist(&a.0) == k) {
             Some(a) => a.1 += w * 0.5,
-            None => artists.push((s.artist.split([',', '&']).next().unwrap_or("").trim().to_string(), w)),
+            None => artists.push((first_name(&s.artist), w)),
         }
     }
     artists.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     artists.truncate(3);
+    // the playlist: how often each artist is in it
+    let mut ctx: HashMap<String, (String, f64)> = HashMap::new();
+    for s in context {
+        let k = main_artist(&s.artist);
+        if !k.is_empty() {
+            ctx.entry(k).or_insert_with(|| (first_name(&s.artist), 0.0)).1 += 1.0;
+        }
+    }
+    let ctx_max = ctx.values().fold(0.0f64, |m, v| m.max(v.1));
+    let party_ctx = !context.is_empty() && context.iter().filter(|s| is_party(&s.artist, &s.title, "")).count() * 5 >= context.len();
+    if context.len() >= 6 {
+        // a real playlist: its main artists join the seeds, the last songs count a little less
+        for a in artists.iter_mut() {
+            a.1 *= 0.7;
+        }
+        let mut top: Vec<(&String, &(String, f64))> = ctx.iter().collect();
+        top.sort_by(|a, b| b.1 .1.partial_cmp(&a.1 .1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(b.0)));
+        // a few of the playlist's artists, picked by how often they are in it, a bit different each time
+        let mut picks: Vec<(String, f64)> = top.iter().take(12).map(|(_, (n, c))| (n.clone(), c / ctx_max * (0.6 + 0.4 * rng.gen::<f64>()))).collect();
+        picks.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        for (n, w) in picks {
+            if artists.len() >= 5 {
+                break;
+            }
+            if !artists.iter().any(|a| main_artist(&a.0) == main_artist(&n)) {
+                artists.push((n, 0.5 + 0.5 * w));
+            }
+        }
+    }
     if artists.is_empty() {
         return vec![];
     }
     let found: Vec<Option<ArtistRef>> =
         parallel(artists.iter().map(|(n, _)| Box::new(move || cat.find_artist(n)) as Box<dyn FnOnce() -> _ + Send>).collect());
     let mut jobs: Vec<Box<dyn FnOnce() -> (f64, Vec<Song>) + Send>> = Vec::new();
-    let mut related_of_first = Vec::new();
     for (i, a) in found.iter().enumerate() {
         let Some(a) = a.clone() else { continue };
         let w = artists[i].1;
@@ -511,18 +655,41 @@ pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], exclude: &HashSet<Str
         jobs.push(Box::new(move || (1.0 * w, cat.radio(&id))));
         let id = a.id.clone();
         jobs.push(Box::new(move || (0.55 * w, cat.top(&id).into_iter().take(6).collect())));
-        if related_of_first.is_empty() {
-            related_of_first = cat.related(&a.id);
+    }
+    // similar artists of three of them: more songs, and the "corner" the radio has to stay in.
+    // After a playlist the corner is the playlist's: its most frequent artists come first, and an
+    // artist that is in it only once (or not at all) does not widen it.
+    let ctx_n = |a: &ArtistRef| ctx.get(&main_artist(&a.name)).map(|x| x.1).unwrap_or(0.0);
+    let mut corner: Vec<&ArtistRef> = found.iter().flatten().collect();
+    if context.len() >= 6 {
+        // a playlist where every artist is in it once: then all of the found ones span the corner
+        if corner.iter().any(|a| ctx_n(a) >= 2.0) {
+            corner.retain(|a| ctx_n(a) >= 2.0);
+        }
+        corner.sort_by(|a, b| ctx_n(b).partial_cmp(&ctx_n(a)).unwrap_or(std::cmp::Ordering::Equal));
+    }
+    let ids: Vec<String> = corner.iter().take(3).map(|a| a.id.clone()).collect();
+    let related: Vec<Vec<ArtistRef>> = parallel(ids.iter().map(|id| Box::new(move || cat.related(id)) as Box<dyn FnOnce() -> _ + Send>).collect());
+    let mut near: HashSet<String> = corner.iter().map(|a| main_artist(&a.name)).collect();
+    near.extend(ctx.keys().cloned());
+    let mut more: Vec<ArtistRef> = Vec::new();
+    for (i, list) in related.iter().enumerate() {
+        near.extend(list.iter().take(15).map(|r| main_artist(&r.name)));
+        // the first artist gets five similar ones, the others two each
+        for r in list.iter().take(if i == 0 { 5 } else { 2 }) {
+            if !more.iter().any(|m| m.id == r.id) {
+                more.push(r.clone());
+            }
         }
     }
-    for r in related_of_first.iter().take(5) {
-        let id = r.id.clone();
-        jobs.push(Box::new(move || (0.7, cat.top(&id).into_iter().take(4).collect())));
+    for r in more {
+        jobs.push(Box::new(move || (0.7, cat.top(&r.id).into_iter().take(4).collect())));
     }
     let lists = parallel(jobs);
+    let party = t.party_ok || party_ctx;
     let mut pool: HashMap<String, Cand> = HashMap::new();
     for (w, l) in lists {
-        add_cands(&mut pool, t, l, w, now, &mut rng);
+        add_cands_party(&mut pool, t, l, w, now, &mut rng, party);
     }
     // the songs that just played: not again
     let mut taken: HashSet<String> = exclude.clone();
@@ -537,10 +704,22 @@ pub fn radio(cat: &dyn Catalog, t: &Taste, seeds: &[Seed], exclude: &HashSet<Str
             if seed_artists.contains(&c.s.artist) {
                 c.score -= 0.25;
             }
+            if let Some((_, n)) = ctx.get(&c.s.artist) {
+                // an artist of the playlist: fits for sure
+                c.score += 0.3 * (n / 3.0).min(1.0);
+            } else if near.len() >= 5 && !near.contains(&c.s.artist) {
+                // nobody in the playlist or around it: a different style
+                c.score -= 0.45;
+            }
             c
         })
         .collect();
     spread(pool, limit, 2, &mut taken).into_iter().map(|s| s.v).collect()
+}
+
+/// "A, B & C" → "A".
+fn first_name(artist: &str) -> String {
+    artist.split([',', '&']).next().unwrap_or("").trim().to_string()
 }
 
 // ---------- start page ----------
@@ -823,6 +1002,10 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
     let mut seen_p = HashSet::new();
     for l in pls {
         for p in l {
+            // the playlist search likes party compilations ("Ballermann Hits 2025" with one song of the artist)
+            if !t.party_ok && party_playlist(p["title"].as_str().unwrap_or("")) {
+                continue;
+            }
             if seen_p.insert(p["id"].to_string()) {
                 playlists.push(p);
             }
@@ -881,7 +1064,7 @@ pub fn as_catalog(v: &Value) -> Value {
     })
 }
 
-/// { seeds: [{title, artist}], exclude: ["artist|title" or song keys], limit }
+/// { seeds: [{title, artist}], context: [{title, artist}], exclude: ["artist|title" or song keys], limit }
 async fn radio_route(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     let b: Value = body_json(req).await?;
     let seeds: Vec<Seed> = b["seeds"]
@@ -916,6 +1099,18 @@ async fn radio_route(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R 
             Some(song_key(a, ti))
         })
         .collect();
+    // the list that is playing (playlist, album …): up to 300 of its songs
+    let context: Vec<Seed> = b["context"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .take(300)
+        .filter_map(|s| {
+            let (a, ti) = (s["artist"].as_str()?.trim(), s["title"].as_str().unwrap_or("").trim());
+            (!a.is_empty()).then(|| Seed { artist: a.chars().take(200).collect(), title: ti.chars().take(200).collect() })
+        })
+        .collect();
     let limit = b["limit"].as_u64().unwrap_or(15).clamp(1, 50) as usize;
     let now = now_ms();
     let uid = u.id;
@@ -924,7 +1119,7 @@ async fn radio_route(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R 
             let db = st.db.lock().unwrap();
             taste(&db, Some(&st.rec), uid, now)
         };
-        radio(&Deezer, &t, &seeds, &exclude, limit, now, now as u64)
+        radio(&Deezer, &t, &seeds, &context, &exclude, limit, now, now as u64)
     })
         .await
         .map_err(|_| ApiError::new(500, "internal"))?;
@@ -1056,7 +1251,7 @@ mod tests {
         let d = db();
         let t = taste(&d, None, 1, NOW);
         let seeds = [Seed { artist: "Rocker".into(), title: "Rocker Song 0".into() }];
-        let out = radio(&Fake, &t, &seeds, &HashSet::new(), 15, NOW, 1);
+        let out = radio(&Fake, &t, &seeds, &[], &HashSet::new(), 15, NOW, 1);
         assert_eq!(out.len(), 15);
         let arts: Vec<String> = out.iter().map(|v| main_artist(v["artist"].as_str().unwrap())).collect();
         assert!(arts.iter().all(|a| corner(a) == corner("rocker")), "{arts:?}");
@@ -1077,7 +1272,7 @@ mod tests {
         play(&d, "Indie", "Indie Song 0", "complete", 200.0, NOW - 3_600_000);
         let t = taste(&d, None, 1, NOW);
         let seeds = [Seed { artist: "Rocker".into(), title: "Rocker Song 1".into() }];
-        let out = radio(&Fake, &t, &seeds, &HashSet::new(), 30, NOW, 2);
+        let out = radio(&Fake, &t, &seeds, &[], &HashSet::new(), 30, NOW, 2);
         let keys: Vec<String> = out.iter().map(|v| song_key(v["artist"].as_str().unwrap(), v["title"].as_str().unwrap())).collect();
         assert!(!keys.contains(&song_key("Stoner", "Stoner Song 0")));
         assert!(!keys.contains(&song_key("Indie", "Indie Song 0")));
@@ -1095,7 +1290,7 @@ mod tests {
         }
         let t = taste(&d, None, 1, NOW);
         let seeds = [Seed { artist: "Rocker".into(), title: "Rocker Song 0".into() }];
-        let out = radio(&Fake, &t, &seeds, &HashSet::new(), 10, NOW, 3);
+        let out = radio(&Fake, &t, &seeds, &[], &HashSet::new(), 10, NOW, 3);
         let grunge = out.iter().take(5).filter(|v| v["artist"] == "Grunge").count();
         assert!(grunge >= 2, "{out:?}");
     }
@@ -1150,5 +1345,108 @@ mod tests {
         assert_eq!(v2["cold"], true);
         assert!(!v2["mixes"].as_array().unwrap().is_empty());
         assert_eq!(corner(v2["mixes"][0]["tracks"][0]["artist"].as_str().unwrap()), corner("jazzman"));
+    }
+
+    /// The rock corner's radio, with drinking songs mixed in like the real catalog does.
+    struct Partying;
+    impl Catalog for Partying {
+        fn find_artist(&self, name: &str) -> Option<ArtistRef> {
+            Fake.find_artist(name)
+        }
+        fn related(&self, id: &str) -> Vec<ArtistRef> {
+            Fake.related(id)
+        }
+        fn top(&self, id: &str) -> Vec<Song> {
+            Fake.top(id)
+        }
+        fn radio(&self, id: &str) -> Vec<Song> {
+            let mut v = vec![song("Ikke Hüftgold", "Dicke Titten, Kartoffelsalat", 900_000.0), song("DJ Party", "Layla (Ballermann Mix)", 900_000.0)];
+            v.extend(Fake.radio(id));
+            v
+        }
+        fn genre_artists(&self, g: u32) -> Vec<ArtistRef> {
+            Fake.genre_artists(g)
+        }
+        fn playlists(&self, _q: &str) -> Vec<Value> {
+            vec![json!({ "id": "1", "title": "Ballermann Hits 2025" }), json!({ "id": "2", "title": "Rock Classics" })]
+        }
+    }
+
+    #[test]
+    fn party_songs_only_for_party_people() {
+        assert!(is_party("Mickie Krause", "Schatzi schenk mir ein Foto", ""));
+        assert!(is_party("Someone", "Song", "Après Ski Hits 2025"));
+        assert!(is_party("x", "Malle ist nur einmal im Jahr", ""));
+        assert!(!is_party("Linkin Park", "Numb", "Meteora"));
+        assert!(!is_party("x", "Mallets", "Malleable"));
+        let d = db();
+        play(&d, "Rocker", "Rocker Song 2", "complete", 200.0, NOW - DAY);
+        let t = taste(&d, None, 1, NOW);
+        assert!(!t.party_ok);
+        let seeds = [Seed { artist: "Rocker".into(), title: "Rocker Song 0".into() }];
+        let out = radio(&Partying, &t, &seeds, &[], &HashSet::new(), 20, NOW, 4);
+        assert!(out.iter().all(|v| !is_party(v["artist"].as_str().unwrap(), v["title"].as_str().unwrap(), "")), "{out:?}");
+        let v = for_you(&Partying, &t, &[], 1, NOW, true);
+        let pl: Vec<&str> = v["playlists"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
+        assert_eq!(pl, ["Rock Classics"]);
+        for key in ["discover", "rows"] {
+            assert!(!v[key].to_string().contains("Ikke"), "{key}: {}", v[key]);
+        }
+        // a party playlist is playing: then they fit
+        let ctx: Vec<Seed> = (0..6).map(|i| Seed { artist: "Mickie Krause".into(), title: format!("Party {i}") }).collect();
+        let out = radio(&Partying, &t, &seeds, &ctx, &HashSet::new(), 20, NOW, 4);
+        assert!(out.iter().any(|v| v["artist"] == "Ikke Hüftgold"), "{out:?}");
+        // someone who plays them: they fit too
+        for i in 0..3 {
+            play(&d, "Mia Julia", &format!("Malle Song {i}"), "complete", 200.0, NOW - 2 * DAY);
+        }
+        assert!(taste(&d, None, 1, NOW).party_ok);
+    }
+
+    #[test]
+    fn autoplay_keeps_the_playlist_style() {
+        let d = db();
+        let t = taste(&d, None, 1, NOW);
+        // a rock playlist whose last song happens to be pop
+        let mut ctx: Vec<Seed> = Vec::new();
+        for a in ["Rocker", "Stoner", "Indie", "Grunge"] {
+            for i in 0..2 {
+                ctx.push(Seed { artist: a.into(), title: format!("{a} Song {i}") });
+            }
+        }
+        ctx.push(Seed { artist: "Popstar".into(), title: "Popstar Song 0".into() });
+        let seeds = [Seed { artist: "Popstar".into(), title: "Popstar Song 0".into() }];
+        let ex: HashSet<String> = ctx.iter().map(|s| song_key(&s.artist, &s.title)).collect();
+        let out = radio(&Fake, &t, &seeds, &ctx, &ex, 12, NOW, 5);
+        let rock = out.iter().filter(|v| corner(v["artist"].as_str().unwrap()) == corner("rocker")).count();
+        assert!(rock * 3 >= out.len() * 2, "mostly rock: {out:?}");
+        // without the playlist only the last song counts (old behaviour)
+        let out = radio(&Fake, &t, &seeds, &[], &HashSet::new(), 12, NOW, 5);
+        assert!(out.iter().all(|v| corner(v["artist"].as_str().unwrap()) == corner("popstar")));
+    }
+
+    #[test]
+    fn imported_playlists_count_by_listening() {
+        let d = db();
+        d.execute_batch(
+            "INSERT INTO imports (id, user_id, source, name, created, updated) VALUES (1,1,'spotify','a',0,0),(2,1,'spotify','b',0,0);",
+        )
+        .unwrap();
+        for i in 0..10 {
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist) VALUES (1, ?, 'spotify', ?, 'Jazzman')", params![i, format!("Jazzman Song {i}")]).unwrap();
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist) VALUES (2, ?, 'spotify', ?, 'Sax')", params![i, format!("Sax Song {i}")]).unwrap();
+        }
+        // playlist 2 is played a lot
+        for i in 0..10 {
+            play(&d, "Sax", &format!("Sax Song {i}"), "complete", 200.0, NOW - DAY);
+        }
+        let t = taste(&d, None, 1, NOW);
+        let jazz = t.artists.get("jazzman").copied().unwrap_or(0.0);
+        assert!(jazz > 0.4, "imported but unplayed still counts a little: {jazz}");
+        // Sax: 10 plays + a big push from the played playlist
+        assert!(t.artists["sax"] > 10.0 + 3.0, "{:?}", t.artists);
+        assert!(t.top_artists(2).contains(&"Jazzman".to_string()));
+        // a song left out of the taste profile does not count through the import either
+        assert!(names_close("Apache207", "Apache 207") && names_close("The Weeknd", "Weeknd") && !names_close("Mia Julia", "Mia"));
     }
 }
