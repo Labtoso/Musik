@@ -5237,6 +5237,12 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
+  // leaving the search: a search still on its way must not keep its spoken text behind
+  if (state.prevRoute === 'search' && state.route !== 'search') {
+    searchSeq++;
+    clearTimeout(searchTimer);
+    srDone('searching');
+  }
   if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
   try {
