@@ -171,6 +171,9 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightStatusBars = false
                     isAppearanceLightNavigationBars = false
                 }
+                // and dark strips under them (only visible in the wide layout) until the page reports its colours
+                statusStrip.setBackgroundColor(Color.parseColor("#111214"))
+                navStrip.setBackgroundColor(Color.parseColor("#111214"))
                 trustedPage = url != null && isTrusted(Uri.parse(url))
                 // a new page never inherits "screen stays on" from the room of the page before
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

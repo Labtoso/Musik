@@ -1897,7 +1897,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 .ce-chip.on { background: var(--text); color: var(--bg); }
 @media (max-width: 520px) {
   .modal-wrap:has(.modal.ce) { padding: 0; align-items: stretch; }
-  .modal.ce { width: 100%; max-height: none; height: 100%; border-radius: 0; }
+  .modal.ce { width: 100%; max-height: none; height: 100%; border-radius: 0; padding: var(--safe-t, 0px) 0 var(--safe-b, 0px); }
   .ce-stage { padding: 4px 34px 12px; }
   .ce-panel { flex: 1; }
 }
