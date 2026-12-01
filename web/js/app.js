@@ -2676,9 +2676,19 @@ function topPick(q, { songs, artists, albums, playlists, shows }) {
   }
   return null;
 }
+/** the loader of the app start; screen readers hear its text through the live region #srlive that is always in the page */
+function loaderHtml(key, small = false) {
+  srSay(t(key));
+  return `<div class="loading${small ? ' sm' : ''}" aria-hidden="true"></div>`;
+}
+function srSay(text) {
+  const el = document.getElementById('srlive');
+  if (el && el.textContent !== text) el.textContent = text;
+}
 function drawSearch(box, loading, done = false) {
   const d = state.search;
   if (!d || !$('#results')) return;
+  srSay('');
   const cat = d.cat || { tracks: [], artists: [], albums: [], playlists: [] };
   // Spotify / catalog songs first (names and covers like on Spotify), YouTube Music songs after (same song only once)
   const key = (x) => norm(`${artistName(x).split(',')[0]} ${x.title}`);
@@ -2696,7 +2706,7 @@ function drawSearch(box, loading, done = false) {
     box.innerHTML = d.note
       ? `<div class="noresult"><h3>${t(d.note)}</h3><div class="stack"><a class="btn primary" href="#/sources">${t('spotifyConnect')}</a></div></div>`
       : loading || !done
-        ? `<div class="loading sm" role="status" aria-label="${t('searching')}"></div>`
+        ? loaderHtml('searching', true)
         : `<div class="noresult"><h3>${t('noResultsFor', { q: esc(d.q) })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
     return;
   }
@@ -2997,7 +3007,7 @@ views.findartist = async (params) => {
   }
   // the lookup takes the place of this stop in the history, so "back" returns to where the name was clicked
   location.replace(to || `#/search?q=${encodeURIComponent(name)}`);
-  return `<div class="loading" role="status" aria-label="${t('loadingPage')}"></div>`;
+  return loaderHtml('loadingPage');
 };
 const relatedCards = (list) => (list || []).map((a) => {
   const id = 'dzartist:' + a.id;
@@ -3576,7 +3586,7 @@ function addSongsDialog(id) {
   const search = async (q) => {
     const my = ++seq;
     if (!q.trim()) return (box.innerHTML = `<p class="muted small">${t('addSongsHint')}</p>`);
-    box.innerHTML = `<div class="loading sm" role="status" aria-label="${t('searching')}"></div>`;
+    box.innerHTML = loaderHtml('searching', true);
     const [mine, cat] = await Promise.all([
       get('/api/tracks?limit=20&q=' + encodeURIComponent(q)).then((r) => r.items || []).catch(() => []),
       (spotify.connected() ? searchSpotifyAll(q).then((r) => (r?.tracks || []).map(extTrack)) : Promise.reject())
@@ -3584,6 +3594,7 @@ function addSongsDialog(id) {
         .catch(() => [])
     ]);
     if (my !== seq) return;
+    srSay('');
     const seen = new Set();
     found = [...mine, ...cat].filter((x) => {
       const k = norm(`${artistName(x)} ${x.title}`);
@@ -5000,7 +5011,7 @@ views.spshow = async (params) => {
   const same = (r.shows || []).find((s) => podFold(s.title) === podFold(name));
   if (same) {
     location.replace(`#/podcast/${same.id}`);
-    return `<div class="loading" role="status" aria-label="${t('loadingPage')}"></div>`;
+    return loaderHtml('loadingPage');
   }
   const cid = 'spshow:' + id;
   const cover = spImg(x?.images);
@@ -5184,7 +5195,7 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : `<div class="loading" role="status" aria-label="${t('loadingPage')}"></div>`;
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
@@ -5196,6 +5207,7 @@ async function render() {
       return;
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
+    srSay('');
     main.innerHTML = html;
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
@@ -5216,6 +5228,7 @@ async function render() {
     }
   } catch (e) {
     if (seq !== renderSeq) return;
+    srSay('');
     main.innerHTML = `<p class="muted empty">${esc(errorText(e))}</p>`;
   }
 }
