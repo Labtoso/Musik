@@ -90,6 +90,12 @@ class PlaybackService : MediaSessionService() {
             if (PlaybackService.player?.isPlaying == true) ui.postDelayed(this, 10_000)
         }
     }
+    /** Hands the player's state to the Glyph lights (the player may only be asked on this thread). */
+    private fun glyphSync() {
+        val p = PlaybackService.player ?: return
+        val d = p.duration
+        GlyphLights.player(p.isPlaying, p.currentPosition, if (d == C.TIME_UNSET) 0L else d, p.playbackParameters.speed)
+    }
     private val eqListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "eq") applyEq()
         if (key == "userVol") {
@@ -202,16 +208,22 @@ class PlaybackService : MediaSessionService() {
                     player.prepare()
                 }
                 saveSpot()
+                if (mediaItem != null && reason != androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) GlyphLights.newSong()
+                glyphSync()
             }
+            override fun onPlaybackStateChanged(playbackState: Int) = glyphSync()
+            override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = glyphSync()
             override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK || reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
                     VizTap.seeked()
                     saveSpot()
                 }
+                glyphSync()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) = handleError(player, error)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 VizTap.playing(isPlaying)
+                glyphSync()
                 ui.removeCallbacks(spotTick)
                 if (!isPlaying) {
                     saveSpot()
@@ -228,6 +240,8 @@ class PlaybackService : MediaSessionService() {
         (getSystemService(Context.AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(deviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         applyEq()
         applyOpts()
+        // the lights on the back of Nothing phones (does nothing on other phones or when switched off)
+        GlyphLights.start(this)
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -388,6 +402,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         saveSpot()
         ui.removeCallbacks(spotTick)
+        GlyphLights.stop()
         audioSession = 0
         player = null
         prefs.unregisterOnSharedPreferenceChangeListener(eqListener)
