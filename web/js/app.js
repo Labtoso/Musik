@@ -2690,7 +2690,7 @@ function drawSearch(box, loading, done = false) {
     box.innerHTML = d.note
       ? `<div class="noresult"><h3>${t(d.note)}</h3><div class="stack"><a class="btn primary" href="#/sources">${t('spotifyConnect')}</a></div></div>`
       : loading || !done
-        ? `<p class="muted small">${t('searching')}</p>`
+        ? `<div class="loading sm" role="status" aria-label="${t('searching')}"></div>`
         : `<div class="noresult"><h3>${t('noResultsFor', { q: esc(d.q) })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
     return;
   }
@@ -2991,7 +2991,7 @@ views.findartist = async (params) => {
   }
   // the lookup takes the place of this stop in the history, so "back" returns to where the name was clicked
   location.replace(to || `#/search?q=${encodeURIComponent(name)}`);
-  return '<div class="loading"></div>';
+  return '<div class="loading" role="status"></div>';
 };
 const relatedCards = (list) => (list || []).map((a) => {
   const id = 'dzartist:' + a.id;
@@ -3570,7 +3570,7 @@ function addSongsDialog(id) {
   const search = async (q) => {
     const my = ++seq;
     if (!q.trim()) return (box.innerHTML = `<p class="muted small">${t('addSongsHint')}</p>`);
-    box.innerHTML = `<p class="muted small">${t('searching')}</p>`;
+    box.innerHTML = `<div class="loading sm" role="status" aria-label="${t('searching')}"></div>`;
     const [mine, cat] = await Promise.all([
       get('/api/tracks?limit=20&q=' + encodeURIComponent(q)).then((r) => r.items || []).catch(() => []),
       (spotify.connected() ? searchSpotifyAll(q).then((r) => (r?.tracks || []).map(extTrack)) : Promise.reject())
@@ -4994,7 +4994,7 @@ views.spshow = async (params) => {
   const same = (r.shows || []).find((s) => podFold(s.title) === podFold(name));
   if (same) {
     location.replace(`#/podcast/${same.id}`);
-    return '<div class="loading"></div>';
+    return '<div class="loading" role="status"></div>';
   }
   const cid = 'spshow:' + id;
   const cover = spImg(x?.images);
@@ -5178,7 +5178,7 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading"></div>';
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading" role="status"></div>';
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
