@@ -7833,7 +7833,7 @@ function appVersion() {
   if (window.musikDesktop?.version) return { kind: 'desktop', v: window.musikDesktop.version };
   return null;
 }
-/** Newest version for this app: the desktop app has its own number, the phone app follows the release. */
+/** Newest version for this app: desktop, phone and server share the release number. */
 const appLatestOf = (u, app) => (app?.kind === 'desktop' && u?.desktop ? u.desktop : u?.latest);
 const vNewer = (a, b) => {
   const p = (x) => String(x || '0').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -7867,7 +7867,6 @@ async function renderUpdates(force) {
     else if (u.how === 'self') srvAction = `<button class="btn primary" data-updserver>${t('updNow')}</button>`;
     else srvAction = `<span class="muted small">${t('upd_' + u.how)}</span>`;
   }
-  // the desktop app has its own version (its file only changes when the app itself changes)
   const appLatest = appLatestOf(u, app);
   const appAvail = app && appLatest && vNewer(appLatest, app.v);
   // the app first, then the server: a new server can expect things an old app does not have yet
@@ -7875,8 +7874,7 @@ async function renderUpdates(force) {
   const both = appAvail && u.available && u.admin && u.how === 'self';
   box.innerHTML =
     (both ? `<div class="upd-row upd-all"><div><b>${t('updAll')}</b><span class="muted small">${t('updAllHint')}</span></div><button class="btn primary" data-updall>${t('updAllBtn')}</button></div>` : '') +
-    // desktop and phone always show the same number: an up-to-date desktop app shows the release it belongs to
-    (app ? row(t(app.kind === 'android' ? 'updAndroid' : 'updDesktop'), app.kind === 'desktop' && !appAvail && latest && vNewer(latest, app.v) ? latest : app.v, appAvail, appAvail ? `<button class="btn ${both ? '' : 'primary'}" data-updapp>${t('updNow')}</button>` : '', appLatest) : '') +
+    (app ? row(t(app.kind === 'android' ? 'updAndroid' : 'updDesktop'), app.v, appAvail, appAvail ? `<button class="btn ${both ? '' : 'primary'}" data-updapp>${t('updNow')}</button>` : '', appLatest) : '') +
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
@@ -7964,8 +7962,8 @@ async function updateFlow() {
     }
     return;
   }
-  // the desktop app has its own version number, the update bar below covers it
-  if (app.kind !== 'desktop' && vNewer(info.version, app.v)) {
+  // desktop and phone share the release number, so both are pointed to the update when the server is newer
+  if (vNewer(info.version, app.v)) {
     const bar = document.createElement('div');
     bar.className = 'updbar';
     bar.innerHTML = `${icon('download')}<span><b>${t('updAppOld')}</b> ${t('updAppOldHint', { app: app.v, server: info.version })}</span><button class="btn sm primary" data-updapp>${t('updNow')}</button><button class="icon-btn sm" data-x title="${t('close')}">${icon('close')}</button>`;
