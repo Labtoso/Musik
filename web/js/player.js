@@ -21,6 +21,9 @@ const spotifyReady = () => {
 
 export const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
+/** A tenth of a second of silence (8 kHz, 8 bit mono), to let a browser play after one tap. */
+const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAAA' + 'gICA'.repeat(266) + 'gIA==';
+
 class HtmlEngine extends EventTarget {
   constructor() {
     super();
@@ -146,6 +149,21 @@ class HtmlEngine extends EventTarget {
     }));
     this.adapters[kind] = ad;
     return ad;
+  }
+  /** Inside a tap: browsers that want a tap for every sound (Echo Show, TVs) let this player play by itself from now on. */
+  unlock() {
+    const a = this.audio;
+    if (this.#graph()) this.ctx.resume?.().catch(() => {});
+    if (a.src || !a.paused) return;
+    a.muted = true;
+    a.src = SILENT_WAV;
+    const done = () => {
+      a.pause();
+      a.muted = false;
+      a.removeAttribute('src');
+      a.load();
+    };
+    a.play().then(done, () => (a.muted = false));
   }
   // ---------- equalizer (WebAudio, only for songs from the server) ----------
   /** WebAudio chain, built on first use: source -> preamp -> 10 filters -> analyser -> speakers. */
@@ -1084,6 +1102,10 @@ export class Player extends EventTarget {
     return false;
   }
   /** Android: the player starts copying its sound for the visualizer (no permission); elsewhere nothing to do. */
+  /** See HtmlEngine.unlock (not needed in the Android app, its player is native). */
+  unlockAudio() {
+    if (!this.native) this.#html().unlock();
+  }
   startViz() {
     if (this.native) {
       try {

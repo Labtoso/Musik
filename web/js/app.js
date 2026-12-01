@@ -7666,6 +7666,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-dispgo]')) {
     dispArmed = true;
     // inside the tap: the browser allows sound and the visualizer's audio reading from now on
+    try { localPlayer?.unlockAudio?.(); } catch {}
     try { localPlayer?.startViz?.(); } catch {}
     document.documentElement.requestFullscreen?.().catch(() => {});
     try { window.MusikAndroid?.keepAwake?.(true); } catch {}
