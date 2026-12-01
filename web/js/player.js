@@ -264,7 +264,11 @@ class HtmlEngine extends EventTarget {
               this.active?.stop?.();
               this.active = dz;
               dz.setVolume?.(this.volume);
-              return dz.load(it.ext.id, pos, autoplay, it.ext.url).catch(() => {
+              return dz
+                .load(it.ext.id, pos, this.want, it.ext.url)
+                // paused while the preview was loading
+                .then(() => mine() && !this.want && dz.pause())
+                .catch(() => {
                 if (!mine()) return;
                 this.#emit('error', { message: setup ? code : 'song_not_on_ytm' });
                 this.#emit('playing', { playing: false });
@@ -275,7 +279,7 @@ class HtmlEngine extends EventTarget {
               const sp = this.#adapter('spotify');
               this.active = sp;
               sp.setVolume?.(this.volume);
-              return sp.load(it.ext.id, pos, autoplay);
+              return sp.load(it.ext.id, pos, this.want).then(() => mine() && !this.want && sp.pause());
             }
             this.#emit('error', { message: code });
             if (setup) {
