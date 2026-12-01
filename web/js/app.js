@@ -2695,24 +2695,23 @@ function topPick(q, { songs, artists, albums, playlists, shows }) {
 }
 /** the loader of the app start; screen readers hear its text through the live region #srlive that is always in the page */
 function loaderHtml(key, small = false) {
-  srSay(t(key));
+  srSay(t(key), key);
   return `<div class="loading${small ? ' sm' : ''}" aria-hidden="true"></div>`;
 }
 let srTimer = 0;
-let srPending = '';
-function srSay(text) {
+let srKey = ''; // which kind of loading the spoken text belongs to (kept by key, so a language switch does not matter)
+function srSay(text, key = '') {
   const el = document.getElementById('srlive');
   if (!el) return;
   // emptied first and filled a moment later, so the same text is read again; a newer call cancels the pending one
   clearTimeout(srTimer);
   el.textContent = '';
-  srPending = text;
-  if (text) srTimer = setTimeout(() => ((el.textContent = text), (srPending = '')), 50);
+  srKey = text ? key : '';
+  if (text) srTimer = setTimeout(() => (el.textContent = text), 50);
 }
 /** clears the spoken text only while it still belongs to this kind of loading (a page load running at the same time keeps its own) */
 function srDone(key) {
-  const el = document.getElementById('srlive');
-  if (el && (el.textContent || srPending) === t(key)) srSay('');
+  if (srKey === key) srSay('');
 }
 function drawSearch(box, loading, done = false) {
   const d = state.search;
