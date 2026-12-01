@@ -1497,8 +1497,19 @@ document.addEventListener('click', (e) => {
     const ok = tracks.filter((x) => !x._off);
     player.playList(ok, ok.indexOf(tr), { shuffle: player.shuffled, pin: true });
     gCtx = { queue: player.queue, name: listEl.closest('#view') ? $('#view .detail-head h1')?.textContent || '' : '' };
+    // a song started from the page's own list (album, playlist, mix, ...): its big play button turns to pause, like Spotify
+    const key = listEl.closest('#view') && pageListKey(tr);
+    if (key) markSource(location.hash + '|' + key);
   }
 });
+/** The key of the page list (the one its big play button plays) that holds this song, if any. */
+function pageListKey(tr) {
+  for (const b of document.querySelectorAll('#view [data-playkey]')) {
+    const l = state.detail?.[b.dataset.playkey];
+    if (l?.length && (l.includes(tr) || (tr.id != null && l.some((x) => x.id === tr.id)))) return b.dataset.playkey;
+  }
+  return '';
+}
 
 const SRC_SHORT = { youtube: 'YT', ytmusic: 'YTM', spotify: 'SP', soundcloud: 'SC', deezer: 'DZ', files: 'TXT', local: 'LOK' };
 function srcBadge(src) {
