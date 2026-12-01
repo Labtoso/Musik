@@ -1401,7 +1401,7 @@ function keepList(store, key) {
     listBorn.delete(k);
   }
 }
-function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, albumPage = false } = {}) {
+function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, playlist = false, albumPage = false } = {}) {
   if (!tracks.length) return `<p class="muted empty">${t('empty')}</p>`;
   const id = 'tl' + Math.random().toString(36).slice(2, 8);
   state.lists = state.lists || {};
@@ -1410,7 +1410,7 @@ function trackList(tracks, { numbers = false, album = true, reasons = false, pla
   const cur = player.current?.id;
   const c = cols();
   // plain Green shows the date added only in playlists, like the original
-  if (!Array.isArray(prefs.cols) && gPure() && !playlistId && !reorder) c.delete('added');
+  if (!Array.isArray(prefs.cols) && gPure() && !playlist) c.delete('added');
   const showAlb = album && c.has('album');
   const extra = ['year', 'genre', 'added'].filter((k) => c.has(k));
   // grid: lead, title, [album], [extras], side, [duration], more
@@ -3463,7 +3463,7 @@ views.likes = async () => {
     detailHeader({ coverId: likesArtKey(), kind: t('playlist'), title: settings.likesName || t('likes'), edit: `likes:${conn.user?.id || 0}`, sub: (settings.likesDesc ? `<span class="dh-desc">${esc(settings.likesDesc)}</span>` : '') + songCount(tracks.length), actions: listActions('likes') + `<button class="icon-btn lg" data-preload="likes" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('likes', 'likes', t('likes')) }).replace(
       `<div class="cover xl ph">${icon('note')}</div>`,
       `<div class="cover xl liked">${icon('heartFill')}</div>`
-    ) + trackList(tracks)
+    ) + trackList(tracks, { playlist: true })
   );
 };
 
@@ -3498,7 +3498,7 @@ views.playlist = async (params, id) => {
         `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>` +
         // desktop Green: Add and Name and details as chips under the toolbar, like the original
         (gOn() && edit && pl.mine !== false ? `<div class="g-chips"><button class="chip" data-pladd="${pl.id}">${icon('plus')}${t('add')}</button><button class="chip" data-edit="playlist:${pl.id}">${icon('edit')}${t('editDetails')}</button></div>` : '')
-    }) + members + readOnly + trackList(pl.tracks, { playlistId: edit ? pl.id : null, reorder: pl.mine !== false })
+    }) + members + readOnly + trackList(pl.tracks, { playlist: true, playlistId: edit ? pl.id : null, reorder: pl.mine !== false })
   );
 };
 // songs preloaded before: the button then only fetches what was added since
