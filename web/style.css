@@ -193,6 +193,8 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .loading::before, .loading::after { content: ''; grid-area: 1 / 1; }
 .loading::before { width: 58px; height: 58px; background: var(--accent); -webkit-mask: url(logo.svg) center / contain no-repeat; mask: url(logo.svg) center / contain no-repeat; animation: bootp 1.4s ease-in-out infinite; }
 .loading::after { width: 104px; height: 104px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--text) 8%, transparent); border-top-color: var(--accent); animation: boots 0.9s linear infinite; }
+/* text only screen readers hear (the loader itself is announced through #srlive) */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 /* smaller one inside a page (search results while they come in) */
 .loading.sm { min-height: 140px; }
 .loading.sm::before { width: 30px; height: 30px; }
