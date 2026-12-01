@@ -1166,8 +1166,10 @@ export class Player extends EventTarget {
         // like Spotify's autoplay: more songs in the mood of the last ones, none of the queue again
         const seeds = this.queue.slice(Math.max(0, this.index - 4), this.index + 1).filter((t) => t.artist).map((t) => ({ title: t.title, artist: t.artist }));
         const exclude = this.queue.slice(-300).map((t) => ({ title: t.title, artist: t.artist || '' }));
+        // the playlist or album that was started (without what autoplay added): the radio keeps its style
+        const context = this.queue.filter((t) => !t.viaAutoplay && t.artist).slice(0, 300).map((t) => ({ title: t.title, artist: t.artist }));
         if (!seeds.length) return;
-        more = (await post('/api/catalog/radio', { seeds, exclude, limit: 12 })).map(extTrack);
+        more = (await post('/api/catalog/radio', { seeds, context, exclude, limit: 12 })).map((t) => ({ ...extTrack(t), viaAutoplay: true }));
       } else {
         const exclude = this.queue.slice(-200).map((t) => t.id).filter((id) => typeof id === 'number').join(',');
         more = await get(`/api/recommend/radio/${this.current.id}?limit=10&exclude=${exclude}`);
