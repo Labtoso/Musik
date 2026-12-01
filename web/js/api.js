@@ -73,27 +73,33 @@ export async function api(method, path, body, { server = conn.server, token = co
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
+  let data = null;
   try {
-    res = await fetch(server + path, {
-      method,
-      signal: ctrl.signal,
-      headers: {
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
-      },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
-  } catch {
-    throw new ApiError(0, 'offline');
+    try {
+      res = await fetch(server + path, {
+        method,
+        signal: ctrl.signal,
+        headers: {
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+        },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+    } catch {
+      throw new ApiError(0, 'offline');
+    }
+    // the time limit covers the body too: an answer whose body never ends counts as offline, not as an empty success
+    try {
+      data = await res.json();
+    } catch {
+      if (ctrl.signal.aborted) throw new ApiError(0, 'offline');
+    }
   } finally {
     clearTimeout(timer);
   }
-  let data = null;
-  try {
-    data = await res.json();
-  } catch {}
   if (!res.ok) {
-    if (res.status === 401 && token && path !== '/api/login') onUnauthorized();
+    // only a refused answer for the session in use signs out: a late answer of an earlier session must not end the new one
+    if (res.status === 401 && token && path !== '/api/login' && token === conn.token && server === conn.server) onUnauthorized();
     throw new ApiError(res.status, data?.error || 'error');
   }
   return data;
@@ -120,13 +126,15 @@ export function podAudioUrl(show, ep) {
 }
 /** Pictures of podcast shows and episodes, kept on this device so a queue reloaded later still has them. */
 const PODART_KEY = 'musik.podArt';
-export const podArt = new Map((() => {
+export const podArt = (() => {
+  // a damaged entry (valid JSON of the wrong shape) must not stop the app from starting
   try {
-    return JSON.parse(localStorage.getItem(PODART_KEY) || '[]');
+    const l = JSON.parse(localStorage.getItem(PODART_KEY) || '[]');
+    return new Map(Array.isArray(l) ? l.filter((x) => Array.isArray(x) && x.length === 2) : []);
   } catch {
-    return [];
+    return new Map();
   }
-})());
+})();
 let podArtTimer = 0;
 export function keepPodArt(id, url) {
   if (!url || podArt.get(id) === url) return;
@@ -186,8 +194,16 @@ export const audioOut = {
     this.targets.add(x);
     if (this.id) x.setSinkId?.(this.id).catch(() => {});
   },
+  /** Switches every audio target; on a refused switch (device gone) all go back to the previous output and it throws. */
   async set(id) {
-    this.id = id || '';
-    for (const x of this.targets) await x.setSinkId?.(this.id).catch(() => {});
+    const prev = this.id;
+    const next = id || '';
+    try {
+      for (const x of this.targets) await x.setSinkId?.(next);
+    } catch (e) {
+      for (const x of this.targets) await x.setSinkId?.(prev).catch(() => {});
+      throw e;
+    }
+    this.id = next;
   }
 };
