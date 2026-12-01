@@ -1800,7 +1800,7 @@ async function catalogMixSection(h, ctx = null) {
   if (!ctx) state.homeMixExt = out;
   else {
     ctx.mixExt = out;
-    if (homeKept?.ctx === ctx) state.homeMixExt = out;
+    if (shownHome?.ctx === ctx) state.homeMixExt = out;
   }
   if (!out.length) return '';
   return `<section class="sec home-mix"><div class="sec-head"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(out.slice(0, 30))}</section>`;
@@ -2014,7 +2014,7 @@ async function reloadHome() {
   try {
     const kept = keepHome(await buildHome());
     if (!kept) return;
-    const html = useHome(kept);
+    const html = state.route === 'home' ? showHome(kept) : useHome(kept);
     if (state.route === 'home') {
       v.innerHTML = html;
       tintAll(v);
@@ -2124,7 +2124,7 @@ function dropHome() {
 }
 views.home = async () => {
   if (homeKept && homeKept.lang === getLang() && homeKept.user === conn.user?.id) {
-    const html = useHome(homeKept);
+    const html = showHome(homeKept);
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
       buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
@@ -2133,7 +2133,7 @@ views.home = async () => {
   }
   const r = await buildHome();
   // a newer build (pull to refresh) finished first: show that one instead of this outdated page
-  return useHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
+  return showHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
 };
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
@@ -2144,6 +2144,12 @@ function keepHome({ html, gen, user, lang, lists, mix, ctx }) {
   return (homeKept = { html, lists, mix, ctx, at: Date.now(), lang, user });
 }
 /** puts the songs that belong to a built page back in place and gives its html */
+// the start page actually on screen (the kept one can be newer after a quiet refresh in the background)
+let shownHome = null;
+function showHome(k) {
+  shownHome = k;
+  return useHome(k);
+}
 function useHome(k) {
   state.lists = Object.assign(state.lists || {}, k.lists);
   state.homeMix = k.mix;
@@ -2234,8 +2240,8 @@ async function buildHome() {
   const lists = {};
   for (const m of html.matchAll(/data-(?:list|cards)="([^"]+)"/g)) if (state.lists?.[m[1]]) lists[m[1]] = state.lists[m[1]];
   const mix = state.homeMix;
-  // the page on screen keeps its own songs: put the kept page's lists straight back until this build is the one shown
-  if (homeKept && homeKept.user === conn.user?.id) useHome(homeKept);
+  // the page on screen keeps its own songs: put its lists straight back until this build is the one shown
+  if (shownHome && shownHome.user === conn.user?.id) useHome(shownHome);
   await preloadCovers(html);
   return { html, gen, user, lang, lists, mix, ctx };
 }
@@ -2315,10 +2321,10 @@ document.addEventListener('click', async (e) => {
     if (sourceActive('mix')) return player.toggle();
     try {
       // the mix belongs to the page on screen: a late answer only counts while that page is still the one shown
-      const ctx = homeKept?.ctx ?? null;
+      const ctx = shownHome?.ctx ?? null;
       if (!state.homeMixExt && state.homeMix && state.homeMix.length < 8) {
         await catalogMixSection(fyLoad?.h ?? null, ctx);
-        if (ctx && homeKept?.ctx !== ctx) return;
+        if (ctx && shownHome?.ctx !== ctx) return;
       }
       const mix = state.homeMixExt?.length ? state.homeMixExt : await blendedMix();
       if (!mix.length) return toast(t('coldHint'));
