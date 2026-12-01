@@ -536,7 +536,7 @@ async fn create_import(State(st): State<St>, Auth(u, _): Auth, req: Request) -> 
             let old: Option<i64> = db
                 .query_row("SELECT id FROM imports WHERE user_id = ? AND url = ? ORDER BY id LIMIT 1", params![u.id, url], |r| r.get(0))
                 .optional()
-                .unwrap_or(None);
+                .map_err(crate::api::db_err)?;
             if let Some(id) = old {
                 // name, cover and songs change together or not at all
                 let tx = db.transaction().map_err(crate::api::db_err)?;
@@ -593,7 +593,7 @@ async fn replace_import(
         if !b.items.is_empty() {
             let src: String = tx
                 .query_row("SELECT source FROM imports WHERE id = ?", [id], |r| r.get(0))
-                .unwrap_or_default();
+                .map_err(crate::api::db_err)?;
             write_items_in(&tx, id, &src, &b.items)?;
         }
         tx.commit().map_err(crate::api::db_err)?;
@@ -2409,7 +2409,8 @@ async fn save_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<St
         // a single song goes to "Liked Songs", like the heart in the app
         if kind == "track" {
             if let Some(id) = tracks.first().and_then(|t| t["id"].as_i64()) {
-                db.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![u.id, id, now]).ok();
+                db.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![u.id, id, now])
+                    .map_err(crate::api::db_err)?;
                 return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
             }
             if let Some(e) = ext.first() {
@@ -2422,12 +2423,15 @@ async fn save_share(State(st): State<St>, Auth(u, _): Auth, Path(token): Path<St
                     "INSERT INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?) ON CONFLICT(user_id, key) DO UPDATE SET data = excluded.data",
                     params![u.id, key, data.to_string(), now],
                 )
-                .ok();
+                .map_err(crate::api::db_err)?;
                 return Ok(Json(json!({ "kind": "like", "name": title, "tracks": 1 })));
             }
         }
         if ext.is_empty() {
             let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
+            if ids.len() > crate::api::PLAYLIST_MAX {
+                return Err(ApiError::new(409, "playlist_full"));
+            }
             let tx = db.transaction().map_err(crate::api::db_err)?;
             tx.execute(
                 "INSERT INTO playlists (user_id, name, created, updated) VALUES (?,?,?,?)",
