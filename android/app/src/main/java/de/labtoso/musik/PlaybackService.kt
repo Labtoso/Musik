@@ -82,6 +82,8 @@ class PlaybackService : MediaSessionService() {
     private var xfading = false
     /** How long the fade in of the song that plays now lasts (ms): the overlap after a crossfade, else 0 = the setting. */
     private var fadeInLen = 0L
+    /** The crossfade for this song was given up (second player not ready in time); reset with the next song. */
+    private var mixLost = false
 
     private fun isPod(i: MediaItem?) = i?.mediaMetadata?.extras?.getBoolean("pod", false) == true
     private fun playable(i: MediaItem?) = i != null && !isPod(i) && (i.localConfiguration?.uri ?: android.net.Uri.EMPTY) != android.net.Uri.EMPTY
@@ -106,6 +108,8 @@ class PlaybackService : MediaSessionService() {
                 false
             )
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // headphones gone: the fading song stops at once, like the main player
+            .setHandleAudioBecomingNoisy(prefs.getBoolean("play_pauseOnDisconnect", true))
             .build()
         // same audio session: the equalizer and "same song volume" work on it too
         if (audioSession > 0) t.setAudioSessionId(audioSession)
@@ -189,14 +193,19 @@ class PlaybackService : MediaSessionService() {
             if (cf > 0 && dur > 0 && dur != C.TIME_UNSET && dur > cf * 3) {
                 val left = dur - pos
                 val mix = p.isPlaying && p.repeatMode != androidx.media3.common.Player.REPEAT_MODE_ONE && p.hasNextMediaItem() &&
-                    playable(p.currentMediaItem) && playable(p.getMediaItemAt(p.nextMediaItemIndex))
+                    p.nextMediaItemIndex != p.currentMediaItemIndex &&
+                    playable(p.currentMediaItem) && playable(p.getMediaItemAt(p.nextMediaItemIndex)) && !mixLost
                 if (!tailRun) {
                     val held = tail
                     if (held != null && (!mix || tailIndex != p.currentMediaItemIndex || left <= 400)) dropTail()
                     else if (mix && held == null && left in (cf + 2_000)..(cf + 10_000)) startTail(p)
                     else if (mix && held != null) {
                         alignTail(p, held)
-                        if (tailAligned && left <= cf) {
+                        if (!tailAligned && left <= cf) {
+                            // not in step in time: this song fades out alone (a late crossfade would start quieter)
+                            mixLost = true
+                            dropTail()
+                        } else if (tailAligned && left <= cf) {
                             // the switch: the second player is heard from now on, the main one starts the next song
                             tailRun = true
                             tailAt = android.os.SystemClock.elapsedRealtime()
@@ -346,6 +355,7 @@ class PlaybackService : MediaSessionService() {
                 // a song that runs into the next one, or into itself again (repeat one), fades in
                 val fromXfade = xfading && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
                 xfading = false
+                mixLost = false
                 if (!fromXfade) fadeInLen = 0
                 fadeIn = fromXfade || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 // the user picked another song while the old one still faded out: that one stops at once
@@ -364,7 +374,10 @@ class PlaybackService : MediaSessionService() {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK || reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
                     // a seek of the user (not the crossfade's own switch) ends a fade-out at once
                     // (the switch itself reports its jump before the song change, while xfading is still set)
-                    if (!xfading) dropTail()
+                    if (!xfading) {
+                        dropTail()
+                        mixLost = false
+                    }
                     VizTap.seeked()
                     saveSpot()
                 }
