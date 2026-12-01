@@ -257,6 +257,7 @@ function setAccentPref(v, keep = true, slot = 1) {
   applyPrefs();
   if (typeof player !== 'undefined' && player) applyDyn(player.current, true);
   syncAccentUi();
+  if (typeof gMiniPaint === 'function') gMiniPaint();
 }
 function syncAccentUi() {
   document.querySelectorAll('.accentpick').forEach((pk) => {
@@ -5201,14 +5202,14 @@ function renderTime() {
 
 /** Queue or lyrics button on a computer: the page shows from wherever you are (settings, profile and the big player
  *  close first, so it is never hidden behind them); pressed again on that page it goes back to the page before. */
-let appHops = 0; // in-app page changes, so "back" never leaves the app
-addEventListener('hashchange', () => appHops++);
+let prevPage = ''; // the in-app page before this one, so pressing again returns there and never leaves the app
+addEventListener('hashchange', (e) => { prevPage = new URL(e.oldURL).hash || ''; });
 function pageToggle(name) {
   const covered = !!($('#settings')?.classList.contains('open') || $('#fs')?.classList.contains('open') || document.querySelector('.profile-wrap'));
   if ($('#settings')?.classList.contains('open')) closeSettings();
   closeProfile();
   if ($('#fs')?.classList.contains('open')) openFs(false);
-  if (state.route === name && !covered) return appHops > 1 ? history.back() : go('#/home');
+  if (state.route === name && !covered) return go(prevPage && !prevPage.startsWith('#/' + name) ? prevPage : '#/home');
   go('#/' + name);
 }
 function bindPlayer() {
@@ -8440,7 +8441,10 @@ function gMiniPaint() {
   el.querySelector('.gm-pp').innerHTML = icon(player.playing ? 'pause' : 'play');
   el.querySelector('.gm-like').classList.toggle('on', !!(tr && (tr.liked || extLikes.has(tr.id))));
   el.classList.toggle('nobg', prefs.gMiniBg === false);
-  el.style.setProperty('--gm-bg', getComputedStyle(document.documentElement).getPropertyValue('--dyn-bg') || '#333');
+  const rs = getComputedStyle(document.documentElement);
+  el.style.setProperty('--gm-bg', rs.getPropertyValue('--dyn-bg') || '#333');
+  // the mini player can live in its own window (picture in picture): it takes both accents along
+  for (const k of ['--accent', '--accent-ink', '--like']) el.style.setProperty(k, rs.getPropertyValue(k));
   const q = el.querySelector('.gm-q');
   el.classList.toggle('withq', !!prefs.gMiniQueue);
   q.innerHTML = prefs.gMiniQueue
