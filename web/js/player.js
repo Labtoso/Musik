@@ -1176,6 +1176,8 @@ export class Player extends EventTarget {
       else if (this.engine !== this.dormant) this.engine.pause();
       this.dormant = null;
       this.engine = this.nativeEngine;
+      // the phone's player gets the volume the slider shows
+      this.engine.setVolume(this.volume);
     }
     this.original = null;
     this.shuffled = false;

@@ -33,8 +33,10 @@ class StreynLibrary(private val ctx: Context) {
     /** Server address and session read together, so a change in between never mixes two accounts. */
     private data class Auth(val origin: String, val token: String)
     private fun auth(): Auth? {
-        val o = car.getString("carServer", "")?.trimEnd('/') ?: ""
-        val t = car.getString("carToken", "") ?: ""
+        // one snapshot: a change in between never pairs one server's address with another's session
+        val all = car.all
+        val o = (all["carServer"] as? String)?.trimEnd('/') ?: ""
+        val t = all["carToken"] as? String ?: ""
         return if (o.isEmpty() || t.isEmpty()) null else Auth(o, t)
     }
     private val quality get() = car.getString("carQ", "auto")?.takeIf { it.matches(Regex("^[a-z]{1,8}$")) } ?: "auto"
@@ -47,13 +49,17 @@ class StreynLibrary(private val ctx: Context) {
      * the address for on the go (Tailscale) the home server told the app about. Used for lists, sound and covers alike.
      */
     @Volatile private var live: Pair<String, String>? = null // (address the app gave, address that answered)
+    /** The address the app used last first, then the other address of the same server (home or on the go). */
+    private fun candidates(a: Auth): List<String> {
+        val remote = prefs.getString("remote", null)?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        val home = prefs.getString("server", null)?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        val pair = listOfNotNull(home, remote)
+        // the other address belongs to the home server only
+        return if (a.origin in pair) (listOf(a.origin) + pair).distinct() else listOf(a.origin)
+    }
     private fun originFor(a: Auth): String {
         live?.let { (given, ok) -> if (given == a.origin) return ok }
-        val remote = prefs.getString("remote", null)?.trimEnd('/')
-        val home = prefs.getString("server", null)?.trimEnd('/')
-        // the address for on the go belongs to the home server only
-        val tries = listOfNotNull(a.origin, remote.takeIf { a.origin == home || a.origin == it }).distinct()
-        val ok = tries.firstOrNull { reachable(it) } ?: a.origin
+        val ok = candidates(a).firstOrNull { reachable(it) } ?: a.origin
         live = a.origin to ok
         return ok
     }
@@ -70,10 +76,16 @@ class StreynLibrary(private val ctx: Context) {
         val a = auth() ?: return null
         val origin = originFor(a)
         fetch(origin, a.token, path)?.let { return it }
+        // the same request at the other address of the server; it becomes the address only once it answered
+        for (other in candidates(a)) {
+            if (other == origin) continue
+            fetch(other, a.token, path)?.let { r ->
+                live = a.origin to other
+                return r
+            }
+        }
         live = null
-        val again = originFor(a)
-        if (again == origin) return null
-        return fetch(again, a.token, path)
+        return null
     }
     private fun fetch(origin: String, token: String, path: String): Any? = runCatching {
         val c = URL(origin + path).openConnection() as HttpURLConnection
@@ -113,17 +125,18 @@ class StreynLibrary(private val ctx: Context) {
     fun children(parent: String): List<MediaItem> {
         // not signed in yet: the car says what to do instead of showing an empty screen
         if (!ready()) return if (parent == ROOT) listOf(folder(SIGNIN, ctx.getString(R.string.car_signin))) else emptyList()
+        val g = generation()
         return when {
             parent == ROOT -> listOf(
                 folder(RECENT, ctx.getString(R.string.car_recent)),
                 folder(LIKES, ctx.getString(R.string.car_likes)),
                 folder(PLAYLISTS, ctx.getString(R.string.car_playlists)),
             )
-            parent == RECENT -> remember(parent, recent())
-            parent == LIKES -> remember(parent, likes())
-            parent == PLAYLISTS -> playlists()
-            parent.startsWith("pl:") -> remember(parent, playlist(parent.removePrefix("pl:")))
-            parent.startsWith("im:") -> remember(parent, import(parent.removePrefix("im:")))
+            parent == RECENT -> remember(parent, g, recent())
+            parent == LIKES -> remember(parent, g, likes())
+            parent == PLAYLISTS -> playlists(g)
+            parent.startsWith("pl:") -> remember(parent, g, playlist(parent.removePrefix("pl:")))
+            parent.startsWith("im:") -> remember(parent, g, import(parent.removePrefix("im:")))
             else -> emptyList()
         }
     }
@@ -131,14 +144,15 @@ class StreynLibrary(private val ctx: Context) {
     /** Songs the voice assistant or the car asked for by name: own songs first, then the catalogue. */
     fun search(query: String): List<MediaItem> {
         if (!ready()) return emptyList()
+        val g = generation()
         val q = query.trim()
         // each search keeps its own list: results shown in the car stay playable after a later voice search
-        val key = SEARCH + ":" + Integer.toHexString(q.lowercase().hashCode())
-        if (q.isEmpty()) return remember(key, recent().ifEmpty { likes() }.take(50))
+        val key = SEARCH + ":" + q.lowercase()
+        if (q.isEmpty()) return remember(key, g, recent().ifEmpty { likes() }.take(50))
         val own = (get("/api/tracks?limit=10&q=${enc(q)}") as? JSONObject)?.optJSONArray("items").objects()
         val cat = (get("/api/catalog/search?q=${enc(q)}") as? JSONObject)?.optJSONArray("tracks").objects().map(::extOf)
         // the catalogue knows best what was meant ("Song by Artist"); own files with the same title come first
-        return remember(key, (own.take(3) + cat + own.drop(3)).mapNotNull(::itemOf).take(40))
+        return remember(key, g, (own.take(3) + cat + own.drop(3)).mapNotNull(::itemOf).take(40))
     }
 
     /** A song tapped in the car: the whole list it was in plays from there on, like Spotify. */
@@ -188,8 +202,11 @@ class StreynLibrary(private val ctx: Context) {
 
     /** Signed out or another account: nothing shown for the old one stays playable. */
     fun forget() {
-        synchronized(lists) { lists.clear() }
-        shown.clear()
+        synchronized(lists) {
+            gen++
+            lists.clear()
+            shown.clear()
+        }
         live = null
     }
 
@@ -204,10 +221,16 @@ class StreynLibrary(private val ctx: Context) {
     private val lists = object : LinkedHashMap<String, List<MediaItem>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaItem>>?) = size > 12
     }
-    private fun remember(parent: String, items: List<MediaItem>): List<MediaItem> {
+    /** Counts sign-ins: a list loaded for an account that has signed out meanwhile is thrown away. */
+    private var gen = 0
+    fun generation(): Int = synchronized(lists) { gen }
+    private fun remember(parent: String, g: Int, items: List<MediaItem>): List<MediaItem> {
         // the same song can be in a list twice: the place in the list makes each id unique
         val unique = items.mapIndexed { i, it -> it.buildUpon().setMediaId("$parent|$i|${it.mediaId}").build() }
-        synchronized(lists) { lists[parent] = unique }
+        synchronized(lists) {
+            if (g != gen) return emptyList()
+            lists[parent] = unique
+        }
         return unique
     }
 
@@ -225,7 +248,7 @@ class StreynLibrary(private val ctx: Context) {
         return (ext + own).mapNotNull(::itemOf).take(300)
     }
 
-    private fun playlists(): List<MediaItem> {
+    private fun playlists(g: Int): List<MediaItem> {
         val own = (get("/api/playlists") as? JSONArray).objects().map {
             folder("pl:" + it.optLong("id"), it.optString("name"), art = null)
         }
@@ -234,7 +257,10 @@ class StreynLibrary(private val ctx: Context) {
             folder("im:" + it.optLong("id"), it.optString("name"), art = cover)
         }
         val all = own + imp
-        all.forEach { shown[it.mediaId] = (it.mediaMetadata.title?.toString() ?: "") to it.mediaMetadata.artworkUri?.toString() }
+        synchronized(lists) {
+            if (g != gen) return emptyList()
+            all.forEach { shown[it.mediaId] = (it.mediaMetadata.title?.toString() ?: "") to it.mediaMetadata.artworkUri?.toString() }
+        }
         return all
     }
 

@@ -523,15 +523,30 @@ class MainActivity : ComponentActivity() {
     private fun adoptExternal(c: MediaController) {
         val n = c.mediaItemCount
         if (n == 0) return
+        val servers = pageServers() ?: return
         val tracks = JSONArray()
         for (k in 0 until n) {
+            val item = c.getMediaItemAt(k)
             // a queue of the page itself (its songs carry no such data) is left alone
-            val t = c.getMediaItemAt(k).mediaMetadata.extras?.getString(StreynLibrary.EXTRA_TRACK)
+            val t = item.mediaMetadata.extras?.getString(StreynLibrary.EXTRA_TRACK)
                 ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() } ?: return
+            // songs of another server (the app was switched to a different one) are never shown to this page
+            val from = item.requestMetadata.extras?.getString(StreynLibrary.EXTRA_ORIGIN)?.let { Uri.parse(it) } ?: return
+            if (servers.none { sameServer(it, from) }) return
             tracks.put(t)
         }
         emit(JSONObject().put("type", "adopt").put("items", tracks).put("index", c.currentMediaItemIndex))
     }
+
+    /** The server of the page shown now, with its other address (home / on the go) when it is the home server. */
+    private fun pageServers(): List<Uri>? {
+        val page = web.url?.let { Uri.parse(it) }?.takeIf { it.scheme == "http" || it.scheme == "https" } ?: return null
+        val pair = listOfNotNull(prefs.getString("server", null), prefs.getString("remote", null))
+            .filter { it.isNotEmpty() }.map { Uri.parse(it) }
+        return if (pair.any { sameServer(it, page) }) pair + page else listOf(page)
+    }
+    private fun sameServer(a: Uri, b: Uri) =
+        a.scheme.equals(b.scheme, true) && a.host.equals(b.host, true) && portOf(a) == portOf(b)
 
     private val playerListener = object : Player.Listener {
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
