@@ -454,6 +454,8 @@ class MainActivity : ComponentActivity() {
                         if (controller !== c || isFinishing || isDestroyed) return@post
                         c.removeListener(playerListener)
                         controller = null
+                        // edits sent to the old connection never come back
+                        ownPending = 0
                         MediaController.releaseFuture(controllerFuture)
                         connectController()
                     }
@@ -470,6 +472,7 @@ class MainActivity : ComponentActivity() {
                 return@addListener
             }
             controller = c
+            ownPending = 0
             c.addListener(playerListener)
             pending.forEach { it(c) }
             pending.clear()
@@ -494,7 +497,8 @@ class MainActivity : ComponentActivity() {
     private fun withController(action: (MediaController) -> Unit) {
         main.post {
             val c = controller
-            if (c != null) action(c) else pending.add(action)
+            // a connection that is going away would drop the command: it waits for the new one instead
+            if (c != null && c.isConnected) action(c) else pending.add(action)
         }
     }
 
