@@ -207,8 +207,10 @@ class PlaybackService : MediaSessionService() {
                     else if (mix && held == null && left in (cf + 2_000)..(cf + 10_000)) startTail(p)
                     else if (mix && held != null) {
                         alignTail(p, held)
-                        if (!tailAligned && left <= cf) {
-                            // not in step in time: this song fades out alone (a late crossfade would start quieter)
+                        // the next song must already be loaded past its start, else the switch would leave a gap
+                        val nextReady = p.totalBufferedDuration >= left + 2_000
+                        if ((!tailAligned || !nextReady) && left <= cf) {
+                            // not in step or next song not loaded in time: this song fades out alone, the next follows normally
                             mixLost = true
                             dropTail()
                         } else if (tailAligned && left <= cf) {
