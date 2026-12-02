@@ -56,22 +56,192 @@ class PlaybackService : MediaSessionService() {
         ui.removeCallbacks(retry)
         if (retryLock.isHeld) retryLock.release()
     }
-    /** Crossfade: songs fade out at their end and in at their start (only when one runs into the next). */
+    /** Equal power curve: two songs that cross keep the loudness of one. */
+    private fun ep(x: Double) = kotlin.math.sin(x.coerceIn(0.0, 1.0) * Math.PI / 2)
+
+    /**
+     * Crossfade like Spotify: the end of a song and the start of the next one play at the same time.
+     * The main player (the one in the notification) goes on to the next song, while a second player
+     * plays the end of the old one and fades it out. That second player starts muted a few seconds
+     * earlier and runs a little faster or slower until it is exactly where the main player is,
+     * so the switch is not heard.
+     */
+    private var tail: ExoPlayer? = null
+    /** Index of the song the second player holds. */
+    private var tailIndex = -1
+    /** The second player is the one that is heard now and fades out. */
+    private var tailRun = false
+    private var tailAt = 0L
+    private var tailLen = 1L
+    private var tailFrom = 1f
+    /** Same position as the main player (within a few ms), so it can take over. */
+    private var tailAligned = false
+    /** Audio outputs the second player has open (the focus keeper must not take them for another app). */
+    private var tailTracks = 0
+    /** The next song transition comes from the crossfade: it fades in like a song that ran into it. */
+    private var xfading = false
+    /** How long the fade in of the song that plays now lasts (ms): the overlap after a crossfade, else 0 = the setting. */
+    private var fadeInLen = 0L
+    /** The crossfade for this song was given up (second player not ready in time); reset with the next song. */
+    private var mixLost = false
+    /** When the crossfade tick ran last (elapsedRealtime). */
+    private var lastTick = 0L
+
+    private fun isPod(i: MediaItem?) = i?.mediaMetadata?.extras?.getBoolean("pod", false) == true
+    private fun playable(i: MediaItem?) = i != null && !isPod(i) && (i.localConfiguration?.uri ?: android.net.Uri.EMPTY) != android.net.Uri.EMPTY
+
+    private fun dropTail() {
+        val t = tail ?: return
+        tail = null
+        tailRun = false
+        tailAligned = false
+        tailIndex = -1
+        if (tailTracks > 0) focus?.ownTrackChanged(-tailTracks)
+        tailTracks = 0
+        runCatching { t.release() }
+    }
+
+    /** A muted second player with the song that plays now, a bit ahead of the main player. */
+    private fun startTail(p: ExoPlayer) {
+        val item = p.currentMediaItem ?: return
+        val t = ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                false
+            )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            // headphones gone: the fading song stops at once, like the main player
+            .setHandleAudioBecomingNoisy(prefs.getBoolean("play_pauseOnDisconnect", true))
+            .build()
+        // same audio session: the equalizer and "same song volume" work on it too
+        if (audioSession > 0) t.setAudioSessionId(audioSession)
+        pickOutput(t)
+        t.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                if (tail !== t) return
+                tailTracks++
+                focus?.ownTrackChanged(+1)
+            }
+            override fun onAudioTrackReleased(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                if (tail !== t || tailTracks == 0) return
+                tailTracks--
+                focus?.ownTrackChanged(-1)
+            }
+        })
+        t.volume = 0f
+        t.playWhenReady = false
+        t.setMediaItem(item, p.currentPosition + 1_500)
+        t.prepare()
+        tail = t
+        tailIndex = p.currentMediaItemIndex
+        tailRun = false
+        tailAligned = false
+    }
+
+    /** The output picked in the app (null = Android decides), also for the second player. */
+    private fun pickOutput(t: ExoPlayer) {
+        val pick = prefs.getInt("outputId", 0)
+        val dev = if (pick == 0) null else (getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == pick }
+        if (pick == 0 || dev != null) t.setPreferredAudioDevice(dev)
+    }
+
+    /** Brings the muted second player to the main player's position. */
+    private fun alignTail(p: ExoPlayer, t: ExoPlayer) {
+        if (t.playbackState != androidx.media3.common.Player.STATE_READY) {
+            // buffering again: it has to catch up before it may take over
+            tailAligned = false
+            return
+        }
+        val d = p.currentPosition - t.currentPosition
+        if (!t.playWhenReady) {
+            // waits ahead until the main player gets there; fell behind while loading: further ahead again
+            if (d < -40) return
+            if (d > 200) {
+                t.seekTo(p.currentPosition + 1_500)
+                return
+            }
+            t.play()
+            return
+        }
+        if (kotlin.math.abs(d) > 400) {
+            t.pause()
+            t.setPlaybackSpeed(1f)
+            t.seekTo(p.currentPosition + 1_500)
+            tailAligned = false
+            return
+        }
+        tailAligned = kotlin.math.abs(d) <= 15
+        // a little faster or slower until both are at the same place (muted, so nobody hears it)
+        val speed = if (tailAligned) 1f else Math.round((1.0 + (d / 1000.0).coerceIn(-0.08, 0.08)) * 100).toFloat() / 100f
+        if (t.playbackParameters.speed != speed) t.setPlaybackSpeed(speed)
+    }
+
+    /** Crossfade: called every 50 ms while it is switched on or a song still fades out. */
     private val fadeTick = object : Runnable {
         override fun run() {
             val p = PlaybackService.player ?: return
-            val cf = crossfade * 1000
-            val dur = p.duration
-            var k = 1f
-            if (cf > 0 && dur > 0 && dur != C.TIME_UNSET && dur > cf * 3) {
-                val pos = p.currentPosition.toDouble()
-                k = minOf(1.0, (dur - pos) / cf, if (fadeIn) pos / cf else 1.0).coerceAtLeast(0.0).toFloat()
+            val cf = (crossfade * 1000).toLong()
+            val t = tail
+            val now = android.os.SystemClock.elapsedRealtime()
+            // while the next song still loads, the old one holds its level (its fade starts once the next one plays)
+            if (tailRun && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING) tailAt += now - lastTick
+            lastTick = now
+            if (t != null && tailRun) {
+                // the old song in the second player fades out
+                val k = 1.0 - (android.os.SystemClock.elapsedRealtime() - tailAt).toDouble() / tailLen
+                if (k <= 0 || t.playbackState == androidx.media3.common.Player.STATE_ENDED || !p.playWhenReady) dropTail()
+                else t.volume = (minOf(tailFrom, userVol * duckK) * ep(k)).toFloat()
             }
-            if (kotlin.math.abs(k - lastK) > 0.01f) {
+            val dur = p.duration
+            val pos = p.currentPosition
+            // fade in after a song ran into this one, also for a short song (the old one may still fade out above it)
+            var k = if (cf > 0 && fadeIn) ep(pos.toDouble() / (if (fadeInLen > 0) fadeInLen else cf)).toFloat() else 1f
+            if (cf > 0 && dur > 0 && dur != C.TIME_UNSET && dur > cf * 3) {
+                val left = dur - pos
+                val mix = p.isPlaying && p.repeatMode != androidx.media3.common.Player.REPEAT_MODE_ONE && p.hasNextMediaItem() &&
+                    p.nextMediaItemIndex != p.currentMediaItemIndex &&
+                    playable(p.currentMediaItem) && playable(p.getMediaItemAt(p.nextMediaItemIndex)) && !mixLost
+                if (!tailRun) {
+                    val held = tail
+                    if (held != null && (!mix || tailIndex != p.currentMediaItemIndex || left <= 400)) dropTail()
+                    else if (mix && held == null && left in (cf + 2_000)..(cf + 10_000)) startTail(p)
+                    else if (mix && held != null) {
+                        alignTail(p, held)
+                        // the next song must already be loaded past its start, else the switch would leave a gap
+                        val nextReady = p.totalBufferedDuration >= left + 2_000
+                        if ((!tailAligned || !nextReady) && left <= cf) {
+                            // not in step or next song not loaded in time: this song fades out alone, the next follows normally
+                            mixLost = true
+                            dropTail()
+                        } else if (tailAligned && left <= cf) {
+                            // the switch: the second player is heard from now on, the main one starts the next song
+                            tailRun = true
+                            tailAt = android.os.SystemClock.elapsedRealtime()
+                            tailLen = left.coerceAtLeast(500)
+                            tailFrom = lastSet
+                            held.setPlaybackSpeed(1f)
+                            held.volume = tailFrom
+                            xfading = true
+                            fadeInLen = tailLen
+                            crossfadeAt = tailAt
+                            crossfadeTo = p.nextMediaItemIndex
+                            // the next song starts silent and fades in (not at full volume until the next tick)
+                            lastK = 0f
+                            applyVol(p)
+                            p.seekToNextMediaItem()
+                            ui.postDelayed(this, 50)
+                            return
+                        }
+                    }
+                }
+                // fade out at the end when nothing crossed over
+                k = minOf(k, ep(left.toDouble() / cf).toFloat())
+            }
+            if (kotlin.math.abs(k - lastK) > 0.01f || (k == 1f && lastK != 1f)) {
                 lastK = k
                 applyVol(p)
             }
-            if (cf > 0) ui.postDelayed(this, 80)
+            if (cf > 0 || tail != null) ui.postDelayed(this, 50)
         }
     }
     private val prefs by lazy { getSharedPreferences("musik", Context.MODE_PRIVATE) }
@@ -97,7 +267,12 @@ class PlaybackService : MediaSessionService() {
             PlaybackService.player?.let { applyVol(it) }
         }
         if (key == "playopts") applyOpts()
-        if (key == "play_pauseOnDisconnect") (session?.player as? ExoPlayer)?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
+        // another output picked while a song fades out: the fading song moves along
+        if (key == "outputId") tail?.let { pickOutput(it) }
+        if (key == "play_pauseOnDisconnect") {
+            (session?.player as? ExoPlayer)?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
+            tail?.setHandleAudioBecomingNoisy(prefs.getBoolean(key, true))
+        }
     }
     /** When headphones or a Bluetooth device went away while music was playing (0 = not the case). */
     private var lostAt = 0L
@@ -192,7 +367,13 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 // a song that runs into the next one, or into itself again (repeat one), fades in
-                fadeIn = reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                val fromXfade = xfading && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+                xfading = false
+                mixLost = false
+                if (!fromXfade) fadeInLen = 0
+                fadeIn = fromXfade || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                // the user picked another song while the old one still faded out: that one stops at once
+                if (!fromXfade && tail != null) dropTail()
                 // a new song gets its own retries (also when the same song comes round again later)
                 errItem = null
                 errTries = 0
@@ -205,6 +386,12 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK || reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    // a seek of the user (not the crossfade's own switch) ends a fade-out at once
+                    // (the switch itself reports its jump before the song change, while xfading is still set)
+                    if (!xfading) {
+                        dropTail()
+                        mixLost = false
+                    }
                     VizTap.seeked()
                     saveSpot()
                 }
@@ -308,7 +495,8 @@ class PlaybackService : MediaSessionService() {
         crossfade = o.optDouble("crossfade", 0.0)
         ui.removeCallbacks(fadeTick)
         if (crossfade > 0) ui.post(fadeTick)
-        else if (lastK != 1f) {
+        else dropTail()
+        if (crossfade <= 0 && lastK != 1f) {
             lastK = 1f
             PlaybackService.player?.let { applyVol(it) }
         }
@@ -383,6 +571,10 @@ class PlaybackService : MediaSessionService() {
         @Volatile var audioSession = 0
         /** The player, so the activity can send the sound to the device picked in the app. */
         @Volatile var player: ExoPlayer? = null
+        /** When the crossfade last moved the player on to the next song (elapsedRealtime), so the app counts it as "ended". */
+        @Volatile var crossfadeAt = 0L
+        /** The song the crossfade moved on to; taken once by the app (-1 = none). */
+        @Volatile var crossfadeTo = -1
     }
 
     override fun onDestroy() {
@@ -396,6 +588,7 @@ class PlaybackService : MediaSessionService() {
         runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(deviceCallback) }
         eq?.release()
         ui.removeCallbacks(fadeTick)
+        dropTail()
         // nothing waiting may touch the player once it is released (a retry after an error)
         ui.removeCallbacksAndMessages(null)
         if (retryLock.isHeld) retryLock.release()
