@@ -7,12 +7,12 @@ val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { file(it).exi
 
 android {
     namespace = "de.labtoso.musik"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "de.labtoso.musik"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
     }
@@ -57,4 +57,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("com.google.guava:guava:33.3.1-android")
+    // Nothing Glyph Developer Kit (github.com/Nothing-Developer-Programme/Glyph-Developer-Kit), not on Maven
+    implementation(files("libs/glyph-matrix-sdk-2.0.aar"))
 }
