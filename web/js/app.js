@@ -7769,7 +7769,12 @@ function dispSync() {
     if (!chill) openChill();
     return;
   }
-  if (chill) closeChill();
+  if (chill) {
+    closeChill();
+    // closing the room let the screen sleep again: the display stays awake while it is in use
+    try { window.MusikAndroid?.keepAwake?.(true); } catch {}
+    try { window.musikDesktop?.awake?.(true); } catch {}
+  }
   if (!$('#fs').classList.contains('open')) openFs(true, false, false);
   if ((prefs.viz || 'off') !== mode) setViz(mode);
 }
@@ -7800,6 +7805,8 @@ document.addEventListener('change', (e) => {
   if (e.target.id !== 'dispmode') return;
   prefs.display = e.target.checked;
   savePrefs();
+  // a display shows and plays its own music: steering another device ends here
+  if (prefs.display) setCtl(null);
   dispSig = '';
   dispSync();
   presenceTick?.().catch?.(() => {});
@@ -9576,6 +9583,11 @@ function buildShell() {
   paintDevice();
   watchFsCover();
   gSync();
+  // the full player was built anew (e.g. other language): the display opens it again
+  if (player && isDisplay()) {
+    dispSig = '';
+    dispSync();
+  }
 }
 
 // offline with nothing downloaded: keep the normal app, but say so in the bar

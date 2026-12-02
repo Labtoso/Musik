@@ -512,15 +512,17 @@ class PlaybackService : MediaLibraryService() {
                 }
 
                 // search in the car: the results are kept until the car asks for them
-                private var found: Pair<String, List<MediaItem>>? = null
+                // kept with the sign-in it was made under: another account never sees them
+                private var found: Triple<Int, String, List<MediaItem>>? = null
                 override fun onSearch(
                     session: MediaLibrarySession,
                     browser: MediaSession.ControllerInfo,
                     query: String,
                     params: LibraryParams?
                 ): ListenableFuture<LibraryResult<Void>> = io.submit<LibraryResult<Void>> {
+                    val g = library.generation()
                     val list = library.search(query)
-                    found = query to list
+                    found = Triple(g, query, list)
                     session.notifySearchResultChanged(browser, query, list.size, params)
                     LibraryResult.ofVoid()
                 }
@@ -533,7 +535,7 @@ class PlaybackService : MediaLibraryService() {
                     pageSize: Int,
                     params: LibraryParams?
                 ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = io.submit<LibraryResult<ImmutableList<MediaItem>>> {
-                    val all = found?.takeIf { it.first == query }?.second ?: library.search(query)
+                    val all = found?.takeIf { it.first == library.generation() && it.second == query }?.third ?: library.search(query)
                     val from = (page.toLong() * pageSize).coerceAtMost(all.size.toLong()).toInt()
                     val to = (from.toLong() + pageSize).coerceAtMost(all.size.toLong()).toInt()
                     LibraryResult.ofItemList(ImmutableList.copyOf(all.subList(from, to)), params)
@@ -568,8 +570,9 @@ class PlaybackService : MediaLibraryService() {
                     }
                     return io.submit<MediaSession.MediaItemsWithStartPosition> {
                         val list = mediaItems.flatMap { resolve(it) }
-                        if (list.isEmpty()) MediaSession.MediaItemsWithStartPosition(list, C.INDEX_UNSET, C.TIME_UNSET)
-                        else MediaSession.MediaItemsWithStartPosition(list, startIndex.coerceIn(0, list.size - 1), startPositionMs)
+                        // nothing found for a spoken search: the music that is playing keeps playing
+                        if (list.isEmpty()) throw IllegalStateException("nothing found")
+                        MediaSession.MediaItemsWithStartPosition(list, startIndex.coerceIn(0, list.size - 1), startPositionMs)
                     }
                 }
             })
@@ -580,7 +583,7 @@ class PlaybackService : MediaLibraryService() {
     /** This app, the system UI, Android Auto, Google's assistant apps (Gemini, Google app) and Wear/Automotive hosts. */
     private fun trustedController(session: MediaSession, c: MediaSession.ControllerInfo): Boolean {
         if (c.uid == android.os.Process.myUid() || c.uid == android.os.Process.SYSTEM_UID) return true
-        if (session.isMediaNotificationController(c) || session.isAutoCompanionController(c) || session.isAutomotiveController(c)) return true
+        // the car and assistant roles are claims of the connecting app: they count only for a known package below
         if (c.packageName !in TRUSTED_PACKAGES) return false
         // the name must belong to the app that really connects (another app could claim it)
         val owns = runCatching { packageManager.getPackagesForUid(c.uid)?.contains(c.packageName) == true }.getOrDefault(false)
@@ -766,6 +769,7 @@ private val TRUSTED_PACKAGES = setOf(
     "com.android.systemui",
     "com.google.android.carassistant",
     "com.google.android.wearable.app",
+    "com.android.car.media",
 )
 
 private val FREQS = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
