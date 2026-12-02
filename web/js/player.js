@@ -159,13 +159,16 @@ class HtmlEngine extends EventTarget {
     if (a.src || !a.paused) return;
     a.muted = true;
     a.src = SILENT_WAV;
+    // afterwards (also when the browser refused): the element is empty again, so the next tap tries anew;
+    // a song set meanwhile stays untouched
     const done = () => {
-      a.pause();
       a.muted = false;
+      if (a.getAttribute('src') !== SILENT_WAV) return;
+      a.pause();
       a.removeAttribute('src');
       a.load();
     };
-    a.play().then(done, () => (a.muted = false));
+    a.play().then(done, done);
   }
   // ---------- equalizer (WebAudio, only for songs from the server) ----------
   /** WebAudio chain, built on first use: source -> preamp -> 10 filters -> analyser -> speakers. */

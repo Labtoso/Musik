@@ -19,23 +19,25 @@ import java.net.URLEncoder
  */
 class StreynLibrary(private val ctx: Context) {
     private val prefs = ctx.getSharedPreferences("musik", Context.MODE_PRIVATE)
+    /** The session lives in its own file, which is left out of backups and device transfers. */
+    private val car = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     // kept as a field: the preferences only hold their listeners weakly
     private val authListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "carToken" || key == "carServer") forget()
     }
     init {
-        prefs.registerOnSharedPreferenceChangeListener(authListener)
+        car.registerOnSharedPreferenceChangeListener(authListener)
     }
-    fun close() = prefs.unregisterOnSharedPreferenceChangeListener(authListener)
+    fun close() = car.unregisterOnSharedPreferenceChangeListener(authListener)
 
     /** Server address and session read together, so a change in between never mixes two accounts. */
     private data class Auth(val origin: String, val token: String)
     private fun auth(): Auth? {
-        val o = prefs.getString("carServer", "")?.trimEnd('/') ?: ""
-        val t = prefs.getString("carToken", "") ?: ""
+        val o = car.getString("carServer", "")?.trimEnd('/') ?: ""
+        val t = car.getString("carToken", "") ?: ""
         return if (o.isEmpty() || t.isEmpty()) null else Auth(o, t)
     }
-    private val quality get() = prefs.getString("carQ", "auto")?.takeIf { it.matches(Regex("^[a-z]{1,8}$")) } ?: "auto"
+    private val quality get() = car.getString("carQ", "auto")?.takeIf { it.matches(Regex("^[a-z]{1,8}$")) } ?: "auto"
 
     /** Signed in: the app has handed over its server and session. */
     fun ready(): Boolean = auth() != null
@@ -62,13 +64,16 @@ class StreynLibrary(private val ctx: Context) {
         try { c.responseCode in 200..299 } finally { c.disconnect() }
     }.getOrDefault(false)
 
-    /** The answer of the server as JSON; null when it can't be reached (the next call looks for the address again). */
+    /** The answer of the server as JSON; null when it can't be reached. On a failure the address is looked for
+     *  again right away (home Wi-Fi left, on the go now) and the request tried once more there. */
     private fun get(path: String): Any? {
         val a = auth() ?: return null
         val origin = originFor(a)
-        val r = fetch(origin, a.token, path)
-        if (r == null) live = null
-        return r
+        fetch(origin, a.token, path)?.let { return it }
+        live = null
+        val again = originFor(a)
+        if (again == origin) return null
+        return fetch(again, a.token, path)
     }
     private fun fetch(origin: String, token: String, path: String): Any? = runCatching {
         val c = URL(origin + path).openConnection() as HttpURLConnection
@@ -107,7 +112,7 @@ class StreynLibrary(private val ctx: Context) {
     /** Folders of the start: recently played, liked songs, own playlists and imported playlists. */
     fun children(parent: String): List<MediaItem> {
         // not signed in yet: the car says what to do instead of showing an empty screen
-        if (!ready()) return if (parent == ROOT) listOf(folder("signin", ctx.getString(R.string.car_signin))) else emptyList()
+        if (!ready()) return if (parent == ROOT) listOf(folder(SIGNIN, ctx.getString(R.string.car_signin))) else emptyList()
         return when {
             parent == ROOT -> listOf(
                 folder(RECENT, ctx.getString(R.string.car_recent)),
@@ -149,17 +154,22 @@ class StreynLibrary(private val ctx: Context) {
         id == RECENT -> folder(RECENT, ctx.getString(R.string.car_recent))
         id == LIKES -> folder(LIKES, ctx.getString(R.string.car_likes))
         id == PLAYLISTS -> folder(PLAYLISTS, ctx.getString(R.string.car_playlists))
-        id.matches(Regex("^(pl|im):\\d{1,12}$")) -> folder(id, "")
-        else -> null
+        id == SIGNIN -> folder(SIGNIN, ctx.getString(R.string.car_signin))
+        // only playlists this account was shown: no guessing of other ids
+        else -> shown[id]?.let { (name, art) -> folder(id, name, art = art) }
     }
 
     /** Signed out or another account: nothing shown for the old one stays playable. */
     fun forget() {
         synchronized(lists) { lists.clear() }
+        shown.clear()
         live = null
     }
 
     fun item(mediaId: String): MediaItem? = synchronized(lists) { lists.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.mediaId == mediaId } } }
+
+    /** Playlists shown in the car (id to name and cover), so the car can open one again by its id. */
+    private val shown = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
 
     // the last lists shown, so a tapped song brings its list along (a few only, they hold no sound)
     private val lists = object : LinkedHashMap<String, List<MediaItem>>(8, 0.75f, true) {
@@ -194,7 +204,9 @@ class StreynLibrary(private val ctx: Context) {
             val cover = it.optString("cover").takeIf { c -> c.startsWith("https://") }
             folder("im:" + it.optLong("id"), it.optString("name"), art = cover)
         }
-        return own + imp
+        val all = own + imp
+        all.forEach { shown[it.mediaId] = (it.mediaMetadata.title?.toString() ?: "") to it.mediaMetadata.artworkUri?.toString() }
+        return all
     }
 
     private fun playlist(id: String): List<MediaItem> {
@@ -288,6 +300,9 @@ class StreynLibrary(private val ctx: Context) {
         const val LIKES = "likes"
         const val PLAYLISTS = "playlists"
         const val SEARCH = "search"
+        const val SIGNIN = "signin"
+        /** Preferences file holding the server and session handed over by the page. */
+        const val PREFS = "car"
         /** The song in the app's own form, carried in the item's metadata extras. */
         const val EXTRA_TRACK = "streyn.track"
     }

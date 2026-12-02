@@ -481,8 +481,7 @@ class MainActivity : ComponentActivity() {
      *  then "ready", after which the page may bring back the last song itself when the player was empty. */
     private fun announce(c: MediaController) {
         // a reloaded page: a queue from the car or an assistant is handed over again
-        adoptedSig = ""
-        adoptExternal(c)
+        adoptExternal(c, force = true)
         if (c.mediaItemCount > 0) {
             emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", "restore").put("count", c.mediaItemCount))
             emit(JSONObject().put("type", "playing").put("playing", c.isPlaying))
@@ -499,32 +498,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The queue the page was last told about from outside (car or assistant), so it is handed over once. */
-    private var adoptedSig = ""
-    /** A queue started by Android Auto or an assistant carries the songs in the app's own form: the page takes it over. */
-    private fun adoptExternal(c: MediaController) {
+    /** When the page itself last changed the queue: those changes are its own and never handed back to it. */
+    private var ownChangeAt = 0L
+    private fun ownChange() { ownChangeAt = android.os.SystemClock.uptimeMillis() }
+    /** A queue started by Android Auto or an assistant carries the songs in the app's own form: the page takes it over.
+     *  Every new start from outside counts, also the same list again; the page's own edits (remove, move) do not. */
+    private fun adoptExternal(c: MediaController, force: Boolean = false) {
+        if (!force && android.os.SystemClock.uptimeMillis() - ownChangeAt < 1500) return
         val n = c.mediaItemCount
-        if (n == 0) {
-            // emptied: the same list from the car later is new again
-            adoptedSig = ""
-            return
-        }
+        if (n == 0) return
         val tracks = JSONArray()
-        val ids = StringBuilder()
         for (k in 0 until n) {
-            val it = c.getMediaItemAt(k)
-            // a queue of the page itself (its songs carry no such data): the next one from outside is new again
-            val t = it.mediaMetadata.extras?.getString(StreynLibrary.EXTRA_TRACK)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-            if (t == null) {
-                adoptedSig = ""
-                return
-            }
+            // a queue of the page itself (its songs carry no such data) is left alone
+            val t = c.getMediaItemAt(k).mediaMetadata.extras?.getString(StreynLibrary.EXTRA_TRACK)
+                ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() } ?: return
             tracks.put(t)
-            ids.append(it.mediaId).append(',')
         }
-        val sig = ids.toString()
-        if (sig == adoptedSig) return
-        adoptedSig = sig
         emit(JSONObject().put("type", "adopt").put("items", tracks).put("index", c.currentMediaItemIndex))
     }
 
@@ -726,6 +715,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
             val items = toItems(json) ?: return
             withController { c ->
+                ownChange()
                 c.setMediaItems(items, index.coerceIn(0, maxOf(0, items.size - 1)), posMs)
                 c.prepare()
                 c.playWhenReady = autoplay
@@ -733,11 +723,11 @@ class MainActivity : ComponentActivity() {
         }
         @JavascriptInterface fun insert(at: Int, json: String) {
             val items = toItems(json) ?: return
-            withController { c -> c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) }
+            withController { c -> ownChange(); c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) }
         }
-        @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) c.removeMediaItem(i) }
+        @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) { ownChange(); c.removeMediaItem(i) } }
         @JavascriptInterface fun move(from: Int, to: Int) = withController { c ->
-            if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) c.moveMediaItem(from, to)
+            if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) { ownChange(); c.moveMediaItem(from, to) }
         }
         @JavascriptInterface fun jump(i: Int) = withController { c ->
             if (i in 0 until c.mediaItemCount) {
@@ -793,7 +783,9 @@ class MainActivity : ComponentActivity() {
             if (!trustedPage) return
             val origin = server.trim().trimEnd('/')
             val ok = token.isNotEmpty() && runCatching { isTrusted(Uri.parse(origin)) }.getOrDefault(false)
-            prefs.edit().apply {
+            // older versions kept the session in the main preferences, which are backed up
+            prefs.edit().remove("carServer").remove("carToken").remove("carQ").apply()
+            getSharedPreferences(StreynLibrary.PREFS, MODE_PRIVATE).edit().apply {
                 if (ok) putString("carServer", origin).putString("carToken", token).putString("carQ", q.take(8))
                 else remove("carServer").remove("carToken")
             }.apply()
