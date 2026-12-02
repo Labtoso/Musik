@@ -458,8 +458,10 @@ class HtmlEngine extends EventTarget {
     this.#killTail();
     // a seek back before the fade out lets the end crossfade again (not one inside it: the song is quieter there already)
     const cf = this.opts?.crossfade || 0;
-    const dur = this.active ? this.active.duration || 0 : this.audio.duration;
-    if (!Number.isFinite(dur) || sec < dur - cf) this.mixLost = 0;
+    let dur = this.active ? this.active.duration || 0 : this.audio.duration;
+    // a stream without a known length: the catalog length, like the crossfade itself
+    if (!Number.isFinite(dur) || dur <= 0) dur = Number(this.items[this.index]?.duration) || 0;
+    if (dur > 0 && sec < dur - cf) this.mixLost = 0;
     if (this.active) return this.active.seek(sec);
     this.audio.currentTime = sec;
   }
