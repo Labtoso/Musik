@@ -348,10 +348,13 @@ object GlyphLights {
 
         /** One chain of frames only: a kick() that came in while this frame ran is replaced by the next one. */
         private fun next(delay: Long, g0: Int) {
-            if (gen != g0) return
-            val hh = h ?: return
-            hh.removeCallbacks(this)
-            hh.postDelayed(this, delay)
+            // under the same lock as unbind()/stop(): a frame of an old session never lands on a new handler
+            synchronized(this@GlyphLights) {
+                if (gen != g0) return
+                val hh = h ?: return
+                hh.removeCallbacks(this)
+                hh.postDelayed(this, delay)
+            }
         }
     }
 
