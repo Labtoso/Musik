@@ -6,7 +6,7 @@ import { placeStage } from './engines.js';
 import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
-import { colorFromUrl } from './dyncolor.js';
+import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
 
@@ -400,7 +400,7 @@ document.addEventListener('keydown', (e) => {
 });
 function themePicker() {
   const cur = curTheme();
-  return `<div class="themesplus"><div><b>${t('themesPlus')}</b><small>${t('themesPlusHint')}</small></div>${sw('themesplus', !!prefs.themesPlus)}</div><div class="themes">${themeList().map(
+  return `<div class="themesplus"><div><b>${t('themesPlus')}</b><small>${t('themesPlusHint')}</small></div>${sw('themesplus', !!prefs.themesPlus, t('themesPlus'))}</div><div class="themes">${themeList().map(
     (k) => `<button type="button" class="themeopt ${k === cur ? 'on' : ''}" data-theme-pick="${k}"><span class="themeprev ${k}"><i></i><i></i><i></i><b></b></span><span class="themename">${t('theme_' + k)}</span></button>`
   ).join('')}</div>`;
 }
@@ -963,6 +963,7 @@ function healed(sp, url) {
     tmp.innerHTML = coverImg(el.dataset.hid, el.dataset.hcls || '');
     el.replaceWith(tmp.firstChild);
   });
+  focusBanners();
   // the songs played lately keep it too
   const h = extHistory();
   if (h.some((x) => x.id === key && x.cover !== url)) {
@@ -1272,14 +1273,71 @@ async function setTasteExcluded(tr, on) {
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
-  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteList().length));
+  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+// whole playlists (own, shared, imported, liked songs): every song in them stops counting (settings: tastePlaylists)
+const tastePls = () => (Array.isArray(settings.tastePlaylists) ? settings.tastePlaylists.filter((x) => x && typeof x.ref === 'string') : []);
+const tastePlRef = (ref) => (ref.startsWith('likes') ? 'likes' : ref);
+const tastePlExcluded = (ref) => tastePls().some((x) => x.ref === tastePlRef(ref));
+const tasteCount = () => tasteList().length + tastePls().length;
+async function setTastePlExcluded(ref, name, on) {
+  ref = tastePlRef(ref);
+  const rest = tastePls().filter((x) => x.ref !== ref);
+  const list = on ? [{ ref, name: String(name || '').slice(0, 80) }, ...rest].slice(0, 100) : rest;
+  try {
+    await saveSettings({ tastePlaylists: list });
+    toast(on ? t('tastePlExcluded') : t('tastePlIncluded'));
+    dropHome();
+  } catch (err) {
+    toast(errorText(err));
+  }
+  const box = $('#tastelist');
+  if (box) box.innerHTML = tasteListHtml();
+  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+// the songs of those playlists as taste keys, for the app's own artist count; kept a minute per
+// account and list, so a new like or a changed shared playlist is picked up on the next start page
+let tastePlCache = { sig: null, at: 0, keys: new Set() };
+async function tastePlKeys() {
+  const refs = tastePls().map((x) => x.ref);
+  if (!refs.length) return new Set();
+  const sig = JSON.stringify([conn.server, conn.token, refs]);
+  if (tastePlCache.sig !== sig || Date.now() - tastePlCache.at > 60000) {
+    const r = await get('/api/taste/excluded').catch(() => null);
+    // an answer for another account, or for a list that changed while it was on its way, is dropped
+    const now = JSON.stringify([conn.server, conn.token, tastePls().map((x) => x.ref)]);
+    if (r && now !== sig) return tastePlKeys();
+    if (!r) return tastePlCache.sig === sig ? tastePlCache.keys : new Set();
+    tastePlCache = { sig, at: Date.now(), keys: new Set((r.songs || []).map((x) => tasteKey(x))) };
+  }
+  return tastePlCache.keys;
+}
+async function tasteSkip() {
+  const pl = await tastePlKeys();
+  // read after the wait, so a song left out meanwhile is in it too
+  const skip = new Set(tasteList().map((x) => x.key));
+  for (const k of pl) skip.add(k);
+  return skip;
 }
 const tasteListHtml = () => {
   const l = tasteList();
-  return l.length
-    ? l.map((x) => `<div class="tl-row"><div><b>${esc(x.title)}</b><small>${esc(x.artist || '')}</small></div><button class="btn small" data-tasteinc="${esc(x.key)}">${t('tasteInclude')}</button></div>`).join('')
-    : `<p class="muted small">${t('tasteNone')}</p>`;
+  const pls = tastePls();
+  const plHtml = pls.length
+    ? `<h4 class="tl-head">${t('tastePlList')}</h4>` +
+      pls.map((x) => `<div class="tl-row"><div><b>${esc(x.ref === 'likes' ? settings.likesName || t('likes') : x.name || t('playlist'))}</b><small>${t('playlist')}</small></div><button class="btn small" data-tasteplinc="${esc(x.ref)}">${t('tasteInclude')}</button></div>`).join('')
+    : '';
+  const songHtml = l.length
+    ? (pls.length ? `<h4 class="tl-head">${t('tasteSongList')}</h4>` : '') +
+      l.map((x) => `<div class="tl-row"><div><b>${esc(x.title)}</b><small>${esc(x.artist || '')}</small></div><button class="btn small" data-tasteinc="${esc(x.key)}">${t('tasteInclude')}</button></div>`).join('')
+    : '';
+  return plHtml + songHtml || `<p class="muted small">${t('tasteNone')}</p>`;
 };
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tasteplinc]');
+  if (!b) return;
+  const x = tastePls().find((y) => y.ref === b.dataset.tasteplinc);
+  if (x) setTastePlExcluded(x.ref, x.name, false);
+});
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-tasteinc]');
   if (!b) return;
@@ -1784,10 +1842,36 @@ function greeting() {
 const albumHref = (album, artist) => `#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist || '')}`;
 // tint elements with the colour of their cover
 function tintAll(root = document) {
+  focusBanners(root);
   root.querySelectorAll('[data-tint]').forEach((el) => {
     const url = el.dataset.tint;
     el.removeAttribute('data-tint');
     colorFromUrl(url).then((c) => { if (c) { el.style.setProperty('--tint', c.bg); el.style.setProperty('--tint2', c.accent); el.classList.add('tinted'); paintBars(); } });
+  });
+}
+
+// an artist photo shown as a wide banner (desktop Green): the crop follows the people in it instead of
+// a fixed line, so faces are not cut off; it is worked out again when the banner changes its shape
+const focusRO = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => es.forEach((e) => placeFocus(e.target))) : null;
+function placeFocus(box) {
+  if (!box.isConnected) return focusRO?.unobserve(box);
+  const img = box.querySelector('img');
+  if (!img?._rows || !img.naturalWidth || !box.clientWidth) return;
+  // the share of the picture's height that is visible with object-fit: cover
+  const frac = (box.clientHeight / box.clientWidth) * (img.naturalWidth / img.naturalHeight);
+  img.style.objectPosition = `50% ${bestY(img._rows, frac)}%`;
+}
+function focusBanners(root = document) {
+  root.querySelectorAll('.detail-head > .cover.xl.round:not([data-focus]) img').forEach((img) => {
+    const box = img.parentElement;
+    box.dataset.focus = '1';
+    const go = () => focusFromUrl(img.currentSrc || img.src).then((rows) => {
+      if (!rows || !box.isConnected) return;
+      img._rows = rows;
+      placeFocus(box);
+      focusRO?.observe(box);
+    });
+    img.complete && img.naturalWidth ? go() : img.addEventListener('load', go, { once: true });
   });
 }
 
@@ -1854,13 +1938,13 @@ async function favouriteArtists(h) {
   };
   (h?.topArtists || []).forEach((a, i) => add(a, 12 - i));
   (follows || []).forEach((f, i) => add(f.name, Math.max(2, 8 - i)));
-  const skip = new Set(tasteList().map((x) => x.key));
+  const skip = await tasteSkip();
   extHistory().forEach((x, i) => !skip.has(tasteKey(x)) && add(x.artist, Math.max(1, 6 - i / 10)));
   if (score.size < 3) {
     const imps = await get('/api/imports').catch(() => []);
-    for (const im of imps.slice(0, 3)) {
+    for (const im of imps.filter((im) => !tastePlExcluded('import:' + im.id)).slice(0, 3)) {
       const r = await get('/api/imports/' + im.id).catch(() => null);
-      r?.items?.slice(0, 40).forEach((x) => add(x.artist, 1));
+      r?.items?.slice(0, 40).forEach((x) => !skip.has(tasteKey(x)) && add(x.artist, 1));
     }
   }
   return [...score.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 4);
@@ -2447,8 +2531,7 @@ async function blendedMix() {
           const rows = (r?.rows || []).map((row) => row.tracks.map(extTrack));
           const out = [];
           for (let k = 0; k < 20; k++) for (const row of rows) if (row[k]) out.push(row[k]);
-          const skip = new Set(tasteList().map((x) => x.key));
-          return out.filter((x) => !skip.has(tasteKey(x)));
+          return tasteSkip().then((skip) => out.filter((x) => !skip.has(tasteKey(x))));
         }).catch(() => [])
       : []
   ]);
@@ -6696,6 +6779,7 @@ async function collectionMenu(anchor, ref) {
       // the phone has no sidebar to pin to
       innerWidth >= 900 && { label: t(pinned ? 'unpin' : 'pin'), icon: 'pin', run: () => togglePin(ref) },
       { label: t((settings.homePins || []).includes(ref) ? 'unpinHome' : 'pinHome'), icon: 'home', run: () => toggleHomePin(ref) },
+      { label: tastePlExcluded(ref) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded(ref, name, !tastePlExcluded(ref)) },
       { label: t(kind === 'playlist' ? 'shareListen' : 'share'), icon: 'share', run: () => shareThing(kind, Number(id), name) },
       kind === 'playlist' && info.mine !== false && { label: t('shareCollab'), icon: 'edit', run: () => shareThing('collab', Number(id), name) },
       kind === 'playlist' && info.mine !== false && { label: t('shareListener'), icon: 'headphones', run: () => shareThing('listener', Number(id), name) },
@@ -6777,7 +6861,8 @@ async function collectionMenu(anchor, ref) {
       { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(id)}`) },
       { label: t('artistRadio'), icon: 'radio', run: playWith((l) => startRadio(l[Math.floor(Math.random() * l.length)])) }
     ];
-  } else if (kind === 'likes') items = common;
+  } else if (kind === 'likes')
+    items = [...common, '-', { label: tastePlExcluded('likes') ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded('likes', '', !tastePlExcluded('likes')) }];
   menu(anchor, items);
 }
 document.addEventListener('click', (e) => {
@@ -6991,9 +7076,9 @@ function devicesHtmlInner() {
     return (
       setRow(t('devOutput'), `<div class="devlist">${list.map((d) => line(DEV_ICON[d.kind] || 'speaker', d.name || t('dev_' + d.kind), d.active, A.setOutput ? `data-pickdev="${esc(String(d.id ?? ''))}"` : '')).join('') || line('phone', t('dev_phone'), true)}</div>`, { hint: t('devOutputHint'), wide: true, keys: 'bluetooth kopfhörer headphones lautsprecher speaker ausgabe output gerät device' }) +
       setRow(t('devSwitch'), `<div class="stack"><button class="btn" data-devout>${icon('speaker')}${t('devSwitchBtn')}</button><button class="btn" data-devbt>${icon('bluetooth')}${t('devBtSettings')}</button></div>`, { hint: t('devSwitchHint'), keys: 'bluetooth verbinden connect koppeln pair' }) +
-      setRow(t('devPause'), sw('devpause', A.getPlayPref('pauseOnDisconnect')), { hint: t('devPauseHint'), keys: 'bluetooth pause trennen disconnect' }) +
-      setRow(t('devResume'), sw('devresume', A.getPlayPref('resumeOnConnect')), { hint: t('devResumeHint'), keys: 'bluetooth weiter resume verbinden auto' }) +
-      setRow(t('devKeepApps'), sw('devkeepapps', A.getPlayPref('keepWithApps')), { hint: t('devKeepAppsHint'), keys: 'spiel game app pause stopp stop fokus focus weiter keep hintergrund background' }) +
+      setRow(t('devPause'), sw('devpause', A.getPlayPref('pauseOnDisconnect'), t('devPause')), { hint: t('devPauseHint'), keys: 'bluetooth pause trennen disconnect' }) +
+      setRow(t('devResume'), sw('devresume', A.getPlayPref('resumeOnConnect'), t('devResume')), { hint: t('devResumeHint'), keys: 'bluetooth weiter resume verbinden auto' }) +
+      setRow(t('devKeepApps'), sw('devkeepapps', A.getPlayPref('keepWithApps'), t('devKeepApps')), { hint: t('devKeepAppsHint'), keys: 'spiel game app pause stopp stop fokus focus weiter keep hintergrund background' }) +
       (A.resetAsks ? setRow(t('askAgain'), `<button class="btn" data-resetasks>${t('askAgainBtn')}</button>`, { hint: t('askAgainHint'), keys: 'erlaubnis permission fragen ask nein no mikrofon benachrichtigung notification' }) : '')
     );
   }
@@ -7681,7 +7766,7 @@ document.addEventListener('change', (e) => {
 function setCard(id, ic, title, rows) {
   return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><h3>${icon(ic)}<span>${title}</span></h3>${rows}</section>`;
 }
-const sw = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span></span></label>`;
+const sw = (id, on, label = '') => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}${label ? ` aria-label="${esc(label)}"` : ''}><span></span></label>`;
 // settings kept in prefs: a switch, a slider with its value, a row of choices
 const pct = (v) => Math.round(Number(v) * 100) + ' %';
 const pv = (k, d) => (prefs[k] ?? d);
@@ -7822,16 +7907,17 @@ async function renderSettings() {
       setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true }) +
       `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
       setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
-      setRow(t('oled'), sw('oledsw', !!prefs.oled), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
+      setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
       setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker green grün', wide: true }) +
       setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
-      setRow(t('dynColor'), sw('dyncolor', prefs.dynamic), { hint: t('dynColorHint'), keys: t('look') }) +
+      setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: t('look') }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
+      (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '') +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true })),
     setCard('playback', 'play', t('playback'),
-      setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay), { hint: t('autoplay'), keys: 'autoplay radio' }) +
+      setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
       setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, (v) => (Number(v) ? v + ' s' : t('off'))), { hint: t('crossfadeHint'), keys: 'crossfade überblendung übergang fade gapless' }) +
       setRow(t('normalize'), psw('normalize', false), { hint: t('normalizeHint'), keys: 'lautstärke normalisieren normalize volume loudness gleiche' }) +
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
@@ -7855,7 +7941,7 @@ async function renderSettings() {
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
-      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteList().length}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs', cls: 'sub-row' })) +
+      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
     setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
@@ -8207,6 +8293,15 @@ document.addEventListener('click', async (e) => {
   }
 });
 document.addEventListener('change', (e) => {
+  // Linux app: drawing with or without the graphics card; the app restarts to switch (like Spotify's setting)
+  if (e.target.id === 'hwaccel') window.musikDesktop?.setGpu?.(e.target.checked);
+});
+// the Linux app could not switch (settings not writable, or a WEBKIT_DISABLE_COMPOSITING_MODE of the user's own wins)
+addEventListener('musik-gpu', (e) => {
+  document.querySelectorAll('#hwaccel').forEach((x) => (x.checked = !!window.musikDesktop?.gpu));
+  toast(t(e.detail === 'env' ? 'hwAccelEnv' : 'hwAccelFail'));
+});
+document.addEventListener('change', (e) => {
   if (e.target.id === 'oledsw') {
     prefs.oled = e.target.checked;
     savePrefs();
@@ -8519,8 +8614,13 @@ async function gRenderNp(box) {
     if (box.dataset.id !== String(tr.id)) return;
     const pic = box.querySelector('.gp-apic');
     if (a?.picture && pic) {
-      pic.style.backgroundImage = `url("${String(a.picture).replace('/250x250-', '/1000x1000-')}")`;
+      const url = String(a.picture).replace('/250x250-', '/1000x1000-');
+      pic.style.backgroundImage = `url("${url}")`;
       pic.classList.add('has');
+      // the square photo in a wide card: the crop goes where the people are
+      focusFromUrl(url).then((rows) => {
+        if (rows && pic.isConnected && pic.clientWidth) pic.style.backgroundPosition = `50% ${bestY(rows, pic.clientHeight / pic.clientWidth)}%`;
+      });
     }
     const el = box.querySelector('[data-glisteners]');
     if (el && a?.fans) el.textContent = t('gFollowers', { n: a.fans.toLocaleString(getLang() === 'de' ? 'de-DE' : 'en-US') });
@@ -9137,6 +9237,8 @@ function buildShell() {
   const nav = (key, ic, label) => `<a href="#/${key}" data-nav="${key}">${icon(ic)}<span>${label}</span></a>`;
   const frameless = !!window.musikDesktop?.frameless;
   document.documentElement.classList.toggle('frameless', frameless);
+  // Linux app drawing without a graphics card: Liquid Glass leaves out what costs most there (style.css, html.nogpu)
+  document.documentElement.classList.toggle('nogpu', window.musikDesktop?.gpu === false);
   $('#app').innerHTML = `
   ${`<div class="titlebar${frameless ? '' : ' tb-web'}" data-drag>
     <div class="tb-left"><button class="tb-more gonly" data-appmenu title="${t('gAppMenu')}">${icon('more')}</button><a class="tb-logo home-logo" href="#/home" title="${t('home')}" aria-label="${t('home')}"><span class="brandmark" aria-hidden="true"></span></a><button class="tb-btn" data-hist="-1" title="${t('back')}">${icon('back')}</button><button class="tb-btn fwd" data-hist="1" title="${t('forward')}">${icon('back')}</button></div>
