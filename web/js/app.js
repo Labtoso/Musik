@@ -7034,6 +7034,7 @@ function closeSettings() {
   box.inert = true;
   $('#scrim').classList.remove('show');
   clearInterval(state.scanTimer);
+  clearTimeout(glyphPollT);
   if (box.contains(document.activeElement) || document.activeElement === document.body) settingsOpener?.focus?.();
   settingsOpener = null;
 }
@@ -7919,6 +7920,73 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'devresume') window.MusikAndroid?.setPlayPref?.('resumeOnConnect', e.target.checked);
   if (e.target.id === 'devkeepapps') window.MusikAndroid?.setPlayPref?.('keepWithApps', e.target.checked);
 });
+// ---------- Nothing Glyph: the lights on the back of Nothing phones (Android app only) ----------
+const GLYPH_MODES = ['viz', 'progress', 'pulse', 'level', 'combo'];
+const glyphOpts = () => ({ on: !!prefs.glyphOn, mode: GLYPH_MODES.includes(prefs.glyphMode) ? prefs.glyphMode : 'viz', bright: Number(prefs.glyphBright ?? 0.8), sens: Number(prefs.glyphSens ?? 1), flash: prefs.glyphFlash ?? true });
+function glyphSync() {
+  window.MusikAndroid?.setGlyph?.(JSON.stringify(glyphOpts()));
+}
+function glyphInfo() {
+  try {
+    return JSON.parse(window.MusikAndroid?.glyphInfo?.() || '{}');
+  } catch {
+    return {};
+  }
+}
+/** Name of the phone and whether its lights answer, shown above the switches. */
+function glyphStatus(g = glyphInfo(), gaveUp = false) {
+  const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
+  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
+}
+function glyphCard() {
+  const g = glyphInfo();
+  if (!g.supported) return '';
+  // the phone keeps the Glyph settings (the same for every server address); the card shows what it uses
+  const o = g.opts || {};
+  prefs.glyphOn = !!o.on;
+  prefs.glyphMode = GLYPH_MODES.includes(o.mode) ? o.mode : 'viz';
+  prefs.glyphBright = Number(o.bright ?? 0.8);
+  prefs.glyphSens = Number(o.sens ?? 1);
+  prefs.glyphFlash = o.flash ?? true;
+  if (prefs.glyphOn && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
+  return setCard('glyph', 'bolt', t('glyph'),
+    setRow(t('glyphOn'), psw('glyphOn', false), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
+    `<div class="glyph-only" ${prefs.glyphOn ? '' : 'hidden'}>` +
+    setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
+    setRow(t('glyphBright'), prng('glyphBright', 0.1, 1, 0.05, 0.8, pct), { keys: 'nothing glyph helligkeit brightness' }) +
+    setRow(t('glyphSens'), prng('glyphSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('glyphSensHint'), keys: 'nothing glyph empfindlichkeit sensitivity' }) +
+    setRow(t('glyphFlash'), psw('glyphFlash', true), { hint: t('glyphFlashHint'), keys: 'nothing glyph blitz flash neuer song new' }) +
+    setRow(t('glyphTest'), `<button class="btn" data-glyphtest>${icon('bolt')}${t('glyphTestBtn')}</button>`, { hint: t('glyphTestHint'), keys: 'nothing glyph test' }) +
+    `</div>`);
+}
+/** After switching on, the phone's Glyph service answers within a moment: show the new state then. */
+function glyphUi() {
+  const box = $('.glyph-only');
+  if (box) box.hidden = !prefs.glyphOn;
+  const paint = () => {
+    const el = $('#glyphst');
+    if (el) el.innerHTML = glyphStatus();
+  };
+  paint();
+  glyphPoll();
+}
+/** While the lights are on but the phone's Glyph service has not answered yet: look again each second for up to 15 s. */
+let glyphPollT = 0;
+function glyphPoll(tries = 15) {
+  clearTimeout(glyphPollT);
+  const el = $('#glyphst');
+  if (!el || !prefs.glyphOn) return;
+  const g = glyphInfo();
+  // after 15 s without an answer: say so instead of "connecting" forever
+  el.innerHTML = glyphStatus(g, tries <= 0);
+  if ((g.ready && g.authorized) || tries <= 0) return;
+  glyphPollT = setTimeout(() => glyphPoll(tries - 1), 1000);
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-glyphtest]')) return;
+  window.MusikAndroid?.glyphTest?.();
+  setTimeout(() => glyphPoll(3), 900);
+});
 function setCard(id, ic, title, rows) {
   return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><h3>${icon(ic)}<span>${title}</span></h3>${rows}</section>`;
 }
@@ -7929,7 +7997,7 @@ const pv = (k, d) => (prefs[k] ?? d);
 const psw = (k, d) => `<label class="switch"><input type="checkbox" data-pref="${k}" ${pv(k, d) ? 'checked' : ''}><span></span></label>`;
 const rngP = (v, min, max) => `${(((Number(v) - min) / (max - min)) * 100).toFixed(1)}%`;
 const prng = (k, min, max, step, d, fmt = (v) => v) => `<div class="prng"><input type="range" data-pref="${k}" min="${min}" max="${max}" step="${step}" value="${pv(k, d)}" style="--p:${rngP(pv(k, d), min, max)};--pn:${parseFloat(rngP(pv(k, d), min, max)) / 100}"><b data-prefval="${k}">${fmt(pv(k, d))}</b></div>`;
-const PREF_FMT = { wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -7954,6 +8022,10 @@ function prefChanged(k) {
   if (k === 'discord') discordSync();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
+  if (k.startsWith('glyph')) {
+    glyphSync();
+    if (k === 'glyphOn') glyphUi();
+  }
 }
 const playOptions = () => ({ crossfade: Number(prefs.crossfade || 0), normalize: !!prefs.normalize, streamQ: prefs.streamQ || 'auto' });
 document.addEventListener('input', (e) => {
@@ -8093,6 +8165,7 @@ async function renderSettings() {
       setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { keys: 'bass tiefen lows' }) +
       setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { keys: 'mitten mids' }) +
       setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { keys: 'höhen highs treble' })),
+    glyphCard() +
     (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
       setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity' }) +
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
