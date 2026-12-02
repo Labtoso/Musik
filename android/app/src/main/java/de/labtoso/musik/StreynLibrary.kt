@@ -145,7 +145,32 @@ class StreynLibrary(private val ctx: Context) {
     fun listFor(mediaId: String): Pair<List<MediaItem>, Int>? {
         val list = synchronized(lists) { lists.values.firstOrNull { l -> l.any { it.mediaId == mediaId } } } ?: return null
         val i = list.indexOfFirst { it.mediaId == mediaId }
-        return if (i < 0) null else list to i
+        return if (i < 0) null else rebase(list) to i
+    }
+
+    /** Songs shown before the phone changed networks point at the address that answered last (sound and cover).
+     *  Only the address already found is used: this runs on the main thread and never waits for the network. */
+    private fun rebase(items: List<MediaItem>): List<MediaItem> {
+        val a = auth() ?: return items
+        val now = live?.takeIf { it.first == a.origin }?.second ?: return items
+        val remote = prefs.getString("remote", null)?.trimEnd('/')
+        val old = listOfNotNull(a.origin, remote).filter { it != now }
+        if (old.isEmpty()) return items
+        fun fix(u: Uri?): Uri? {
+            val str = u?.toString() ?: return u
+            val o = old.firstOrNull { str.startsWith("$it/") } ?: return u
+            return Uri.parse(now + str.substring(o.length))
+        }
+        return items.map { it ->
+            val uri = fix(it.localConfiguration?.uri)
+            val art = fix(it.mediaMetadata.artworkUri)
+            if (uri == it.localConfiguration?.uri && art == it.mediaMetadata.artworkUri) it
+            else it.buildUpon()
+                .setUri(uri)
+                .setMediaMetadata(it.mediaMetadata.buildUpon().setArtworkUri(art).build())
+                .setRequestMetadata(it.requestMetadata.buildUpon().setMediaUri(uri).build())
+                .build()
+        }
     }
 
     /** A folder by its id (the car asks for it before it subscribes to its songs); null when unknown. */
@@ -166,7 +191,9 @@ class StreynLibrary(private val ctx: Context) {
         live = null
     }
 
-    fun item(mediaId: String): MediaItem? = synchronized(lists) { lists.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.mediaId == mediaId } } }
+    fun item(mediaId: String): MediaItem? =
+        synchronized(lists) { lists.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.mediaId == mediaId } } }
+            ?.let { rebase(listOf(it)).first() }
 
     /** Playlists shown in the car (id to name and cover), so the car can open one again by its id. */
     private val shown = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
