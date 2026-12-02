@@ -260,6 +260,14 @@ class PlaybackService : MediaSessionService() {
             if (PlaybackService.player?.isPlaying == true) ui.postDelayed(this, 10_000)
         }
     }
+    /** A new song came while paused: its Glyph flash waits for the moment it starts playing. */
+    private var glyphFlashDue = false
+    /** Hands the player's state to the Glyph lights (the player may only be asked on this thread). */
+    private fun glyphSync() {
+        val p = PlaybackService.player ?: return
+        val d = p.duration
+        GlyphLights.player(p.isPlaying, p.currentPosition, if (d == C.TIME_UNSET) 0L else d, p.playbackParameters.speed)
+    }
     private val eqListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "eq") applyEq()
         if (key == "userVol") {
@@ -383,7 +391,15 @@ class PlaybackService : MediaSessionService() {
                     player.prepare()
                 }
                 saveSpot()
+                // the Glyph flash follows the start of the new song: now if it already plays, else at the next play
+                glyphFlashDue = mediaItem != null && !player.isPlaying
+                if (mediaItem != null && player.isPlaying) GlyphLights.newSong()
+                glyphSync()
             }
+            override fun onPlaybackStateChanged(playbackState: Int) = glyphSync()
+            // a stream whose length only becomes known later: the progress lights need the new duration
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = glyphSync()
+            override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = glyphSync()
             override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK || reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
                     // a seek of the user (not the crossfade's own switch) ends a fade-out at once
@@ -395,10 +411,16 @@ class PlaybackService : MediaSessionService() {
                     VizTap.seeked()
                     saveSpot()
                 }
+                glyphSync()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) = handleError(player, error)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 VizTap.playing(isPlaying)
+                glyphSync()
+                if (isPlaying && glyphFlashDue) {
+                    glyphFlashDue = false
+                    GlyphLights.newSong()
+                }
                 ui.removeCallbacks(spotTick)
                 if (!isPlaying) {
                     saveSpot()
@@ -415,6 +437,8 @@ class PlaybackService : MediaSessionService() {
         (getSystemService(Context.AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(deviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         applyEq()
         applyOpts()
+        // the lights on the back of Nothing phones (does nothing on other phones or when switched off)
+        GlyphLights.start(this)
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -580,6 +604,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         saveSpot()
         ui.removeCallbacks(spotTick)
+        GlyphLights.stop()
         audioSession = 0
         player = null
         prefs.unregisterOnSharedPreferenceChangeListener(eqListener)
