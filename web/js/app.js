@@ -7032,6 +7032,7 @@ function closeSettings() {
   box.inert = true;
   $('#scrim').classList.remove('show');
   clearInterval(state.scanTimer);
+  clearTimeout(glyphPollT);
   if (box.contains(document.activeElement) || document.activeElement === document.body) settingsOpener?.focus?.();
   settingsOpener = null;
 }
@@ -7777,9 +7778,9 @@ function glyphInfo() {
   }
 }
 /** Name of the phone and whether its lights answer, shown above the switches. */
-function glyphStatus(g = glyphInfo()) {
-  const st = !prefs.glyphOn ? 'off' : !g.ready ? 'wait' : g.authorized ? 'ready' : 'locked';
-  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : ''}`;
+function glyphStatus(g = glyphInfo(), gaveUp = false) {
+  const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
+  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
 }
 function glyphCard() {
   const g = glyphInfo();
@@ -7820,7 +7821,8 @@ function glyphPoll(tries = 15) {
   const el = $('#glyphst');
   if (!el || !prefs.glyphOn) return;
   const g = glyphInfo();
-  el.innerHTML = glyphStatus(g);
+  // after 15 s without an answer: say so instead of "connecting" forever
+  el.innerHTML = glyphStatus(g, tries <= 0);
   if ((g.ready && g.authorized) || tries <= 0) return;
   glyphPollT = setTimeout(() => glyphPoll(tries - 1), 1000);
 }
