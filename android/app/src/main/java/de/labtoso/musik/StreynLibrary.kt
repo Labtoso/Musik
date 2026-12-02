@@ -158,8 +158,10 @@ class StreynLibrary(private val ctx: Context) {
         if (old.isEmpty()) return items
         fun fix(u: Uri?): Uri? {
             val str = u?.toString() ?: return u
-            val o = old.firstOrNull { str.startsWith("$it/") } ?: return u
-            return Uri.parse(now + str.substring(o.length))
+            // the longest matching address wins: one may lie below the other on the same host
+            val best = (old + now).filter { str.startsWith("$it/") }.maxByOrNull { it.length } ?: return u
+            if (best == now) return u
+            return Uri.parse(now + str.substring(best.length))
         }
         return items.map { it ->
             val uri = fix(it.localConfiguration?.uri)
