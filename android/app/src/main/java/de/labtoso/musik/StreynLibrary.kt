@@ -55,7 +55,9 @@ class StreynLibrary(private val ctx: Context) {
         val home = prefs.getString("server", null)?.trimEnd('/')?.takeIf { it.isNotEmpty() }
         val pair = listOfNotNull(home, remote)
         // the other address belongs to the home server only
-        return if (a.origin in pair) (listOf(a.origin) + pair).distinct() else listOf(a.origin)
+        val all = if (a.origin in pair) (listOf(a.origin) + pair).distinct() else listOf(a.origin)
+        // the sign-in never goes from an encrypted address to a plain one
+        return if (a.origin.startsWith("https://", ignoreCase = true)) all.filter { it.startsWith("https://", ignoreCase = true) } else all
     }
     private fun originFor(a: Auth): String {
         live?.let { (given, ok) -> if (given == a.origin) return ok }
