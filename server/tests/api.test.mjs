@@ -86,6 +86,15 @@ test('setup, login, library, stream, likes, playlists, events, recommendations',
   assert.equal(r.json[0].name, 'Abend');
   assert.equal(r.json[0].tracks, 1);
 
+  // a playlist left out of the taste profile: its songs are listed for the app to skip
+  r = await s.api('GET', '/api/taste/excluded');
+  assert.deepEqual(r.json.songs, []);
+  r = await s.api('PUT', '/api/me/settings', { tastePlaylists: [{ ref: `playlist:${pid}`, name: 'Abend' }, { ref: 'playlist:99999', name: 'x' }] });
+  assert.equal(r.status, 200);
+  r = await s.api('GET', '/api/taste/excluded');
+  assert.deepEqual(r.json.songs, [{ artist: 'Beta', title: 'Rain' }]);
+  await s.api('PUT', '/api/me/settings', { tastePlaylists: [] });
+
   // events + recommendations
   r = await s.api('POST', '/api/events', {
     events: [
