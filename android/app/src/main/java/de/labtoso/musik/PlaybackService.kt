@@ -211,9 +211,8 @@ class PlaybackService : MediaSessionService() {
                 }
                 saveSpot()
                 // the Glyph flash follows the start of the new song: now if it already plays, else at the next play
-                if (mediaItem != null) {
-                    if (player.isPlaying) GlyphLights.newSong() else glyphFlashDue = true
-                }
+                glyphFlashDue = mediaItem != null && !player.isPlaying
+                if (mediaItem != null && player.isPlaying) GlyphLights.newSong()
                 glyphSync()
             }
             override fun onPlaybackStateChanged(playbackState: Int) = glyphSync()
