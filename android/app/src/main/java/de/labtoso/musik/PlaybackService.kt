@@ -84,6 +84,8 @@ class PlaybackService : MediaSessionService() {
     private var fadeInLen = 0L
     /** The crossfade for this song was given up (second player not ready in time); reset with the next song. */
     private var mixLost = false
+    /** When the crossfade tick ran last (elapsedRealtime). */
+    private var lastTick = 0L
 
     private fun isPod(i: MediaItem?) = i?.mediaMetadata?.extras?.getBoolean("pod", false) == true
     private fun playable(i: MediaItem?) = i != null && !isPod(i) && (i.localConfiguration?.uri ?: android.net.Uri.EMPTY) != android.net.Uri.EMPTY
@@ -180,6 +182,10 @@ class PlaybackService : MediaSessionService() {
             val p = PlaybackService.player ?: return
             val cf = (crossfade * 1000).toLong()
             val t = tail
+            val now = android.os.SystemClock.elapsedRealtime()
+            // while the next song still loads, the old one holds its level (its fade starts once the next one plays)
+            if (tailRun && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING) tailAt += now - lastTick
+            lastTick = now
             if (t != null && tailRun) {
                 // the old song in the second player fades out
                 val k = 1.0 - (android.os.SystemClock.elapsedRealtime() - tailAt).toDouble() / tailLen
