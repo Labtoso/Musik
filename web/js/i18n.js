@@ -302,6 +302,18 @@ Object.assign(en, {
   devMoveTo: 'Play music on {name}', devReady: 'Ready', devMoved: 'Playing on {name}', devThisOne: 'This device, bring the music here', devFailed: '{name} did not answer. The music keeps playing where it was.'
 });
 
+// 1.42.0: speaker display (Echo Show, TV, tablet) as a device of the account
+Object.assign(de, {
+  dev_display: 'Display', acc_display: 'Display', dispRow: 'Als Lautsprecher-Display nutzen', dispHint: 'Für Echo Show, Fernseher oder ein Tablet an der Wand: zeigt groß Cover und Visualizer und lässt sich vom Handy oder PC aus als Gerät auswählen.',
+  dispTap: 'Tippen, um bereit zu sein', dispTapHint: 'Einmal tippen, dann darf {name} Musik abspielen.', dispReady: 'Bereit zum Abspielen',
+  dispPick: 'Wähle in Streyn auf dem Handy oder PC unter Geräte „{name}“ aus.', dispShows: 'Anzeige', viz_room: 'Raum', dispLeave: 'Display-Modus beenden', dispCover: 'Nur Cover'
+});
+Object.assign(en, {
+  dev_display: 'Display', acc_display: 'Display', dispRow: 'Use as speaker display', dispHint: 'For an Echo Show, a TV or a tablet on the wall: shows the cover and the visualizer in big and can be picked as a device from your phone or computer.',
+  dispTap: 'Tap to get ready', dispTapHint: 'Tap once so {name} may play music.', dispReady: 'Ready to play',
+  dispPick: 'In Streyn on your phone or computer, pick “{name}” under Devices.', dispShows: 'Shows', viz_room: 'Room', dispLeave: 'Leave display mode', dispCover: 'Cover only'
+});
+
 const dicts = { de, en };
 let lang = 'de';
 
