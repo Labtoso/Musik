@@ -153,24 +153,24 @@ class StreynLibrary(private val ctx: Context) {
     private fun rebase(items: List<MediaItem>): List<MediaItem> {
         val a = auth() ?: return items
         val now = live?.takeIf { it.first == a.origin }?.second ?: return items
-        val remote = prefs.getString("remote", null)?.trimEnd('/')
-        val old = listOfNotNull(a.origin, remote).filter { it != now }
-        if (old.isEmpty()) return items
-        fun fix(u: Uri?): Uri? {
+        fun fix(u: Uri?, from: String?): Uri? {
             val str = u?.toString() ?: return u
-            // the longest matching address wins: one may lie below the other on the same host
-            val best = (old + now).filter { str.startsWith("$it/") }.maxByOrNull { it.length } ?: return u
-            if (best == now) return u
-            return Uri.parse(now + str.substring(best.length))
+            if (from == null || from == now || !str.startsWith("$from/")) return u
+            return Uri.parse(now + str.substring(from.length))
         }
         return items.map { it ->
-            val uri = fix(it.localConfiguration?.uri)
-            val art = fix(it.mediaMetadata.artworkUri)
+            val from = it.requestMetadata.extras?.getString(EXTRA_ORIGIN)
+            val uri = fix(it.localConfiguration?.uri, from)
+            val art = fix(it.mediaMetadata.artworkUri, from)
             if (uri == it.localConfiguration?.uri && art == it.mediaMetadata.artworkUri) it
             else it.buildUpon()
                 .setUri(uri)
                 .setMediaMetadata(it.mediaMetadata.buildUpon().setArtworkUri(art).build())
-                .setRequestMetadata(it.requestMetadata.buildUpon().setMediaUri(uri).build())
+                .setRequestMetadata(
+                    it.requestMetadata.buildUpon().setMediaUri(uri)
+                        .setExtras(android.os.Bundle().apply { putString(EXTRA_ORIGIN, now) })
+                        .build()
+                )
                 .build()
         }
     }
@@ -308,7 +308,12 @@ class StreynLibrary(private val ctx: Context) {
             .setMediaId(t.optString("id"))
             .setUri(uri)
             .setMediaMetadata(meta)
-            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
+            .setRequestMetadata(
+                MediaItem.RequestMetadata.Builder().setMediaUri(uri)
+                    // the address the item was built with, so a later network change replaces exactly that one
+                    .setExtras(android.os.Bundle().apply { putString(EXTRA_ORIGIN, origin) })
+                    .build()
+            )
             .build()
     }
 
@@ -334,6 +339,8 @@ class StreynLibrary(private val ctx: Context) {
         const val PREFS = "car"
         /** The song in the app's own form, carried in the item's metadata extras. */
         const val EXTRA_TRACK = "streyn.track"
+        /** The server address an item's sound and cover addresses were built with. */
+        const val EXTRA_ORIGIN = "streyn.origin"
     }
 }
 
