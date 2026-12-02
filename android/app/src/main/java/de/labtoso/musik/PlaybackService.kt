@@ -248,8 +248,19 @@ class PlaybackService : MediaLibraryService() {
                 // lock screen), Android Auto and the voice assistants may browse it. Other apps keep the plain play buttons.
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     if (trustedController(session, controller)) return super.onConnect(session, controller)
+                    // other apps may pause or skip, but neither set songs nor read the queue: its sound addresses
+                    // carry the session of the account
+                    val play = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                        .removeAll(
+                            androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS,
+                            androidx.media3.common.Player.COMMAND_SET_MEDIA_ITEM,
+                            androidx.media3.common.Player.COMMAND_GET_TIMELINE,
+                            androidx.media3.common.Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                        )
+                        .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS)
+                        .setAvailablePlayerCommands(play)
                         .build()
                 }
 
