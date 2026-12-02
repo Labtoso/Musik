@@ -154,6 +154,8 @@ class HtmlEngine extends EventTarget {
   unlock() {
     const a = this.audio;
     if (this.#graph()) this.ctx.resume?.().catch(() => {});
+    // a song of another platform plays through its adapter: the element still holds an older song, never start it
+    if (this.active) return;
     // a song sent here before the tap was refused by the browser: it starts now, inside the tap
     if (a.src && a.paused && this.want && !a.src.startsWith('data:')) return void a.play().catch(() => {});
     if (a.src || !a.paused) return;
