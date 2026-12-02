@@ -29,13 +29,15 @@ import kotlin.math.sqrt
 object VizTap {
     /** Only copy sound while a visualizer is on screen (or the Glyph lights show it); switching on starts with fresh time marks. */
     @Volatile var wanted = false
-        set(v) {
+        set(v) = synchronized(lock) {
+            // check, reset and switch in one step: the audio thread never sees a half switched state
             if (v && !active()) restart()
             field = v
         }
     /** The Glyph lights on the back of Nothing phones want the sound too (see GlyphLights). */
     @Volatile var glyphWanted = false
-        set(v) {
+        set(v) = synchronized(lock) {
+            // check, reset and switch in one step: the audio thread never sees a half switched state
             if (v && !active()) restart()
             field = v
         }
@@ -106,6 +108,8 @@ object VizTap {
         if (!active()) return
         val b = buffer.duplicate().order(ByteOrder.nativeOrder())
         synchronized(lock) {
+            // switched off meanwhile: a later switch on starts from a fresh ring (see restart)
+            if (!active()) return
             val ch = channels
             when (encoding) {
                 C.ENCODING_PCM_16BIT -> while (b.remaining() >= 2 * ch) {
