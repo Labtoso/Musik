@@ -317,6 +317,8 @@ object GlyphLights {
             // under the same lock as unbind(): a frame that runs while the lights are being switched off
             // can not switch the sound copy back on after unbind() stopped it
             synchronized(this@GlyphLights) {
+                // a frame from before a restart leaves the sound copy to the frames of the new session
+                if (gen != g0) return
                 if (gm == null && mm == null) {
                     VizTap.glyphWanted = false
                     return
@@ -521,6 +523,8 @@ object GlyphLights {
             for (x in 0 until n) {
                 val f = band(x / (n - 1f), o.sens)
                 cols[x] = ease(cols[x], f)
+                // below a sliver of a dot the bar is gone: the middle dot must not glow on in silence
+                if (cols[x] * r * inner < 0.5f) cols[x] = 0f
                 val half = cols[x] * r * inner
                 if (half <= 0f) continue
                 for (y in 0 until n) {
