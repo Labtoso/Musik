@@ -481,7 +481,7 @@ class MainActivity : ComponentActivity() {
      *  then "ready", after which the page may bring back the last song itself when the player was empty. */
     private fun announce(c: MediaController) {
         // a reloaded page: a queue from the car or an assistant is handed over again
-        adoptExternal(c, force = true)
+        adoptExternal(c)
         if (c.mediaItemCount > 0) {
             emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", "restore").put("count", c.mediaItemCount))
             emit(JSONObject().put("type", "playing").put("playing", c.isPlaying))
@@ -498,13 +498,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** When the page itself last changed the queue: those changes are its own and never handed back to it. */
-    private var ownChangeAt = 0L
-    private fun ownChange() { ownChangeAt = android.os.SystemClock.uptimeMillis() }
+    /** Queue changes the page made itself that the player has not reported back yet: their echoes are skipped,
+     *  every other change (a start from the car or an assistant) is handed over. */
+    private var ownPending = 0
+    private var ownAt = 0L
+    private fun ownChange() {
+        ownPending++
+        ownAt = android.os.SystemClock.uptimeMillis()
+    }
+    /** True when this change is the echo of the page's own edit. */
+    private fun ownEcho(): Boolean {
+        // an edit that never came back (nothing changed) must not swallow later changes
+        if (ownPending > 0 && android.os.SystemClock.uptimeMillis() - ownAt > 5000) ownPending = 0
+        if (ownPending == 0) return false
+        ownPending--
+        return true
+    }
     /** A queue started by Android Auto or an assistant carries the songs in the app's own form: the page takes it over.
      *  Every new start from outside counts, also the same list again; the page's own edits (remove, move) do not. */
-    private fun adoptExternal(c: MediaController, force: Boolean = false) {
-        if (!force && android.os.SystemClock.uptimeMillis() - ownChangeAt < 1500) return
+    private fun adoptExternal(c: MediaController) {
         val n = c.mediaItemCount
         if (n == 0) return
         val tracks = JSONArray()
@@ -519,7 +531,7 @@ class MainActivity : ComponentActivity() {
 
     private val playerListener = object : Player.Listener {
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) controller?.let { adoptExternal(it) }
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !ownEcho()) controller?.let { adoptExternal(it) }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -730,11 +742,11 @@ class MainActivity : ComponentActivity() {
         }
         @JavascriptInterface fun insert(at: Int, json: String) {
             val items = toItems(json) ?: return
-            withController { c -> ownChange(); c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) }
+            withController { c -> if (items.isNotEmpty()) { ownChange(); c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) } }
         }
         @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) { ownChange(); c.removeMediaItem(i) } }
         @JavascriptInterface fun move(from: Int, to: Int) = withController { c ->
-            if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) { ownChange(); c.moveMediaItem(from, to) }
+            if (from != to && from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) { ownChange(); c.moveMediaItem(from, to) }
         }
         @JavascriptInterface fun jump(i: Int) = withController { c ->
             if (i in 0 until c.mediaItemCount) {
