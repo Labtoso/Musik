@@ -88,8 +88,8 @@ object GlyphLights {
         return Opts(
             o.optBoolean("on", false),
             mode,
-            o.optDouble("bright", 0.8).toFloat().coerceIn(0.05f, 1f),
-            o.optDouble("sens", 1.0).toFloat().coerceIn(0.3f, 2.5f),
+            o.optDouble("bright", 0.8).toFloat().takeIf { it.isFinite() }?.coerceIn(0.05f, 1f) ?: 0.8f,
+            o.optDouble("sens", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0.3f, 2.5f) ?: 1f,
             o.optBoolean("flash", true)
         )
     }
@@ -108,12 +108,13 @@ object GlyphLights {
     @Volatile private var authorized = false
     @Volatile private var opts = Opts(false, "viz", 0.8f, 1f, true)
     @Volatile private var lit = false
+    /** Goes up whenever the lights are bound or unbound: a frame from before that may no longer touch them. */
+    @Volatile private var gen = 0
 
     // what the player does, handed over from the main thread (the player may only be asked there)
     /** One handover from the player, published as a whole so a frame never mixes old and new values. */
     private class Snap(val playing: Boolean, val posMs: Long, val durMs: Long, val speed: Float, val at: Long)
     @Volatile private var snap = Snap(false, 0L, 0L, 1f, 0L)
-    private val playing get() = snap.playing
     @Volatile private var flashAt = 0L
 
     // smoothed light values between frames
@@ -174,6 +175,7 @@ object GlyphLights {
             h = Handler(thread!!.looper)
         }
         if (gm != null || mm != null) return
+        gen++
         lay = layout()
         mat = if (lay == null) matrix() else null
         if (lay != null) {
@@ -221,6 +223,7 @@ object GlyphLights {
     }
 
     @Synchronized private fun unbind() {
+        gen++
         h?.removeCallbacksAndMessages(null)
         VizTap.glyphWanted = false
         val g = gm
@@ -279,10 +282,13 @@ object GlyphLights {
     }
     @Volatile private var testUntil = 0L
 
+    /** Starts the frame chain anew. The swap happens on the light thread itself, so two chains never run side by side. */
     private fun kick() {
         val hh = h ?: return
-        hh.removeCallbacks(frame)
-        hh.post(frame)
+        hh.post {
+            hh.removeCallbacks(frame)
+            hh.post(frame)
+        }
     }
 
     private val frame = object : Runnable {
@@ -296,7 +302,10 @@ object GlyphLights {
         }
 
         private fun draw() {
+            val g0 = gen
             val o = opts
+            // one read of the player state per frame, so every part of the frame sees the same song position
+            val sn = snap
             val now = SystemClock.elapsedRealtime()
             val flashing = now - flashAt < 600
             val testing = now < testUntil
@@ -304,7 +313,7 @@ object GlyphLights {
                 VizTap.glyphWanted = false
                 return
             }
-            val audio = playing && o.mode != "progress"
+            val audio = sn.playing && o.mode != "progress"
             // under the same lock as unbind(): a frame that runs while the lights are being switched off
             // can not switch the sound copy back on after unbind() stopped it
             synchronized(this@GlyphLights) {
@@ -314,7 +323,7 @@ object GlyphLights {
                 }
                 VizTap.glyphWanted = audio
             }
-            if (!playing && !flashing && !testing) {
+            if (!sn.playing && !flashing && !testing) {
                 // fade out quickly, then switch the lights off for real
                 if (lit) {
                     var any = false
@@ -323,43 +332,45 @@ object GlyphLights {
                         if (levels[i] > 0.01f) any = true
                     }
                     if (any) {
-                        push(levels, o.bright)
-                        next(FRAME_MS)
+                        if (push(levels, o.bright, g0)) next(FRAME_MS, g0)
                         return
                     }
-                    off()
+                    off(g0)
                 }
                 return
             }
-            render(o, now, flashing || testing)
-            push(levels, o.bright)
+            render(o, now, flashing || testing, sn)
+            if (!push(levels, o.bright, g0)) return
             lit = true
             // the progress alone moves slowly: a few frames a second are enough there
-            next(if (o.mode == "progress" && !flashing && !testing) 250L else FRAME_MS)
+            next(if (o.mode == "progress" && !flashing && !testing) 250L else FRAME_MS, g0)
         }
 
         /** One chain of frames only: a kick() that came in while this frame ran is replaced by the next one. */
-        private fun next(delay: Long) {
+        private fun next(delay: Long, g0: Int) {
+            if (gen != g0) return
             val hh = h ?: return
             hh.removeCallbacks(this)
             hh.postDelayed(this, delay)
         }
     }
 
-    private fun off() {
+    private fun off(g0: Int) {
         levels.fill(0f)
         pulse = 0f
         lvl = 0f
         peak = 0f
         cols.fill(0f)
-        runCatching { gm?.turnOff() }
-        runCatching { mm?.closeAppMatrix() }
+        synchronized(this) {
+            if (gen != g0) return
+            runCatching { gm?.turnOff() }
+            runCatching { mm?.closeAppMatrix() }
+        }
         lit = false
     }
 
     /** Song position now, moved on from the last handover while it plays. */
-    private fun progress(): Float {
-        val sn = snap
+    private fun progress(sn: Snap): Float {
         if (sn.durMs <= 0) return 0f
         val p = sn.posMs + if (sn.playing) ((SystemClock.elapsedRealtime() - sn.at) * sn.speed).toLong() else 0L
         return (p.toFloat() / sn.durMs).coerceIn(0f, 1f)
@@ -395,13 +406,13 @@ object GlyphLights {
     /** Attack fast, fall slow, like the bars in the app. */
     private fun ease(old: Float, new: Float): Float = if (new > old) old + (new - old) * 0.7f else old + (new - old) * 0.25f
 
-    private fun render(o: Opts, now: Long, flashing: Boolean) {
-        val has = playing && o.mode != "progress" && spectrum()
+    private fun render(o: Opts, now: Long, flashing: Boolean, sn: Snap) {
+        val has = sn.playing && o.mode != "progress" && spectrum()
         if (!has) bandBuf.fill(0)
         // one read of the layout per frame (bind() on another thread may replace it)
         val l = lay
         val mx = mat
-        if (l != null) renderStrips(l, o, now, has) else if (mx != null) renderMatrix(mx.second, o, now, has)
+        if (l != null) renderStrips(l, o, now, has, sn) else if (mx != null) renderMatrix(mx.second, o, now, has, sn)
         if (flashing) {
             // the flash lies on top and fades out within 600 ms
             val k = (1f - (now - flashAt) / 600f).coerceIn(0f, 1f)
@@ -423,7 +434,7 @@ object GlyphLights {
         return tmpBuf
     }
 
-    private fun renderStrips(l: Layout, o: Opts, now: Long, has: Boolean) {
+    private fun renderStrips(l: Layout, o: Opts, now: Long, has: Boolean, sn: Snap) {
         // only this thread sizes the light values, so a rebind elsewhere can never hand it a wrong length
         if (levels.size != l.size) levels = FloatArray(l.size)
         if (target.size < l.size) target = FloatArray(l.size)
@@ -431,7 +442,7 @@ object GlyphLights {
         t.fill(0f)
         when (o.mode) {
             "progress" -> {
-                fillStrip(l.strips[0], progress(), t)
+                fillStrip(l.strips[0], progress(sn), t)
                 for (i in 0 until l.size) levels[i] = t[i]
                 return
             }
@@ -465,7 +476,7 @@ object GlyphLights {
                     // only one strip (4a, 4b): progress, breathing with the bass
                     val k = if (l.strips.size == 1 && l.dots.isEmpty()) 0.45f + 0.55f * bass(o.sens) else 1f
                     val tmp = scratch(l.size)
-                    fillStrip(s, progress(), tmp)
+                    fillStrip(s, progress(sn), tmp)
                     for (c in s.ch) t[c] = tmp[c] * k
                     for (c in s.ch) levels[c] = t[c]
                 }
@@ -481,7 +492,7 @@ object GlyphLights {
     // ---------- dot matrix (Phone (3)): one value per dot, row by row ----------
     private var cols = FloatArray(0)
 
-    private fun renderMatrix(n: Int, o: Opts, now: Long, has: Boolean) {
+    private fun renderMatrix(n: Int, o: Opts, now: Long, has: Boolean, sn: Snap) {
         if (levels.size != n * n) levels = FloatArray(n * n)
         if (cols.size != n) cols = FloatArray(n)
         val c = (n - 1) / 2f
@@ -492,6 +503,7 @@ object GlyphLights {
             return d / r
         }
         fun ring(p: Float) {
+            if (p <= 0f) return
             // clockwise from 12 o'clock on the outer edge
             for (y in 0 until n) for (x in 0 until n) {
                 val d = inside(x, y)
@@ -507,6 +519,7 @@ object GlyphLights {
                 val f = band(x / (n - 1f), o.sens)
                 cols[x] = ease(cols[x], f)
                 val half = cols[x] * r * inner
+                if (half <= 0f) continue
                 for (y in 0 until n) {
                     if (inside(x, y) > inner) continue
                     val dy = kotlin.math.abs(y - c)
@@ -515,7 +528,7 @@ object GlyphLights {
             }
         }
         when (o.mode) {
-            "progress" -> ring(progress())
+            "progress" -> ring(progress(sn))
             "pulse" -> {
                 pulse = ease(pulse, bass(o.sens))
                 for (y in 0 until n) for (x in 0 until n) {
@@ -531,12 +544,12 @@ object GlyphLights {
                 val pk = (n - 1 - peak * (n - 1)).roundToInt()
                 for (y in 0 until n) for (x in 0 until n) {
                     if (inside(x, y) > 1f) continue
-                    if (y >= top) px[y * n + x] = 0.85f
+                    if (pulse > 0f && y >= top) px[y * n + x] = 0.85f
                     if (y == pk && peak > 0.05f) px[y * n + x] = 1f
                 }
             }
             "combo" -> {
-                ring(progress())
+                ring(progress(sn))
                 bars(0.7f)
             }
             else -> bars(1f)
@@ -547,15 +560,22 @@ object GlyphLights {
 
     private var out = IntArray(0)
 
-    private fun push(v: FloatArray, bright: Float) {
-        val g = gm
-        val m = mm
-        val top = if (m != null) MATRIX_MAX else MAX
+    /** Sends one frame; false when the lights were unbound or bound anew since the frame began. */
+    private fun push(v: FloatArray, bright: Float, g0: Int): Boolean {
+        val top = if (mm != null) MATRIX_MAX else MAX
         if (out.size != v.size) out = IntArray(v.size)
         for (i in v.indices) out[i] = (v[i].coerceIn(0f, 1f) * bright * top).toInt()
-        runCatching {
-            if (g != null) g.setFrameColors(out)
-            else m?.setAppMatrixFrame(out)
+        // under the same lock as unbind(): a frame never writes to a manager that is being closed
+        synchronized(this) {
+            if (gen != g0) return false
+            val g = gm
+            val m = mm
+            if (g == null && m == null) return false
+            runCatching {
+                if (g != null) g.setFrameColors(out)
+                else m?.setAppMatrixFrame(out)
+            }
         }
+        return true
     }
 }

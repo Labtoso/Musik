@@ -217,6 +217,8 @@ class PlaybackService : MediaSessionService() {
                 glyphSync()
             }
             override fun onPlaybackStateChanged(playbackState: Int) = glyphSync()
+            // a stream whose length only becomes known later: the progress lights need the new duration
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = glyphSync()
             override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = glyphSync()
             override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK || reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
