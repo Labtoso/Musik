@@ -587,7 +587,11 @@ class PlaybackService : MediaLibraryService() {
         if (c.packageName !in TRUSTED_PACKAGES) return false
         // the name must belong to the app that really connects (another app could claim it)
         val owns = runCatching { packageManager.getPackagesForUid(c.uid)?.contains(c.packageName) == true }.getOrDefault(false)
-        return owns
+        if (!owns) return false
+        // and it must come with the phone (Android Auto, Google app, system UI): a sideloaded app with the same name gets nothing
+        return runCatching {
+            (packageManager.getApplicationInfo(c.packageName, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+        }.getOrDefault(false)
     }
 
     /** An item from the car or an assistant: no address of its own (the app always sends one along). */
