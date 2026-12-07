@@ -1555,8 +1555,26 @@ document.addEventListener('click', (e) => {
     const ok = tracks.filter((x) => !x._off);
     player.playList(ok, ok.indexOf(tr), { shuffle: player.shuffled, pin: true });
     gCtx = { queue: player.queue, name: listEl.closest('#view') ? $('#view .detail-head h1')?.textContent || '' : '' };
+    // a song started from the page's own list (album, playlist, mix, ...): its big play button turns to pause, like Spotify
+    const key = listEl.closest('#view') && pageListKey(tracks, ok);
+    if (key) markSource(location.hash + '|' + key);
   }
 });
+/**
+ * The key of the page list (the one its big play button plays) that the clicked rows are: the same list, or the same
+ * songs in another order (a sorted playlist). A part of it, like "Popular" on an artist page, is not that list.
+ */
+function pageListKey(tracks, ok) {
+  const same = (x, y) => x === y || (x.id != null && x.id === y.id);
+  for (const b of document.querySelectorAll('#view [data-playkey]')) {
+    const l = state.detail?.[b.dataset.playkey];
+    if (!l?.length) continue;
+    if (l === tracks) return b.dataset.playkey;
+    const lok = l.filter((x) => !x._off);
+    if (lok.length === ok.length && ok.every((x) => lok.some((y) => same(x, y)))) return b.dataset.playkey;
+  }
+  return '';
+}
 
 const SRC_SHORT = { youtube: 'YT', ytmusic: 'YTM', spotify: 'SP', soundcloud: 'SC', deezer: 'DZ', files: 'TXT', local: 'LOK' };
 function srcBadge(src) {
