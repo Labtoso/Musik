@@ -1,4 +1,4 @@
-import { audioOut, conn, saveConn, normalizeServer, detectSameOrigin, sameInfo, api, get, post, put, del, coverUrl, upload, setUnauthorizedHandler, ApiError, extCovers, keepPodArt } from './api.js';
+import { audioOut, audioPrefs, conn, saveConn, normalizeServer, detectSameOrigin, sameInfo, api, get, post, put, del, coverUrl, upload, setUnauthorizedHandler, ApiError, extCovers, keepPodArt } from './api.js';
 import { LOGOS } from './logos.js';
 import { Player, EQ_FREQS, warmSongs, preloadSongs, streams } from './player.js';
 import { settings, loadSettings, saveSettings, resetSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
@@ -5723,6 +5723,8 @@ function bindPlayer() {
   player.addEventListener('change', paintPlayButtons);
   player.addEventListener('state', miniVizSync);
   player.addEventListener('change', () => chill && chillMeta());
+  // a speaker display follows its own player: big player or room while a song is there, standby without
+  player.addEventListener('change', () => !remoteEmitting && dispSync());
   player.addEventListener('change', () => !remoteEmitting && setTimeout(presenceTick, 800));
   player.addEventListener('change', discordSync);
   player.addEventListener('state', discordSync);
@@ -5779,7 +5781,7 @@ function vizSync() {
   if (!player) return;
   if (!viz) viz = new Visualizer(player);
   viz.attach($('#fs-cover'));
-  const on = !gPure() && $('#fs').classList.contains('open') && (prefs.viz || 'off') !== 'off';
+  const on = (!gPure() || isDisplay()) && $('#fs').classList.contains('open') && (prefs.viz || 'off') !== 'off';
   viz.setMode(on ? prefs.viz : 'off');
   if (on) {
     if (!viz.running) player.startViz();
@@ -7103,7 +7105,7 @@ function setRow(label, control, { hint = '', keys = '', wide = false, cls = '', 
   return `<div class="set-row ${wide ? 'wide' : ''} ${cls}" data-k="${esc((label + ' ' + hint + ' ' + keys).toLowerCase())}"><div class="sr-text"><div class="sr-label">${aside ? `<span class="sr-head"><span>${label}</span>${aside}</span>` : label}</div>${hint ? `<div class="sr-hint">${hint}</div>` : ''}</div><div class="sr-ctl">${control}</div></div>`;
 }
 // ---------- devices: where the sound goes, headphones and Bluetooth ----------
-const DEV_ICON = { bluetooth: 'bluetooth', wired: 'headphones', usb: 'headphones', hdmi: 'speaker', phone: 'phone', out: 'speaker', acc_phone: 'phone', acc_computer: 'computer', acc_web: 'devices' };
+const DEV_ICON = { bluetooth: 'bluetooth', wired: 'headphones', usb: 'headphones', hdmi: 'speaker', phone: 'phone', out: 'speaker', acc_phone: 'phone', acc_computer: 'computer', acc_web: 'devices', acc_display: 'speaker' };
 let outDevices = null; // desktop and browser: the audio outputs the system offers
 async function loadOutputs(ask) {
   if (!navigator.mediaDevices?.enumerateDevices || !('setSinkId' in HTMLMediaElement.prototype)) return (outDevices = []);
@@ -7118,7 +7120,9 @@ async function loadOutputs(ask) {
 }
 /** This device can get its own name: other devices of the account and the device picker show it. */
 function devicesHtml() {
-  return setRow(t('devNameRow'), `<div class="remoteedit"><input id="devname" class="textin" maxlength="40" value="${esc(prefs.devName || '')}" placeholder="${esc(autoDeviceName())}" autocomplete="off" spellcheck="false"><button class="btn primary" data-savedevname>${t('save')}</button></div>`, { hint: t('devNameHint'), keys: 'name umbenennen rename gerät device', wide: true }) + devicesHtmlInner();
+  return setRow(t('devNameRow'), `<div class="remoteedit"><input id="devname" class="textin" maxlength="40" value="${esc(prefs.devName || '')}" placeholder="${esc(autoDeviceName())}" autocomplete="off" spellcheck="false"><button class="btn primary" data-savedevname>${t('save')}</button></div>`, { hint: t('devNameHint'), keys: 'name umbenennen rename gerät device', wide: true }) +
+    setRow(t('dispRow'), `<label class="switch"><input type="checkbox" id="dispmode" ${isDisplay() ? 'checked' : ''}><span></span></label>`, { hint: t('dispHint'), keys: 'display echo show alexa tv fernseher tablet lautsprecher speaker visualizer' }) +
+    devicesHtmlInner();
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('[data-savedevname]')) return;
@@ -7254,6 +7258,7 @@ function fillDevSheet() {
   const named = !outDevices || outDevices.some((d) => d.label) || A;
   box.innerHTML = `
     <div class="ds-cur${rd ? ' remote' : ''}">${icon(DEV_ICON[cur.kind] || 'speaker')}<div><small>${t('devCurrent')}</small><b>${esc(cur.name)}</b>${cur.sub ? `<small class="ds-sub">${esc(cur.sub)}</small>` : ''}</div><i class="ds-eq"><i></i><i></i><i></i></i></div>
+    ${rd ? dispVizHtml(rd) : ''}
     <h4>${t('devSelect')}</h4>
     ${rd ? `<button class="ds-row" data-bringhere>${icon(KIND_ICON[myKind()] || 'devices')}<span><b>${esc(myDeviceName())}</b><small>${t('devThisOne')}</small></span></button>` : ''}
     ${accountDevicesHtml(false)}
@@ -7283,6 +7288,7 @@ function myDeviceName() {
 }
 function autoDeviceName() {
   const ua = navigator.userAgent;
+  if (ECHO_SHOW) return 'Echo Show';
   if (window.MusikAndroid) {
     const m = ua.match(/Android [\d.]+; ([^;)]+?)(?: Build|\))/);
     return m && !/^K$/.test(m[1]) ? m[1].trim() : 'Android';
@@ -7292,8 +7298,8 @@ function autoDeviceName() {
   const br = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
   return `${br} (${os})`;
 }
-const myKind = () => (window.MusikAndroid || /Android|iPhone/.test(navigator.userAgent) ? 'phone' : window.musikDesktop ? 'computer' : 'web');
-const KIND_ICON = { phone: 'phone', computer: 'computer', web: 'devices' };
+const myKind = () => (isDisplay() ? 'display' : window.MusikAndroid || /Android|iPhone/.test(navigator.userAgent) ? 'phone' : window.musikDesktop ? 'computer' : 'web');
+const KIND_ICON = { phone: 'phone', computer: 'computer', web: 'devices', display: 'speaker' };
 let remoteDevs = []; // the other devices of the account, also the ones that play nothing
 let elsewhereHidden = '';
 let localPlayer = null; // the player of this device; `player` is the same one seen through the remote control
@@ -7484,6 +7490,7 @@ async function runCmd(c, tok = conn.token) {
     case 'jump': return at(c.ahead) < p.queue.length && p.jump(at(c.ahead));
     case 'qremove': return at(c.ahead) < p.queue.length && p.removeAt(at(c.ahead));
     case 'clearq': return p.clearUpcoming();
+    case 'viz': return isDisplay() && setDispViz(c.mode);
     case 'queue': {
       const list = await resolveItems(c.items || []);
       if (!list.length || conn.token !== tok) return;
@@ -7532,7 +7539,7 @@ function applyPresence(r) {
   if (ctl && (!ctlDev() || localPlayer?.playing)) setCtl(null);
   if (ctlOff && !remoteDevs.some((d) => d.device === ctlOff && d.playing)) ctlOff = '';
   // nothing plays here but on another device: show and steer that one, like Spotify
-  if (!ctl && localPlayer && !localPlayer.playing) {
+  if (!ctl && localPlayer && !localPlayer.playing && !isDisplay()) {
     const d = remoteDevs.find((x) => x.playing && x._q.length && x.device !== ctlOff);
     if (d) setCtl(d.device);
   }
@@ -7543,7 +7550,7 @@ function applyPresence(r) {
   }
   paintElsewhere();
   paintDevice();
-  const listSig = remoteDevs.map((d) => [d.device, d.name, d.playing, d._q[0]?.id].join('|')).join(',') + '#' + ctl;
+  const listSig = remoteDevs.map((d) => [d.device, d.name, d.kind, d.playing, d._q[0]?.id, d.display, d.viz].join('|')).join(',') + '#' + ctl;
   if (listSig !== devListSig) {
     devListSig = listSig;
     const sheet = $('.devsheet');
@@ -7572,7 +7579,7 @@ async function presenceTick() {
   if (!conn.token || offlineMode || !p) return;
   const tok = conn.token;
   const tr = p.current;
-  const body = { device: DEV_ID, name: myDeviceName(), kind: myKind(), playing: !!p.playing, position: p.position || 0, duration: p.duration || tr?.duration || 0, volume: p.volume ?? 1, shuffle: !!p.shuffled, repeat: p.repeat || 'off' };
+  const body = { device: DEV_ID, name: myDeviceName(), kind: myKind(), playing: !!p.playing, position: p.position || 0, duration: p.duration || tr?.duration || 0, volume: p.volume ?? 1, shuffle: !!p.shuffled, repeat: p.repeat || 'off', display: isDisplay(), viz: isDisplay() ? dispViz() : 'off' };
   if (tr) body.track = { ...packTrack(tr), next: p.queue.slice(p.index + 1, p.index + 31).map(packTrack) };
   try {
     const r = await post('/api/presence', body);
@@ -7635,7 +7642,7 @@ function accountDevicesHtml(head = true) {
   const list = remoteDevs.filter((d) => d.device !== ctl);
   if (!list.length) return '<div class="ds-acc"></div>';
   return `<div class="ds-acc">${head ? `<h4>${t('devAccount')}</h4>` : ''}${list
-    .map((d) => `<div class="ds-row acc" data-connect="${esc(d.device)}" role="button" tabindex="0" title="${esc(t('devMoveTo', { name: d.name }))}">${icon(KIND_ICON[d.kind] || 'devices')}<span><b>${esc(d.name)}</b><small>${d._q[0] ? `${d.playing ? `${icon('play')} ` : ''}${esc(d._q[0].title)} · ${esc(d._q[0].artist || '')}` : esc(t('devReady'))}</small></span>
+    .map((d) => `<div class="ds-row acc" data-connect="${esc(d.device)}" role="button" tabindex="0" title="${esc(t('devMoveTo', { name: d.name }))}">${icon(KIND_ICON[d.kind] || 'devices')}<span><b>${esc(d.name)}</b><small>${d._q[0] ? `${d.playing ? `${icon('play')} ` : ''}${esc(d._q[0].title)} · ${esc(d._q[0].artist || '')}` : esc(t('devReady'))}</small>${dispVizHtml(d)}</span>
       ${d._q[0] ? `<button class="icon-btn" data-remcmd="${esc(d.device)}:${d.playing ? 'pause' : 'play'}" title="${t(d.playing ? 'pause' : 'play')}">${icon(d.playing ? 'pause' : 'play')}</button>
       <button class="btn small" data-takeover="${esc(d.device)}">${t('devPlayHere')}</button>` : ''}</div>`)
     .join('')}</div>`;
@@ -7722,6 +7729,149 @@ async function moveTo(id) {
   setCtl(id);
   toast(t('devMoved', { name: d.name }));
 }
+
+// ---------- speaker display: an Echo Show, a TV or a tablet as a device of the account ----------
+// Opened in the device's browser (on an Echo Show: Silk, with the address of the Streyn server), it shows the cover
+// and the visualizer in big and waits to be picked under Devices on the phone or computer, like a Connect speaker.
+// The phone or computer also picks what it shows: one of the app's visualizers, the room, or just the cover.
+const ECHO_SHOW = /Silk\//.test(navigator.userAgent) && /\bAEO[A-Z0-9]{2,4}\b/.test(navigator.userAgent);
+const DISP_URL = /[?&]display\b/.test(location.search) || /^#\/?display\b/.test(location.hash);
+const DISP_MODES = ['off', 'bars', 'ring', 'wave', 'room'];
+// opened with ?display: switched on once (leaving it later stays off until the next such link)
+if (DISP_URL && prefs.display !== true) {
+  prefs.display = true;
+  savePrefs();
+}
+/** Display mode: switched on in the settings, opened with ?display, or an Echo Show (until switched off there). */
+function isDisplay() {
+  return prefs.display ?? ECHO_SHOW;
+}
+const dispViz = () => (DISP_MODES.includes(prefs.dispViz) ? prefs.dispViz : 'bars');
+let dispArmed = false; // tapped once: the browser lets this page play sound from now on
+let dispLock = null; // the screen wake lock taken with that tap
+/** The screen of a display stays on (the browser drops the lock when the page is hidden: asked again when back). */
+function dispWake() {
+  navigator.wakeLock?.request('screen').then((l) => {
+    if (dispArmed && !dispLock) {
+      dispLock = l;
+      l.addEventListener?.('release', () => { if (dispLock === l) dispLock = null; });
+    } else l.release().catch(() => {});
+  }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && dispArmed && !dispLock) dispWake(); });
+/** Display mode ends (switched off, left, signed out): screen may sleep again, full screen and the room close. */
+function dispRelease() {
+  if (!dispArmed && !dispLock) return;
+  dispArmed = false;
+  try { window.MusikAndroid?.keepAwake?.(false); } catch {}
+  try { window.musikDesktop?.awake?.(false); } catch {}
+  try { dispLock?.release(); } catch {}
+  dispLock = null;
+  if (chill) closeChill();
+  if ($('#fs')?.classList.contains('open')) openFs(false);
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+let dispSig = '';
+let dispClockT = 0;
+function dispVizHtml(d) {
+  if (!d?.display) return '';
+  const cur = DISP_MODES.includes(d.viz) ? d.viz : 'off';
+  return `<span class="ds-viz" role="group" aria-label="${esc(t('dispShows'))}">${DISP_MODES.map((m) => `<button class="${cur === m ? 'on' : ''}" data-dispviz="${esc(d.device)}|${m}" aria-pressed="${cur === m}">${esc(m === 'off' ? t('dispCover') : t('viz_' + m))}</button>`).join('')}</span>`;
+}
+function setDispViz(mode) {
+  if (!DISP_MODES.includes(mode)) return;
+  prefs.dispViz = mode;
+  savePrefs();
+  dispSig = '';
+  dispSync();
+  presenceTick?.().catch?.(() => {});
+}
+/** Standby screen while nothing plays, the big player (or the room) with the chosen visualizer while a song is there. */
+function dispSync() {
+  const on = !!conn.token && !!localPlayer && isDisplay();
+  document.body.classList.toggle('display-mode', on);
+  let el = $('#dispstand');
+  if (!on) {
+    clearInterval(dispClockT);
+    dispClockT = 0;
+    dispSig = '';
+    dispRelease();
+    return el?.remove();
+  }
+  const cur = localPlayer.current;
+  const stand = !dispArmed || !cur;
+  const sig = [stand, dispArmed, myDeviceName(), stand ? '' : dispViz(), cur?.id].join('|');
+  if (sig === dispSig) return;
+  dispSig = sig;
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'dispstand';
+    document.body.appendChild(el);
+  }
+  el.hidden = !stand;
+  if (stand) {
+    const name = esc(myDeviceName());
+    el.innerHTML = `<div class="dsp-in"><img class="dsp-logo" src="logo.svg" alt="">${
+      dispArmed
+        ? `<b class="dsp-clock"></b><h2>${esc(t('dispReady'))}</h2><p>${t('dispPick', { name })}</p>`
+        : `<button class="btn primary dsp-go" data-dispgo>${icon('play')}${esc(t('dispTap'))}</button><p>${t('dispTapHint', { name })}</p>`
+    }<button class="btn small dsp-leave" data-displeave>${esc(t('dispLeave'))}</button></div>`;
+    const tick = () => { const c = el.querySelector('.dsp-clock'); if (c) c.textContent = new Date().toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }); };
+    tick();
+    clearInterval(dispClockT);
+    dispClockT = setInterval(tick, 10000);
+    if (chill) closeChill();
+    return;
+  }
+  clearInterval(dispClockT);
+  dispClockT = 0;
+  const mode = dispViz();
+  if (mode === 'room') {
+    if (!chill) openChill();
+    return;
+  }
+  if (chill) {
+    closeChill();
+    // closing the room let the screen sleep again: the display stays awake while it is in use
+    try { window.MusikAndroid?.keepAwake?.(true); } catch {}
+    try { window.musikDesktop?.awake?.(true); } catch {}
+  }
+  if (!$('#fs').classList.contains('open')) openFs(true, false, false);
+  if ((prefs.viz || 'off') !== mode) setViz(mode);
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-dispgo]')) {
+    dispArmed = true;
+    // inside the tap: the browser allows sound and the visualizer's audio reading from now on
+    try { localPlayer?.unlockAudio?.(); } catch {}
+    try { localPlayer?.startViz?.(); } catch {}
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    try { window.MusikAndroid?.keepAwake?.(true); } catch {}
+    try { window.musikDesktop?.awake?.(true); } catch {}
+    dispWake();
+    dispSig = '';
+    dispSync();
+    presenceTick?.().catch?.(() => {});
+    return;
+  }
+  if (e.target.closest('[data-displeave]')) {
+    prefs.display = false;
+    savePrefs();
+    dispSync();
+    presenceTick?.().catch?.(() => {});
+    redrawDevices?.();
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'dispmode') return;
+  prefs.display = e.target.checked;
+  savePrefs();
+  // a display shows and plays its own music: steering another device ends here
+  if (prefs.display) setCtl(null);
+  dispSig = '';
+  dispSync();
+  presenceTick?.().catch?.(() => {});
+});
 /** Back to this device: what the steered device plays continues here; with nothing there this app just lets go. */
 function bringHere() {
   const d = ctlDev();
@@ -7731,6 +7881,19 @@ function bringHere() {
   setCtl(null);
 }
 document.addEventListener('click', (e) => {
+  const dv = e.target.closest('[data-dispviz]');
+  if (dv) {
+    const v = dv.dataset.dispviz;
+    const id = v.slice(0, v.lastIndexOf('|'));
+    const mode = v.slice(v.lastIndexOf('|') + 1);
+    remoteCmd(id, 'viz', { mode });
+    const d = remoteDevs.find((x) => x.device === id);
+    if (d) d.viz = mode;
+    $('.devsheet') && fillDevSheet();
+    const fr = $('#gpanel[data-mode="friends"] .gp-friends');
+    if (fr) fr.innerHTML = accountDevicesHtml();
+    return;
+  }
   const tk = e.target.closest('[data-takeover]');
   if (tk) return void takeOver(tk.dataset.takeover);
   const rc = e.target.closest('[data-remcmd]');
@@ -7912,7 +8075,10 @@ function prefChanged(k) {
     const r = $('.rainbow-only');
     if (r) r.hidden = !['rainbow', 'flow'].includes(prefs.vizColor);
   }
-  if (['crossfade', 'normalize', 'streamQ'].includes(k)) player?.setOptions?.(playOptions());
+  if (['crossfade', 'normalize', 'streamQ'].includes(k)) {
+    player?.setOptions?.(playOptions());
+    carAuth();
+  }
   if (k === 'logos') applyLogos();
   if (k === 'chill') chillSync();
   if (k === 'greenExtras') {
@@ -8392,6 +8558,8 @@ document.addEventListener('click', async (e) => {
         const res = await put('/api/me/password', { old: r.old, password: r.password, client: clientName() });
         conn.token = res.token;
         saveConn();
+        // the old session no longer works: the car and the assistant get the new one
+        carAuth();
         toast(t('saved'));
       }
     } else if (el.matches('[data-invite]')) {
@@ -8493,8 +8661,19 @@ function clientName() {
   return 'Browser';
 }
 
+/** Android Auto and voice assistants read the music with this account, also while the app is closed (empty = signed out). */
+function carAuth() {
+  try {
+    const A = window.MusikAndroid;
+    if (!A?.setCarAuth) return;
+    if (conn.token && !offlineMode) A.setCarAuth(conn.server || location.origin, conn.token, audioPrefs.q || 'auto');
+    else A.setCarAuth('', '', '');
+  } catch {}
+}
 function logout() {
   conn.token = null;
+  carAuth();
+  dispSync();
   conn.user = null;
   saveConn();
   state.cache = {};
@@ -9465,6 +9644,11 @@ function buildShell() {
   paintDevice();
   watchFsCover();
   gSync();
+  // the full player was built anew (e.g. other language): the display opens it again
+  if (player && isDisplay()) {
+    dispSig = '';
+    dispSync();
+  }
 }
 
 // offline with nothing downloaded: keep the normal app, but say so in the bar
@@ -9508,6 +9692,8 @@ function startApp() {
     player.restoreSession(conn.server || location.origin, restoredSession);
   }
   renderPlayer();
+  carAuth();
+  dispSync();
   if (offlineMode) offlineEmptyNote();
   loadSettings()
     .then(async () => {
@@ -9584,6 +9770,7 @@ async function boot() {
       if (e.status !== 401) return showLogin(t('serverUnreachable'));
       conn.token = null;
       saveConn();
+      carAuth();
     }
   }
   showLogin();
