@@ -474,9 +474,14 @@ class MainActivity : ComponentActivity() {
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
-            val r = when (reason) {
-                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "ended"
-                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+            // the crossfade's own switch to exactly this song (taken once): it ran into it, nobody skipped
+            val xfade = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && PlaybackService.crossfadeTo == c.currentMediaItemIndex &&
+                android.os.SystemClock.elapsedRealtime() - PlaybackService.crossfadeAt < 3_000
+            PlaybackService.crossfadeTo = -1
+            val r = when {
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "ended"
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+                xfade -> "ended"
                 else -> "user"
             }
             emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", r))
@@ -624,6 +629,8 @@ class MainActivity : ComponentActivity() {
                 .setIsPlayable(true)
                 .setIsBrowsable(false)
                 .apply { if (art.isNotEmpty()) setArtworkUri(Uri.parse(art)) }
+                // podcast episodes do not crossfade
+                .apply { if (o.optBoolean("pod")) setExtras(android.os.Bundle().apply { putBoolean("pod", true) }) }
                 .build()
             MediaItem.Builder()
                 .setMediaId(o.optString("id", i.toString()))
@@ -741,6 +748,26 @@ class MainActivity : ComponentActivity() {
             // crossfade and same song volume, picked up by the PlaybackService
             prefs.edit().putString("playopts", json).apply()
         }
+        /** Nothing phones: which Glyph lights there are and whether they answer (supported=false elsewhere). */
+        @JavascriptInterface fun glyphInfo(): String {
+            if (!trustedPage) return "{}"
+            GlyphLights.start(applicationContext)
+            return GlyphLights.info()
+        }
+        /** Glyph settings from the app; GlyphLights listens for the key. Only known fields are kept. */
+        @JavascriptInterface fun setGlyph(json: String) {
+            if (!trustedPage) return
+            val i = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
+            val o = org.json.JSONObject()
+                .put("on", i.optBoolean("on", false))
+                .put("mode", i.optString("mode", "viz").takeIf { it in GlyphLights.MODES } ?: "viz")
+                .put("bright", i.optDouble("bright", 0.8).takeIf { it.isFinite() }?.coerceIn(0.05, 1.0) ?: 0.8)
+                .put("sens", i.optDouble("sens", 1.0).takeIf { it.isFinite() }?.coerceIn(0.3, 2.5) ?: 1.0)
+                .put("flash", i.optBoolean("flash", true))
+            prefs.edit().putString("glyph", o.toString()).apply()
+            GlyphLights.start(applicationContext)
+        }
+        @JavascriptInterface fun glyphTest() { if (trustedPage) GlyphLights.test(applicationContext) }
         @JavascriptInterface fun setEq(json: String) {
             // PlaybackService listens for this key and applies it to the system equalizer
             prefs.edit().putString("eq", json).apply()
