@@ -1,0 +1,172 @@
+//! Discord Rich Presence over Discord's local IPC (named pipe on Windows, unix socket on Linux).
+//! Shows the song that plays ("Listening to Streyn") with a button to the download page.
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
+
+/// How long Discord may take to answer before the connection counts as broken.
+const ANSWER: Duration = Duration::from_secs(3);
+
+#[cfg(windows)]
+type Pipe = std::fs::File;
+#[cfg(unix)]
+type Pipe = std::os::unix::net::UnixStream;
+
+struct Conn {
+    pipe: Pipe,
+    client: String,
+}
+
+static CONN: Mutex<Option<Conn>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn open_pipe() -> Option<Pipe> {
+    (0..10).find_map(|i| std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")).ok())
+}
+#[cfg(unix)]
+fn open_pipe() -> Option<Pipe> {
+    let mut bases = vec![];
+    for k in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+        if let Ok(v) = std::env::var(k) {
+            bases.push(v);
+        }
+    }
+    bases.push("/tmp".into());
+    for b in bases {
+        for sub in ["", "app/com.discordapp.Discord/", "snap.discord/", ".flatpak/dev.vencord.Vesktop/xdg-run/"] {
+            for i in 0..10 {
+                if let Ok(s) = std::os::unix::net::UnixStream::connect(format!("{b}/{sub}discord-ipc-{i}")) {
+                    let _ = s.set_read_timeout(Some(ANSWER));
+                    let _ = s.set_write_timeout(Some(ANSWER));
+                    return Some(s);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Waits until `n` bytes can be read from the pipe, at most [`ANSWER`], so a Discord that does not
+/// answer never blocks the worker. Only Streyn's own pipe handle is looked at.
+#[cfg(windows)]
+fn wait_readable(p: &Pipe, n: usize) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let end = std::time::Instant::now() + ANSWER;
+    loop {
+        let mut avail = 0u32;
+        // SAFETY: the handle belongs to the open pipe `p`, borrowed for the call; no buffer is passed
+        // (null, size 0) and `avail` is a valid out pointer; the other out pointers may be null.
+        let ok = unsafe { PeekNamedPipe(p.as_raw_handle() as _, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut avail, std::ptr::null_mut()) };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if avail as usize >= n {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= end {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+#[cfg(unix)]
+fn wait_readable(_: &Pipe, _: usize) -> std::io::Result<()> {
+    // the socket has its own read timeout
+    Ok(())
+}
+
+fn send(p: &mut Pipe, op: u32, body: &Value) -> std::io::Result<Value> {
+    let data = body.to_string().into_bytes();
+    let mut frame = Vec::with_capacity(8 + data.len());
+    frame.extend_from_slice(&op.to_le_bytes());
+    frame.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&data);
+    p.write_all(&frame)?;
+    p.flush()?;
+    let mut head = [0u8; 8];
+    wait_readable(p, head.len())?;
+    p.read_exact(&mut head)?;
+    let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+    if len > 1 << 20 {
+        // not a Discord answer; reading only a part of it would leave the rest for the next one
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut buf = vec![0u8; len];
+    wait_readable(p, len)?;
+    p.read_exact(&mut buf)?;
+    Ok(serde_json::from_slice(&buf).unwrap_or(Value::Null))
+}
+
+fn connect(client: &str) -> Option<Conn> {
+    let mut pipe = open_pipe()?;
+    let r = send(&mut pipe, 0, &json!({ "v": 1, "client_id": client })).ok()?;
+    if r["evt"] != "READY" {
+        return None;
+    }
+    Some(Conn { pipe, client: client.to_string() })
+}
+
+/// `msg`: { client, clear } or { client, title, artist, album, cover, start, end, url, label }.
+/// Returns at once: one worker thread talks to Discord, and of the messages waiting only the newest is sent.
+pub fn update(msg: &str) {
+    static TX: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            while let Ok(mut m) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    m = newer;
+                }
+                apply(&m);
+            }
+        });
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(msg.to_string());
+}
+
+fn apply(msg: &str) {
+    let m: Value = serde_json::from_str(msg).unwrap_or(Value::Null);
+    let client = m["client"].as_str().unwrap_or("").trim().to_string();
+    let mut g = CONN.lock().unwrap_or_else(|e| e.into_inner());
+    if client.is_empty() || !client.chars().all(|c| c.is_ascii_digit()) {
+        *g = None;
+        return;
+    }
+    if g.as_ref().map(|c| c.client != client).unwrap_or(true) {
+        *g = connect(&client);
+    }
+    let activity = if m["clear"].as_bool().unwrap_or(false) {
+        Value::Null
+    } else {
+        let cut = |s: &str, n: usize| -> String {
+            let t: String = s.chars().take(n).collect();
+            if t.chars().count() < 2 { format!("{t}  ") } else { t }
+        };
+        let mut a = json!({
+            "type": 2,
+            "details": cut(m["title"].as_str().unwrap_or("Streyn"), 128),
+            "state": cut(m["artist"].as_str().unwrap_or(""), 128),
+            "assets": { "large_image": m["cover"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("streyn"), "large_text": cut(m["album"].as_str().unwrap_or("Streyn"), 128) },
+            "buttons": [{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": m["url"].as_str().unwrap_or("https://musik.labtoso.de") }]
+        });
+        if let (Some(s), Some(e)) = (m["start"].as_i64(), m["end"].as_i64()) {
+            a["timestamps"] = json!({ "start": s, "end": e });
+        }
+        a
+    };
+    let body = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": activity }, "nonce": format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)) });
+    // Discord not running: nothing to show it, and no second round of connection attempts
+    let Some(c) = g.as_mut() else { return };
+    if send(&mut c.pipe, 1, &body).is_err() {
+        // Discord was restarted: connect again once
+        *g = connect(&client);
+        if let Some(c) = g.as_mut() {
+            if send(&mut c.pipe, 1, &body).is_err() {
+                *g = None;
+            }
+        }
+    }
+}
