@@ -449,3 +449,8 @@ html .toast.show.out[data-style='island'] .t-ic, html .toast.show.out[data-style
 @media (max-width: 899px) {
   [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player { background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(246, 246, 250, 0.44)); }
 }
+
+/* ---------------------------------------------------------------- 1.44.2: messages below the status bar */
+/* the offline banner sat under the clock and icons on phones (edge to edge): below the status bar like the update bar */
+.offbar { margin-top: calc(8px + var(--safe-t, 0px)); top: calc(8px + var(--safe-t, 0px)); }
+@media (max-width: 899px) { .offbar ~ #view { padding-top: 14px; } }
