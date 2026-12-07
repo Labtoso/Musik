@@ -194,7 +194,8 @@
 [data-theme='green'] .bt .cover { width: 100px; height: 100px; right: -16px; bottom: -4px; border-radius: 4px; box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.2); }
 [data-theme='green'] .browse { gap: 24px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 [data-theme='green'] .bt { height: auto; aspect-ratio: 1 / 0.6; }
-[data-theme='green'] .loading::after { background: var(--accent); }
+[data-theme='green'] .loading::before { background: var(--accent); }
+[data-theme='green'] .loading::after { border-top-color: var(--accent); }
 
 /* ---------------------------------------------------------------- song rows */
 [data-theme='green'] .tracks { gap: 0; }
@@ -717,7 +718,7 @@
 .gdesk .detail-head > .cover.xl.round {
   position: absolute; left: 0; right: 0; top: 0; bottom: 104px; width: auto; height: auto; aspect-ratio: auto; margin: 0; border-radius: 0; z-index: -1; box-shadow: none; grid-area: auto; align-self: stretch; justify-self: stretch;
 }
-.gdesk .detail-head > .cover.xl.round img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
+.gdesk .detail-head > .cover.xl.round img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; transition: object-position 0.35s ease; }
 .gdesk .detail-head:has(> .cover.xl.round)::before { background: linear-gradient(180deg, transparent 30%, rgba(0, 0, 0, 0.55) 100%); z-index: 0; pointer-events: none; }
 .gdesk .detail-head:has(> .cover.xl.round) .dh-text > * { grid-column: 1; position: relative; z-index: 1; }
 .gdesk .detail-head:has(> .cover.xl.round) .dh-text > h1 { font-size: clamp(48px, 7vw, 96px); }

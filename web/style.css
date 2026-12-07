@@ -191,9 +191,22 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .hero p { margin: 0; }
 .emptystate { display: grid; place-items: center; gap: 14px; text-align: center; padding: 80px 20px; max-width: 420px; margin: 0 auto; }
 .empty { padding: 16px 0; }
-.loading { height: 3px; width: 120px; border-radius: 3px; background: var(--surface2); position: relative; overflow: hidden; margin: 40px 0; }
-.loading::after { content: ''; position: absolute; inset: 0; width: 40%; background: var(--accent); animation: load 0.9s ease-in-out infinite; }
-@keyframes load { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+/* loading look of the app start (index.html #boot): the Streyn mark pulsing inside a turning ring, in the accent colour of every theme */
+.loading { display: grid; place-items: center; min-height: min(60vh, 520px); animation: ldIn 0.25s ease 0.12s both; }
+.loading::before, .loading::after { content: ''; grid-area: 1 / 1; }
+.loading::before { width: 58px; height: 58px; background: var(--accent); -webkit-mask: url(logo.svg) center / contain no-repeat; mask: url(logo.svg) center / contain no-repeat; animation: bootp 1.4s ease-in-out infinite; }
+.loading::after { width: 104px; height: 104px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--text) 8%, transparent); border-top-color: var(--accent); animation: boots 0.9s linear infinite; }
+/* text only screen readers hear (the loader itself is announced through #srlive) */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+/* smaller one inside a page (search results while they come in) */
+.loading.sm { min-height: 140px; }
+.loading.sm::before { width: 30px; height: 30px; }
+.loading.sm::after { width: 56px; height: 56px; border-width: 2px; }
+@keyframes boots { to { transform: rotate(360deg); } }
+@keyframes bootp { 50% { transform: scale(0.88); opacity: 0.7; } }
+/* short loads stay calm: the loader fades in only if the page takes a moment */
+@keyframes ldIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .loading::before, .loading::after { animation: none; } }
 
 /* ---------- track rows ---------- */
 .tracks { display: flex; flex-direction: column; }
@@ -291,6 +304,10 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .sr-text { min-width: 0; }
 .sr-label { font-weight: 600; }
 .sr-hint { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+.glyph-st { display: inline-block; margin-top: 4px; }
+.glyph-st.ready { color: var(--accent); }
+.glyph-st.locked, .glyph-st.none { color: #e5a50a; }
+.glyph-st + .sr-hint { display: block; }
 .sr-hint:empty { display: none; }
 .sr-ctl { flex: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .set-row.wide .sr-ctl { justify-content: flex-start; }
@@ -1626,6 +1643,8 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 .tl-row > div { min-width: 0; display: grid; }
 .tl-row b, .tl-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-row small { color: var(--muted); }
+.tastelist .tl-head { margin: 10px 2px 2px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.tastelist .tl-head:first-child { margin-top: 0; }
 /* other devices of the account */
 .ds-acc h4 { margin-top: 18px; }
 .ds-row.acc { display: flex; align-items: center; gap: 12px; cursor: pointer; }

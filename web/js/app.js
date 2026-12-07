@@ -6,7 +6,7 @@ import { placeStage } from './engines.js';
 import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
-import { colorFromUrl } from './dyncolor.js';
+import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
 
@@ -963,6 +963,7 @@ function healed(sp, url) {
     tmp.innerHTML = coverImg(el.dataset.hid, el.dataset.hcls || '');
     el.replaceWith(tmp.firstChild);
   });
+  focusBanners();
   // the songs played lately keep it too
   const h = extHistory();
   if (h.some((x) => x.id === key && x.cover !== url)) {
@@ -1272,14 +1273,71 @@ async function setTasteExcluded(tr, on) {
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
-  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteList().length));
+  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+// whole playlists (own, shared, imported, liked songs): every song in them stops counting (settings: tastePlaylists)
+const tastePls = () => (Array.isArray(settings.tastePlaylists) ? settings.tastePlaylists.filter((x) => x && typeof x.ref === 'string') : []);
+const tastePlRef = (ref) => (ref.startsWith('likes') ? 'likes' : ref);
+const tastePlExcluded = (ref) => tastePls().some((x) => x.ref === tastePlRef(ref));
+const tasteCount = () => tasteList().length + tastePls().length;
+async function setTastePlExcluded(ref, name, on) {
+  ref = tastePlRef(ref);
+  const rest = tastePls().filter((x) => x.ref !== ref);
+  const list = on ? [{ ref, name: String(name || '').slice(0, 80) }, ...rest].slice(0, 100) : rest;
+  try {
+    await saveSettings({ tastePlaylists: list });
+    toast(on ? t('tastePlExcluded') : t('tastePlIncluded'));
+    dropHome();
+  } catch (err) {
+    toast(errorText(err));
+  }
+  const box = $('#tastelist');
+  if (box) box.innerHTML = tasteListHtml();
+  document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+// the songs of those playlists as taste keys, for the app's own artist count; kept a minute per
+// account and list, so a new like or a changed shared playlist is picked up on the next start page
+let tastePlCache = { sig: null, at: 0, keys: new Set() };
+async function tastePlKeys() {
+  const refs = tastePls().map((x) => x.ref);
+  if (!refs.length) return new Set();
+  const sig = JSON.stringify([conn.server, conn.token, refs]);
+  if (tastePlCache.sig !== sig || Date.now() - tastePlCache.at > 60000) {
+    const r = await get('/api/taste/excluded').catch(() => null);
+    // an answer for another account, or for a list that changed while it was on its way, is dropped
+    const now = JSON.stringify([conn.server, conn.token, tastePls().map((x) => x.ref)]);
+    if (r && now !== sig) return tastePlKeys();
+    if (!r) return tastePlCache.sig === sig ? tastePlCache.keys : new Set();
+    tastePlCache = { sig, at: Date.now(), keys: new Set((r.songs || []).map((x) => tasteKey(x))) };
+  }
+  return tastePlCache.keys;
+}
+async function tasteSkip() {
+  const pl = await tastePlKeys();
+  // read after the wait, so a song left out meanwhile is in it too
+  const skip = new Set(tasteList().map((x) => x.key));
+  for (const k of pl) skip.add(k);
+  return skip;
 }
 const tasteListHtml = () => {
   const l = tasteList();
-  return l.length
-    ? l.map((x) => `<div class="tl-row"><div><b>${esc(x.title)}</b><small>${esc(x.artist || '')}</small></div><button class="btn small" data-tasteinc="${esc(x.key)}">${t('tasteInclude')}</button></div>`).join('')
-    : `<p class="muted small">${t('tasteNone')}</p>`;
+  const pls = tastePls();
+  const plHtml = pls.length
+    ? `<h4 class="tl-head">${t('tastePlList')}</h4>` +
+      pls.map((x) => `<div class="tl-row"><div><b>${esc(x.ref === 'likes' ? settings.likesName || t('likes') : x.name || t('playlist'))}</b><small>${t('playlist')}</small></div><button class="btn small" data-tasteplinc="${esc(x.ref)}">${t('tasteInclude')}</button></div>`).join('')
+    : '';
+  const songHtml = l.length
+    ? (pls.length ? `<h4 class="tl-head">${t('tasteSongList')}</h4>` : '') +
+      l.map((x) => `<div class="tl-row"><div><b>${esc(x.title)}</b><small>${esc(x.artist || '')}</small></div><button class="btn small" data-tasteinc="${esc(x.key)}">${t('tasteInclude')}</button></div>`).join('')
+    : '';
+  return plHtml + songHtml || `<p class="muted small">${t('tasteNone')}</p>`;
 };
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tasteplinc]');
+  if (!b) return;
+  const x = tastePls().find((y) => y.ref === b.dataset.tasteplinc);
+  if (x) setTastePlExcluded(x.ref, x.name, false);
+});
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-tasteinc]');
   if (!b) return;
@@ -1802,10 +1860,36 @@ function greeting() {
 const albumHref = (album, artist) => `#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist || '')}`;
 // tint elements with the colour of their cover
 function tintAll(root = document) {
+  focusBanners(root);
   root.querySelectorAll('[data-tint]').forEach((el) => {
     const url = el.dataset.tint;
     el.removeAttribute('data-tint');
     colorFromUrl(url).then((c) => { if (c) { el.style.setProperty('--tint', c.bg); el.style.setProperty('--tint2', c.accent); el.classList.add('tinted'); paintBars(); } });
+  });
+}
+
+// an artist photo shown as a wide banner (desktop Green): the crop follows the people in it instead of
+// a fixed line, so faces are not cut off; it is worked out again when the banner changes its shape
+const focusRO = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => es.forEach((e) => placeFocus(e.target))) : null;
+function placeFocus(box) {
+  if (!box.isConnected) return focusRO?.unobserve(box);
+  const img = box.querySelector('img');
+  if (!img?._rows || !img.naturalWidth || !box.clientWidth) return;
+  // the share of the picture's height that is visible with object-fit: cover
+  const frac = (box.clientHeight / box.clientWidth) * (img.naturalWidth / img.naturalHeight);
+  img.style.objectPosition = `50% ${bestY(img._rows, frac)}%`;
+}
+function focusBanners(root = document) {
+  root.querySelectorAll('.detail-head > .cover.xl.round:not([data-focus]) img').forEach((img) => {
+    const box = img.parentElement;
+    box.dataset.focus = '1';
+    const go = () => focusFromUrl(img.currentSrc || img.src).then((rows) => {
+      if (!rows || !box.isConnected) return;
+      img._rows = rows;
+      placeFocus(box);
+      focusRO?.observe(box);
+    });
+    img.complete && img.naturalWidth ? go() : img.addEventListener('load', go, { once: true });
   });
 }
 
@@ -1872,13 +1956,13 @@ async function favouriteArtists(h) {
   };
   (h?.topArtists || []).forEach((a, i) => add(a, 12 - i));
   (follows || []).forEach((f, i) => add(f.name, Math.max(2, 8 - i)));
-  const skip = new Set(tasteList().map((x) => x.key));
+  const skip = await tasteSkip();
   extHistory().forEach((x, i) => !skip.has(tasteKey(x)) && add(x.artist, Math.max(1, 6 - i / 10)));
   if (score.size < 3) {
     const imps = await get('/api/imports').catch(() => []);
-    for (const im of imps.slice(0, 3)) {
+    for (const im of imps.filter((im) => !tastePlExcluded('import:' + im.id)).slice(0, 3)) {
       const r = await get('/api/imports/' + im.id).catch(() => null);
-      r?.items?.slice(0, 40).forEach((x) => add(x.artist, 1));
+      r?.items?.slice(0, 40).forEach((x) => !skip.has(tasteKey(x)) && add(x.artist, 1));
     }
   }
   return [...score.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 4);
@@ -2465,8 +2549,7 @@ async function blendedMix() {
           const rows = (r?.rows || []).map((row) => row.tracks.map(extTrack));
           const out = [];
           for (let k = 0; k < 20; k++) for (const row of rows) if (row[k]) out.push(row[k]);
-          const skip = new Set(tasteList().map((x) => x.key));
-          return out.filter((x) => !skip.has(tasteKey(x)));
+          return tasteSkip().then((skip) => out.filter((x) => !skip.has(tasteKey(x))));
         }).catch(() => [])
       : []
   ]);
@@ -2616,7 +2699,10 @@ async function runSearch(q) {
   const box = $('#results');
   if (!box) return;
   const seq = ++searchSeq;
-  if (!q.trim()) return browseView(box);
+  if (!q.trim()) {
+    srDone('searching');
+    return browseView(box);
+  }
   const mode = searchMode();
   const lq = q.trim().toLowerCase();
   const data = { q, mode, tracks: [], artists: [], albums: [], playlists: [], cat: null, ytm: [], note: '', pods: { shows: [], episodes: [] } };
@@ -2710,9 +2796,30 @@ function topPick(q, { songs, artists, albums, playlists, shows }) {
   }
   return null;
 }
+/** the loader of the app start; screen readers hear its text through the live region #srlive that is always in the page */
+function loaderHtml(key, small = false) {
+  srSay(t(key), key);
+  return `<div class="loading${small ? ' sm' : ''}" aria-hidden="true"></div>`;
+}
+let srTimer = 0;
+let srKey = ''; // which kind of loading the spoken text belongs to (kept by key, so a language switch does not matter)
+function srSay(text, key = '') {
+  const el = document.getElementById('srlive');
+  if (!el) return;
+  // emptied first and filled a moment later, so the same text is read again; a newer call cancels the pending one
+  clearTimeout(srTimer);
+  el.textContent = '';
+  srKey = text ? key : '';
+  if (text) srTimer = setTimeout(() => (el.textContent = text), 50);
+}
+/** clears the spoken text only while it still belongs to this kind of loading (a page load running at the same time keeps its own) */
+function srDone(key) {
+  if (srKey === key) srSay('');
+}
 function drawSearch(box, loading, done = false) {
   const d = state.search;
   if (!d || !$('#results')) return;
+  srDone('searching');
   const cat = d.cat || { tracks: [], artists: [], albums: [], playlists: [] };
   // Spotify / catalog songs first (names and covers like on Spotify), YouTube Music songs after (same song only once)
   const key = (x) => norm(`${artistName(x).split(',')[0]} ${x.title}`);
@@ -2730,7 +2837,7 @@ function drawSearch(box, loading, done = false) {
     box.innerHTML = d.note
       ? `<div class="noresult"><h3>${t(d.note)}</h3><div class="stack"><a class="btn primary" href="#/sources">${t('spotifyConnect')}</a></div></div>`
       : loading || !done
-        ? `<p class="muted small">${t('searching')}</p>`
+        ? loaderHtml('searching', true)
         : `<div class="noresult"><h3>${t('noResultsFor', { q: esc(d.q) })}</h3><p class="muted">${t('noResultsHint')}</p><div class="stack"><a class="btn" href="#/add">${icon('download')}${t('importAdd')}</a><a class="btn" href="#/sources">${t('manageSources')}</a>${spSearchLink(d.q)}</div></div>`;
     return;
   }
@@ -3031,7 +3138,7 @@ views.findartist = async (params) => {
   }
   // the lookup takes the place of this stop in the history, so "back" returns to where the name was clicked
   location.replace(to || `#/search?q=${encodeURIComponent(name)}`);
-  return '<div class="loading"></div>';
+  return loaderHtml('loadingPage');
 };
 const relatedCards = (list) => (list || []).map((a) => {
   const id = 'dzartist:' + a.id;
@@ -3645,7 +3752,14 @@ function addSongsDialog(id) {
   let found = [];
   let seq = 0;
   let timer = 0;
-  const close = () => (wrap.remove(), render());
+  const close = () => {
+    // a search still running must not touch the page behind the closed dialog
+    seq++;
+    clearTimeout(timer);
+    srDone('searching');
+    wrap.remove();
+    render();
+  };
   wrap.addEventListener('click', async (e) => {
     if (e.target === wrap || e.target.closest('[data-x]')) return close();
     const b = e.target.closest('[data-asadd]');
@@ -3663,8 +3777,11 @@ function addSongsDialog(id) {
   });
   const search = async (q) => {
     const my = ++seq;
-    if (!q.trim()) return (box.innerHTML = `<p class="muted small">${t('addSongsHint')}</p>`);
-    box.innerHTML = `<p class="muted small">${t('searching')}</p>`;
+    if (!q.trim()) {
+      srDone('searching');
+      return (box.innerHTML = `<p class="muted small">${t('addSongsHint')}</p>`);
+    }
+    box.innerHTML = loaderHtml('searching', true);
     const [mine, cat] = await Promise.all([
       get('/api/tracks?limit=20&q=' + encodeURIComponent(q)).then((r) => r.items || []).catch(() => []),
       (spotify.connected() ? searchSpotifyAll(q).then((r) => (r?.tracks || []).map(extTrack)) : Promise.reject())
@@ -3672,6 +3789,7 @@ function addSongsDialog(id) {
         .catch(() => [])
     ]);
     if (my !== seq) return;
+    srDone('searching');
     const seen = new Set();
     found = [...mine, ...cat].filter((x) => {
       const k = norm(`${artistName(x)} ${x.title}`);
@@ -5088,7 +5206,7 @@ views.spshow = async (params) => {
   const same = (r.shows || []).find((s) => podFold(s.title) === podFold(name));
   if (same) {
     location.replace(`#/podcast/${same.id}`);
-    return '<div class="loading"></div>';
+    return loaderHtml('loadingPage');
   }
   const cid = 'spshow:' + id;
   const cover = spImg(x?.images);
@@ -5272,7 +5390,13 @@ async function render() {
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
-  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : '<div class="loading"></div>';
+  // leaving the search: a search still on its way must not keep its spoken text behind
+  if (state.prevRoute === 'search' && state.route !== 'search') {
+    searchSeq++;
+    clearTimeout(searchTimer);
+    srDone('searching');
+  }
+  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
   try {
     const html = await view(params, id);
@@ -5284,6 +5408,7 @@ async function render() {
       return;
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
+    srDone('loadingPage');
     main.innerHTML = html;
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
@@ -5304,6 +5429,7 @@ async function render() {
     }
   } catch (e) {
     if (seq !== renderSeq) return;
+    srDone('loadingPage');
     main.innerHTML = `<p class="muted empty">${esc(errorText(e))}</p>`;
   }
 }
@@ -6714,6 +6840,7 @@ async function collectionMenu(anchor, ref) {
       // the phone has no sidebar to pin to
       innerWidth >= 900 && { label: t(pinned ? 'unpin' : 'pin'), icon: 'pin', run: () => togglePin(ref) },
       { label: t((settings.homePins || []).includes(ref) ? 'unpinHome' : 'pinHome'), icon: 'home', run: () => toggleHomePin(ref) },
+      { label: tastePlExcluded(ref) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded(ref, name, !tastePlExcluded(ref)) },
       { label: t(kind === 'playlist' ? 'shareListen' : 'share'), icon: 'share', run: () => shareThing(kind, Number(id), name) },
       kind === 'playlist' && info.mine !== false && { label: t('shareCollab'), icon: 'edit', run: () => shareThing('collab', Number(id), name) },
       kind === 'playlist' && info.mine !== false && { label: t('shareListener'), icon: 'headphones', run: () => shareThing('listener', Number(id), name) },
@@ -6795,7 +6922,8 @@ async function collectionMenu(anchor, ref) {
       { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(id)}`) },
       { label: t('artistRadio'), icon: 'radio', run: playWith((l) => startRadio(l[Math.floor(Math.random() * l.length)])) }
     ];
-  } else if (kind === 'likes') items = common;
+  } else if (kind === 'likes')
+    items = [...common, '-', { label: tastePlExcluded('likes') ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded('likes', '', !tastePlExcluded('likes')) }];
   menu(anchor, items);
 }
 document.addEventListener('click', (e) => {
@@ -6965,6 +7093,7 @@ function closeSettings() {
   box.inert = true;
   $('#scrim').classList.remove('show');
   clearInterval(state.scanTimer);
+  clearTimeout(glyphPollT);
   if (box.contains(document.activeElement) || document.activeElement === document.body) settingsOpener?.focus?.();
   settingsOpener = null;
 }
@@ -7696,6 +7825,73 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'devresume') window.MusikAndroid?.setPlayPref?.('resumeOnConnect', e.target.checked);
   if (e.target.id === 'devkeepapps') window.MusikAndroid?.setPlayPref?.('keepWithApps', e.target.checked);
 });
+// ---------- Nothing Glyph: the lights on the back of Nothing phones (Android app only) ----------
+const GLYPH_MODES = ['viz', 'progress', 'pulse', 'level', 'combo'];
+const glyphOpts = () => ({ on: !!prefs.glyphOn, mode: GLYPH_MODES.includes(prefs.glyphMode) ? prefs.glyphMode : 'viz', bright: Number(prefs.glyphBright ?? 0.8), sens: Number(prefs.glyphSens ?? 1), flash: prefs.glyphFlash ?? true });
+function glyphSync() {
+  window.MusikAndroid?.setGlyph?.(JSON.stringify(glyphOpts()));
+}
+function glyphInfo() {
+  try {
+    return JSON.parse(window.MusikAndroid?.glyphInfo?.() || '{}');
+  } catch {
+    return {};
+  }
+}
+/** Name of the phone and whether its lights answer, shown above the switches. */
+function glyphStatus(g = glyphInfo(), gaveUp = false) {
+  const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
+  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
+}
+function glyphCard() {
+  const g = glyphInfo();
+  if (!g.supported) return '';
+  // the phone keeps the Glyph settings (the same for every server address); the card shows what it uses
+  const o = g.opts || {};
+  prefs.glyphOn = !!o.on;
+  prefs.glyphMode = GLYPH_MODES.includes(o.mode) ? o.mode : 'viz';
+  prefs.glyphBright = Number(o.bright ?? 0.8);
+  prefs.glyphSens = Number(o.sens ?? 1);
+  prefs.glyphFlash = o.flash ?? true;
+  if (prefs.glyphOn && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
+  return setCard('glyph', 'bolt', t('glyph'),
+    setRow(t('glyphOn'), psw('glyphOn', false), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
+    `<div class="glyph-only" ${prefs.glyphOn ? '' : 'hidden'}>` +
+    setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
+    setRow(t('glyphBright'), prng('glyphBright', 0.1, 1, 0.05, 0.8, pct), { keys: 'nothing glyph helligkeit brightness' }) +
+    setRow(t('glyphSens'), prng('glyphSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('glyphSensHint'), keys: 'nothing glyph empfindlichkeit sensitivity' }) +
+    setRow(t('glyphFlash'), psw('glyphFlash', true), { hint: t('glyphFlashHint'), keys: 'nothing glyph blitz flash neuer song new' }) +
+    setRow(t('glyphTest'), `<button class="btn" data-glyphtest>${icon('bolt')}${t('glyphTestBtn')}</button>`, { hint: t('glyphTestHint'), keys: 'nothing glyph test' }) +
+    `</div>`);
+}
+/** After switching on, the phone's Glyph service answers within a moment: show the new state then. */
+function glyphUi() {
+  const box = $('.glyph-only');
+  if (box) box.hidden = !prefs.glyphOn;
+  const paint = () => {
+    const el = $('#glyphst');
+    if (el) el.innerHTML = glyphStatus();
+  };
+  paint();
+  glyphPoll();
+}
+/** While the lights are on but the phone's Glyph service has not answered yet: look again each second for up to 15 s. */
+let glyphPollT = 0;
+function glyphPoll(tries = 15) {
+  clearTimeout(glyphPollT);
+  const el = $('#glyphst');
+  if (!el || !prefs.glyphOn) return;
+  const g = glyphInfo();
+  // after 15 s without an answer: say so instead of "connecting" forever
+  el.innerHTML = glyphStatus(g, tries <= 0);
+  if ((g.ready && g.authorized) || tries <= 0) return;
+  glyphPollT = setTimeout(() => glyphPoll(tries - 1), 1000);
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-glyphtest]')) return;
+  window.MusikAndroid?.glyphTest?.();
+  setTimeout(() => glyphPoll(3), 900);
+});
 function setCard(id, ic, title, rows) {
   return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><h3>${icon(ic)}<span>${title}</span></h3>${rows}</section>`;
 }
@@ -7706,7 +7902,7 @@ const pv = (k, d) => (prefs[k] ?? d);
 const psw = (k, d) => `<label class="switch"><input type="checkbox" data-pref="${k}" ${pv(k, d) ? 'checked' : ''}><span></span></label>`;
 const rngP = (v, min, max) => `${(((Number(v) - min) / (max - min)) * 100).toFixed(1)}%`;
 const prng = (k, min, max, step, d, fmt = (v) => v) => `<div class="prng"><input type="range" data-pref="${k}" min="${min}" max="${max}" step="${step}" value="${pv(k, d)}" style="--p:${rngP(pv(k, d), min, max)};--pn:${parseFloat(rngP(pv(k, d), min, max)) / 100}"><b data-prefval="${k}">${fmt(pv(k, d))}</b></div>`;
-const PREF_FMT = { wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -7728,6 +7924,10 @@ function prefChanged(k) {
   if (k === 'discord') discordSync();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
+  if (k.startsWith('glyph')) {
+    glyphSync();
+    if (k === 'glyphOn') glyphUi();
+  }
 }
 const playOptions = () => ({ crossfade: Number(prefs.crossfade || 0), normalize: !!prefs.normalize, streamQ: prefs.streamQ || 'auto' });
 document.addEventListener('input', (e) => {
@@ -7867,6 +8067,7 @@ async function renderSettings() {
       setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { keys: 'bass tiefen lows' }) +
       setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { keys: 'mitten mids' }) +
       setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { keys: 'höhen highs treble' })),
+    glyphCard() +
     (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
       setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity' }) +
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
@@ -7874,7 +8075,7 @@ async function renderSettings() {
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
-      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteList().length}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs', cls: 'sub-row' })) +
+      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
     setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
@@ -8547,8 +8748,13 @@ async function gRenderNp(box) {
     if (box.dataset.id !== String(tr.id)) return;
     const pic = box.querySelector('.gp-apic');
     if (a?.picture && pic) {
-      pic.style.backgroundImage = `url("${String(a.picture).replace('/250x250-', '/1000x1000-')}")`;
+      const url = String(a.picture).replace('/250x250-', '/1000x1000-');
+      pic.style.backgroundImage = `url("${url}")`;
       pic.classList.add('has');
+      // the square photo in a wide card: the crop goes where the people are
+      focusFromUrl(url).then((rows) => {
+        if (rows && pic.isConnected && pic.clientWidth) pic.style.backgroundPosition = `50% ${bestY(rows, pic.clientHeight / pic.clientWidth)}%`;
+      });
     }
     const el = box.querySelector('[data-glisteners]');
     if (el && a?.fans) el.textContent = t('gFollowers', { n: a.fans.toLocaleString(getLang() === 'de' ? 'de-DE' : 'en-US') });

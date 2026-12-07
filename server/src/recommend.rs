@@ -127,8 +127,12 @@ pub fn excluded(db: &Connection, user_id: i64) -> HashSet<i64> {
     db.query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("tasteExclude").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.get("id").and_then(|i| i.as_i64())).collect()))
+        .and_then(|v| v.get("tasteExclude").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.get("id").and_then(|i| i.as_i64())).collect::<HashSet<i64>>()))
         .unwrap_or_default()
+        .into_iter()
+        // and the songs of whole playlists left out of it
+        .chain(crate::taste::excluded_playlist_songs(db, user_id).0)
+        .collect()
 }
 
 fn norm<K: std::hash::Hash + Eq + Clone>(m: &HashMap<K, f64>) -> HashMap<K, f64> {
