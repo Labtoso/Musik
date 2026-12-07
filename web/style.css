@@ -1041,6 +1041,7 @@ html[data-theme='glass'] { background: #090a0e; }
 /* platform logos */
 .src.logo { min-width: 0; width: 22px; height: 22px; padding: 0; border-radius: 6px; background: none; vertical-align: -5px; }
 .src.logo svg { width: 18px; height: 18px; display: block; }
+.src-spotify { color: var(--accent); }
 .src-youtube { color: #ff0000; }
 .src-ytmusic { color: #ff0033; }
 .src-soundcloud { color: #ff5500; }
