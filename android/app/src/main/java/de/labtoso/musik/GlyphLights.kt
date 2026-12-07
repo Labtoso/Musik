@@ -65,16 +65,21 @@ object GlyphLights {
                 listOf(Strip(range(0, 19), 0f, 1f), Strip(range(20, 30).reversedArray(), 0f, 0.45f), Strip(range(31, 35), 0.45f, 1f)),
                 emptyList())
             Common.is25131() -> Layout(Glyph.DEVICE_25131, "Phone (4b)", 4, listOf(Strip(range(0, 3).reversedArray(), 0f, 1f)), emptyList())
-            Common.is25111() && !Common.is25111p() -> Layout(Glyph.DEVICE_25111, "Phone (4a)", 6, listOf(Strip(range(0, 5).reversedArray(), 0f, 1f)), emptyList())
+            (Common.is25111() || (model.contains("069") && !model.contains("069P"))) && !is4aPro() -> Layout(Glyph.DEVICE_25111, "Phone (4a)", 6, listOf(Strip(range(0, 5).reversedArray(), 0f, 1f)), emptyList())
             else -> null
         }
     }.getOrNull()
+
+    private val model get() = (Build.MODEL ?: "").uppercase()
+
+    /** Phone (4a) Pro: the SDK only knows the exact model "A069P"; regional variants (like the "IN" ones of older phones) carry more letters. */
+    private fun is4aPro() = runCatching { Common.is25111p() }.getOrDefault(false) || model.contains("069P")
 
     /** Phones with a dot matrix instead of strips: Phone (3) and Phone (4a) Pro. Side length of the square. */
     private fun matrix(): Pair<String, Int>? = runCatching {
         when {
             Common.is23112() -> Glyph.DEVICE_23112 to Glyph.DEVICE_23112_MATRIX_LENGTH
-            Common.is25111p() -> Glyph.DEVICE_25111p to Glyph.DEVICE_25111p_MATRIX_LENGTH
+            is4aPro() -> Glyph.DEVICE_25111p to Glyph.DEVICE_25111p_MATRIX_LENGTH
             else -> null
         }
     }.getOrNull()
@@ -106,6 +111,7 @@ object GlyphLights {
     @Volatile private var mat: Pair<String, Int>? = null
     @Volatile private var connected = false
     @Volatile private var authorized = false
+    @Volatile private var registered = false
     @Volatile private var opts = Opts(false, "viz", 0.8f, 1f, true)
     @Volatile private var lit = false
     /** Goes up whenever the lights are bound or unbound: a frame from before that may no longer touch them. */
@@ -140,6 +146,8 @@ object GlyphLights {
             o.put("matrix", l == null)
             o.put("ready", connected)
             o.put("authorized", authorized)
+            o.put("model", Build.MODEL ?: "")
+            o.put("registered", registered)
             val p = opts
             o.put("opts", JSONObject().put("on", p.on).put("mode", p.mode).put("bright", p.bright.toDouble()).put("sens", p.sens.toDouble()).put("flash", p.flash))
         }
@@ -185,6 +193,8 @@ object GlyphLights {
                 m.init(object : GlyphManager.Callback {
                     override fun onServiceConnected(name: ComponentName) {
                         authorized = runCatching { m.register(lay!!.device) }.getOrDefault(false)
+                        registered = authorized
+                        android.util.Log.i("StreynGlyph", "strips ${lay?.device} connected, register=$authorized, model=${Build.MODEL}")
                         runCatching { m.openSession() }
                         connected = true
                         kick()
@@ -206,7 +216,14 @@ object GlyphLights {
             val ok = runCatching {
                 m.init(object : GlyphMatrixManager.Callback {
                     override fun onServiceConnected(name: ComponentName) {
-                        authorized = runCatching { m.register(device) }.getOrDefault(false)
+                        // The matrix SDK documents register() as a plain call: its answer is not a permission and
+                        // setAppMatrixFrame() does not ask for it. Phone (4a) Pro answered false and the lights stayed
+                        // dark, so the answer is only kept for the settings and the frames are sent anyway.
+                        registered = runCatching { m.register(device) }.getOrDefault(false)
+                        // an app (not a Glyph Toy) keeps the matrix while the music plays instead of timing out
+                        runCatching { m.setGlyphMatrixTimeout(false) }
+                        android.util.Log.i("StreynGlyph", "matrix $device connected, register=$registered, model=${Build.MODEL}")
+                        authorized = true
                         connected = true
                         kick()
                     }
@@ -242,6 +259,7 @@ object GlyphLights {
         }
         connected = false
         authorized = false
+        registered = false
         lit = false
     }
 
