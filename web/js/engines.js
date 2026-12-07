@@ -337,7 +337,9 @@ export class SpotifyAdapter extends Adapter {
         this.playing = !!s.is_playing;
         if (was !== this.playing) this.emit('playing', { playing: this.playing });
         this.emit('time', { position: this.pos, duration: this.dur });
-        if (s.item?.id !== this.cur || (!s.is_playing && this.dur && this.pos >= this.dur - 2)) {
+        // a relinked song (other market) keeps its own id in linked_from; no item (ad, between songs) is no end
+        const now = s.item?.linked_from?.id || s.item?.id;
+        if ((now && now !== this.cur && s.item?.id !== this.cur) || (!s.is_playing && this.dur && this.pos >= this.dur - 2)) {
           if (this.endedFor !== this.cur && this.started) {
             this.endedFor = this.cur;
             this.emit('ended');
