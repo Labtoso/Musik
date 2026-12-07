@@ -60,7 +60,8 @@ class HtmlEngine extends EventTarget {
       if (this.index < 0 || !a.getAttribute('src')) return;
       const cur = this.items[this.index];
       // cut off in the middle (network, server stream): first carry on from the same place
-      if (this.#resume(cur, a.currentTime)) return;
+      // (broken again before the place was reached: the place it was meant to start at)
+      if (this.#resume(cur, this.pendingSeek ? this.pendingAt : a.currentTime)) return;
       if (cur?.streamed && cur.url) return this.#streamFailed(cur);
       this.#emit('error', { message: 'playback' });
       // skip broken files instead of stopping
@@ -432,6 +433,7 @@ class HtmlEngine extends EventTarget {
         this.audio.currentTime = pos;
       };
       this.pendingSeek = seek;
+      this.pendingAt = pos;
       this.audio.addEventListener('loadedmetadata', seek);
     }
     if (autoplay) {
@@ -450,6 +452,7 @@ class HtmlEngine extends EventTarget {
     if (!this.pendingSeek) return;
     this.audio.removeEventListener('loadedmetadata', this.pendingSeek);
     this.pendingSeek = null;
+    this.pendingAt = 0;
   }
   /** Playback speed of podcast episodes (songs keep 1×). */
   setSpeed(r) {
@@ -528,6 +531,18 @@ class HtmlEngine extends EventTarget {
     if (this.active) return this.active.seek(sec);
     // a seek to the very end is a real end, not a stream that broke off at the old place
     this.audio.lastT = sec;
+    // a start place still waiting for the song's data gives way to this newer one
+    if (this.pendingSeek) {
+      this.pendingAt = sec;
+      const seek = () => {
+        this.#dropSeek();
+        this.audio.currentTime = sec;
+      };
+      this.audio.removeEventListener('loadedmetadata', this.pendingSeek);
+      this.pendingSeek = seek;
+      this.audio.addEventListener('loadedmetadata', seek);
+      return;
+    }
     this.audio.currentTime = sec;
   }
   next() {
