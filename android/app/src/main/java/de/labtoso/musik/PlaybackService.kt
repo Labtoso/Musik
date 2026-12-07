@@ -12,17 +12,26 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import org.json.JSONObject
 import kotlin.math.ln
 
-/** Plays music in the background and shows the media notification / lock screen controls. */
+/** Plays music in the background and shows the media notification / lock screen controls.
+ *  Also the music library for Android Auto and voice assistants (see StreynLibrary). */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
+    private val library by lazy { StreynLibrary(this) }
+    /** Server calls for the car and the assistant run here, never on the main thread. */
+    private val io = MoreExecutors.listeningDecorator(java.util.concurrent.Executors.newFixedThreadPool(2))
     private var eq: Equalizer? = null
     /** "Same song volume": a compressor and limiter on the player's audio session (Android 9+). */
     private var dyn: android.media.audiofx.DynamicsProcessing? = null
@@ -445,20 +454,102 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        session = MediaSession.Builder(this, player)
-            .setSessionActivity(open)
-            .setCallback(object : MediaSession.Callback {
-                // Items from the controller arrive without their URI; restore it from the request metadata.
+        session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
+                // The library holds addresses with the session of the account: only this app, the system (notification,
+                // lock screen), Android Auto and the voice assistants may browse it. Other apps keep the plain play buttons.
+                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    if (trustedController(session, controller)) return super.onConnect(session, controller)
+                    // other apps may pause or skip, but neither set songs nor read the queue or song details: its sound addresses
+                    // carry the session of the account
+                    val play = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                        .removeAll(
+                            androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS,
+                            androidx.media3.common.Player.COMMAND_SET_MEDIA_ITEM,
+                            androidx.media3.common.Player.COMMAND_GET_TIMELINE,
+                            androidx.media3.common.Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                            // the cover address in the metadata carries the session too
+                            androidx.media3.common.Player.COMMAND_GET_METADATA,
+                        )
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS)
+                        .setAvailablePlayerCommands(play)
+                        .build()
+                }
+
+                override fun onGetLibraryRoot(
+                    session: MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    params: LibraryParams?
+                ): ListenableFuture<LibraryResult<MediaItem>> {
+                    // the car may search by voice and by keyboard
+                    val extras = android.os.Bundle().apply { putBoolean("android.media.browse.SEARCH_SUPPORTED", true) }
+                    return Futures.immediateFuture(LibraryResult.ofItem(library.root(), LibraryParams.Builder().setExtras(extras).build()))
+                }
+
+                override fun onGetChildren(
+                    session: MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    parentId: String,
+                    page: Int,
+                    pageSize: Int,
+                    params: LibraryParams?
+                ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = io.submit<LibraryResult<ImmutableList<MediaItem>>> {
+                    val all = library.children(parentId)
+                    val from = (page.toLong() * pageSize).coerceAtMost(all.size.toLong()).toInt()
+                    val to = (from.toLong() + pageSize).coerceAtMost(all.size.toLong()).toInt()
+                    LibraryResult.ofItemList(ImmutableList.copyOf(all.subList(from, to)), params)
+                }
+
+                override fun onGetItem(
+                    session: MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    mediaId: String
+                ): ListenableFuture<LibraryResult<MediaItem>> {
+                    val it = library.folderItem(mediaId) ?: library.item(mediaId)
+                        ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    return Futures.immediateFuture(LibraryResult.ofItem(it, null))
+                }
+
+                // search in the car: the results are kept until the car asks for them
+                // kept with the sign-in it was made under: another account never sees them
+                private var found: Triple<Int, String, List<MediaItem>>? = null
+                override fun onSearch(
+                    session: MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    query: String,
+                    params: LibraryParams?
+                ): ListenableFuture<LibraryResult<Void>> = io.submit<LibraryResult<Void>> {
+                    val g = library.generation()
+                    val list = library.search(query)
+                    found = Triple(g, query, list)
+                    session.notifySearchResultChanged(browser, query, list.size, params)
+                    LibraryResult.ofVoid()
+                }
+
+                override fun onGetSearchResult(
+                    session: MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    query: String,
+                    page: Int,
+                    pageSize: Int,
+                    params: LibraryParams?
+                ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = io.submit<LibraryResult<ImmutableList<MediaItem>>> {
+                    val all = found?.takeIf { it.first == library.generation() && it.second == query }?.third ?: library.search(query)
+                    val from = (page.toLong() * pageSize).coerceAtMost(all.size.toLong()).toInt()
+                    val to = (from.toLong() + pageSize).coerceAtMost(all.size.toLong()).toInt()
+                    LibraryResult.ofItemList(ImmutableList.copyOf(all.subList(from, to)), params)
+                }
+
+                // Items from the app arrive without their URI; restore it from the request metadata.
+                // Items from the car or an assistant carry only an id or a spoken search: looked up on the server.
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
                     controller: MediaSession.ControllerInfo,
                     mediaItems: MutableList<MediaItem>
                 ): ListenableFuture<MutableList<MediaItem>> {
-                    val resolved = mediaItems.map { item ->
-                        val uri = item.requestMetadata.mediaUri ?: item.localConfiguration?.uri
-                        if (uri == null) item else item.buildUpon().setUri(uri).build()
-                    }.toMutableList()
-                    return Futures.immediateFuture(resolved)
+                    if (mediaItems.none { needsLookup(it) }) return Futures.immediateFuture(mediaItems.map(::withUri).toMutableList())
+                    return io.submit<MutableList<MediaItem>> { mediaItems.flatMap { resolve(it) }.toMutableList() }
                 }
 
                 // a new queue starts a new error streak (adding songs does not)
@@ -470,10 +561,54 @@ class PlaybackService : MediaSessionService() {
                     startPositionMs: Long
                 ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     skipBudget = -1
-                    return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                    // one song tapped in the car: its whole list plays from there on, like Spotify (also when the car
+                    // sends the song back with its address)
+                    val tapped = mediaItems.singleOrNull()?.takeIf { it.requestMetadata.searchQuery == null }?.let { library.listFor(it.mediaId) }
+                    if (tapped != null) return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(tapped.first, tapped.second, startPositionMs))
+                    if (mediaItems.none { needsLookup(it) }) {
+                        return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                    }
+                    return io.submit<MediaSession.MediaItemsWithStartPosition> {
+                        val list = mediaItems.flatMap { resolve(it) }
+                        // nothing found for a spoken search: the music that is playing keeps playing
+                        if (list.isEmpty()) throw IllegalStateException("nothing found")
+                        MediaSession.MediaItemsWithStartPosition(list, startIndex.coerceIn(0, list.size - 1), startPositionMs)
+                    }
                 }
             })
+            .setSessionActivity(open)
             .build()
+    }
+
+    /** This app, the system UI, Android Auto, Google's assistant apps (Gemini, Google app) and Wear/Automotive hosts. */
+    private fun trustedController(session: MediaSession, c: MediaSession.ControllerInfo): Boolean {
+        if (c.uid == android.os.Process.myUid() || c.uid == android.os.Process.SYSTEM_UID) return true
+        // the car and assistant roles are claims of the connecting app: they count only for a known package below
+        if (c.packageName !in TRUSTED_PACKAGES) return false
+        // the name must belong to the app that really connects (another app could claim it)
+        val owns = runCatching { packageManager.getPackagesForUid(c.uid)?.contains(c.packageName) == true }.getOrDefault(false)
+        if (!owns) return false
+        // and it must come with the phone (Android Auto, Google app, system UI): a sideloaded app with the same name gets nothing
+        return runCatching {
+            (packageManager.getApplicationInfo(c.packageName, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+        }.getOrDefault(false)
+    }
+
+    /** An item from the car or an assistant: no address of its own (the app always sends one along). */
+    private fun needsLookup(item: MediaItem): Boolean =
+        item.requestMetadata.mediaUri == null && item.localConfiguration?.uri == null
+
+    private fun withUri(item: MediaItem): MediaItem {
+        val uri = item.requestMetadata.mediaUri ?: item.localConfiguration?.uri
+        return if (uri == null) item else item.buildUpon().setUri(uri).build()
+    }
+
+    /** A spoken search ("play … on Streyn", empty = just play music) or a song picked in the car, as playable items. */
+    private fun resolve(item: MediaItem): List<MediaItem> {
+        if (!needsLookup(item)) return listOf(withUri(item))
+        val q = item.requestMetadata.searchQuery
+        if (q != null) return library.search(q)
+        return listOfNotNull(library.item(item.mediaId))
     }
 
     /**
@@ -582,7 +717,7 @@ class PlaybackService : MediaSessionService() {
         return 0.0
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveSpot()
@@ -624,8 +759,21 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        io.shutdownNow()
+        library.close()
         super.onDestroy()
     }
 }
+
+/** Android Auto, the Google app (Assistant), Gemini, Android's system UI and the Wear/Auto bridges. */
+private val TRUSTED_PACKAGES = setOf(
+    "com.google.android.projection.gearhead",
+    "com.google.android.googlequicksearchbox",
+    "com.google.android.apps.bard",
+    "com.android.systemui",
+    "com.google.android.carassistant",
+    "com.google.android.wearable.app",
+    "com.android.car.media",
+)
 
 private val FREQS = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)

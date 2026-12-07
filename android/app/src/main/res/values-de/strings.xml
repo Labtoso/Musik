@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="car_recent">Zuletzt gehört</string>
+    <string name="car_likes">Lieblingssongs</string>
+    <string name="car_playlists">Playlists</string>
+    <string name="car_signin">Öffne Streyn auf dem Handy und melde dich an</string>
+</resources>

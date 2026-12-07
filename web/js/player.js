@@ -21,6 +21,9 @@ const spotifyReady = () => {
 
 export const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
+/** A tenth of a second of silence (8 kHz, 8 bit mono), to let a browser play after one tap. */
+const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAAA' + 'gICA'.repeat(266) + 'gIA==';
+
 class HtmlEngine extends EventTarget {
   constructor() {
     super();
@@ -180,6 +183,28 @@ class HtmlEngine extends EventTarget {
     }));
     this.adapters[kind] = ad;
     return ad;
+  }
+  /** Inside a tap: browsers that want a tap for every sound (Echo Show, TVs) let this player play by itself from now on. */
+  unlock() {
+    const a = this.audio;
+    if (this.#graph()) this.ctx.resume?.().catch(() => {});
+    // a song of another platform plays through its adapter: the element still holds an older song, never start it
+    if (this.active) return;
+    // a song sent here before the tap was refused by the browser: it starts now, inside the tap
+    if (a.src && a.paused && this.want && !a.src.startsWith('data:')) return void a.play().catch(() => {});
+    if (a.src || !a.paused) return;
+    a.muted = true;
+    a.src = SILENT_WAV;
+    // afterwards (also when the browser refused): the element is empty again, so the next tap tries anew;
+    // a song set meanwhile stays untouched
+    const done = () => {
+      a.muted = false;
+      if (a.getAttribute('src') !== SILENT_WAV) return;
+      a.pause();
+      a.removeAttribute('src');
+      a.load();
+    };
+    a.play().then(done, done);
   }
   // ---------- equalizer (WebAudio, only for songs from the server) ----------
   /** WebAudio chain, built on first use: source -> preamp -> 10 filters -> analyser -> speakers. */
@@ -1119,6 +1144,8 @@ export class Player extends EventTarget {
       this.#emit('state');
     }));
     e.addEventListener('error', mine((ev) => ((this.lastError = ev.detail?.message), this.#emit('error'))));
+    // Android Auto or a voice assistant ("play … on Streyn") started a queue in the phone's player: the app takes it over
+    if (e === this.nativeEngine) e.addEventListener('adopt', (ev) => this.#adopt(ev.detail));
     e.addEventListener('index', mine((ev) => {
       // the page was reloaded while the phone kept playing: take the queue back so the player bar stays
       if (ev.detail.reason === 'restore' && !this.queue.length) {
@@ -1133,6 +1160,33 @@ export class Player extends EventTarget {
       this.#onIndex(ev.detail.index, ev.detail.reason);
       if (ev.detail.reason === 'restore') this.#emit('change');
     }));
+  }
+
+  #adopt(d) {
+    const list = (Array.isArray(d?.items) ? d.items : []).filter((t) => t && typeof t === 'object' && t.id != null && t.title != null);
+    if (!list.length) return;
+    for (const t of list) if (t.ext && typeof t.cover === 'string' && /^https:\/\//.test(t.cover)) extCovers.set(t.id, t.cover);
+    this.#finishListen('skip');
+    // answers (autoplay, smart shuffle) asked for the old queue are thrown away
+    this.queueSeq = (this.queueSeq || 0) + 1;
+    this.shuffleSeq = (this.shuffleSeq || 0) + 1;
+    if (this.engine !== this.nativeEngine) {
+      // a song from another platform in the app view stops for good (also a skip after an error that waits): the phone's player plays now
+      if (this.engine === this.htmlEngine) this.htmlEngine.setQueue([], -1, 0, false);
+      else if (this.engine !== this.dormant) this.engine.pause();
+      this.dormant = null;
+      this.engine = this.nativeEngine;
+      // the phone's player gets the volume and repeat mode the controls show
+      this.engine.setVolume(this.volume);
+      this.engine.setRepeat(this.repeat);
+    }
+    this.original = null;
+    this.shuffled = false;
+    this.queue = list;
+    this.nativeEngine.items = list.map(toItem);
+    this.index = -1;
+    this.listen = null;
+    this.#onIndex(Math.min(list.length - 1, Math.max(0, Number(d.index) || 0)), 'user');
   }
 
   /** Crossfade, same loudness and quality from the settings, for the browser and the Android player. */
@@ -1202,6 +1256,10 @@ export class Player extends EventTarget {
     return false;
   }
   /** Android: the player starts copying its sound for the visualizer (no permission); elsewhere nothing to do. */
+  /** See HtmlEngine.unlock (not needed in the Android app, its player is native). */
+  unlockAudio() {
+    if (!this.native) this.#html().unlock();
+  }
   startViz() {
     if (this.native) {
       try {
