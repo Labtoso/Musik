@@ -585,7 +585,9 @@ class MainActivity : ComponentActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
             // the service tries again or moves on by itself (also while this screen is gone); only tell the page
-            emit(JSONObject().put("type", "error").put("message", error.errorCodeName))
+            // a song the server cannot find anywhere is skipped right away; the page says so in words
+            val msg = if (PlaybackService.isMissing(error)) "song_not_on_ytm" else error.errorCodeName
+            emit(JSONObject().put("type", "error").put("message", msg))
         }
     }
 
