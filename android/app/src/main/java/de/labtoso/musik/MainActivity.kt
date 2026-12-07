@@ -264,6 +264,31 @@ class MainActivity : ComponentActivity() {
 
         connectController()
         main.post(ticker)
+        // not again after the screen was rebuilt or the app was opened from the recent apps
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) playFromSearch(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        playFromSearch(intent)
+    }
+
+    /** "Hey Google, play … on Streyn" (Gemini, Google Assistant and other assistants): the player looks the music up
+     *  on the server itself (see PlaybackService), so it also starts while the page is still loading. */
+    private fun playFromSearch(i: Intent?) {
+        if (i?.action != android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        // handled once: turning the phone must not search again
+        i.action = Intent.ACTION_MAIN
+        val q = i.getStringExtra(android.app.SearchManager.QUERY)?.take(200) ?: ""
+        val item = MediaItem.Builder()
+            .setMediaId("voice")
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery(q).build())
+            .build()
+        withController { c ->
+            c.setMediaItem(item)
+            c.prepare()
+            c.play()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -429,6 +454,8 @@ class MainActivity : ComponentActivity() {
                         if (controller !== c || isFinishing || isDestroyed) return@post
                         c.removeListener(playerListener)
                         controller = null
+                        // edits sent to the old connection never come back
+                        ownPending = 0
                         MediaController.releaseFuture(controllerFuture)
                         connectController()
                     }
@@ -445,6 +472,7 @@ class MainActivity : ComponentActivity() {
                 return@addListener
             }
             controller = c
+            ownPending = 0
             c.addListener(playerListener)
             pending.forEach { it(c) }
             pending.clear()
@@ -455,6 +483,8 @@ class MainActivity : ComponentActivity() {
     /** Tells the page what the background player holds: a session that was already playing (app reopened),
      *  then "ready", after which the page may bring back the last song itself when the player was empty. */
     private fun announce(c: MediaController) {
+        // a reloaded page: a queue from the car or an assistant is handed over again
+        adoptExternal(c)
         if (c.mediaItemCount > 0) {
             emit(JSONObject().put("type", "index").put("index", c.currentMediaItemIndex).put("reason", "restore").put("count", c.mediaItemCount))
             emit(JSONObject().put("type", "playing").put("playing", c.isPlaying))
@@ -467,11 +497,62 @@ class MainActivity : ComponentActivity() {
     private fun withController(action: (MediaController) -> Unit) {
         main.post {
             val c = controller
-            if (c != null) action(c) else pending.add(action)
+            // a connection that is going away would drop the command: it waits for the new one instead
+            if (c != null && c.isConnected) action(c) else pending.add(action)
         }
     }
 
+    /** Queue changes the page made itself that the player has not reported back yet: their echoes are skipped,
+     *  every other change (a start from the car or an assistant) is handed over. */
+    private var ownPending = 0
+    private var ownAt = 0L
+    private fun ownChange() {
+        ownPending++
+        ownAt = android.os.SystemClock.uptimeMillis()
+    }
+    /** True when this change is the echo of the page's own edit. */
+    private fun ownEcho(): Boolean {
+        // an edit that never came back (nothing changed) must not swallow later changes
+        if (ownPending > 0 && android.os.SystemClock.uptimeMillis() - ownAt > 5000) ownPending = 0
+        if (ownPending == 0) return false
+        ownPending--
+        return true
+    }
+    /** A queue started by Android Auto or an assistant carries the songs in the app's own form: the page takes it over.
+     *  Every new start from outside counts, also the same list again; the page's own edits (remove, move) do not. */
+    private fun adoptExternal(c: MediaController) {
+        val n = c.mediaItemCount
+        if (n == 0) return
+        val servers = pageServers() ?: return
+        val tracks = JSONArray()
+        for (k in 0 until n) {
+            val item = c.getMediaItemAt(k)
+            // a queue of the page itself (its songs carry no such data) is left alone
+            val t = item.mediaMetadata.extras?.getString(StreynLibrary.EXTRA_TRACK)
+                ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() } ?: return
+            // songs of another server (the app was switched to a different one) are never shown to this page
+            val from = item.requestMetadata.extras?.getString(StreynLibrary.EXTRA_ORIGIN)?.let { Uri.parse(it) } ?: return
+            if (servers.none { sameServer(it, from) }) return
+            tracks.put(t)
+        }
+        emit(JSONObject().put("type", "adopt").put("items", tracks).put("index", c.currentMediaItemIndex))
+    }
+
+    /** The server of the page shown now, with its other address (home / on the go) when it is the home server. */
+    private fun pageServers(): List<Uri>? {
+        val page = web.url?.let { Uri.parse(it) }?.takeIf { it.scheme == "http" || it.scheme == "https" } ?: return null
+        val pair = listOfNotNull(prefs.getString("server", null), prefs.getString("remote", null))
+            .filter { it.isNotEmpty() }.map { Uri.parse(it) }
+        return if (pair.any { sameServer(it, page) }) pair + page else listOf(page)
+    }
+    private fun sameServer(a: Uri, b: Uri) =
+        a.scheme.equals(b.scheme, true) && a.host.equals(b.host, true) && portOf(a) == portOf(b)
+
     private val playerListener = object : Player.Listener {
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !ownEcho()) controller?.let { adoptExternal(it) }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
             // the crossfade's own switch to exactly this song (taken once): it ran into it, nobody skipped
@@ -672,6 +753,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
             val items = toItems(json) ?: return
             withController { c ->
+                ownChange()
                 c.setMediaItems(items, index.coerceIn(0, maxOf(0, items.size - 1)), posMs)
                 c.prepare()
                 c.playWhenReady = autoplay
@@ -679,11 +761,11 @@ class MainActivity : ComponentActivity() {
         }
         @JavascriptInterface fun insert(at: Int, json: String) {
             val items = toItems(json) ?: return
-            withController { c -> c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) }
+            withController { c -> if (items.isNotEmpty()) { ownChange(); c.addMediaItems(at.coerceIn(0, c.mediaItemCount), items) } }
         }
-        @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) c.removeMediaItem(i) }
+        @JavascriptInterface fun remove(i: Int) = withController { c -> if (i in 0 until c.mediaItemCount) { ownChange(); c.removeMediaItem(i) } }
         @JavascriptInterface fun move(from: Int, to: Int) = withController { c ->
-            if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) c.moveMediaItem(from, to)
+            if (from != to && from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) { ownChange(); c.moveMediaItem(from, to) }
         }
         @JavascriptInterface fun jump(i: Int) = withController { c ->
             if (i in 0 until c.mediaItemCount) {
@@ -734,6 +816,18 @@ class MainActivity : ComponentActivity() {
         /** The page has loaded and asks again what the background player holds (the first answer may have come too early). */
         @JavascriptInterface fun resync() = withController { c -> announce(c) }
         /** The song and position the player was at last ({id, i, pos, at}), also after the app was closed completely. */
+        /** The server and session for Android Auto and voice assistants (empty token = signed out). Only from Streyn's own pages. */
+        @JavascriptInterface fun setCarAuth(server: String, token: String, q: String) {
+            if (!trustedPage) return
+            val origin = server.trim().trimEnd('/')
+            val ok = token.isNotEmpty() && runCatching { isTrusted(Uri.parse(origin)) }.getOrDefault(false)
+            // older versions kept the session in the main preferences, which are backed up
+            prefs.edit().remove("carServer").remove("carToken").remove("carQ").apply()
+            getSharedPreferences(StreynLibrary.PREFS, MODE_PRIVATE).edit().apply {
+                if (ok) putString("carServer", origin).putString("carToken", token).putString("carQ", q.take(8))
+                else remove("carServer").remove("carToken")
+            }.apply()
+        }
         @JavascriptInterface fun lastSpot(): String = prefs.getString("lastSpot", "") ?: ""
         @JavascriptInterface fun outLatency(): Int {
             val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
