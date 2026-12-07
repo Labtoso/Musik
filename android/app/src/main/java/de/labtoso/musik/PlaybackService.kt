@@ -52,6 +52,8 @@ class PlaybackService : MediaLibraryService() {
     /** The song that failed last and how often it was tried again (network hiccups). */
     private var errItem: MediaItem? = null
     private var errTries = 0
+    /** All retries of this song together: a stream that keeps breaking is tried at most this often. */
+    private var errTotal = 0
     /** Songs left to skip after errors in a row, fixed at the first error from the queue size, so a queue
      *  where nothing plays is not skipped through forever (repeat all). -1 = no error streak. */
     private var skipBudget = -1
@@ -394,6 +396,7 @@ class PlaybackService : MediaLibraryService() {
                 // a new song gets its own retries (also when the same song comes round again later)
                 errItem = null
                 errTries = 0
+                errTotal = 0
                 // another song picked while the last one waited for its retry: load this one instead
                 if (player.playerError != null) {
                     cancelRetry()
@@ -424,6 +427,8 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) = handleError(player, error)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // the song plays again after a break: a later break in the same song gets its retries anew
+                if (isPlaying && errItem != null && player.currentMediaItem === errItem) errTries = 0
                 VizTap.playing(isPlaying)
                 glyphSync()
                 if (isPlaying && glyphFlashDue) {
@@ -622,9 +627,14 @@ class PlaybackService : MediaLibraryService() {
         if (item !== errItem) {
             errItem = item
             errTries = 0
+            errTotal = 0
         }
         val network = error.errorCode in 2000..2999
-        if (network && errTries < 3) {
+        // a song that already played and broke off mid-way (cut or mixed-up stream data, audio output
+        // switched): once more from the same place too, instead of jumping to the next song
+        val midSong = p.currentPosition > 2_000 && errTries == 0
+        if ((network && errTries < 3 || midSong) && errTotal < 8) {
+            errTotal++
             errTries++
             val wait = 1_500L * errTries
             // with the screen off the wait would otherwise stop until the phone wakes up
