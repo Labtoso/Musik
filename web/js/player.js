@@ -130,9 +130,10 @@ class HtmlEngine extends EventTarget {
     // a seek made while it waits moves the place it carries on from
     this.resumeAt = at;
     setTimeout(() => {
+      // an old timer (another song or load meanwhile) leaves the newer place alone
+      if (load !== this.loadId || this.items[this.index] !== cur) return;
       const pos = this.resumeAt;
       this.resumeAt = null;
-      if (load !== this.loadId || this.items[this.index] !== cur) return;
       // a pause pressed while it waited stays a pause
       this.#load(this.index, pos, this.want !== false, 'retry');
     }, 500 * cur._resumes);
@@ -525,6 +526,8 @@ class HtmlEngine extends EventTarget {
     if (!Number.isFinite(dur) || dur <= 0) dur = Number(this.items[this.index]?.duration) || 0;
     if (dur > 0 && sec < dur - cf) this.mixLost = 0;
     if (this.active) return this.active.seek(sec);
+    // a seek to the very end is a real end, not a stream that broke off at the old place
+    this.audio.lastT = sec;
     this.audio.currentTime = sec;
   }
   next() {
