@@ -1354,7 +1354,7 @@ struct RemoveItem {
 /// Remove single songs from a playlist (owner and contributors).
 async fn remove_from_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>, req: Request) -> R {
     let b: RemoveBody = body_json(req).await?;
-    if b.items.is_empty() || b.items.len() > PLAYLIST_MAX {
+    if b.items.is_empty() || b.items.len() > 100 {
         return Err(ApiError::new(400, "bad_items"));
     }
     tokio::task::spawn_blocking(move || -> R {

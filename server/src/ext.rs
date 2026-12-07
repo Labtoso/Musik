@@ -719,7 +719,8 @@ struct RemoveItemIn {
 /// its place plus source id and title, so a list reordered on another device loses the right song.
 async fn remove_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>, req: Request) -> R {
     let b: RemoveIn = body_json_big(req).await?;
-    if b.items.is_empty() || b.items.len() > 5000 {
+    // the app removes one song at a time; a small cap keeps the database free for everyone else
+    if b.items.is_empty() || b.items.len() > 100 {
         return Err(ApiError::new(400, "bad_items"));
     }
     tokio::task::spawn_blocking(move || -> R {
