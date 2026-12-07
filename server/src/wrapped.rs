@@ -53,6 +53,8 @@ pub struct Play {
     pub artist: String,
     pub genre: Option<u32>,
     pub release: Option<i64>,
+    pub album: String,
+    pub skip: bool,
     pub item: Item,
 }
 #[derive(Clone)]
@@ -100,7 +102,7 @@ fn load_plays(db: &Connection, user_id: i64, tz: i64, from: i64, to: i64) -> rus
     };
     {
         let mut s = db.prepare(
-            "SELECT p.ts, p.played, p.duration, p.kind, t.id, t.title, t.artist, t.genre, t.year FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND p.ts >= ? AND p.ts < ?",
+            "SELECT p.ts, p.played, p.duration, p.kind, t.id, t.title, t.artist, t.genre, t.year, t.album FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND p.ts >= ? AND p.ts < ?",
         )?;
         let rows = s.query_map(params![user_id, from, to], |r| {
             Ok((
@@ -113,9 +115,10 @@ fn load_plays(db: &Connection, user_id: i64, tz: i64, from: i64, to: i64) -> rus
                 r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
                 r.get::<_, Option<i64>>(8)?,
+                r.get::<_, String>(9)?,
             ))
         })?;
-        for (ts, played, dur, kind, id, title, artist, genre, year) in rows.filter_map(Result::ok) {
+        for (ts, played, dur, kind, id, title, artist, genre, year, album) in rows.filter_map(Result::ok) {
             let key = song_key(&artist, &title);
             if left_out.contains(&key) {
                 continue;
@@ -131,6 +134,8 @@ fn load_plays(db: &Connection, user_id: i64, tz: i64, from: i64, to: i64) -> rus
                 artist,
                 genre,
                 release: year.filter(|y| (1900..=2100).contains(y)),
+                album,
+                skip: kind == "skip",
                 item: Item::Track(id),
             });
         }
@@ -165,11 +170,55 @@ fn load_plays(db: &Connection, user_id: i64, tz: i64, from: i64, to: i64) -> rus
                 genre: genre_of_artist(&artist),
                 artist,
                 release: None,
+                album: v["album"].as_str().unwrap_or("").to_string(),
+                skip: kind == "skip",
                 item: Item::Ext(crate::taste::as_catalog(&v)),
             });
         }
     }
     Ok(out)
+}
+
+fn clock(local_ms: i64) -> String {
+    let m = local_ms.rem_euclid(DAY) / 60_000;
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+fn main_artist(a: &str) -> String {
+    a.split([',', '&', ';']).next().unwrap_or("").trim().to_lowercase()
+}
+
+/// Listening age of a set of plays: the music someone plays most was new when they were about 18.
+/// Needs a release year for at least 30 % of the listening time (only own files have one).
+fn listening_age(plays: &[Play], year: i32) -> Option<f64> {
+    let secs: f64 = plays.iter().map(|p| p.secs).sum();
+    let (mut sum, mut n) = (0.0, 0.0);
+    for p in plays {
+        if let Some(r) = p.release {
+            sum += r as f64 * p.secs;
+            n += p.secs;
+        }
+    }
+    (n > 0.0 && n > secs * 0.3).then(|| ((f64::from(year) - sum / n) + 18.0).round().clamp(10.0, 99.0))
+}
+
+/// How someone relates to their music, one of six statuses.
+/// top1/top2 = share of the listening time of the two top artists, new_share = new artists / all,
+/// skip_share = skipped plays / all plays.
+pub fn sound_status(top1: f64, top2: f64, new_share: f64, skip_share: f64, genres: usize) -> &'static str {
+    if top1 >= 0.12 && top2 >= 0.12 && top2 / top1 >= 0.7 {
+        "triangle"
+    } else if top1 >= 0.2 {
+        "married"
+    } else if skip_share >= 0.35 {
+        "situationship"
+    } else if new_share >= 0.5 {
+        "single"
+    } else if genres >= 6 {
+        "longDistance"
+    } else {
+        "open"
+    }
 }
 
 fn date(local_ms: i64) -> String {
@@ -206,10 +255,13 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
     let mut songs: HashMap<String, (Tally, Item)> = HashMap::new();
     let mut artists: HashMap<String, (Tally, String, String)> = HashMap::new(); // lower name → (tally, shown name, best song key)
     let mut genres: HashMap<u32, f64> = HashMap::new();
+    let mut genre_songs: HashMap<u32, HashMap<String, f64>> = HashMap::new();
+    let mut albums: HashMap<String, (Tally, String, String, String)> = HashMap::new(); // key → (tally, album, artist, best song key)
+    let mut skips = 0u32;
     let mut days: HashMap<i64, f64> = HashMap::new();
     let mut months = [0.0f64; 12];
     let mut hours = [0.0f64; 24];
-    let (mut secs, mut rel_sum, mut rel_n) = (0.0f64, 0.0f64, 0.0f64);
+    let mut secs = 0.0f64;
     let mut first: Option<&Play> = None;
     for p in &plays {
         secs += p.secs;
@@ -224,10 +276,15 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
         }
         if let Some(g) = p.genre {
             *genres.entry(g).or_default() += p.secs;
+            *genre_songs.entry(g).or_default().entry(p.key.clone()).or_default() += p.secs;
         }
-        if let Some(r) = p.release {
-            rel_sum += r as f64 * p.secs;
-            rel_n += p.secs;
+        if p.skip {
+            skips += 1;
+        }
+        if !p.album.trim().is_empty() {
+            let k = format!("{}|{}", p.album.trim().to_lowercase(), main_artist(&p.artist));
+            let e = albums.entry(k).or_insert_with(|| (Tally::default(), p.album.trim().to_string(), p.artist.split([',', '&', ';']).next().unwrap_or("").trim().to_string(), p.key.clone()));
+            e.0.add(p);
         }
         if p.counts && first.is_none_or(|f| p.ts < f.ts) {
             first = Some(p);
@@ -246,12 +303,29 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
             }
         }
     }
+    let mut album_list: Vec<&(Tally, String, String, String)> = albums.values().filter(|a| a.0.plays > 0).collect();
+    album_list.sort_by(|a, b| b.0.secs.total_cmp(&a.0.secs).then(b.0.plays.cmp(&a.0.plays)));
+    // the album's picture = cover of its most played song
+    let best_of = |m: &HashMap<String, f64>| m.iter().max_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone());
+    let mut album_best: HashMap<String, String> = HashMap::new();
+    for a in album_list.iter().take(TOP) {
+        let mut m: HashMap<String, f64> = HashMap::new();
+        let k = format!("{}|{}", a.1.to_lowercase(), a.2.to_lowercase());
+        for p in plays.iter().filter(|p| format!("{}|{}", p.album.trim().to_lowercase(), main_artist(&p.artist)) == k) {
+            *m.entry(p.key.clone()).or_default() += p.secs;
+        }
+        if let Some(b) = best_of(&m) {
+            album_best.insert(k, b);
+        }
+    }
+    let genre_best: HashMap<u32, String> = genre_songs.iter().filter_map(|(g, m)| best_of(m).map(|b| (*g, b))).collect();
     let ids: HashSet<i64> = song_list
         .iter()
         .take(TOP)
         .map(|(_, (_, i))| i)
         .chain(artists.values().filter_map(|a| songs.get(&a.2).map(|s| &s.1)))
         .chain(first.map(|f| &f.item))
+        .chain(album_best.values().chain(genre_best.values()).filter_map(|k| songs.get(k).map(|s| &s.1)))
         .filter_map(|i| if let Item::Track(id) = i { Some(*id) } else { None })
         .collect();
     let mut tracks: HashMap<i64, Value> = HashMap::new();
@@ -314,16 +388,41 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
     let top_genres: Vec<Value> = genre_list
         .iter()
         .take(TOP)
-        .map(|(g, s)| json!({ "key": genre_name_key(*g), "share": if total_g > 0.0 { (s / total_g * 100.0).round() } else { 0.0 } }))
+        .map(|(g, s)| {
+            json!({
+                "key": genre_name_key(*g),
+                "share": if total_g > 0.0 { (s / total_g * 100.0).round() } else { 0.0 },
+                "song": genre_best.get(g).and_then(|k| songs.get(k)).map(|s| item_json(&s.1)).unwrap_or(Value::Null),
+            })
+        })
         .collect();
 
     let (top_day, top_day_secs) = days.iter().fold((0i64, -1.0f64), |b, (d, s)| if *s > b.1 { (*d, *s) } else { b });
     let variety = artists.len() as f64 / f64::from(counted.max(1));
-    // listening age: the music someone plays most was new when they were about 18 (needs enough songs with a release year)
-    let listening_age = (rel_n > secs * 0.3 && rel_n > 0.0).then(|| {
-        let avg = rel_sum / rel_n;
-        ((f64::from(year) - avg) + 18.0).round().clamp(10.0, 99.0)
-    });
+    let age_now = listening_age(&plays, year);
+    // last year's age, for the "older, younger or the same?" question
+    let prev_start = days_of_year_start(year - 1) * DAY - tz * 60_000;
+    let age_prev = load_plays(db, user_id, tz, prev_start, start).ok().and_then(|p| listening_age(&p, year - 1));
+    let share = |i: usize| artist_list.get(i).map(|a| a.0.secs / secs.max(1.0)).unwrap_or(0.0);
+    let status = sound_status(
+        share(0),
+        share(1),
+        new_artists as f64 / artist_list.len().max(1) as f64,
+        f64::from(skips) / plays.len().max(1) as f64,
+        genre_count,
+    );
+    let top_albums: Vec<Value> = album_list
+        .iter()
+        .take(TOP)
+        .map(|a| {
+            let k = format!("{}|{}", a.1.to_lowercase(), a.2.to_lowercase());
+            json!({
+                "name": a.1, "artist": a.2, "plays": a.0.plays, "minutes": (a.0.secs / 60.0).round(),
+                "song": album_best.get(&k).and_then(|b| songs.get(b)).map(|s| item_json(&s.1)).unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    let top_share = (share(0) * 100.0).round();
     Ok(Some(json!({
         "year": year,
         "minutes": (secs / 60.0).round(),
@@ -339,9 +438,19 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
         "topDay": { "date": date(top_day * DAY), "minutes": (top_day_secs.max(0.0) / 60.0).round() },
         "months": months.iter().map(|s| (s / 60.0).round()).collect::<Vec<_>>(),
         "hours": hours.iter().map(|s| (s / 60.0).round()).collect::<Vec<_>>(),
-        "listeningAge": listening_age,
+        "listeningAge": age_now,
+        "listeningAgePrev": age_prev,
+        "status": status,
+        "topShare": top_share,
+        "albums": album_list.len(),
+        "topAlbums": top_albums,
         "club": club(&hours, variety),
-        "firstSong": first.map(|f| { let mut v = item_json(&f.item); v["date"] = json!(date(f.local_ms)); v }),
+        "firstSong": first.map(|f| {
+            let mut v = item_json(&f.item);
+            v["date"] = json!(date(f.local_ms));
+            v["time"] = json!(clock(f.local_ms));
+            v
+        }),
     })))
 }
 
@@ -411,6 +520,16 @@ mod tests {
         assert_eq!(civil(days_of_year_start(2024) + 59), (2024, 2, 29));
         assert_eq!(civil(days_of_year_start(2025) - 1), (2024, 12, 31));
         assert_eq!(days_of_year_start(1970), 0);
+    }
+
+    #[test]
+    fn statuses() {
+        assert_eq!(sound_status(0.3, 0.25, 0.1, 0.1, 3), "triangle");
+        assert_eq!(sound_status(0.3, 0.05, 0.1, 0.1, 3), "married");
+        assert_eq!(sound_status(0.05, 0.04, 0.6, 0.1, 3), "single");
+        assert_eq!(sound_status(0.05, 0.04, 0.1, 0.1, 8), "longDistance");
+        assert_eq!(sound_status(0.05, 0.04, 0.1, 0.5, 8), "situationship");
+        assert_eq!(sound_status(0.05, 0.04, 0.1, 0.1, 2), "open");
     }
 
     #[test]
