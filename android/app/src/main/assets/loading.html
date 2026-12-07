@@ -1,8 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Streyn</title>
 <style>html,body{margin:0;height:100%;background:#111214}body{display:grid;place-items:center}
-i{grid-area:1/1;width:22px;height:22px;border-radius:50%;background:#8c6cff;animation:p 1.4s ease-in-out infinite}
-b{grid-area:1/1;width:96px;height:96px;border-radius:50%;border:3px solid rgba(255,255,255,.08);border-top-color:#8c6cff;animation:s .9s linear infinite}
-@keyframes s{to{transform:rotate(360deg)}}@keyframes p{50%{transform:scale(.7);opacity:.6}}@media (prefers-reduced-motion:reduce){i,b{animation:none}}
+svg{grid-area:1/1;width:58px;height:58px;fill:#8c6cff;animation:p 1.4s ease-in-out infinite}
+b{grid-area:1/1;width:104px;height:104px;box-sizing:border-box;border-radius:50%;border:3px solid rgba(255,255,255,.08);border-top-color:#8c6cff;animation:s .9s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}@keyframes p{50%{transform:scale(.88);opacity:.7}}@media (prefers-reduced-motion:reduce){svg,b{animation:none}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}</style></head>
-<body><div role="status" class="sr" id="st"></div><i aria-hidden="true"></i><b aria-hidden="true"></b>
+<body><div role="status" class="sr" id="st"></div><svg aria-hidden="true" viewBox="0 0 512 512"><path fill-rule="evenodd" d="M256 8a248 248 0 1 0 0 496 248 248 0 1 0 0-496Zm0 13a235 235 0 1 1 0 470 235 235 0 1 1 0-470Z"/><path transform="translate(-4 16)" d="M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z"/></svg><b aria-hidden="true"></b>
 <script>setTimeout(function(){document.getElementById("st").textContent="Loading"},100)</script></body></html>
