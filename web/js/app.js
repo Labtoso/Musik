@@ -1210,9 +1210,11 @@ function removeItem(tr, ctx) {
       try {
         // the server takes the song at its shown place, or the same song nearest to it if the list changed meanwhile
         if (pid) await post(`/api/playlists/${pid}/tracks/remove`, { items: [{ pos: ctx.plPos ?? ctx.position, id: tr.id }] });
-        else await post(`/api/imports/${iid}/items/remove`, { items: [{ pos: ctx.item?.pos ?? -1, ext_id: ctx.item?.ext_id || '', title: ctx.item?.title || tr.title }] });
+        else await post(`/api/imports/${iid}/items/remove`, { items: [{ pos: ctx.item?.pos ?? -1, source: ctx.item?.source || '', ext_id: ctx.item?.ext_id || '', title: ctx.item?.title || tr.title, artist: ctx.item?.artist || '' }] });
       } catch (err) {
-        return toast(errorText(err));
+        toast(errorText(err));
+        // the list may have changed anyway (answer lost on the way): show what the server holds now
+        return render();
       }
       // the row folds away, then the page is drawn again with the new count and length
       const row = ctx.row;
