@@ -718,7 +718,7 @@
 .gdesk .detail-head > .cover.xl.round {
   position: absolute; left: 0; right: 0; top: 0; bottom: 104px; width: auto; height: auto; aspect-ratio: auto; margin: 0; border-radius: 0; z-index: -1; box-shadow: none; grid-area: auto; align-self: stretch; justify-self: stretch;
 }
-.gdesk .detail-head > .cover.xl.round img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
+.gdesk .detail-head > .cover.xl.round img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; transition: object-position 0.35s ease; }
 .gdesk .detail-head:has(> .cover.xl.round)::before { background: linear-gradient(180deg, transparent 30%, rgba(0, 0, 0, 0.55) 100%); z-index: 0; pointer-events: none; }
 .gdesk .detail-head:has(> .cover.xl.round) .dh-text > * { grid-column: 1; position: relative; z-index: 1; }
 .gdesk .detail-head:has(> .cover.xl.round) .dh-text > h1 { font-size: clamp(48px, 7vw, 96px); }
@@ -997,3 +997,22 @@
 }
 .gdesk[data-theme='green'] .g-chips .chip:hover { background: rgba(255, 255, 255, 0.12); transform: scale(1.04); }
 .gdesk[data-theme='green'] .g-chips .chip .ic { width: 16px; height: 16px; }
+/* playlist search and sort on the right of the toolbar (desktop), like the original */
+.g-plfind, .g-plnone { display: none; }
+.tracks .row[hidden] { display: none !important; }
+.gdesk[data-theme='green'] .g-plfind { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.gdesk[data-theme='green'] .g-plnone:not([hidden]) { display: block; padding: 24px 0; }
+.gdesk[data-theme='green'] .g-plsearch {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 4px; color: var(--g-sub); cursor: pointer; transition: background 0.15s;
+}
+.gdesk[data-theme='green'] .g-plsearch .ic { width: 16px; height: 16px; flex: none; }
+.gdesk[data-theme='green'] .g-plsearch input {
+  width: 0; padding: 0; border: 0; background: transparent; color: #fff; font-size: 14px; outline: none; transition: width 0.2s ease;
+}
+.gdesk[data-theme='green'] .g-plsearch:focus-within, .gdesk[data-theme='green'] .g-plsearch:has(input:not(:placeholder-shown)) { background: rgba(255, 255, 255, 0.1); }
+.gdesk[data-theme='green'] .g-plsearch:focus-within input, .gdesk[data-theme='green'] .g-plsearch input:not(:placeholder-shown) { width: 180px; }
+.gdesk[data-theme='green'] .g-plsort {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--g-sub); font-size: 14px; cursor: pointer;
+}
+.gdesk[data-theme='green'] .g-plsort:hover, .gdesk[data-theme='green'] .g-plsearch:hover { color: #fff; }
+.gdesk[data-theme='green'] .g-plsort .ic { width: 16px; height: 16px; }
