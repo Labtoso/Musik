@@ -46,6 +46,10 @@ class HtmlEngine extends EventTarget {
     a.preload = 'auto';
     a.crossOrigin = 'anonymous';
     const on = (type, fn) => a.addEventListener(type, (ev) => a === this.audio && fn(ev));
+    // the last place really played: at 'ended' some browsers report the full length as the position
+    a.addEventListener('loadstart', () => (a.lastT = 0));
+    // (not the last update that comes with the end itself, it already says the full length)
+    a.addEventListener('timeupdate', () => !a.ended && Number.isFinite(a.currentTime) && (a.lastT = a.currentTime));
     on('timeupdate', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
     on('durationchange', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
     on('play', () => this.#emit('playing', { playing: true }));
@@ -55,6 +59,9 @@ class HtmlEngine extends EventTarget {
     on('error', () => {
       if (this.index < 0 || !a.getAttribute('src')) return;
       const cur = this.items[this.index];
+      // cut off in the middle (network, server stream): first carry on from the same place
+      // (broken again before the place was reached: the place it was meant to start at)
+      if (this.#resume(cur, this.pendingSeek ? this.pendingAt : a.currentTime)) return;
       if (cur?.streamed && cur.url) return this.#streamFailed(cur);
       this.#emit('error', { message: 'playback' });
       // skip broken files instead of stopping
@@ -68,7 +75,16 @@ class HtmlEngine extends EventTarget {
       this.spareUrl = '';
     });
     on('ended', () => {
+      // a stream that stopped early is not the end of the song: carry on from there instead of skipping
+      const cur = this.items[this.index];
+      const full = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
+      const known = full || Number(cur?.duration) || 0;
+      const at = a.lastT || 0;
+      const early = full ? at < full - 3 : known > 30 && at < known * 0.9 - 5;
+      if (early && this.#resume(cur, at)) return;
       if (this.repeat === 'one') {
+        // every round of the same song gets its own resumes again
+        if (cur) cur._resumes = 0;
         // the same song again fades in too (crossfade)
         this.fadeIn = this.opts?.crossfade > 0;
         this.fadeK = this.fadeIn ? 0 : 1;
@@ -103,6 +119,28 @@ class HtmlEngine extends EventTarget {
   }
   #emit(type, detail) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+  /**
+   * A song that already played a while and broke off: load it again at the same place, a few times per song
+   * with a growing pause, before the usual error handling (other player, skip) takes over.
+   */
+  #resume(cur, at) {
+    if (!cur?.url || cur.pod || !(at > 1) || (cur._resumes || 0) >= 3) return false;
+    cur._resumes = (cur._resumes || 0) + 1;
+    const load = this.loadId;
+    // a seek made while it waits moves the place it carries on from
+    this.resumeAt = at;
+    // the broken stream reported a pause: the song still counts as playing unless the user pauses
+    if (this.want !== false) this.#emit('playing', { playing: true });
+    setTimeout(() => {
+      // an old timer (another song or load meanwhile) leaves the newer place alone
+      if (load !== this.loadId || this.items[this.index] !== cur) return;
+      const pos = this.resumeAt;
+      this.resumeAt = null;
+      // a pause pressed while it waited stays a pause
+      this.#load(this.index, pos, this.want !== false, 'retry');
+    }, 500 * cur._resumes);
+    return true;
   }
   /**
    * After an error: on to the next song, but stop when several in a row fail (server or network down).
@@ -287,6 +325,10 @@ class HtmlEngine extends EventTarget {
   #load(i, pos, autoplay, reason, overlap = false) {
     const it = this.items[i];
     if (!it) return;
+    // every new start of a song (also repeat all) gets its own resumes after a broken stream
+    if (reason !== 'retry') it._resumes = 0;
+    // any load ends a resume that was still waiting (its timer sees the new load and stops)
+    this.resumeAt = null;
     if (!overlap) this.#killTail();
     // how loud the song that fades out is right now (the fade below already belongs to the new song)
     const tailFrom = this.audio.volume;
@@ -343,12 +385,15 @@ class HtmlEngine extends EventTarget {
                 .load(it.ext.id, pos, this.want, it.ext.url)
                 // paused while the preview was loading
                 .then(() => mine() && !this.want && dz.pause())
-                .catch(() => {
+                .catch((pe) => {
                   if (!mine()) return;
-                  this.#emit('error', { message: setup ? code : 'song_not_on_ytm' });
+                  // the connection dropped while asking for the preview: stop and say so, like before
+                  const stop = setup ? code : pe?.code === 'offline' ? 'offline' : '';
+                  this.#emit('error', { message: stop || 'song_not_on_ytm' });
                   // the setup is broken for every song: stop; a single missing song: on to the next one by itself
-                  if (setup) return this.#emit('playing', { playing: false });
-                  this.#skipAfterError(1200, mine, true);
+                  if (stop) return this.#emit('playing', { playing: false });
+                  // a pause pressed while it waits stays a pause
+                  this.#skipAfterError(1200, () => mine() && this.want !== false, true);
                 });
             }
             // no YouTube: play it on Spotify itself when that works (Spotify Premium, browser or Spotify app open)
@@ -402,6 +447,7 @@ class HtmlEngine extends EventTarget {
         this.audio.currentTime = pos;
       };
       this.pendingSeek = seek;
+      this.pendingAt = pos;
       this.audio.addEventListener('loadedmetadata', seek);
     }
     if (autoplay) {
@@ -420,6 +466,7 @@ class HtmlEngine extends EventTarget {
     if (!this.pendingSeek) return;
     this.audio.removeEventListener('loadedmetadata', this.pendingSeek);
     this.pendingSeek = null;
+    this.pendingAt = 0;
   }
   /** Playback speed of podcast episodes (songs keep 1×). */
   setSpeed(r) {
@@ -475,18 +522,22 @@ class HtmlEngine extends EventTarget {
   play() {
     if (this.index < 0 && this.items.length) return this.#load(0, 0, true, 'user');
     this.want = true;
+    // a resume is waiting: it starts the song at its place, not from the start of the broken stream
+    if (this.resumeAt != null) return this.#emit('playing', { playing: true });
     if (this.active) return this.active.play();
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
     this.audio.play().catch(() => {});
   }
   pause() {
     this.want = false;
+    if (this.resumeAt != null) this.#emit('playing', { playing: false });
     this.#killTail();
     if (this.active) return this.active.pause();
     this.audio.pause();
   }
   seek(sec) {
     if (!Number.isFinite(sec)) return;
+    if (this.resumeAt != null) this.resumeAt = Math.max(0, sec);
     this.#killTail();
     // a seek back before the fade out lets the end crossfade again (not one inside it: the song is quieter there already)
     const cf = this.opts?.crossfade || 0;
@@ -495,6 +546,20 @@ class HtmlEngine extends EventTarget {
     if (!Number.isFinite(dur) || dur <= 0) dur = Number(this.items[this.index]?.duration) || 0;
     if (dur > 0 && sec < dur - cf) this.mixLost = 0;
     if (this.active) return this.active.seek(sec);
+    // a seek to the very end is a real end, not a stream that broke off at the old place
+    this.audio.lastT = sec;
+    // a start place still waiting for the song's data gives way to this newer one
+    if (this.pendingSeek) {
+      this.pendingAt = sec;
+      const seek = () => {
+        this.#dropSeek();
+        this.audio.currentTime = sec;
+      };
+      this.audio.removeEventListener('loadedmetadata', this.pendingSeek);
+      this.pendingSeek = seek;
+      this.audio.addEventListener('loadedmetadata', seek);
+      return;
+    }
     this.audio.currentTime = sec;
   }
   next() {
@@ -556,8 +621,9 @@ class HtmlEngine extends EventTarget {
     const cur = this.items[this.index];
     const pos = this.position;
     let dur = this.active ? this.active.duration || 0 : this.audio.duration;
-    // a stream without a known length: the length the song has in the catalog
-    if (!Number.isFinite(dur) || dur <= 0) dur = Number(cur?.duration) || 0;
+    // a stream without a known length gets no fade out and no mix: the catalog length is often shorter
+    // than the audio that really plays (another version, intro, outro), and mixing on it cut songs off mid-way
+    if (!Number.isFinite(dur) || dur <= 0) dur = 0;
     const ep = (x) => Math.sin((Math.max(0, Math.min(1, x)) * Math.PI) / 2);
     // the fade in also for a short song (the old one may still be fading out above it)
     const kIn = this.fadeIn ? ep(pos / (this.fadeInLen || cf)) : 1;
@@ -621,7 +687,14 @@ class HtmlEngine extends EventTarget {
     return this.active ? this.active.position : this.audio.currentTime || 0;
   }
   get playing() {
+    // while a resume waits the song still counts as playing unless the user paused
+    if (this.resumeAt != null) return this.want !== false;
     return this.active ? this.active.playing : !this.audio.paused;
+  }
+  /** Another engine takes over (Android): a resume that still waits must not load here any more. */
+  stop() {
+    this.loadId = (this.loadId || 0) + 1;
+    this.resumeAt = null;
   }
 }
 
@@ -1121,6 +1194,8 @@ export class Player extends EventTarget {
     const want = list.some(needsHtml) ? this.#html() : this.nativeEngine;
     if (want === this.engine) return;
     this.engine.pause();
+    // a resume the browser player still waits for must not load there any more
+    if (this.engine === this.htmlEngine) this.htmlEngine.stop();
     this.engine = want;
     // the other engine plays on with the chosen volume and repeat mode
     want.setVolume(this.volume);
@@ -1335,7 +1410,9 @@ export class Player extends EventTarget {
 
   #onIndex(index, reason) {
     const prev = this.listen;
-    const cont = this.engineSwitch && prev && index === this.index && this.queue[index]?.id === prev.id ? this.engineSwitch : null;
+    const same = prev && index === this.index && this.queue[index]?.id === prev.id;
+    // the same song loaded again after a break in the stream: it carries on, it did not start over
+    const cont = same && this.engineSwitch ? this.engineSwitch : same && reason === 'retry' ? { pos: this.position } : null;
     if (prev && (index !== this.index || reason === 'repeat' || reason === 'end')) {
       this.#finishListen(reason === 'ended' || reason === 'repeat' || reason === 'end' ? 'auto' : this.skipHint || 'skip');
     }

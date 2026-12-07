@@ -1139,18 +1139,22 @@ pub fn routes() -> Router<St> {
 /// mixes, autoplay and the start page learn anew. Likes, follows, playlists and settings stay.
 async fn reset_route(State(st): State<St>, Auth(u, _): Auth) -> R {
     let uid = u.id;
-    let st2 = st.clone();
     let n = tokio::task::spawn_blocking(move || -> Result<usize, ApiError> {
-        let mut db = st2.db.lock().unwrap();
-        let tx = db.transaction().map_err(|_| ApiError::new(500, "internal"))?;
-        let a = tx.execute("DELETE FROM ext_plays WHERE user_id = ?", [uid]).map_err(|_| ApiError::new(500, "internal"))?;
-        let b = tx.execute("DELETE FROM plays WHERE user_id = ?", [uid]).map_err(|_| ApiError::new(500, "internal"))?;
-        tx.commit().map_err(|_| ApiError::new(500, "internal"))?;
+        let fail = |step: &str, e: rusqlite::Error| {
+            eprintln!("taste reset: {step}: {e}");
+            ApiError::new(500, "internal")
+        };
+        let mut db = st.db.lock().unwrap();
+        let tx = db.transaction().map_err(|e| fail("begin", e))?;
+        let a = tx.execute("DELETE FROM ext_plays WHERE user_id = ?", [uid]).map_err(|e| fail("delete ext_plays", e))?;
+        let b = tx.execute("DELETE FROM plays WHERE user_id = ?", [uid]).map_err(|e| fail("delete plays", e))?;
+        tx.commit().map_err(|e| fail("commit", e))?;
+        // here and not after the await: also when the app hangs up before the answer
+        st.rec.invalidate();
         Ok(a + b)
     })
     .await
     .map_err(|_| ApiError::new(500, "internal"))??;
-    st.rec.invalidate();
     Ok(Json(json!({ "ok": true, "removed": n })))
 }
 

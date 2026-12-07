@@ -1198,16 +1198,75 @@ async function pickPlaylist(tracks) {
   return items;
 }
 
+/** The menu entry "Remove from this playlist" (own and shared playlists you may change, imported playlists). */
+function removeItem(tr, ctx) {
+  const pid = ctx.playlistId, iid = ctx.importId;
+  if (!pid && !iid) return null;
+  return {
+    label: t('removeFromPl'),
+    icon: 'minusCircle',
+    run: async () => {
+      const name = $('#view .detail-head h1')?.textContent || '';
+      try {
+        // the server takes the song at its shown place, or the same song nearest to it if the list changed meanwhile
+        if (pid) await post(`/api/playlists/${pid}/tracks/remove`, { items: [{ pos: ctx.plPos ?? ctx.position, id: tr.id }] });
+        else await post(`/api/imports/${iid}/items/remove`, { items: [{ pos: ctx.item?.pos ?? -1, source: ctx.item?.source || '', ext_id: ctx.item?.ext_id || '', title: ctx.item?.title || tr.title, artist: ctx.item?.artist || '' }] });
+      } catch (err) {
+        toast(errorText(err));
+        // the list may have changed anyway (answer lost on the way): show what the server holds now
+        return render();
+      }
+      // the row folds away, then the page is drawn again with the new count and length
+      const row = ctx.row;
+      if (row?.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        row.style.height = row.offsetHeight + 'px';
+        row.classList.add('rm-out');
+        requestAnimationFrame(() => (row.style.height = '0px'));
+        await new Promise((r) => setTimeout(r, 220));
+      }
+      toast(name ? t('removedFromPl', { name }) : t('removedFromPlShort'));
+      state.cache.playlists = null;
+      renderSidebarPlaylists();
+      // the search text in the playlist stays and filters the new list again
+      const q = $('[data-plfilter]')?.value || '';
+      const hash = location.hash;
+      await render();
+      const inp = location.hash === hash && q && $('[data-plfilter]');
+      if (inp) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    }
+  };
+}
+/** What the song menu needs to know about the list a row belongs to. */
+function rowCtx(listEl, row, i) {
+  const tracks = state.lists?.[listEl.dataset.list];
+  return {
+    queueIndex: listEl.dataset.queue ? Number(row.dataset.q) : null,
+    playlistId: listEl.dataset.playlist ? Number(listEl.dataset.playlist) : null,
+    importId: listEl.dataset.import ? Number(listEl.dataset.import) : null,
+    likes: listEl.dataset.likes != null,
+    position: i,
+    // a sorted playlist shows songs in another order than they are stored: the stored place
+    plPos: tracks?.plPos?.[i],
+    item: tracks?.items?.[i],
+    row
+  };
+}
+
 function trackMenu(anchor, tr, ctx = {}) {
+  const rm = removeItem(tr, ctx);
+  // a song the app cannot play (imported, not found anywhere): only taking it out of the playlist makes sense
+  if (tr._off) return rm ? menu(anchor, [rm]) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
   const items = [
     { label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
-    !tr._off && { label: isLiked(tr) ? t('unlike') : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
+    !tr._off && { label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
     { label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
     {
       label: t('addPlaylist'),
       icon: 'plus',
       run: async () => menu(anchor, await pickPlaylist([tr]))
     },
+    // like Spotify: right under "Add to playlist"
+    rm,
     !tr.ext && { label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
     { label: t('share'), icon: 'share', run: () => shareTrack(tr) },
     tr.ext?.url && { label: t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
@@ -1235,21 +1294,6 @@ function trackMenu(anchor, tr, ctx = {}) {
         } catch (err) {
           toast(errorText(err));
         }
-      }
-    },
-    ctx.playlistId && {
-      label: t('removePlaylist'),
-      icon: 'close',
-      run: async () => {
-        const pl = await get(`/api/playlists/${ctx.playlistId}`);
-        const ids = pl.tracks.map((x) => x.id);
-        // someone else may have changed the playlist since it was shown: remove this song, not whatever is at its old place
-        let at = ids[ctx.position] === tr.id ? ctx.position : -1;
-        if (at < 0) ids.forEach((id, i) => id === tr.id && (at < 0 || Math.abs(i - ctx.position) < Math.abs(at - ctx.position)) && (at = i));
-        if (at < 0) return render();
-        ids.splice(at, 1);
-        await put(`/api/playlists/${ctx.playlistId}`, { trackIds: ids });
-        render();
       }
     }
   ];
@@ -1477,7 +1521,7 @@ function keepList(store, key) {
     listBorn.delete(k);
   }
 }
-function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, reorder = false, playlist = false, albumPage = false } = {}) {
+function trackList(tracks, { numbers = false, album = true, reasons = false, playlistId = null, importId = null, likes = false, reorder = false, playlist = false, albumPage = false } = {}) {
   if (!tracks.length) return `<p class="muted empty">${t('empty')}</p>`;
   const id = 'tl' + Math.random().toString(36).slice(2, 8);
   state.lists = state.lists || {};
@@ -1499,7 +1543,7 @@ function trackList(tracks, { numbers = false, album = true, reasons = false, pla
   const nolead = numbers || !c.has('cover') || albumPage;
   const gcols = ['16px', !nolead && '40px', 'minmax(0, 6fr)', showAlb && 'minmax(0, 4fr)', ...extra.map(() => 'minmax(0, 3fr)'), '32px', c.has('duration') && '48px', '32px'].filter(Boolean).join(' ');
   const head = gt ? `<div class="row thead" aria-hidden="true"><span class="gix">#</span><div class="lead"></div><div class="main">${t('gTitle')}</div>${showAlb ? `<div class="alb">${t('col_album')}</div>` : ''}${extra.map((k) => `<div class="alb xcol">${t('col_' + k)}</div>`).join('')}<div class="acts"></div>${c.has('duration') ? `<div class="dur">${icon('clock')}</div>` : ''}<span></span></div>` : '';
-  return `<div class="tracks ${c.has('cover') ? '' : 'nocover'}${gt ? ' gtable' + (nolead ? ' nolead' : '') : ''}" style="--cols:${full};--cols-mid:${mid};--gcols:${gcols}" data-list="${id}" ${playlistId ? `data-playlist="${playlistId}"` : ''} ${reorder ? 'data-reorder' : ''}>${head}${tracks
+  return `<div class="tracks ${c.has('cover') ? '' : 'nocover'}${gt ? ' gtable' + (nolead ? ' nolead' : '') : ''}" style="--cols:${full};--cols-mid:${mid};--gcols:${gcols}" data-list="${id}" ${playlistId ? `data-playlist="${playlistId}"` : ''} ${importId ? `data-import="${importId}"` : ''} ${likes ? 'data-likes' : ''} ${reorder ? 'data-reorder' : ''}>${head}${tracks
     .map((tr, i) => {
       const reason = reasons && tr.reason ? `<span class="reason">${esc(t('reason_' + tr.reason, { artist: artistName(tr) }))}</span>` : '';
       const src = tr.ext?.source || tr._src;
@@ -1535,6 +1579,7 @@ document.addEventListener('click', (e) => {
   if (!tracks) return;
   const i = Number(row.dataset.i);
   const tr = tracks[i];
+  if (tr._off && e.target.closest('.more')) return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
   if (tr._off) return toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
   if (e.target.closest('.like')) return toggleLike(tr);
   if (e.target.closest('.addpl')) {
@@ -1542,12 +1587,7 @@ document.addEventListener('click', (e) => {
     return pickPlaylist([tr]).then((items) => menu(b, items));
   }
   if (e.target.closest('.more')) {
-    const qi = listEl.dataset.queue ? Number(row.dataset.q) : null;
-    return trackMenu(e.target.closest('.more'), tr, {
-      queueIndex: qi,
-      playlistId: listEl.dataset.playlist ? Number(listEl.dataset.playlist) : null,
-      position: i
-    });
+    return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
   }
   if (listEl.dataset.queue) return player.jump(Number(row.dataset.q));
   const isTouch = matchMedia('(hover: none)').matches;
@@ -3002,7 +3042,7 @@ document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-playcheck]')) return;
   const box = $('#playcheck');
   if (!box) return;
-  box.innerHTML = `<p class="muted small">${t('searching')}</p>`;
+  box.innerHTML = loaderHtml('searching', true);
   const line = (ok, text) => `<div class="pc-line ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✕'} ${esc(text)}</div>`;
   try {
     const r = await get('/api/ytcheck');
@@ -3606,7 +3646,7 @@ views.likes = async () => {
     detailHeader({ coverId: likesArtKey(), kind: t('playlist'), title: settings.likesName || t('likes'), edit: `likes:${conn.user?.id || 0}`, sub: (settings.likesDesc ? `<span class="dh-desc">${esc(settings.likesDesc)}</span>` : '') + songCount(tracks.length), actions: listActions('likes') + `<button class="icon-btn lg" data-preload="likes" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('likes', 'likes', t('likes')) }).replace(
       `<div class="cover xl ph">${icon('note')}</div>`,
       `<div class="cover xl liked">${icon('heartFill')}</div>`
-    ) + trackList(tracks, { playlist: true })
+    ) + trackList(tracks, { playlist: true, likes: true })
   );
 };
 
@@ -3631,6 +3671,10 @@ views.playlist = async (params, id) => {
   if (!gOn()) plSort = 'custom';
   plOpenId = id;
   const shown = plSorted(pl.tracks);
+  // the stored place of each shown song (sorting changes only what is shown): "Remove from this playlist" needs it
+  const at = new Map();
+  pl.tracks.forEach((x, i) => at.set(x, i));
+  const plPos = shown.map((x) => at.get(x));
   const custom = plSort === 'custom';
   state.detail = { pl: shown };
   const who = pl.mine === false ? `${esc(t('sharedBy', { name: pl.owner }))} · ` : '';
@@ -3663,7 +3707,7 @@ views.playlist = async (params, id) => {
         // desktop Green: search in the playlist and the sort on the right, like the original
         (gOn() && pl.tracks.length ? `<div class="g-plfind"><label class="g-plsearch">${icon('search')}<input type="search" data-plfilter placeholder="${t('plSearch')}" aria-label="${t('plSearch')}"></label><button class="g-plsort" data-plsort title="${t('plSortBy')}">${esc(plSortLabel(plSort))}${icon('sort')}</button></div>` : '') +
         (gOn() && edit && pl.mine !== false ? `<div class="g-chips"><button class="chip" data-pladd="${pl.id}">${icon('plus')}${t('add')}</button><button class="chip" data-edit="playlist:${pl.id}">${icon('edit')}${t('editDetails')}</button></div>` : '')
-    }) + members + readOnly + trackList(shown, { playlist: true, playlistId: edit ? pl.id : null, reorder: custom && pl.mine !== false }) + (gOn() ? `<p class="muted g-plnone" hidden>${t('plNoMatch')}</p>` : '')
+    }) + members + readOnly + trackList(Object.assign(shown, { plPos }), { playlist: true, playlistId: edit ? pl.id : null, reorder: custom && pl.mine !== false }) + (gOn() ? `<p class="muted g-plnone" hidden>${t('plNoMatch')}</p>` : '')
   );
 };
 document.addEventListener('click', (e) => {
@@ -4571,7 +4615,7 @@ views.imported = async (params, id) => {
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
       actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + (r.items.length ? `<button class="icon-btn lg m-only" data-pledit="import:${r.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
-    }) + trackList(tracks, { playlist: true })
+    }) + trackList(Object.assign(tracks, { items: r.items }), { playlist: true, importId: r.id })
   );
 };
 // ---------- lyrics ----------
@@ -4601,7 +4645,7 @@ async function renderLyrics(box) {
   box.dataset.id = String(tr.id);
   lyr.id = tr.id;
   lyr.at = -1;
-  box.innerHTML = `<p class="muted">${t('lyricsLoading')}</p>`;
+  box.innerHTML = loaderHtml('lyricsLoading', true);
   try {
     const r = await loadLyrics(tr);
     if (lyr.id !== tr.id) return;
@@ -6941,8 +6985,8 @@ function contextTarget(el) {
     const tracks = state.lists?.[listEl.dataset.list];
     const i = Number(row.dataset.i);
     const tr = tracks?.[i];
-    if (!tr || tr._off) return null;
-    return (pt) => trackMenu(pt, tr, { queueIndex: listEl.dataset.queue ? Number(row.dataset.q) : null, playlistId: listEl.dataset.playlist ? Number(listEl.dataset.playlist) : null, position: i });
+    if (!tr || (tr._off && !listEl.dataset.import)) return null;
+    return (pt) => trackMenu(pt, tr, rowCtx(listEl, row, i));
   };
   const tcard = el.closest('[data-cards] > .card');
   if (tcard) return () => {
@@ -7968,13 +8012,21 @@ async function resetTaste() {
   if (!ok) return;
   try {
     await post('/api/taste/reset');
-    fyLoad = null;
-    topLoad = null;
-    dropHome();
-    toast(t('tasteResetDone'));
   } catch (err) {
-    toast(errorText(err), 'err');
+    return toast(errorText(err), 'err');
   }
+  // the streaming songs this device remembers belong to the history too
+  try {
+    localStorage.removeItem(HIST_KEY);
+  } catch {}
+  lastRemembered = null;
+  fyLoad = null;
+  topLoad = null;
+  dropHome();
+  toast(t('tasteResetDone'));
+  // the page behind the settings and the sidebar (top songs) show the fresh state
+  render();
+  renderSidebarPlaylists();
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', () => loadOutputs(false).then(redrawDevices));
 document.addEventListener('click', async (e) => {
