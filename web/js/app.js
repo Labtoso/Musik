@@ -3864,14 +3864,15 @@ async function reorderDialog(ref) {
       if (!it.local && it.cover) extCovers.set(cid, it.cover);
       return { cid, title: it.local?.title || it.title, artist: it.local ? artistName(it.local) : it.artist, item: it };
     });
-    save = (name, description) => put('/api/imports/' + id, { name, meta: { ...(r.meta || {}), description }, items: order.map(({ item: it }) => ({ source: it.source, ext_id: it.ext_id, title: it.title, artist: it.artist, album: it.album, duration: it.duration, cover: it.cover, url: it.url })) });
+    // the songs are only sent when they were moved or removed: a name change keeps the stored list and its matches
+    save = (name, description, songs) => put('/api/imports/' + id, { name, meta: { ...(r.meta || {}), description }, items: !songs ? [] : order.map(({ item: it }) => ({ source: it.source, ext_id: it.ext_id, title: it.title, artist: it.artist, album: it.album, duration: it.duration, cover: it.cover, url: it.url })) });
   } else {
     const pl = (info = await get(`/api/playlists/${id}`));
     if (pl.mine === false) return;
     title = pl.name;
     desc = pl.description || '';
     order = pl.tracks.map((x) => ({ cid: x.id, title: x.title, artist: artistName(x), id: x.id }));
-    save = (name, description) => put(`/api/playlists/${id}`, { name, description, trackIds: order.map((x) => x.id) });
+    save = (name, description, songs) => put(`/api/playlists/${id}`, { name, description, ...(songs ? { trackIds: order.map((x) => x.id) } : {}) });
   }
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
@@ -3882,7 +3883,7 @@ async function reorderDialog(ref) {
   const cover = $('.detail-head .cover')?.cloneNode(true);
   const start = order.slice();
   let blob = null, removeArt = false, preview = '', own = !!info.art;
-  wrap.innerHTML = `<div class="modal reorder"><div class="modal-head"><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button><h2>${t('editPlaylist')}</h2><button class="btn primary sm" data-ok>${t('save')}</button></div><div class="ro-list"><div class="ro-head"><button type="button" class="ro-cover" data-rophoto aria-label="${t('changeImage')}"></button><button type="button" class="ro-change" data-rophoto>${t('changeImage')}</button><input class="ro-name" maxlength="80" value="${esc(title)}" aria-label="${t('playlistName')}" autocomplete="off" enterkeyhint="next"><input class="ro-desc" maxlength="300" value="${esc(desc)}" placeholder="${t('addDescription')}" aria-label="${t('description')}" autocomplete="off" enterkeyhint="done"></div>${rows()}</div></div>`;
+  wrap.innerHTML = `<div class="modal reorder"><div class="modal-head"><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button><h2>${t('editPlaylist')}</h2><button class="btn primary sm" data-ok>${t('save')}</button></div><div class="ro-list"><div class="ro-head"><button type="button" class="ro-cover" data-rophoto aria-label="${t('changeImage')}"></button><button type="button" class="ro-change" data-rophoto>${t('changeImage')}</button><input class="ro-name" maxlength="80" value="${esc(title)}" aria-label="${t('playlistName')}" autocomplete="off" enterkeyhint="next"><textarea class="ro-desc" maxlength="300" rows="1" placeholder="${t('addDescription')}" aria-label="${t('description')}">${esc(desc)}</textarea></div>${rows()}</div></div>`;
   const coverEl = wrap.querySelector('.ro-cover');
   if (cover) coverEl.appendChild(cover);
   document.body.appendChild(wrap);
@@ -3913,10 +3914,14 @@ async function reorderDialog(ref) {
     if (preview) URL.revokeObjectURL(preview);
     showArt((preview = URL.createObjectURL(b)));
   };
-  const dirty = () => blob || removeArt || nameIn.value.trim() !== title || descIn.value.trim() !== desc.trim() || order.length !== start.length || order.some((x, i) => x !== start[i]);
+  const moved = () => order.length !== start.length || order.some((x, i) => x !== start[i]);
+  const dirty = () => blob || removeArt || nameIn.value.trim() !== title.trim() || descIn.value.trim() !== desc.trim() || moved();
+  // the description grows with its lines
+  const fit = () => ((descIn.style.height = 'auto'), (descIn.style.height = descIn.scrollHeight + 'px'));
+  descIn.addEventListener('input', fit);
+  requestAnimationFrame(fit);
   const close = () => (closeMenu(), wrap.remove(), preview && URL.revokeObjectURL(preview));
   nameIn.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), descIn.focus()));
-  descIn.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), descIn.blur()));
   const redraw = () => {
     list.querySelectorAll('.ro-row').forEach((r) => r.remove());
     list.insertAdjacentHTML('beforeend', rows());
@@ -3950,7 +3955,7 @@ async function reorderDialog(ref) {
       if (ok.disabled) return;
       ok.disabled = true;
       try {
-        await save(name, descIn.value.trim());
+        await save(name, descIn.value.trim(), moved());
         if (blob) {
           const r = await fetch(`${conn.server}/api/art/${kind}/${id}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + conn.token, 'Content-Type': 'image/jpeg' }, body: blob });
           if (!r.ok) throw new Error('error');
@@ -6848,6 +6853,8 @@ function likesArtKey() {
 }
 /** Picture, name and description of a playlist (own or imported) are changed in one dialog. */
 async function editDetails(kind, id, info) {
+  // phone: one edit screen for picture, name, description and the songs (pencil and the "…" menu alike)
+  if ((kind === 'playlist' || kind === 'import') && matchMedia('(max-width: 899px)').matches) return reorderDialog(`${kind}:${id}`);
   if (kind === 'gen') {
     // Streyn Mixes and Your Top Songs: the list as it is shown now
     const list = id.startsWith('top~') ? (await loadTopSongs()).find((x) => x.key === id) : streynMixList(await (fyLoad?.p || loadForYou(null))).find((x) => x.key === id);
@@ -6878,8 +6885,6 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-edit]');
   if (!b) return;
   const [kind, id] = b.dataset.edit.split(':');
-  // phone: like Spotify one edit screen for picture, name, description and the songs
-  if ((kind === 'playlist' || kind === 'import') && matchMedia('(max-width: 899px)').matches) return reorderDialog(b.dataset.edit);
   editDetails(kind, id);
 });
 // ---------- one menu for playlists, imports, albums and artists: "…" button, right click, long press ----------

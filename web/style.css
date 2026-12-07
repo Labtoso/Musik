@@ -1824,7 +1824,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 /* like Spotify: name and description are typed in place, a thin line under each */
 .ro-name, .ro-desc { width: min(100%, 420px); background: none; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 30%, transparent); border-radius: 0; color: var(--text); font: inherit; text-align: center; padding: 8px 4px; outline: none; transition: border-color 0.15s; }
 .ro-name { font-size: 22px; font-weight: 800; margin-top: 6px; }
-.ro-desc { font-size: 14px; color: var(--muted); }
+.ro-desc { font-size: 14px; color: var(--muted); resize: none; overflow: hidden; line-height: 1.4; display: block; }
 .ro-desc::placeholder { color: var(--muted); }
 .ro-name:focus, .ro-desc:focus { border-bottom-color: var(--text); }
 .ro-row { will-change: transform; flex: none; }
