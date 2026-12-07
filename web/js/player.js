@@ -323,6 +323,8 @@ class HtmlEngine extends EventTarget {
     if (!it) return;
     // every new start of a song (also repeat all) gets its own resumes after a broken stream
     if (reason !== 'retry') it._resumes = 0;
+    // any load ends a resume that was still waiting (its timer sees the new load and stops)
+    this.resumeAt = null;
     if (!overlap) this.#killTail();
     // how loud the song that fades out is right now (the fade below already belongs to the new song)
     const tailFrom = this.audio.volume;
