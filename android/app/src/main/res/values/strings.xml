@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Streyn</string>
+    <string name="car_recent">Recently played</string>
+    <string name="car_likes">Liked songs</string>
+    <string name="car_playlists">Playlists</string>
+    <string name="car_signin">Open Streyn on your phone and sign in</string>
+</resources>
