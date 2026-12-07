@@ -8103,7 +8103,7 @@ function glyphInfo() {
 /** Name of the phone and whether its lights answer, shown above the switches. */
 function glyphStatus(g = glyphInfo(), gaveUp = false) {
   const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
-  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
+  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b>${g.model ? ` (${esc(g.model)})` : ''} · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
 }
 function glyphCard() {
   const g = glyphInfo();
