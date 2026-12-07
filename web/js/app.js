@@ -2368,7 +2368,22 @@ views.home = async () => {
     const html = showHome(homeKept);
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
-      buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
+      buildHome()
+        .then((r) => {
+          const kept = keepHome(r);
+          if (!kept) return homeKept && (homeKept.busy = false);
+          // still on the start page and nothing scrolled yet: the fresh page fades in right away instead of on the next visit
+          const v = $('#view');
+          if (state.route === 'home' && v && ($('#content')?.scrollTop ?? 0) < 8 && !document.querySelector('.menu, .modal-wrap')) {
+            v.innerHTML = showHome(kept);
+            tintAll(v);
+            v.classList.remove('reloaded');
+            void v.offsetWidth;
+            v.classList.add('reloaded');
+            setTimeout(() => v.classList.remove('reloaded'), 450);
+          }
+        })
+        .catch(() => homeKept && (homeKept.busy = false));
     }
     return html;
   }
@@ -2376,6 +2391,12 @@ views.home = async () => {
   // a newer build (pull to refresh) finished first: show that one instead of this outdated page
   return showHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
 };
+// the app comes back from the background (phone, minimised window) with the start page open: refresh it once it is old,
+// so the suggestions follow what was played since instead of staying the same until the app is closed
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || state.route !== 'home' || !homeKept || homeKept.busy) return;
+  if (Date.now() - homeKept.at > HOME_FRESH && ($('#content')?.scrollTop ?? 0) < 8) reloadHome().catch(() => {});
+});
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
 let homeGen = 0;

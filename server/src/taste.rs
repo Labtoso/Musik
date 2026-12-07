@@ -93,7 +93,7 @@ const PARTY_ARTISTS: &[&str] = &[
     "tim toupet", "markus becker", "dj robin", "schurze", "julian sommer", "mallorca cowboys", "zipfelbuben", "dj otzi",
     "anton aus tirol", "isi gluck", "honk", "jurgen milski", "willi herren", "michael wendler", "tobee", "stefan sturmer",
     "matze knop", "melanie muller", "die draufganger", "dorfrocker", "malle anja", "krumel", "lollies", "bierkapitan",
-    "dj mox", "partyshaker",
+    "dj mox", "partyshaker", "olaf henning", "axel fischer", "jorg bausch", "dj ostkurve", "partygeier", "lisa pac",
 ];
 
 /// A Ballermann / après-ski / drinking song?
@@ -491,21 +491,51 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
             }
         }
     }
-    // party songs only count as taste when some of them were really played or liked
-    let party_songs = t
-        .known
-        .iter()
-        .filter(|(k, _)| t.songs.get(*k).copied().unwrap_or(0.0) > 0.5)
-        .filter(|(_, v)| is_party(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")))
-        .count();
-    let party_artists = t.artists.iter().filter(|(a, s)| **s > 1.5 && PARTY_ARTISTS.contains(&a.as_str())).count();
-    t.party_ok = party_songs >= 3 || party_artists >= 1;
+    // party songs only count as taste when they are a real part of the listening: a few plays at one
+    // party (or an autoplay that ran into them) must not fill the start page with them for weeks
+    t.party_ok = party_taste(&t);
     // after the party check: a party playlist that only sits in the library does not open the door for them
     imported_playlists(db, user_id, &left_out, &mut t);
     let mut r: Vec<(String, f64)> = repeat.into_iter().filter(|(_, n)| *n >= 2.0).collect();
     r.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
     t.repeat = r;
     t
+}
+
+/// Party / drinking songs are part of this person's taste: liked on purpose, an artist of them followed,
+/// or a fair share (15 %) of everything played lately.
+fn party_taste(t: &Taste) -> bool {
+    let party_key = |k: &String| t.known.get(k).is_some_and(|v| is_party(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")));
+    if t.liked.iter().filter(|k| party_key(k)).count() >= 3 || t.followed.iter().any(|a| PARTY_ARTISTS.contains(&a.as_str())) {
+        return true;
+    }
+    let (mut all, mut party, mut n) = (0.0, 0.0, 0);
+    for (k, s) in t.songs.iter().filter(|(_, s)| **s > 0.0) {
+        all += s;
+        if party_key(k) {
+            party += s;
+            if *s > 0.5 {
+                n += 1;
+            }
+        }
+    }
+    n >= 3 && party >= 0.15 * all
+}
+
+/// An artist of mostly party songs: one of the known ones, or most of their songs heard here are party songs.
+fn party_artist(t: &Taste, name: &str) -> bool {
+    let a = main_artist(name);
+    if PARTY_ARTISTS.contains(&a.as_str()) {
+        return true;
+    }
+    let (mut all, mut party) = (0, 0);
+    for v in t.known.values().filter(|v| main_artist(v["artist"].as_str().unwrap_or("")) == a) {
+        all += 1;
+        if is_party("", v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")) {
+            party += 1;
+        }
+    }
+    party >= 2 && party * 2 >= all
 }
 
 /// All imported playlists count towards the taste, each by how much of it is really played:
@@ -852,8 +882,8 @@ pub fn genre_mixes(cat: &dyn Catalog, t: &Taste, user: i64, now: i64) -> Vec<Val
         // the genre's artists this person likes most, else the genre's best known ones
         let mut mine: Vec<&ArtistRef> = list.iter().filter(|a| t.artist_score(&main_artist(&a.name)) > 0.0).collect();
         mine.sort_by(|a, b| t.artist_score(&main_artist(&b.name)).partial_cmp(&t.artist_score(&main_artist(&a.name))).unwrap_or(std::cmp::Ordering::Equal));
-        let mut seeds: Vec<&ArtistRef> = mine.into_iter().take(3).collect();
-        for a in list.iter() {
+        let mut seeds: Vec<&ArtistRef> = mine.into_iter().filter(|a| t.party_ok || !party_artist(t, &a.name)).take(3).collect();
+        for a in list.iter().filter(|a| t.party_ok || !party_artist(t, &a.name)) {
             if seeds.len() >= 4 {
                 break;
             }
@@ -928,8 +958,10 @@ pub struct ArtistLike {
 
 /// `streyn` = make the Streyn Mixes (they can be switched off in the settings).
 pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i64, streyn: bool) -> Value {
-    let mut names: Vec<String> = t.top_artists(6);
-    for e in extra {
+    // the start page grows from the favourite artists: party artists only seed it for people who listen to them
+    let fits = |n: &String| t.party_ok || !party_artist(t, n);
+    let mut names: Vec<String> = t.top_artists(14).into_iter().filter(fits).take(6).collect();
+    for e in extra.iter().filter(|e| fits(e)) {
         if names.len() < 6 && !names.iter().any(|n| main_artist(n) == main_artist(e)) {
             names.push(e.clone());
         }
@@ -971,7 +1003,8 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
             })
             .collect(),
     );
-    let infos: Vec<Info> = infos.into_iter().flatten().collect();
+    // the catalog can answer a name with another (party) artist
+    let infos: Vec<Info> = infos.into_iter().flatten().filter(|i| fits(&i.a.name)).collect();
     let playlists_for: Vec<String> = names.iter().take(3).cloned().collect();
     let pls: Vec<Vec<Value>> = parallel(playlists_for.iter().map(|n| Box::new(move || cat.playlists(n)) as Box<dyn FnOnce() -> _ + Send>).collect());
 
@@ -1075,7 +1108,7 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
     }
 
     // artists to try: most votes, not known yet
-    let mut va: Vec<(String, (f64, Value))> = votes.into_iter().filter(|(k, _)| !t.knows(k)).collect();
+    let mut va: Vec<(String, (f64, Value))> = votes.into_iter().filter(|(k, _)| !t.knows(k) && (t.party_ok || !PARTY_ARTISTS.contains(&k.as_str()))).collect();
     va.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
     let artists: Vec<Value> = va.into_iter().take(16).map(|(_, (_, v))| v).collect();
 
@@ -1101,7 +1134,12 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
 }
 
 fn on_repeat(t: &Taste) -> Vec<Value> {
-    t.repeat.iter().filter_map(|(k, _)| t.known.get(k).map(as_catalog)).take(30).collect()
+    t.repeat
+        .iter()
+        .filter_map(|(k, _)| t.known.get(k).filter(|v| t.party_ok || t.liked.contains(k) || !is_party(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or(""))))
+        .map(as_catalog)
+        .take(30)
+        .collect()
 }
 
 // ---------- recording plays of catalog songs ----------
@@ -1527,6 +1565,28 @@ mod tests {
             play(&d, "Mia Julia", &format!("Malle Song {i}"), "complete", 200.0, NOW - 2 * DAY);
         }
         assert!(taste(&d, None, 1, NOW).party_ok);
+    }
+
+    #[test]
+    fn a_few_party_plays_do_not_take_over_the_start_page() {
+        let d = db();
+        // mostly rock, plus one party night with a party artist played a lot
+        for i in 0..30 {
+            play(&d, "Rocker", &format!("Rocker Song {}", i % 10), "complete", 200.0, NOW - DAY - i * 3600_000);
+        }
+        for i in 0..4 {
+            play(&d, "Mia Julia", &format!("Malle Song {i}"), "complete", 200.0, NOW - 3 * DAY);
+        }
+        let t = taste(&d, None, 1, NOW);
+        assert!(!t.party_ok);
+        assert!(t.top_artists(6).iter().any(|a| a == "Mia Julia"));
+        // the party artist (also when the app asks for it) neither seeds a mix nor gets a row
+        let v = for_you(&Partying, &t, &["Ikke Hüftgold".into()], 1, NOW, true);
+        let all = v.to_string();
+        assert!(!all.contains("Mia Julia") && !all.contains("Ikke"), "{all}");
+        // an artist recognised from their songs alone
+        assert!(party_artist(&t, "Mia Julia"));
+        assert!(!party_artist(&t, "Rocker"));
     }
 
     #[test]
