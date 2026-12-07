@@ -677,7 +677,14 @@ class HtmlEngine extends EventTarget {
     return this.active ? this.active.position : this.audio.currentTime || 0;
   }
   get playing() {
+    // while a resume waits the song still counts as playing unless the user paused
+    if (this.resumeAt != null) return this.want !== false;
     return this.active ? this.active.playing : !this.audio.paused;
+  }
+  /** Another engine takes over (Android): a resume that still waits must not load here any more. */
+  stop() {
+    this.loadId = (this.loadId || 0) + 1;
+    this.resumeAt = null;
   }
 }
 
@@ -1177,6 +1184,8 @@ export class Player extends EventTarget {
     const want = list.some(needsHtml) ? this.#html() : this.nativeEngine;
     if (want === this.engine) return;
     this.engine.pause();
+    // a resume the browser player still waits for must not load there any more
+    if (this.engine === this.htmlEngine) this.htmlEngine.stop();
     this.engine = want;
     // the other engine plays on with the chosen volume and repeat mode
     want.setVolume(this.volume);
