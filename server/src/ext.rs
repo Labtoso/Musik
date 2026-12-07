@@ -710,8 +710,10 @@ struct RemoveIn {
 #[serde(default)]
 struct RemoveItemIn {
     pos: i64,
+    source: String,
     ext_id: String,
     title: String,
+    artist: String,
 }
 /// Remove single songs from an imported playlist ("Remove from this playlist"). A song is named by
 /// its place plus source id and title, so a list reordered on another device loses the right song.
@@ -723,25 +725,28 @@ async fn remove_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
     tokio::task::spawn_blocking(move || -> R {
         let mut db = st.db.lock().unwrap();
         own_import(&db, u.id, id)?;
-        let rows: Vec<(i64, String, String)> = {
+        // songs without an id (text imports) are told apart by source, title and artist
+        type Key = (String, String, String, String);
+        let rows: Vec<(i64, Key)> = {
             let mut s = db
-                .prepare("SELECT pos, ext_id, title FROM import_items WHERE import_id = ? ORDER BY pos")
+                .prepare("SELECT pos, source, ext_id, title, artist FROM import_items WHERE import_id = ? ORDER BY pos")
                 .map_err(crate::api::db_err)?;
             let v = s
-                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .query_map([id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))
                 .map_err(crate::api::db_err)?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(crate::api::db_err)?;
             v
         };
-        let keys: Vec<(String, String)> = rows.iter().map(|(_, e, t)| (e.clone(), t.clone())).collect();
-        // the wished place as an index into the current order (or past the end when it is gone)
-        let wished: Vec<(usize, (String, String))> = b
+        let keys: Vec<Key> = rows.iter().map(|r| r.1.clone()).collect();
+        // the wished place as an index into the current order; a place that is gone counts as the row
+        // nearest to it, so the search for the same song starts there
+        let wished: Vec<(usize, Key)> = b
             .items
             .iter()
             .map(|x| {
-                let at = rows.iter().position(|r| r.0 == x.pos).unwrap_or(usize::MAX);
-                (at, (clip(&x.ext_id, 200), clip(&x.title, 300)))
+                let at = rows.iter().enumerate().min_by_key(|(_, r)| r.0.abs_diff(x.pos)).map_or(0, |(i, _)| i);
+                (at, (clip(&x.source, 20), clip(&x.ext_id, 200), clip(&x.title, 300), clip(&x.artist, 300)))
             })
             .collect();
         let gone = pick_removals(&keys, &wished);

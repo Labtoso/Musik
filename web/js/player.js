@@ -48,7 +48,8 @@ class HtmlEngine extends EventTarget {
     const on = (type, fn) => a.addEventListener(type, (ev) => a === this.audio && fn(ev));
     // the last place really played: at 'ended' some browsers report the full length as the position
     a.addEventListener('loadstart', () => (a.lastT = 0));
-    a.addEventListener('timeupdate', () => Number.isFinite(a.currentTime) && (a.lastT = a.currentTime));
+    // (not the last update that comes with the end itself, it already says the full length)
+    a.addEventListener('timeupdate', () => !a.ended && Number.isFinite(a.currentTime) && (a.lastT = a.currentTime));
     on('timeupdate', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
     on('durationchange', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
     on('play', () => this.#emit('playing', { playing: true }));
@@ -81,6 +82,8 @@ class HtmlEngine extends EventTarget {
       const early = full ? at < full - 3 : known > 30 && at < known * 0.9 - 5;
       if (early && this.#resume(cur, at)) return;
       if (this.repeat === 'one') {
+        // every round of the same song gets its own resumes again
+        if (cur) cur._resumes = 0;
         // the same song again fades in too (crossfade)
         this.fadeIn = this.opts?.crossfade > 0;
         this.fadeK = this.fadeIn ? 0 : 1;
@@ -124,10 +127,14 @@ class HtmlEngine extends EventTarget {
     if (!cur?.url || cur.pod || !(at > 1) || (cur._resumes || 0) >= 3) return false;
     cur._resumes = (cur._resumes || 0) + 1;
     const load = this.loadId;
+    // a seek made while it waits moves the place it carries on from
+    this.resumeAt = at;
     setTimeout(() => {
+      const pos = this.resumeAt;
+      this.resumeAt = null;
       if (load !== this.loadId || this.items[this.index] !== cur) return;
       // a pause pressed while it waited stays a pause
-      this.#load(this.index, at, this.want !== false, 'retry');
+      this.#load(this.index, pos, this.want !== false, 'retry');
     }, 500 * cur._resumes);
     return true;
   }
@@ -509,6 +516,7 @@ class HtmlEngine extends EventTarget {
   }
   seek(sec) {
     if (!Number.isFinite(sec)) return;
+    if (this.resumeAt != null) this.resumeAt = Math.max(0, sec);
     this.#killTail();
     // a seek back before the fade out lets the end crossfade again (not one inside it: the song is quieter there already)
     const cf = this.opts?.crossfade || 0;
