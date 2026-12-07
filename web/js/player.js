@@ -43,6 +43,9 @@ class HtmlEngine extends EventTarget {
     a.preload = 'auto';
     a.crossOrigin = 'anonymous';
     const on = (type, fn) => a.addEventListener(type, (ev) => a === this.audio && fn(ev));
+    // the last place really played: at 'ended' some browsers report the full length as the position
+    a.addEventListener('loadstart', () => (a.lastT = 0));
+    a.addEventListener('timeupdate', () => Number.isFinite(a.currentTime) && (a.lastT = a.currentTime));
     on('timeupdate', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
     on('durationchange', () => this.#emit('time', { position: a.currentTime, duration: a.duration || 0 }));
     on('play', () => this.#emit('playing', { playing: true }));
@@ -52,6 +55,8 @@ class HtmlEngine extends EventTarget {
     on('error', () => {
       if (this.index < 0 || !a.getAttribute('src')) return;
       const cur = this.items[this.index];
+      // cut off in the middle (network, server stream): first carry on from the same place
+      if (this.#resume(cur, a.currentTime)) return;
       if (cur?.streamed && cur.url) return this.#streamFailed(cur);
       this.#emit('error', { message: 'playback' });
       // skip broken files instead of stopping
@@ -65,6 +70,13 @@ class HtmlEngine extends EventTarget {
       this.spareUrl = '';
     });
     on('ended', () => {
+      // a stream that stopped early is not the end of the song: carry on from there instead of skipping
+      const cur = this.items[this.index];
+      const full = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
+      const known = full || Number(cur?.duration) || 0;
+      const at = a.lastT || 0;
+      const early = full ? at < full - 3 : known > 30 && at < known * 0.9 - 5;
+      if (early && this.#resume(cur, at)) return;
       if (this.repeat === 'one') {
         // the same song again fades in too (crossfade)
         this.fadeIn = this.opts?.crossfade > 0;
@@ -100,6 +112,21 @@ class HtmlEngine extends EventTarget {
   }
   #emit(type, detail) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+  /**
+   * A song that already played a while and broke off: load it again at the same place, a few times per song
+   * with a growing pause, before the usual error handling (other player, skip) takes over.
+   */
+  #resume(cur, at) {
+    if (!cur?.url || cur.pod || !(at > 1) || (cur._resumes || 0) >= 3) return false;
+    cur._resumes = (cur._resumes || 0) + 1;
+    const load = this.loadId;
+    setTimeout(() => {
+      if (load !== this.loadId || this.items[this.index] !== cur) return;
+      // a pause pressed while it waited stays a pause
+      this.#load(this.index, at, this.want !== false, 'retry');
+    }, 500 * cur._resumes);
+    return true;
   }
   /** After an error: on to the next song, but stop when several in a row fail (server or network down). */
   #skipAfterError(ms, guard = () => true) {
@@ -258,6 +285,8 @@ class HtmlEngine extends EventTarget {
   #load(i, pos, autoplay, reason, overlap = false) {
     const it = this.items[i];
     if (!it) return;
+    // every new start of a song (also repeat all) gets its own resumes after a broken stream
+    if (reason !== 'retry') it._resumes = 0;
     if (!overlap) this.#killTail();
     // how loud the song that fades out is right now (the fade below already belongs to the new song)
     const tailFrom = this.audio.volume;
@@ -524,8 +553,9 @@ class HtmlEngine extends EventTarget {
     const cur = this.items[this.index];
     const pos = this.position;
     let dur = this.active ? this.active.duration || 0 : this.audio.duration;
-    // a stream without a known length: the length the song has in the catalog
-    if (!Number.isFinite(dur) || dur <= 0) dur = Number(cur?.duration) || 0;
+    // a stream without a known length gets no fade out and no mix: the catalog length is often shorter
+    // than the audio that really plays (another version, intro, outro), and mixing on it cut songs off mid-way
+    if (!Number.isFinite(dur) || dur <= 0) dur = 0;
     const ep = (x) => Math.sin((Math.max(0, Math.min(1, x)) * Math.PI) / 2);
     // the fade in also for a short song (the old one may still be fading out above it)
     const kIn = this.fadeIn ? ep(pos / (this.fadeInLen || cf)) : 1;
@@ -1270,7 +1300,9 @@ export class Player extends EventTarget {
 
   #onIndex(index, reason) {
     const prev = this.listen;
-    const cont = this.engineSwitch && prev && index === this.index && this.queue[index]?.id === prev.id ? this.engineSwitch : null;
+    const same = prev && index === this.index && this.queue[index]?.id === prev.id;
+    // the same song loaded again after a break in the stream: it carries on, it did not start over
+    const cont = same && this.engineSwitch ? this.engineSwitch : same && reason === 'retry' ? { pos: this.position } : null;
     if (prev && (index !== this.index || reason === 'repeat' || reason === 'end')) {
       this.#finishListen(reason === 'ended' || reason === 'repeat' || reason === 'end' ? 'auto' : this.skipHint || 'skip');
     }
