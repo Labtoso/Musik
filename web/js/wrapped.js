@@ -1,27 +1,19 @@
-// Streyn Wrapped: the yearly look back as a full-screen story, like the big yearly recaps of the
-// streaming apps. Slides move on by themselves, tap right/left to skip, hold to pause, arrows and
-// Escape on a keyboard. The last slide is a summary card that can be shared as a picture.
+// Streyn Wrapped: the yearly look back as a full-screen story in the style of this year's big
+// streaming recaps: dark stories with glowing, moving sound waves, a wide display font, a "Next"
+// button at the bottom left and "Share this story" on every story. Stories move on with Next, a tap
+// on the right, a swipe up or the arrow keys; back with the chevron, a tap on the left or a swipe down.
 import { conn, get, coverUrl } from './api.js';
 import { extTrack } from './sources.js';
 import { t, getLang } from './i18n.js';
 import { icon } from './icons.js';
 
-const SLIDE_MS = 7000;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const tz = () => -new Date().getTimezoneOffset();
-const num = (n) => Number(n || 0).toLocaleString(getLang() === 'de' ? 'de-DE' : 'en-US');
-// every slide its own loud colour pair, like the original
-const PALETTE = [
-  ['#ff4632', '#1e3264'], ['#c3f0c8', '#2d46b9'], ['#f573a0', '#1e3264'], ['#ffc864', '#af2896'],
-  ['#9cf0e1', '#509bf5'], ['#cdf564', '#8c1932'], ['#f037a5', '#ffd2d7'], ['#4100f5', '#cdf564'],
-  ['#ff6437', '#ffcdd2'], ['#1e3264', '#f59b23'], ['#b49bc8', '#148a08'], ['#27856a', '#f573a0'], ['#121212', '#cdf564']
-];
-
-/** Dark background → white text, like the original switches its ink. */
-const dark = (hex) => {
-  const n = parseInt(hex.slice(1), 16);
-  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 110;
-};
+const loc = () => (getLang() === 'de' ? 'de-DE' : 'en-US');
+const num = (n) => Number(n || 0).toLocaleString(loc());
+// the colour of the words and of the glow, one per story, like the original
+const ACCENTS = { lav: '#a99cff', coral: '#ff8c7a', lime: '#c4f26a', sky: '#8fc8ff' };
+const FONT = "'Streyn Wide', 'Streyn Inter', system-ui, sans-serif";
 
 let yearsLoad = null;
 /** Years with enough plays for a Wrapped (cached a few minutes). */
@@ -40,80 +32,157 @@ export function seasonYear(now = new Date()) {
 }
 
 const trackOf = (x) => (!x ? null : x.track ? x.track : x.ext ? extTrack(x.ext) : null);
-function art(tr) {
-  // own files without a picture have none to show: the placeholder instead of a broken image
-  if (!tr || (!tr.ext && !tr.has_cover)) return '';
-  return coverUrl(tr.id) || '';
-}
+// own files without a picture have none: the placeholder instead of a broken image
+const art = (tr) => (!tr || (!tr.ext && !tr.has_cover) ? '' : coverUrl(tr.id) || '');
 const fmtDate = (d) => {
   try {
-    return new Date(d + 'T12:00:00').toLocaleDateString(getLang() === 'de' ? 'de-DE' : 'en-US', { day: 'numeric', month: 'long' });
+    return new Date(d + 'T12:00:00').toLocaleDateString(loc(), { day: 'numeric', month: 'long' });
   } catch {
     return d;
   }
 };
-const monthName = (i) => new Date(2000, i, 15).toLocaleDateString(getLang() === 'de' ? 'de-DE' : 'en-US', { month: 'long' });
-const img = (url, cls = '') => (url ? `<img class="${cls}" alt="" src="${esc(url)}" onerror="this.remove()">` : `<div class="${cls} wr-ph">${icon('note')}</div>`);
-// the moving shapes behind the text: a few circles, rings and stripes in the slide colours
-const shapes = (n) =>
-  `<div class="wr-shapes s${n % 4}">${'<i></i>'.repeat(6)}</div>`;
+const fmtTime = (hm) => {
+  const [h, m] = String(hm || '').split(':').map(Number);
+  if (!Number.isFinite(h)) return '';
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString(loc(), { hour: 'numeric', minute: '2-digit' });
+};
+const img = (url, cls = '') => (url ? `<img class="${cls}" alt="" src="${esc(url)}" onerror="this.classList.add('wr-ph');this.removeAttribute('src')">` : `<div class="${cls} wr-ph">${icon('note')}</div>`);
+const fx = (kind) => `<div class="wr-fx ${kind}"><i></i><i></i><i></i><i></i></div>`;
 
-function slides(w, name) {
+/** Every story: { key, accent, fx, html, music (a song), card (what its share picture shows) }. */
+function stories(w, name) {
   const out = [];
-  const add = (key, html) => out.push({ key, html });
-  const songs = (w.topSongs || []).map((x) => ({ tr: trackOf(x), plays: x.plays, minutes: x.minutes, first: x.first })).filter((x) => x.tr);
-  const artists = w.topArtists || [];
-  add('intro', `<div class="wr-big wr-in">${esc(t('wrIntro1', { name }))}</div><div class="wr-title wr-in d2">${esc(t('wrIntro2', { year: w.year }))}</div><div class="wr-logo wr-in d3"><img src="wordmark.svg" alt="Streyn"> <b>Wrapped</b></div>`);
-  add('minutes', `<div class="wr-sub wr-in">${esc(t('wrMinIntro'))}</div><div class="wr-count wr-in d2" data-count="${w.minutes}">0</div><div class="wr-title wr-in d2">${esc(t('wrMinutes'))}</div><div class="wr-sub wr-in d3">${esc(t('wrMinDays', { days: w.days }))}</div>${w.topDay?.minutes ? `<div class="wr-note wr-in d4">${esc(t('wrTopDay', { date: fmtDate(w.topDay.date), min: num(w.topDay.minutes) }))}</div>` : ''}`);
-  if (w.firstSong && trackOf(w.firstSong)) {
-    const f = trackOf(w.firstSong);
-    add('first', `<div class="wr-sub wr-in">${esc(t('wrFirst', { year: w.year, date: fmtDate(w.firstSong.date) }))}</div>${img(art(f), 'wr-cover wr-pop d2')}<div class="wr-title wr-in d3">${esc(f.title)}</div><div class="wr-sub wr-in d3">${esc(f.artist)}</div>`);
+  const songs = (w.topSongs || []).map((x) => ({ tr: trackOf(x), plays: x.plays, first: x.first })).filter((x) => x.tr);
+  const artists = (w.topArtists || []).map((a) => ({ ...a, tr: trackOf(a.song) }));
+  const albums = (w.topAlbums || []).map((a) => ({ ...a, tr: trackOf(a.song) }));
+  const genres = (w.genres || []).map((g) => ({ ...g, name: t('g_' + g.key), tr: trackOf(g.song) }));
+  const add = (s) => out.push(s);
+
+  add({
+    key: 'intro', accent: 'lav', fx: 'arcs', music: songs[0]?.tr,
+    html: `<div class="wr-mid"><div class="wr-k wr-in">${esc(t('wrHello', { name }))}</div><div class="wr-h1 wr-in d1">${esc(w.year)}<br>Wrapped</div><div class="wr-p wr-in d2">${esc(t('wrIntroSub'))}</div></div>`,
+    card: { kicker: t('wrHello', { name }), big: `${w.year} Wrapped` }
+  });
+  const f = trackOf(w.firstSong);
+  if (f) {
+    add({
+      key: 'first', accent: 'coral', fx: 'swirl', music: f,
+      html: `<div class="wr-mid"><div class="wr-k wr-in">${esc(t('wrFirstK'))}</div>${img(art(f), 'wr-cover wr-pop d1')}<div class="wr-h2 wr-in d2">${esc(fmtDate(w.firstSong.date))}<br>${esc(fmtTime(w.firstSong.time))}</div><div class="wr-p wr-in d3">${esc(t('wrFirstSub', { title: f.title, artist: f.artist }))}</div></div>`,
+      card: { kicker: t('wrFirstK'), big: `${fmtDate(w.firstSong.date)} ${fmtTime(w.firstSong.time)}`, sub: `${f.title} · ${f.artist}`, pic: art(f) }
+    });
   }
-  if (w.genres?.length) {
-    add('genres', `<div class="wr-sub wr-in">${esc(t('wrGenresIntro'))}</div><div class="wr-count wr-in d2">${w.genreCount}</div><div class="wr-title wr-in d2">${esc(t(w.genreCount === 1 ? 'wrGenre1' : 'wrGenres'))}</div>`);
-    add('genretop', `<div class="wr-sub wr-in">${esc(t('wrGenreTop'))}</div><ol class="wr-list">${w.genres.map((g, i) => `<li class="wr-in d${i + 1}"><span class="wr-n">${i + 1}</span><b>${esc(t('g_' + g.key))}</b><small>${g.share}%</small></li>`).join('')}</ol>`);
+  add({
+    key: 'minutes', accent: 'lime', fx: 'arcs',
+    html: `<div class="wr-mid"><div class="wr-k wr-in">${esc(t('wrMinIntro'))}</div><div class="wr-num wr-in d1" data-count="${w.minutes}">0</div><div class="wr-h3 wr-in d1">${esc(t('wrMinutes'))}</div><div class="wr-p wr-in d2">${esc(t('wrMinDays', { days: w.days }))}${w.topDay?.minutes ? ' ' + esc(t('wrTopDay', { date: fmtDate(w.topDay.date), min: num(w.topDay.minutes) })) : ''}</div></div>`,
+    card: { kicker: t('wrMinIntro'), big: num(w.minutes), sub: t('wrMinutes') }
+  });
+  if (genres.length) {
+    add({
+      key: 'genres', accent: 'coral', fx: 'swirl',
+      html: `<div class="wr-mid"><div class="wr-h2 wr-in">${esc(t(w.genreCount === 1 ? 'wrGenreJump1' : 'wrGenreJump', { n: w.genreCount }))}</div><div class="wr-p wr-in d1">${esc(t('wrGenreJoke'))}</div></div>`,
+      card: { big: t(w.genreCount === 1 ? 'wrGenreJump1' : 'wrGenreJump', { n: w.genreCount }) }
+    });
+    add({
+      key: 'genretop', accent: 'coral', fx: 'swirl', rows: genres.map((g) => g.tr), music: genres[0].tr,
+      html: `<div class="wr-top"><div class="wr-k c wr-in">${esc(t('wrGenreTop'))}</div>${rows(genres.map((g) => ({ title: g.name, play: !!g.tr })))}</div>`,
+      card: { kicker: t('wrGenreTop'), list: genres.map((g) => g.name) }
+    });
+  }
+  if (albums.length) {
+    add({
+      key: 'crate', accent: 'sky', fx: 'blobs',
+      html: `<div class="wr-mid"><div class="wr-crate wr-pop">${albums.slice().reverse().map((a, i) => `<div class="wr-rec" style="--i:${albums.length - 1 - i}">${img(art(a.tr), 'wr-rec-img')}</div>`).join('')}<div class="wr-rec wr-rec-year" style="--i:-1"><b>${esc(w.year)}</b></div></div><div class="wr-swipe wr-in d1">${icon('back')}${esc(t('wrSwipe'))}${icon('back', 'fwd')}</div><div class="wr-h3 wr-in d2">${t('wrAlbums', { n: `<b>${num(w.albums)}</b>` })}</div><div class="wr-p wr-in d3">${esc(t('wrAlbumsSub'))}</div></div>`,
+      card: { kicker: t('wrTopAlbums'), big: num(w.albums), sub: t('wrAlbumsWord'), pic: art(albums[0].tr) }
+    });
+    add({
+      key: 'albums', accent: 'lav', fx: 'blobs', music: albums[0].tr,
+      html: `<div class="wr-top"><div class="wr-k c wr-in">${esc(t('wrTopAlbums'))}</div><div class="wr-collage">${albums.map((a, i) => img(art(a.tr), `wr-col c${i} wr-pop d${i + 1}`)).join('')}</div><ol class="wr-small">${albums.map((a, i) => `<li class="wr-in d${i + 1}"><span>${i + 1}</span><span><b>${esc(a.name)}</b><small>${esc(a.artist)}</small></span></li>`).join('')}</ol></div>`,
+      card: { kicker: t('wrTopAlbums'), list: albums.map((a) => a.name), pic: art(albums[0].tr) }
+    });
   }
   if (songs[0]) {
     const s = songs[0];
-    add('topsong', `<div class="wr-sub wr-in">${esc(t('wrTopSong', { year: w.year }))}</div>${img(art(s.tr), 'wr-cover wr-pop d2')}<div class="wr-title wr-in d3">${esc(s.tr.title)}</div><div class="wr-sub wr-in d3">${esc(s.tr.artist)}</div><div class="wr-note wr-in d4">${esc(t('wrPlayed', { n: num(s.plays), date: fmtDate(s.first) }))}</div>`);
-    add('topsongs', `<div class="wr-sub wr-in">${esc(t('wrTopSongs'))}</div><ol class="wr-list covers">${songs.map((x, i) => `<li class="wr-in d${i + 1}"><span class="wr-n">${i + 1}</span>${img(art(x.tr), 'wr-mini')}<span class="wr-li"><b>${esc(x.tr.title)}</b><small>${esc(x.tr.artist)}</small></span></li>`).join('')}</ol>`);
+    add({
+      key: 'topsong', accent: 'lime', fx: 'arcs', music: s.tr,
+      html: `<div class="wr-mid"><div class="wr-k wr-in">${esc(t('wrTopSong', { year: w.year }))}</div>${img(art(s.tr), 'wr-cover glow wr-pop d1')}<div class="wr-h2 wr-in d2">${esc(s.tr.title)}</div><div class="wr-p wr-in d2">${esc(s.tr.artist)}</div><div class="wr-p dim wr-in d3">${esc(t('wrPlayed', { n: num(s.plays), date: fmtDate(s.first) }))}</div></div>`,
+      card: { kicker: t('wrTopSong', { year: w.year }), big: s.tr.title, sub: `${s.tr.artist} · ${t('wrTimes', { n: num(s.plays) })}`, pic: art(s.tr) }
+    });
+    add({
+      key: 'topsongs', accent: 'lime', fx: 'arcs', rows: songs.map((x) => x.tr), music: s.tr,
+      html: `<div class="wr-top"><div class="wr-k c wr-in">${esc(t('wrTopSongs'))}</div>${rows(songs.map((x) => ({ title: x.tr.title, sub: x.tr.artist, pic: art(x.tr), play: true })))}</div>`,
+      card: { kicker: t('wrTopSongs'), list: songs.map((x) => x.tr.title), pic: art(s.tr) }
+    });
   }
-  if (artists[0]) {
+  if (artists.length) {
+    add({
+      key: 'artists', accent: 'lav', fx: 'stars', music: artists[0].tr,
+      html: `<div class="wr-mid"><div class="wr-deck">${artists.map((a, i) => tradingCard(a, i)).reverse().join('')}<div class="wr-tc wr-tc-title" style="--n:${artists.length}"><b>${esc(t('wrYour'))}</b><b>${esc(t('wrTop5', { n: artists.length }))}</b><b>${esc(t('wrArtistsWord'))}</b></div></div><div class="wr-p wr-in d2">${esc(t('wrDeckHint'))}</div></div>`,
+      card: { kicker: t('wrTopArtists'), list: artists.map((a) => a.name), pic: art(artists[0].tr) }
+    });
     const a = artists[0];
-    add('topartist', `<div class="wr-sub wr-in">${esc(t('wrTopArtist', { year: w.year }))}</div>${img(art(trackOf(a.song)), 'wr-cover round wr-pop d2')}<div class="wr-title wr-in d3">${esc(a.name)}</div><div class="wr-note wr-in d4">${esc(t('wrArtistMin', { min: num(a.minutes), date: fmtDate(a.first) }))}</div>`);
-    add('topartists', `<div class="wr-sub wr-in">${esc(t('wrTopArtists'))}</div><ol class="wr-list covers">${artists.map((x, i) => `<li class="wr-in d${i + 1}"><span class="wr-n">${i + 1}</span>${img(art(trackOf(x.song)), 'wr-mini round')}<span class="wr-li"><b>${esc(x.name)}</b><small>${esc(t('wrMin', { min: num(x.minutes) }))}</small></span></li>`).join('')}</ol>`);
+    add({
+      key: 'topartist', accent: 'coral', fx: 'swirl', music: a.tr,
+      html: `<div class="wr-mid"><div class="wr-k wr-in">${esc(t('wrTopArtist', { year: w.year }))}</div>${img(art(a.tr), 'wr-cover round glow wr-pop d1')}<div class="wr-h2 wr-in d2">${esc(a.name)}</div><div class="wr-p wr-in d3">${esc(t('wrArtistMin', { min: num(a.minutes), share: w.topShare }))}</div></div>`,
+      card: { kicker: t('wrTopArtist', { year: w.year }), big: a.name, sub: t('wrMin', { min: num(a.minutes) }), pic: art(a.tr), round: true }
+    });
   }
-  if (w.newArtists > 0) add('new', `<div class="wr-sub wr-in">${esc(t('wrNewIntro'))}</div><div class="wr-count wr-in d2" data-count="${w.newArtists}">0</div><div class="wr-title wr-in d2">${esc(t('wrNewArtists'))}</div><div class="wr-sub wr-in d3">${esc(t('wrArtistsAll', { n: num(w.artists), songs: num(w.songs) }))}</div>`);
-  const months = w.months || [];
-  const peak = months.indexOf(Math.max(...months));
-  if (peak >= 0 && months[peak] > 0) {
-    const max = months[peak];
-    add('months', `<div class="wr-sub wr-in">${esc(t('wrMonths'))}</div><div class="wr-title wr-in d2">${esc(monthName(peak))}</div><div class="wr-bars">${months.map((m, i) => `<i class="${i === peak ? 'on' : ''}" style="--h:${Math.max(3, Math.round((m / max) * 100))}%;--d:${i * 60}ms"><small>${monthName(i).slice(0, 1)}</small></i>`).join('')}</div><div class="wr-note wr-in d4">${esc(t('wrPeakMonth', { min: num(max) }))}</div>`);
+  if (w.status) {
+    add({
+      key: 'status', accent: 'lav', fx: 'glow', phased: true,
+      html: `<div class="wr-mid"><div class="wr-ph1"><div class="wr-objs">${'<i></i>'.repeat(5)}</div><div class="wr-h3 wr-in">${esc(t('wrStatusIntro'))}</div><div class="wr-p wr-in d1">${esc(t('wrStatusAsk'))}</div></div><div class="wr-ph2"><div class="wr-k">${esc(t('wrStatusK'))}</div><div class="wr-h1 sm">${esc(t('wrSt_' + w.status))}</div><div class="wr-heart s-${esc(w.status)}"><i></i><i></i></div><div class="wr-p">${esc(t('wrStHint_' + w.status, { share: w.topShare }))}</div></div></div>`,
+      card: { kicker: t('wrStatusK'), big: t('wrSt_' + w.status), sub: t('wrStHint_' + w.status, { share: w.topShare }) }
+    });
   }
-  if (w.listeningAge) add('age', `<div class="wr-sub wr-in">${esc(t('wrAgeIntro'))}</div><div class="wr-count wr-in d2">${w.listeningAge}</div><div class="wr-title wr-in d2">${esc(t('wrAge'))}</div><div class="wr-note wr-in d3">${esc(t('wrAgeHint'))}</div>`);
-  if (w.club) add('club', `<div class="wr-sub wr-in">${esc(t('wrClubIntro'))}</div><div class="wr-badge wr-pop d2">${icon(w.club.startsWith('night') ? 'moon' : 'sparkle')}</div><div class="wr-title wr-in d3">${esc(t('wrClub_' + w.club))}</div><div class="wr-note wr-in d4">${esc(t('wrClubHint_' + w.club))}</div>`);
-  add('summary', summaryHtml(w, songs, artists, name));
+  if (w.listeningAge) {
+    const prev = w.listeningAgePrev;
+    const quiz = prev
+      ? `<div class="wr-q1"><div class="wr-k">${esc(t('wrAgeLast'))}</div><div class="wr-num">${prev}</div><div class="wr-ask"><div class="wr-p">${esc(t('wrAgeThis'))}</div><button data-wrage="-1">${esc(t('wrYounger'))}</button><button data-wrage="0">${esc(t('wrSame'))}</button><button data-wrage="1">${esc(t('wrOlder'))}</button></div></div><div class="wr-q2"><div class="wr-h3" data-wrverdict></div></div>`
+      : `<div class="wr-q1"><div class="wr-h3">${esc(t('wrAgeNew'))}</div><div class="wr-p">${esc(t('wrAgeFind'))}</div><div class="wr-ask"><button data-wrage="x">${esc(t('wrReveal'))}</button></div></div>`;
+    const was = prev ? (w.listeningAge === prev ? t('wrAgeSameDay') : t(w.listeningAge < prev ? 'wrAgeYounger' : 'wrAgeOlder', { n: Math.abs(w.listeningAge - prev) })) : t('wrAgeIs');
+    add({
+      key: 'age', accent: 'lav', fx: 'arcs', quiz: true,
+      truth: prev ? Math.sign(w.listeningAge - prev) : null,
+      html: `<div class="wr-mid">${quiz}<div class="wr-q3"><div class="wr-k">${esc(was)}</div><div class="wr-num">${w.listeningAge}</div><div class="wr-p">${esc(t('wrAgeHint'))}</div></div></div>`,
+      card: { kicker: t('wrAgeIntro'), big: String(w.listeningAge), sub: t('wrAgeHint') }
+    });
+  }
+  add({
+    key: 'summary', accent: 'lav', fx: 'arcs', summary: true,
+    html: summaryHtml(w, songs, artists, genres),
+    card: null
+  });
   return out;
 }
 
-function summaryHtml(w, songs, artists, name) {
-  const pic = art(trackOf(artists[0]?.song)) || art(songs[0]?.tr);
-  return `<div class="wr-card wr-pop">
-    ${pic ? `<div class="wr-card-top">${img(pic, 'wr-card-pic')}</div>` : ''}
+function rows(list) {
+  return `<ol class="wr-rows">${list
+    .map(
+      (r, i) => `<li class="wr-in d${i + 1}" data-wrrow="${i}"><span class="wr-rn">${i + 1}</span>${r.pic !== undefined ? img(r.pic, 'wr-rpic') : ''}<span class="wr-rt"><b>${esc(r.title)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}<em>${esc(t('wrTapTracks'))}</em></span>${r.play ? `<span class="wr-rp">${icon('play')}</span><span class="wr-eq"><i></i><i></i><i></i></span>` : ''}</li>`
+    )
+    .join('')}</ol>`;
+}
+
+function tradingCard(a, i) {
+  return `<div class="wr-tc" style="--i:${i}"><div class="wr-tc-in"><div class="wr-tc-top"><span>#${i + 1}</span><span>${esc(t('wrTopArtistShort'))}</span></div>${img(art(a.tr), 'wr-tc-pic')}<div class="wr-tc-name">${esc(a.name)}</div><div class="wr-tc-stats"><span><small>${esc(t('wrMinutes'))}</small><b>${num(a.minutes)}</b></span><span><small>${esc(t('wrPlays'))}</small><b>${num(a.plays)}</b></span></div><div class="wr-tc-foot">${esc(t('wrSince', { date: fmtDate(a.first) }))}</div></div></div>`;
+}
+
+function summaryHtml(w, songs, artists, genres) {
+  const pic = art(artists[0]?.tr) || art(songs[0]?.tr);
+  return `<div class="wr-mid"><div class="wr-card wr-pop">
+    <div class="wr-card-head">${img(pic, 'wr-card-pic')}<div class="wr-card-year">${esc(w.year)}<br>Wrapped</div></div>
     <div class="wr-card-cols">
       <div><small>${esc(t('wrTopArtists'))}</small><ol>${artists.map((a) => `<li>${esc(a.name)}</li>`).join('')}</ol></div>
       <div><small>${esc(t('wrTopSongs'))}</small><ol>${songs.map((s) => `<li>${esc(s.tr.title)}</li>`).join('')}</ol></div>
     </div>
     <div class="wr-card-cols">
       <div><small>${esc(t('wrMinutes'))}</small><b>${num(w.minutes)}</b></div>
-      <div><small>${esc(t('wrTopGenre'))}</small><b>${esc(w.genres?.[0] ? t('g_' + w.genres[0].key) : '–')}</b></div>
+      <div><small>${esc(t('wrTopGenre'))}</small><b>${esc(genres[0]?.name || '–')}</b></div>
     </div>
-    <div class="wr-card-foot"><img src="wordmark.svg" alt="Streyn"><span>${esc(t('wrCardFoot', { year: w.year }))}</span></div>
-  </div>
-  <div class="wr-actions"><button class="wr-btn" data-wrshare>${icon('share')}${esc(t('wrShare'))}</button><button class="wr-btn ghost" data-wrplay>${icon('play')}${esc(t('wrPlayTop'))}</button></div>`;
+    <div class="wr-card-foot"><img src="wordmark.svg" alt="Streyn"></div>
+  </div><button class="wr-ghost wr-in d2" data-wrplay>${icon('play')}${esc(t('wrPlayTop'))}</button></div>`;
 }
 
-// ---------- the share picture (1080 × 1920, like a story) ----------
+// ---------- share pictures (1080 × 1920, a story) ----------
 function loadImg(url) {
   return new Promise((res) => {
     if (!url) return res(null);
@@ -122,85 +191,194 @@ function loadImg(url) {
     i.onload = () => res(i);
     i.onerror = () => res(null);
     // pictures from other sites go through the own server, otherwise the canvas can't be saved
-    const same = url.startsWith(conn.server || location.origin) || url.startsWith('data:');
+    const same = url.startsWith(conn.server || location.origin) || url.startsWith('data:') || url.startsWith(location.origin);
     i.src = same ? url : `${conn.server}/api/imgproxy?u=${encodeURIComponent(url)}&t=${encodeURIComponent(conn.token || '')}`;
   });
 }
-function fitText(ctx, s, max) {
-  s = String(s || '');
-  if (ctx.measureText(s).width <= max) return s;
-  while (s.length > 1 && ctx.measureText(s + '…').width > max) s = s.slice(0, -1);
+function fit(x, s, max) {
+  s = String(s ?? '');
+  if (x.measureText(s).width <= max) return s;
+  while (s.length > 1 && x.measureText(s + '…').width > max) s = s.slice(0, -1);
   return s + '…';
 }
-async function shareCard(w, songs, artists) {
+function wrapLines(x, s, max, maxLines) {
+  const words = String(s ?? '').split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const wd of words) {
+    const test = line ? line + ' ' + wd : wd;
+    if (x.measureText(test).width > max && line) {
+      lines.push(line);
+      line = wd;
+    } else line = test;
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) lines.length = maxLines;
+  return lines.map((l) => fit(x, l, max));
+}
+/** Dark story background with the glowing waves in the story's colour. */
+function paintBg(x, accent) {
+  x.fillStyle = '#121212';
+  x.fillRect(0, 0, 1080, 1920);
+  x.save();
+  x.filter = 'blur(26px)';
+  const bands = [ACCENTS.lav, ACCENTS.lime, '#5b4bd8', accent];
+  for (const [cy, dir] of [[-260, 1], [2180, -1]]) {
+    for (let r = 1300, i = 0; r > 250; r -= 120, i++) {
+      x.strokeStyle = bands[i % bands.length];
+      x.globalAlpha = 0.55;
+      x.lineWidth = 46;
+      x.beginPath();
+      x.ellipse(540, cy, r, r * 0.55, 0, dir > 0 ? 0 : Math.PI, dir > 0 ? Math.PI : Math.PI * 2);
+      x.stroke();
+    }
+  }
+  x.restore();
+  // keep the middle calm for the text
+  const g = x.createLinearGradient(0, 0, 0, 1920);
+  g.addColorStop(0.18, 'rgba(18,18,18,0)');
+  g.addColorStop(0.38, 'rgba(18,18,18,.9)');
+  g.addColorStop(0.62, 'rgba(18,18,18,.9)');
+  g.addColorStop(0.82, 'rgba(18,18,18,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 1080, 1920);
+}
+async function storyCard(s, w, name) {
+  try {
+    await document.fonts.load(`800 80px ${FONT}`);
+  } catch {}
   const c = document.createElement('canvas');
   c.width = 1080;
   c.height = 1920;
   const x = c.getContext('2d');
-  const [bg, fg] = PALETTE[(w.year * 3) % PALETTE.length];
-  x.fillStyle = bg;
-  x.fillRect(0, 0, 1080, 1920);
-  // a few big circles like on the slides
-  x.globalAlpha = 0.35;
-  x.fillStyle = fg;
-  [[120, 260, 260], [980, 520, 200], [900, 1700, 320]].forEach(([cx, cy, r]) => {
-    x.beginPath();
-    x.arc(cx, cy, r, 0, Math.PI * 2);
-    x.fill();
-  });
-  x.globalAlpha = 1;
-  const pic = await loadImg(art(trackOf(artists[0]?.song)) || art(songs[0]?.tr));
+  const accent = ACCENTS[s.accent] || ACCENTS.lav;
+  paintBg(x, accent);
+  x.textAlign = 'center';
+  let y = 560;
+  const pic = await loadImg(s.card.pic);
+  if (pic) {
+    const size = 520;
+    x.save();
+    x.shadowColor = accent;
+    x.shadowBlur = 80;
+    if (s.card.round) {
+      x.beginPath();
+      x.arc(540, 330 + size / 2, size / 2, 0, Math.PI * 2);
+      x.clip();
+    }
+    x.drawImage(pic, 540 - size / 2, 330, size, size);
+    x.restore();
+    y = 330 + size + 110;
+  }
+  if (s.card.kicker) {
+    x.fillStyle = accent;
+    x.font = `700 46px ${FONT}`;
+    x.fillText(fit(x, s.card.kicker, 900), 540, y);
+    y += 60;
+  }
+  if (s.card.big) {
+    x.fillStyle = accent;
+    x.font = `800 ${pic ? 84 : 150}px ${FONT}`;
+    for (const l of wrapLines(x, s.card.big, 940, 3)) {
+      y += pic ? 100 : 170;
+      x.fillText(l, 540, y);
+    }
+  }
+  if (s.card.sub) {
+    x.fillStyle = '#fff';
+    x.font = `600 40px ${FONT}`;
+    for (const l of wrapLines(x, s.card.sub, 900, 4)) {
+      y += 64;
+      x.fillText(l, 540, y);
+    }
+  }
+  if (s.card.list) {
+    x.textAlign = 'left';
+    y += 50;
+    s.card.list.slice(0, 5).forEach((l, i) => {
+      y += 110;
+      x.fillStyle = '#fff';
+      x.font = `600 44px ${FONT}`;
+      x.fillText(String(i + 1), 120, y);
+      x.fillStyle = accent;
+      x.font = `800 60px ${FONT}`;
+      x.fillText(fit(x, l, 780), 190, y);
+      x.fillStyle = accent;
+      x.globalAlpha = 0.5;
+      x.fillRect(120, y + 36, 840, 3);
+      x.globalAlpha = 1;
+    });
+  }
+  await footer(x, w);
+  return c;
+}
+async function footer(x, w) {
+  const logo = await loadImg(new URL('wordmark.svg', location.href).href);
+  x.textAlign = 'center';
+  if (logo) {
+    x.save();
+    x.filter = 'invert(1)';
+    const lw = 230, lh = (230 * logo.height) / logo.width || 60;
+    x.drawImage(logo, 540 - lw / 2, 1740, lw, lh);
+    x.restore();
+  }
+  x.fillStyle = 'rgba(255,255,255,.7)';
+  x.font = `600 30px ${FONT}`;
+  x.fillText(`${w.year} Wrapped`, 540, 1850);
+}
+async function summaryCard(w, songs, artists, genres) {
+  try {
+    await document.fonts.load(`800 80px ${FONT}`);
+  } catch {}
+  const c = document.createElement('canvas');
+  c.width = 1080;
+  c.height = 1920;
+  const x = c.getContext('2d');
+  paintBg(x, ACCENTS.lav);
+  const pic = await loadImg(art(artists[0]?.tr) || art(songs[0]?.tr));
   if (pic) {
     x.save();
-    x.shadowColor = 'rgba(0,0,0,.35)';
-    x.shadowBlur = 40;
-    x.fillStyle = '#000';
-    x.fillRect(240, 140, 600, 600);
+    x.shadowColor = ACCENTS.lav;
+    x.shadowBlur = 70;
+    x.drawImage(pic, 90, 170, 520, 520);
     x.restore();
-    x.drawImage(pic, 240, 140, 600, 600);
   }
-  const ink = dark(bg) ? '#fff' : '#000';
-  x.fillStyle = ink;
+  x.fillStyle = ACCENTS.lav;
+  x.font = `800 96px ${FONT}`;
+  x.fillText(String(w.year), 660, 560);
+  x.fillText('Wrapped', 660, 670);
   const col = (title, items, left) => {
-    x.font = '700 34px system-ui, sans-serif';
-    x.globalAlpha = 0.75;
-    x.fillText(title, left, 860);
-    x.globalAlpha = 1;
-    x.font = '800 44px system-ui, sans-serif';
-    items.slice(0, 5).forEach((s, i) => x.fillText(fitText(x, `${i + 1} ${s}`, 440), left, 940 + i * 72));
+    x.fillStyle = 'rgba(255,255,255,.7)';
+    x.font = `600 34px ${FONT}`;
+    x.fillText(title, left, 820);
+    x.fillStyle = '#fff';
+    x.font = `800 42px ${FONT}`;
+    items.slice(0, 5).forEach((s, i) => x.fillText(fit(x, `${i + 1} ${s}`, 430), left, 900 + i * 72));
   };
   col(t('wrTopArtists'), artists.map((a) => a.name), 90);
   col(t('wrTopSongs'), songs.map((s) => s.tr.title), 570);
-  x.font = '700 34px system-ui, sans-serif';
-  x.globalAlpha = 0.75;
-  x.fillText(t('wrMinutes'), 90, 1390);
-  x.fillText(t('wrTopGenre'), 570, 1390);
-  x.globalAlpha = 1;
-  x.font = '900 92px system-ui, sans-serif';
-  x.fillText(num(w.minutes), 90, 1490);
-  x.font = '900 64px system-ui, sans-serif';
-  x.fillText(fitText(x, w.genres?.[0] ? t('g_' + w.genres[0].key) : '–', 440), 570, 1480);
-  const logo = await loadImg(new URL('wordmark.svg', location.href).href);
-  if (logo) {
-    if (dark(bg)) x.filter = 'invert(1)';
-    x.drawImage(logo, 90, 1700, 260, (260 * logo.height) / logo.width || 70);
-    x.filter = 'none';
-  }
-  x.font = '700 38px system-ui, sans-serif';
-  x.textAlign = 'right';
-  x.fillText(t('wrCardFoot', { year: w.year }), 990, 1750);
+  x.fillStyle = 'rgba(255,255,255,.7)';
+  x.font = `600 34px ${FONT}`;
+  x.fillText(t('wrMinutes'), 90, 1350);
+  x.fillText(t('wrTopGenre'), 570, 1350);
+  x.fillStyle = ACCENTS.lime;
+  x.font = `800 84px ${FONT}`;
+  x.fillText(num(w.minutes), 90, 1450);
+  x.font = `800 54px ${FONT}`;
+  x.fillText(fit(x, genres[0]?.name || '–', 430), 570, 1440);
+  await footer(x, w);
   return c;
 }
 
 // ---------- the story ----------
-/** Opens the story for a year. ctx: { player, toast, playList(tracks), onClose(), name } */
+/** Opens the story for a year. ctx: { player, toast, playList(tracks), onClose(), name, sound } */
 export async function openWrapped(year, ctx) {
   document.querySelector('.wr')?.remove();
   const box = document.createElement('div');
   box.className = 'wr loading';
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', 'Streyn Wrapped');
-  box.innerHTML = `<div class="wr-load"><img src="wordmark.svg" alt=""><i></i></div>`;
+  box.innerHTML = `<div class="wr-load">${fx('arcs')}<i></i></div>`;
   document.body.appendChild(box);
   let w;
   try {
@@ -211,114 +389,202 @@ export async function openWrapped(year, ctx) {
     ctx.onClose?.();
     return;
   }
-  const list = slides(w, ctx.name || '');
+  const list = stories(w, ctx.name || '');
   const songs = (w.topSongs || []).map((s) => ({ tr: trackOf(s) })).filter((s) => s.tr);
-  const artists = w.topArtists || [];
+  const artists = (w.topArtists || []).map((a) => ({ ...a, tr: trackOf(a.song) }));
+  const genres = (w.genres || []).map((g) => ({ ...g, name: t('g_' + g.key) }));
   box.classList.remove('loading');
-  box.innerHTML = `<div class="wr-bars-top">${list.map(() => '<i><b></b></i>').join('')}</div>
-    <div class="wr-head"><span class="wr-brand"><img src="wordmark.svg" alt="Streyn"></span><button class="wr-ic" data-wrpause aria-label="${esc(t('pause'))}">${icon('pause')}</button><button class="wr-ic" data-wrsound aria-label="${esc(t('wrSound'))}">${icon('volume')}</button><button class="wr-ic" data-wrclose aria-label="${esc(t('close'))}">${icon('close')}</button></div>
+  box.innerHTML = `<div class="wr-back-fx">${fx('arcs')}</div><div class="wr-phone">
+    <div class="wr-head"><button class="wr-ic" data-wrprev aria-label="${esc(t('back'))}">${icon('back')}</button><div class="wr-now"><img class="wr-logo" src="logo.svg" alt=""><span class="wr-pill" hidden><span class="wr-eq on"><i></i><i></i><i></i></span><b></b><span></span></span></div><button class="wr-ic" data-wrsound aria-label="${esc(t('wrSound'))}">${icon('volume')}</button><button class="wr-ic" data-wrclose aria-label="${esc(t('close'))}">${icon('close')}</button></div>
     <div class="wr-stage"></div>
-    <button class="wr-tap prev" aria-label="${esc(t('back'))}"></button><button class="wr-tap next" aria-label="${esc(t('next'))}"></button>`;
+    <button class="wr-tap prev" aria-label="${esc(t('back'))}"></button><button class="wr-tap next" aria-label="${esc(t('next'))}"></button>
+    <div class="wr-foot"><div class="wr-next"><small>${esc(t('next'))}</small><button class="wr-ic round" data-wrnext aria-label="${esc(t('next'))}">${icon('down')}</button></div><button class="wr-share" data-wrshare>${esc(t('wrShareStory'))}</button></div>
+  </div>`;
   const stage = box.querySelector('.wr-stage');
-  const bars = [...box.querySelectorAll('.wr-bars-top i')];
-  let at = -1, paused = false, timer = 0, left = SLIDE_MS, started = 0, sound = ctx.sound !== false;
-  // the music behind the story: the own top songs, like the original
-  const startMusic = () => {
-    if (!sound || !songs.length) return;
+  const pill = box.querySelector('.wr-pill');
+  let at = -1, sound = ctx.sound !== false, busy = false, phaseT = 0;
+  const playSong = (tr) => {
+    if (!sound || !tr) return;
+    const cur = ctx.player?.current;
+    if (cur && cur.id === tr.id && ctx.player.playing) return;
     try {
-      ctx.playList?.(songs.map((s) => s.tr));
+      ctx.playList?.([tr, ...songs.map((s) => s.tr).filter((s) => s.id !== tr.id)]);
     } catch {}
   };
+  // the little "now playing" pill in the middle of the top bar, like the original
+  const nowTimer = setInterval(() => {
+    const cur = ctx.player?.current;
+    const on = !!(cur && ctx.player.playing);
+    pill.hidden = !on;
+    box.querySelector('.wr-logo').hidden = on;
+    if (on) {
+      pill.querySelector('b').textContent = cur.title || '';
+      pill.querySelector('span:last-child').textContent = cur.artist || '';
+    }
+  }, 600);
   const countUp = (el) => {
     const to = Number(el.dataset.count) || 0;
     const t0 = performance.now();
     const step = (now) => {
-      const p = Math.min(1, (now - t0) / 1400);
+      const p = Math.min(1, (now - t0) / 1600);
       el.textContent = num(Math.round(to * (1 - Math.pow(1 - p, 3))));
       if (p < 1 && el.isConnected) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   };
-  const arm = (ms) => {
-    clearTimeout(timer);
-    started = performance.now();
-    left = ms;
-    if (list[at].key !== 'summary') timer = setTimeout(() => show(at + 1), ms);
-  };
-  const show = (i) => {
-    if (i < 0) i = 0;
-    if (i >= list.length) return close();
+  const show = (i, dir = 1) => {
+    if (i < 0) return close();
+    if (i >= list.length || busy || i === at) return;
+    const s = list[i];
     at = i;
-    const [bg, fg] = PALETTE[i % PALETTE.length];
-    box.style.setProperty('--wr-bg', bg);
-    box.style.setProperty('--wr-fg', fg);
-    box.classList.toggle('dark', dark(bg));
-    box.dataset.slide = list[i].key;
-    stage.innerHTML = `${shapes(i)}<div class="wr-slide">${list[i].html}</div>`;
-    stage.querySelectorAll('[data-count]').forEach(countUp);
-    bars.forEach((b, n) => {
-      b.className = n < i ? 'done' : n === i ? 'on' : '';
-      b.style.setProperty('--dur', SLIDE_MS + 'ms');
-    });
-    box.classList.toggle('paused', paused);
-    arm(SLIDE_MS);
+    clearTimeout(phaseT);
+    box.style.setProperty('--wr-acc', ACCENTS[s.accent] || ACCENTS.lav);
+    box.dataset.story = s.key;
+    box.querySelector('.wr-back-fx').firstElementChild.className = 'wr-fx ' + s.fx;
+    const el = document.createElement('div');
+    el.className = `wr-story in${dir > 0 ? '' : ' rev'}`;
+    el.innerHTML = fx(s.fx) + `<div class="wr-body">${s.html}</div>`;
+    const old = stage.querySelector('.wr-story:not(.out)');
+    if (old) {
+      old.classList.add('out');
+      if (dir < 0) old.classList.add('rev');
+      busy = true;
+      setTimeout(() => {
+        old.remove();
+        busy = false;
+      }, 520);
+    }
+    stage.appendChild(el);
+    el.querySelectorAll('[data-count]').forEach(countUp);
+    box.querySelector('.wr-share').hidden = !s.card && !s.summary;
+    box.querySelector('.wr-next').style.visibility = i === list.length - 1 ? 'hidden' : '';
+    if (s.rows) el.querySelector('[data-wrrow="0"]')?.classList.add('on');
+    if (s.phased) phaseT = setTimeout(() => el.classList.add('phase2'), 2600);
+    if (s.key === 'artists') deck(el);
+    if (s.key === 'crate') crate(el);
+    playSong(s.music);
   };
-  const pause = (on) => {
-    if (on === paused) return;
-    paused = on;
-    box.classList.toggle('paused', on);
-    box.querySelector('[data-wrpause]').innerHTML = icon(on ? 'play' : 'pause');
-    if (on) {
-      clearTimeout(timer);
-      left -= performance.now() - started;
-    } else arm(Math.max(300, left));
+  // the artist trading cards: they fan out one after another, a tap turns to the next
+  const deck = (el) => {
+    const cards = [...el.querySelectorAll('.wr-tc')];
+    let k = 0;
+    const turn = () => {
+      if (!el.isConnected) return;
+      const top = cards[cards.length - 1 - k];
+      if (!top) return;
+      top.classList.add('gone');
+      k++;
+      if (k < cards.length - 1) phaseT = setTimeout(turn, 1900);
+    };
+    phaseT = setTimeout(turn, 1400);
+    el.querySelector('.wr-deck').addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearTimeout(phaseT);
+      if (k >= cards.length - 1) {
+        cards.forEach((c) => c.classList.remove('gone'));
+        k = 0;
+      } else turn();
+    });
+  };
+  // the record crate: flick through the albums
+  const crate = (el) => {
+    const c = el.querySelector('.wr-crate');
+    let k = 0;
+    const recs = () => [...c.querySelectorAll('.wr-rec')].sort((a, b) => Number(a.style.getPropertyValue('--i')) - Number(b.style.getPropertyValue('--i')));
+    const flick = () => {
+      const all = recs();
+      const first = all[0];
+      if (!first) return;
+      first.classList.add('flick');
+      setTimeout(() => {
+        first.classList.remove('flick');
+        all.forEach((r, n) => r.style.setProperty('--i', n === 0 ? all.length - 2 : n - 1));
+      }, 380);
+      k++;
+    };
+    c.addEventListener('click', (e) => {
+      e.stopPropagation();
+      flick();
+    });
+    let sx = 0;
+    c.addEventListener('pointerdown', (e) => (sx = e.clientX));
+    c.addEventListener('pointerup', (e) => Math.abs(e.clientX - sx) > 40 && (e.stopPropagation(), flick()));
+    phaseT = setTimeout(function auto() {
+      if (!c.isConnected || k > 5) return;
+      flick();
+      phaseT = setTimeout(auto, 1500);
+    }, 1600);
   };
   const close = () => {
-    clearTimeout(timer);
+    clearTimeout(phaseT);
+    clearInterval(nowTimer);
     removeEventListener('keydown', onKey, true);
     box.classList.add('out');
-    setTimeout(() => box.remove(), 250);
+    setTimeout(() => box.remove(), 300);
     ctx.onClose?.();
   };
   const onKey = (e) => {
     if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowRight') show(at + 1);
-    else if (e.key === 'ArrowLeft') show(at - 1);
-    else if (e.key === ' ') pause(!paused);
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') show(at + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') show(at - 1, -1);
     else return;
     e.preventDefault();
     e.stopPropagation();
   };
   addEventListener('keydown', onKey, true);
-  // tap = next/back, hold = pause while held, swipe down = close
-  let downAt = 0, downY = 0, held = false, holdT = 0;
+  // swipe up = next, swipe down = back, tap left/right
+  let sy = 0, sxp = 0;
   box.addEventListener('pointerdown', (e) => {
-    if (!e.target.closest('.wr-tap')) return;
-    downAt = performance.now();
-    downY = e.clientY;
-    held = false;
-    holdT = setTimeout(() => {
-      held = true;
-      pause(true);
-    }, 220);
+    sy = e.clientY;
+    sxp = e.clientX;
   });
   box.addEventListener('pointerup', (e) => {
-    clearTimeout(holdT);
-    if (!downAt) return;
-    downAt = 0;
-    if (e.clientY - downY > 120) return close();
-    if (held) return pause(false);
-    const tap = e.target.closest('.wr-tap');
-    if (tap) show(at + (tap.classList.contains('prev') ? -1 : 1));
+    const dy = e.clientY - sy;
+    if (Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(e.clientX - sxp)) {
+      e.preventDefault();
+      show(dy < 0 ? at + 1 : at - 1, dy < 0 ? 1 : -1);
+      sy = -1e9;
+    }
   });
   box.addEventListener('click', async (e) => {
+    if (Math.abs(e.clientY - sy) > 70 && sy > -1e8) return;
     if (e.target.closest('[data-wrclose]')) return close();
-    if (e.target.closest('[data-wrpause]')) return pause(!paused);
+    if (e.target.closest('[data-wrprev]')) return show(at - 1, -1);
+    if (e.target.closest('[data-wrnext]')) return show(at + 1);
     if (e.target.closest('[data-wrsound]')) {
       sound = !sound;
       e.target.closest('[data-wrsound]').innerHTML = icon(sound ? 'volume' : 'mute');
-      if (sound) startMusic();
-      else ctx.player?.playing && ctx.player.toggle?.();
+      if (sound) playSong(list[at]?.music || songs[0]?.tr);
+      else if (ctx.player?.playing) ctx.player.toggle?.();
+      return;
+    }
+    const row = e.target.closest('[data-wrrow]');
+    if (row) {
+      const s = list[at];
+      row.parentElement.querySelectorAll('.on').forEach((r) => r.classList.remove('on'));
+      row.classList.add('on');
+      // every row its own colour, like the original
+      const acc = ['coral', 'lime', 'lav', 'sky', 'coral'][Number(row.dataset.wrrow) % 5];
+      box.style.setProperty('--wr-acc', ACCENTS[acc]);
+      const tr = s.rows?.[Number(row.dataset.wrrow)];
+      if (tr) {
+        if (!sound) {
+          sound = true;
+          box.querySelector('[data-wrsound]').innerHTML = icon('volume');
+        }
+        playSong(tr);
+      }
+      return;
+    }
+    const age = e.target.closest('[data-wrage]');
+    if (age) {
+      const s = list[at];
+      const st = stage.querySelector('.wr-story:not(.out)');
+      if (age.dataset.wrage === 'x') return st.classList.add('q3');
+      const right = Number(age.dataset.wrage) === s.truth;
+      st.querySelector('[data-wrverdict]').textContent = t(right ? 'wrRight' : 'wrNotQuite');
+      st.classList.add('q2');
+      phaseT = setTimeout(() => st.classList.add('q3'), 1500);
       return;
     }
     if (e.target.closest('[data-wrplay]')) return songs.length && ctx.playList?.(songs.map((s) => s.tr));
@@ -326,20 +592,27 @@ export async function openWrapped(year, ctx) {
     if (sh) {
       sh.disabled = true;
       try {
-        await sharePicture(await shareCard(w, songs, artists), w.year, ctx);
+        const s = list[at];
+        const c = s.summary ? await summaryCard(w, songs, artists, genres) : await storyCard(s, w, ctx.name || '');
+        await sharePicture(c, w.year, s.key, ctx);
       } catch {
         ctx.toast?.(t('wrError'));
       }
       sh.disabled = false;
+      return;
+    }
+    const tap = e.target.closest('.wr-tap');
+    if (tap) {
+      if (list[at]?.quiz && !stage.querySelector('.wr-story:not(.out)')?.classList.contains('q3')) return;
+      show(at + (tap.classList.contains('prev') ? -1 : 1), tap.classList.contains('prev') ? -1 : 1);
     }
   });
-  startMusic();
   show(0);
 }
 
-async function sharePicture(canvas, year, ctx) {
-  const name = `streyn-wrapped-${year}.png`;
-  const title = t('wrCardFoot', { year });
+async function sharePicture(canvas, year, key, ctx) {
+  const name = `streyn-wrapped-${year}-${key}.png`;
+  const title = `${year} Wrapped`;
   if (window.MusikAndroid?.shareImage) return window.MusikAndroid.shareImage(canvas.toDataURL('image/png').split(',')[1], title);
   const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
   const file = new File([blob], name, { type: 'image/png' });
