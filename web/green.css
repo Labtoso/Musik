@@ -292,7 +292,7 @@
 
   /* title bar of the desktop app */
   [data-theme='green'].frameless { --tb: 64px; }
-  [data-theme='green'] .titlebar { background: #000; grid-template-columns: minmax(0, 1fr) minmax(0, 474px) minmax(0, 1fr); gap: 8px; }
+  [data-theme='green'] .titlebar { background: var(--g-base); grid-template-columns: minmax(0, 1fr) minmax(0, 474px) minmax(0, 1fr); gap: 8px; }
   [data-theme='green'] .tb-left { padding-left: 24px; gap: 8px; }
   [data-theme='green'] .tb-logo { width: 32px; height: 32px; margin-right: 16px; }
   [data-theme='green'] .tb-btn { width: 32px; height: 32px; background: transparent; color: var(--g-sub); }
@@ -369,10 +369,11 @@
   [data-theme='green'] .controls { gap: 8px; padding-top: 4px; }
   [data-theme='green'] .buttons { gap: 8px; }
   [data-theme='green'] .buttons .icon-btn { width: 32px; height: 32px; position: relative; }
-  [data-theme='green'] .buttons .icon-btn .ic { width: 16px; height: 16px; }
+  /* our icons sit on a 24 grid with ~4 units air, so 24px draws a 16px glyph like the original */
+  [data-theme='green'] .buttons .icon-btn .ic { width: 24px; height: 24px; stroke-width: 1.6; }
   [data-theme='green'] .buttons > .icon-btn:first-child { margin-right: 0; }
   [data-theme='green'] .player .playpause { width: 32px; height: 32px; margin: 0 8px; }
-  [data-theme='green'] .player .playpause .ic { width: 16px; height: 16px; }
+  [data-theme='green'] .player .playpause .ic { width: 24px; height: 24px; stroke-width: 1.6; }
   /* shuffle and repeat when on: green with a dot under them */
   [data-theme='green'] .buttons .icon-btn.on::after, [data-theme='green'] .extra .icon-btn.on::after {
     content: ''; position: absolute; left: 50%; bottom: 0; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor;
@@ -383,7 +384,7 @@
   [data-theme='green'] .timeline .t-dur { text-align: left; }
   [data-theme='green'] .extra { gap: 0; padding-right: 8px; }
   [data-theme='green'] .extra .icon-btn { width: 32px; height: 32px; position: relative; }
-  [data-theme='green'] .extra .icon-btn .ic { width: 16px; height: 16px; }
+  [data-theme='green'] .extra .icon-btn .ic { width: 24px; height: 24px; stroke-width: 1.6; }
   [data-theme='green'] .vol { max-width: 93px; margin-left: 4px; }
 
   /* song table */
@@ -578,7 +579,7 @@
 .gdesk .fs { top: var(--tb); height: auto; }
 
 /* ---- title bar ---- */
-.gdesk .titlebar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; background: #000; }
+.gdesk .titlebar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; background: var(--g-base); }
 .gdesk .tb-left { padding-left: 8px; gap: 0; }
 .gdesk .tb-more { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--g-sub); margin-right: 8px; }
 .gdesk .tb-more:hover, .gdesk .tb-more.open { color: #fff; }
