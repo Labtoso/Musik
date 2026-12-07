@@ -91,8 +91,12 @@ class MainActivity : ComponentActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    private val notice: (String) -> Unit = { m -> emit(JSONObject().put("type", "error").put("message", m)) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // songs the player skipped because they are nowhere to be found: the page shows a short message
+        PlaybackService.onNotice = notice
         // edge to edge like Spotify: the page runs behind the status bar and the gesture bar, no black strips.
         // The page keeps its text clear of them with --safe-t / --safe-b (set below from the real insets).
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -585,9 +589,8 @@ class MainActivity : ComponentActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
             // the service tries again or moves on by itself (also while this screen is gone); only tell the page
-            // a song the server cannot find anywhere is skipped right away; the page says so in words
-            val msg = if (PlaybackService.isMissing(error)) "song_not_on_ytm" else error.errorCodeName
-            emit(JSONObject().put("type", "error").put("message", msg))
+            // a missing song is reported by the service itself (onNotice), as the skip clears this error
+            if (!PlaybackService.isMissing(error)) emit(JSONObject().put("type", "error").put("message", error.errorCodeName))
         }
     }
 
@@ -1103,6 +1106,8 @@ class MainActivity : ComponentActivity() {
         main.removeCallbacks(ticker)
         controller?.removeListener(playerListener)
         controller = null
+        // a newer screen may already have put its own in place
+        if (PlaybackService.onNotice === notice) PlaybackService.onNotice = null
         MediaController.releaseFuture(controllerFuture)
         // the page's renderer and memory go with the screen; nothing may call the WebView after this
         if (!pageGone) {
