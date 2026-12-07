@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111214">
+<meta name="color-scheme" content="dark">
+<style>html,body{background:#111214;color:#ececee}
+#boot{position:fixed;inset:0;display:grid;place-items:center;background:#111214;z-index:999;transition:opacity .35s}
+#boot.out{opacity:0;pointer-events:none}
+#boot .bm{grid-area:1/1;width:58px;height:58px;background:#8c6cff;-webkit-mask:url(logo.svg) center/contain no-repeat;mask:url(logo.svg) center/contain no-repeat;animation:bootp 1.4s ease-in-out infinite}
+#boot b{grid-area:1/1;width:104px;height:104px;border-radius:50%;border:3px solid rgba(255,255,255,.08);border-top-color:#8c6cff;animation:boots .9s linear infinite}
+@keyframes boots{to{transform:rotate(360deg)}}
+@keyframes bootp{50%{transform:scale(.88);opacity:.7}}
+@media (prefers-color-scheme:light){html.light #boot{background:#f5f5f7}}</style>
+<title>Streyn</title>
+<link rel="icon" href="icon.svg?v=1352" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png?v=1352" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1352">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="green.css">
+<link rel="stylesheet" href="look.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="boot" aria-hidden="true"><i class="bm"></i><b></b></div>
+<div id="toast" class="toast" role="status"></div>
+<div id="srlive" class="vh" role="status" aria-live="polite"></div>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+<script type="module" src="js/app.js" id="appjs"></script>
+<script>
+// a script that cannot be loaded or fails while starting: say so instead of spinning forever (a normal start removes #boot)
+(function () {
+  function fail() {
+    var b = document.getElementById('boot');
+    if (!b || b.dataset.failed || window.__streynUp) return;
+    b.dataset.failed = '1';
+    b.removeAttribute('aria-hidden');
+    b.setAttribute('role', 'alert');
+    b.innerHTML = '<div style="text-align:center;font:15px/1.5 system-ui,sans-serif;padding:24px"><p style="margin:0 0 14px">Streyn could not start.</p><button type="button" style="font:inherit;padding:8px 18px;border-radius:999px;border:0;background:#8c6cff;color:#fff;cursor:pointer">Reload</button></div>';
+    b.querySelector('button').onclick = function () { location.reload(); };
+  }
+  var s = document.getElementById('appjs');
+  if (s) s.addEventListener('error', fail);
+  addEventListener('error', function (e) { if (!window.__streynUp && (e.target && e.target.tagName === 'SCRIPT' || e.error)) fail(); }, true);
+})();
+</script>
+</body>
+</html>
