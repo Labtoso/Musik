@@ -729,7 +729,7 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .frameless .shell { height: calc(100dvh - var(--tb)); }
 .titlebar {
   height: var(--tb); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px) minmax(0, 1fr); align-items: center; gap: 12px;
-  padding: 0; background: #000; user-select: none; -webkit-user-select: none;
+  padding: 0; background: var(--bg); user-select: none; -webkit-user-select: none;
 }
 .tb-left, .tb-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tb-left { padding-left: 10px; }
@@ -822,6 +822,8 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 }
 /* the title bar stays reachable over every overlay */
 .titlebar { position: relative; z-index: 100; }
+/* top bar: grey normally, pure black with OLED (light mode keeps the dark bar) */
+[data-mode='light'] .titlebar { background: #000; }
 .frameless .settings, .frameless .scrim, .frameless .profile-wrap, .frameless .modal-wrap { top: var(--tb); }
 .frameless .fs { top: var(--tb); height: auto; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
