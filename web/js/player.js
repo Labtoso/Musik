@@ -130,6 +130,8 @@ class HtmlEngine extends EventTarget {
     const load = this.loadId;
     // a seek made while it waits moves the place it carries on from
     this.resumeAt = at;
+    // the broken stream reported a pause: the song still counts as playing unless the user pauses
+    if (this.want !== false) this.#emit('playing', { playing: true });
     setTimeout(() => {
       // an old timer (another song or load meanwhile) leaves the newer place alone
       if (load !== this.loadId || this.items[this.index] !== cur) return;
@@ -508,12 +510,15 @@ class HtmlEngine extends EventTarget {
   play() {
     if (this.index < 0 && this.items.length) return this.#load(0, 0, true, 'user');
     this.want = true;
+    // a resume is waiting: it starts the song at its place, not from the start of the broken stream
+    if (this.resumeAt != null) return this.#emit('playing', { playing: true });
     if (this.active) return this.active.play();
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
     this.audio.play().catch(() => {});
   }
   pause() {
     this.want = false;
+    if (this.resumeAt != null) this.#emit('playing', { playing: false });
     this.#killTail();
     if (this.active) return this.active.pause();
     this.audio.pause();
