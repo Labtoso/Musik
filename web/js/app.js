@@ -3701,7 +3701,6 @@ views.playlist = async (params, id) => {
         offBtn('pl' + pl.id, 'pl', pl.name) +
         `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon(gOn() ? 'userPlus' : 'share')}</button>` +
         (pl.mine !== false ? `<button class="icon-btn lg" data-edit="playlist:${pl.id}" title="${t('editDetails')}">${icon('edit')}</button>` : '') +
-        (pl.mine !== false && pl.tracks.length ? `<button class="icon-btn lg m-only" data-pledit="playlist:${pl.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') +
         `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>` +
         // desktop Green: Add and Name and details as chips under the toolbar, like the original
         // desktop Green: search in the playlist and the sort on the right, like the original
@@ -3854,40 +3853,78 @@ async function reorderDialog(ref) {
   // own playlists and imported playlists (songs from Spotify & co.) both have an edit mode
   const [kind, sid] = String(ref).includes(':') ? String(ref).split(':') : ['playlist', ref];
   const id = Number(sid);
-  let order, save, title = '';
+  let order, save, title = '', info, desc = '';
   if (kind === 'import') {
-    const r = await getImport(id);
+    const r = (info = await getImport(id));
+    if (r.mine === false) return;
     title = r.name;
+    desc = r.meta?.description || '';
     order = r.items.map((it) => {
       const cid = it.local ? it.local.id : 'ro:' + it.pos;
       if (!it.local && it.cover) extCovers.set(cid, it.cover);
       return { cid, title: it.local?.title || it.title, artist: it.local ? artistName(it.local) : it.artist, item: it };
     });
-    save = () => put('/api/imports/' + id, { items: order.map(({ item: it }) => ({ source: it.source, ext_id: it.ext_id, title: it.title, artist: it.artist, album: it.album, duration: it.duration, cover: it.cover, url: it.url })) });
+    save = (name, description) => put('/api/imports/' + id, { name, meta: { ...(r.meta || {}), description }, items: order.map(({ item: it }) => ({ source: it.source, ext_id: it.ext_id, title: it.title, artist: it.artist, album: it.album, duration: it.duration, cover: it.cover, url: it.url })) });
   } else {
-    const pl = await get(`/api/playlists/${id}`);
+    const pl = (info = await get(`/api/playlists/${id}`));
+    if (pl.mine === false) return;
     title = pl.name;
+    desc = pl.description || '';
     order = pl.tracks.map((x) => ({ cid: x.id, title: x.title, artist: artistName(x), id: x.id }));
-    save = () => put(`/api/playlists/${id}`, { trackIds: order.map((x) => x.id) });
+    save = (name, description) => put(`/api/playlists/${id}`, { name, description, trackIds: order.map((x) => x.id) });
   }
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
   let shown = order; // the order the rows on screen were drawn in
   let folding = 0; // rows still folding away: dragging waits for them
   const rows = () => (shown = order.slice()).map((x, i) => `<div class="ro-row" data-ri="${i}"><button class="icon-btn sm ro-rm" data-rorm="${i}" title="${t('remove')}">${icon('minusCircle')}</button>${coverImg(x.cid, 'sm')}<div class="main"><div class="title">${esc(x.title)}</div><div class="sub">${esc(x.artist || '')}</div></div><span class="ro-grip" data-grip="${i}">${icon('drag')}</span></div>`).join('');
-  // like Spotify: cover and name on top (tap to change them), the songs below with minus and handle
+  // like Spotify: picture, name and description on top (changed right here), the songs below with minus and handle
   const cover = $('.detail-head .cover')?.cloneNode(true);
-  wrap.innerHTML = `<div class="modal reorder"><div class="modal-head"><button class="icon-btn" data-x>${icon('close')}</button><h2>${t('editPlaylist')}</h2><button class="btn primary sm" data-ok>${t('save')}</button></div><div class="ro-list"><button class="ro-head" data-edit="${kind}:${id}"><span class="ro-cover"></span><span class="ro-change">${t('changeImage')}</span><b class="ro-name">${esc(title)}</b></button>${rows()}</div></div>`;
-  if (cover) wrap.querySelector('.ro-cover').appendChild(cover);
+  const start = order.slice();
+  let blob = null, removeArt = false, preview = '', own = !!info.art;
+  wrap.innerHTML = `<div class="modal reorder"><div class="modal-head"><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button><h2>${t('editPlaylist')}</h2><button class="btn primary sm" data-ok>${t('save')}</button></div><div class="ro-list"><div class="ro-head"><button type="button" class="ro-cover" data-rophoto aria-label="${t('changeImage')}"></button><button type="button" class="ro-change" data-rophoto>${t('changeImage')}</button><input class="ro-name" maxlength="80" value="${esc(title)}" aria-label="${t('playlistName')}" autocomplete="off" enterkeyhint="next"><input class="ro-desc" maxlength="300" value="${esc(desc)}" placeholder="${t('addDescription')}" aria-label="${t('description')}" autocomplete="off" enterkeyhint="done"></div>${rows()}</div></div>`;
+  const coverEl = wrap.querySelector('.ro-cover');
+  if (cover) coverEl.appendChild(cover);
   document.body.appendChild(wrap);
   const list = wrap.querySelector('.ro-list');
+  const nameIn = wrap.querySelector('.ro-name'), descIn = wrap.querySelector('.ro-desc');
+  const showArt = (src) => coverEl.replaceChildren(Object.assign(document.createElement('img'), { alt: '', src }));
+  // the picture menu of "Edit details": choose a photo, make a cover, remove it
+  const photoMenu = (anchor) =>
+    menu(anchor, [
+      { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) setArt(b); } },
+      { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(nameIn.value, coverChoices(info, kind)); if (b) setArt(b); } },
+      own && {
+        label: t('removePhoto'),
+        icon: 'trash',
+        run: () => {
+          blob = null;
+          removeArt = true;
+          own = false;
+          const std = kind === 'import' ? info.cover || coverUrl(info.items?.find((x) => x.local)?.local.id || '') || info.items?.find((x) => x.cover)?.cover || '' : coverUrl(info.tracks?.[0]?.id || info.cover_id || '');
+          std ? showArt(std) : coverEl.replaceChildren(document.createRange().createContextualFragment(icon('note')));
+        }
+      }
+    ]);
+  const setArt = (b) => {
+    blob = b;
+    removeArt = false;
+    own = true;
+    if (preview) URL.revokeObjectURL(preview);
+    showArt((preview = URL.createObjectURL(b)));
+  };
+  const dirty = () => blob || removeArt || nameIn.value.trim() !== title || descIn.value.trim() !== desc.trim() || order.length !== start.length || order.some((x, i) => x !== start[i]);
+  const close = () => (closeMenu(), wrap.remove(), preview && URL.revokeObjectURL(preview));
+  nameIn.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), descIn.focus()));
+  descIn.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), descIn.blur()));
   const redraw = () => {
     list.querySelectorAll('.ro-row').forEach((r) => r.remove());
     list.insertAdjacentHTML('beforeend', rows());
   };
   wrap.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-x]')) return wrap.remove();
-    if (e.target.closest('[data-edit]')) return wrap.remove();
+    // like Spotify: leaving with changes asks first
+    if (e.target.closest('[data-x]')) return (!dirty() || (await dialog({ title: t('discardQ'), ok: t('discard'), danger: true }))) && close();
+    if (e.target.closest('[data-rophoto]')) return (e.stopPropagation(), photoMenu(coverEl));
     const rm = e.target.closest('[data-rorm]');
     if (rm) {
       // no removing while a row is dragged or still settling: the move uses the indices from its start
@@ -3906,14 +3943,25 @@ async function reorderDialog(ref) {
       }, 200);
       return;
     }
-    if (e.target.closest('[data-ok]')) {
+    const ok = e.target.closest('[data-ok]');
+    if (ok) {
+      const name = nameIn.value.trim();
+      if (!name) return nameIn.focus();
+      if (ok.disabled) return;
+      ok.disabled = true;
       try {
-        await save();
+        await save(name, descIn.value.trim());
+        if (blob) {
+          const r = await fetch(`${conn.server}/api/art/${kind}/${id}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + conn.token, 'Content-Type': 'image/jpeg' }, body: blob });
+          if (!r.ok) throw new Error('error');
+        } else if (removeArt) await del(`/api/art/${kind}/${id}`).catch(() => {});
       } catch (err) {
-        // keep the dialog and the edited order, so saving can be tried again
+        ok.disabled = false;
+        // keep the dialog and the edits, so saving can be tried again
         return toast(errorText(err));
       }
-      wrap.remove();
+      close();
+      renderSidebarPlaylists();
       render();
     }
   });
@@ -4614,7 +4662,7 @@ views.imported = async (params, id) => {
       title: r.name,
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
-      actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + (r.items.length ? `<button class="icon-btn lg m-only" data-pledit="import:${r.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
+      actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
     }) + trackList(Object.assign(tracks, { items: r.items }), { playlist: true, importId: r.id })
   );
 };
@@ -6830,6 +6878,8 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-edit]');
   if (!b) return;
   const [kind, id] = b.dataset.edit.split(':');
+  // phone: like Spotify one edit screen for picture, name, description and the songs
+  if ((kind === 'playlist' || kind === 'import') && matchMedia('(max-width: 899px)').matches) return reorderDialog(b.dataset.edit);
   editDetails(kind, id);
 });
 // ---------- one menu for playlists, imports, albums and artists: "…" button, right click, long press ----------
