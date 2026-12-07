@@ -194,7 +194,8 @@
 [data-theme='green'] .bt .cover { width: 100px; height: 100px; right: -16px; bottom: -4px; border-radius: 4px; box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.2); }
 [data-theme='green'] .browse { gap: 24px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 [data-theme='green'] .bt { height: auto; aspect-ratio: 1 / 0.6; }
-[data-theme='green'] .loading::after { background: var(--accent); }
+[data-theme='green'] .loading::before { background: var(--accent); }
+[data-theme='green'] .loading::after { border-top-color: var(--accent); }
 
 /* ---------------------------------------------------------------- song rows */
 [data-theme='green'] .tracks { gap: 0; }
