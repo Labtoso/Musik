@@ -77,33 +77,42 @@ class StreynLibrary(private val ctx: Context) {
     private fun get(path: String): Any? {
         val a = auth() ?: return null
         val origin = originFor(a)
-        fetch(origin, a.token, path)?.let { return it }
+        val first = fetch(origin, a.token, path)
+        if (first !is Failed) return first
+        // the server said no to this sign-in: no other address gets the token
+        if (first.denied) return null
         // the same request at the other address of the server; it becomes the address only once it answered
         for (other in candidates(a)) {
             if (other == origin) continue
-            fetch(other, a.token, path)?.let { r ->
+            val r = fetch(other, a.token, path)
+            if (r !is Failed) {
                 live = a.origin to other
                 return r
             }
+            if (r.denied) return null
         }
         live = null
         return null
     }
-    private fun fetch(origin: String, token: String, path: String): Any? = runCatching {
+    /** A request that did not answer; [denied] when the server turned the sign-in down (401/403). */
+    private class Failed(val denied: Boolean)
+    private fun fetch(origin: String, token: String, path: String): Any? = runCatching<Any?> {
         val c = URL(origin + path).openConnection() as HttpURLConnection
         c.connectTimeout = 6000
         c.readTimeout = 15000
         c.setRequestProperty("Authorization", "Bearer $token")
         c.setRequestProperty("Accept", "application/json")
         try {
-            if (c.responseCode !in 200..299) return@runCatching null
+            val code = c.responseCode
+            if (code == 401 || code == 403) return@runCatching Failed(true)
+            if (code !in 200..299) return@runCatching Failed(false)
             val text = c.inputStream.bufferedReader().use { it.readText() }
             val t = text.trimStart()
             if (t.startsWith("[")) JSONArray(t) else JSONObject(t)
         } finally {
             c.disconnect()
         }
-    }.getOrNull()
+    }.getOrElse { Failed(false) }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
