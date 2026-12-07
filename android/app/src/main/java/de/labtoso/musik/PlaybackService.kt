@@ -340,7 +340,13 @@ class PlaybackService : MediaLibraryService() {
             // a failed piece is asked for again several times before playback counts as broken
             .setMediaSourceFactory(
                 androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
-                    .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8))
+                    .setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8) {
+                        // a song the server cannot find (404/410) is not asked for again: it is skipped at once
+                        override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                            val code = (info.exception as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                            return if (code == 404 || code == 410) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+                        }
+                    })
             )
             .build()
         PlaybackService.player = player
@@ -629,10 +635,13 @@ class PlaybackService : MediaLibraryService() {
             errTries = 0
             errTotal = 0
         }
-        val network = error.errorCode in 2000..2999
+        // the server could not find the song anywhere (404/410): trying again changes nothing, so on to the next one at once
+        val missing = isMissing(error)
+        if (missing) onNotice?.invoke("song_not_on_ytm")
+        val network = error.errorCode in 2000..2999 && !missing
         // a song that already played and broke off mid-way (cut or mixed-up stream data, audio output
         // switched): once more from the same place too, instead of jumping to the next song
-        val midSong = p.currentPosition > 2_000 && errTries == 0
+        val midSong = !missing && p.currentPosition > 2_000 && errTries == 0
         if ((network && errTries < 3 || midSong) && errTotal < 8) {
             errTotal++
             errTries++
@@ -736,6 +745,15 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        /** The server answered that this song is nowhere to be found (404/410), so a retry cannot help. */
+        /** Tells the open app screen about a song that was skipped (the player error itself is cleared by then). */
+        @Volatile var onNotice: ((String) -> Unit)? = null
+        fun isMissing(e: androidx.media3.common.PlaybackException): Boolean {
+            if (e.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false
+            val code = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                ?: Regex("\\b(\\d{3})\\b").find(e.cause?.message ?: e.message ?: "")?.groupValues?.get(1)?.toIntOrNull()
+            return code == 404 || code == 410
+        }
         /** Audio session of the player, for the visualizer in the activity (same process). */
         @Volatile var audioSession = 0
         /** The player, so the activity can send the sound to the device picked in the app. */
