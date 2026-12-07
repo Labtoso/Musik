@@ -623,7 +623,8 @@ class PlaybackService : MediaLibraryService() {
             errItem = item
             errTries = 0
         }
-        val network = error.errorCode in 2000..2999
+        // the server could not find the song anywhere (404/410): trying again changes nothing, so on to the next one at once
+        val network = error.errorCode in 2000..2999 && !isMissing(error)
         if (network && errTries < 3) {
             errTries++
             val wait = 1_500L * errTries
@@ -726,6 +727,13 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        /** The server answered that this song is nowhere to be found (404/410), so a retry cannot help. */
+        fun isMissing(e: androidx.media3.common.PlaybackException): Boolean {
+            if (e.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false
+            val code = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                ?: Regex("\\b(\\d{3})\\b").find(e.cause?.message ?: e.message ?: "")?.groupValues?.get(1)?.toIntOrNull()
+            return code == 404 || code == 410
+        }
         /** Audio session of the player, for the visualizer in the activity (same process). */
         @Volatile var audioSession = 0
         /** The player, so the activity can send the sound to the device picked in the app. */
