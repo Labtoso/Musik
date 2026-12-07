@@ -1319,6 +1319,61 @@ async fn add_to_playlist(
     set_playlist_tracks(&mut db, id, &ids).map_err(db_err)?;
     Ok(Json(json!({ "ok": true })))
 }
+/// Which places of a list to remove for the wished `(place, entry)` pairs, like Spotify's
+/// "Remove from this playlist": the entry at its shown place, or, if the list changed since it was
+/// shown (another device, a contributor), the same entry nearest to that place. Each place once.
+pub fn pick_removals<K: PartialEq>(list: &[K], wished: &[(usize, K)]) -> Vec<usize> {
+    let mut out = std::collections::BTreeSet::new();
+    for (at, key) in wished {
+        let hit = if list.get(*at).is_some_and(|k| k == key) && !out.contains(at) {
+            Some(*at)
+        } else {
+            list.iter()
+                .enumerate()
+                .filter(|(i, k)| *k == key && !out.contains(i))
+                .min_by_key(|(i, _)| i.abs_diff(*at))
+                .map(|(i, _)| i)
+        };
+        if let Some(i) = hit {
+            out.insert(i);
+        }
+    }
+    out.into_iter().collect()
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RemoveBody {
+    items: Vec<RemoveItem>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RemoveItem {
+    pos: usize,
+    id: i64,
+}
+/// Remove single songs from a playlist (owner and contributors).
+async fn remove_from_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>, req: Request) -> R {
+    let b: RemoveBody = body_json(req).await?;
+    if b.items.is_empty() || b.items.len() > PLAYLIST_MAX {
+        return Err(ApiError::new(400, "bad_items"));
+    }
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        let (id, _, _) = edit_playlist(&db, &u, id)?;
+        let mut ids = playlist_ids(&db, id)?;
+        let wished: Vec<(usize, i64)> = b.items.iter().map(|x| (x.pos, x.id)).collect();
+        let gone = pick_removals(&ids, &wished);
+        for i in gone.iter().rev() {
+            ids.remove(*i);
+        }
+        if !gone.is_empty() {
+            set_playlist_tracks(&mut db, id, &ids).map_err(db_err)?;
+        }
+        Ok(Json(json!({ "ok": true, "removed": gone.len(), "left": ids.len() })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
+}
 async fn delete_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
     let db = st.db.lock().unwrap();
     let (id, _) = own_playlist(&db, &u, id)?;
@@ -1672,6 +1727,7 @@ pub fn router(st: St) -> Router {
                 .delete(delete_playlist),
         )
         .route("/playlists/{id}/tracks", post(add_to_playlist))
+        .route("/playlists/{id}/tracks/remove", post(remove_from_playlist))
         .route("/playlists/{id}/members/{uid}", delete(remove_member).put(set_member_role))
         .route("/events", post(events))
         .route("/history", get(history))

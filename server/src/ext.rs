@@ -1,7 +1,7 @@
 //! Other platforms: per-user source settings, imported playlists (matched against the
 //! local library), fetching public playlist data, and share links.
 use crate::api::{
-    body_json, nf, serve_cover, serve_track, set_playlist_tracks, tracks_by_ids, write_playlist_tracks,
+    body_json, nf, pick_removals, serve_cover, serve_track, set_playlist_tracks, tracks_by_ids, write_playlist_tracks,
     with_likes, ApiError, Auth, AuthQ, St, R, TRACK_COLS,
 };
 use crate::db::now_ms;
@@ -119,6 +119,7 @@ pub fn routes() -> Router<St> {
         .route("/imports/{id}/rematch", post(rematch))
         .route("/imports/{id}/store", get(store_status).post(store_start))
         .route("/imports/{id}/items", post(append_items))
+        .route("/imports/{id}/items/remove", post(remove_items))
         .route("/imports/{id}/playlist", post(import_to_playlist))
         .route("/fetch/deezer", get(fetch_deezer))
         .route("/catalog/search", get(catalog_search))
@@ -700,6 +701,65 @@ async fn append_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
     Ok(Json(json!({ "ok": true, "added": n })))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RemoveIn {
+    items: Vec<RemoveItemIn>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RemoveItemIn {
+    pos: i64,
+    ext_id: String,
+    title: String,
+}
+/// Remove single songs from an imported playlist ("Remove from this playlist"). A song is named by
+/// its place plus source id and title, so a list reordered on another device loses the right song.
+async fn remove_items(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>, req: Request) -> R {
+    let b: RemoveIn = body_json_big(req).await?;
+    if b.items.is_empty() || b.items.len() > 5000 {
+        return Err(ApiError::new(400, "bad_items"));
+    }
+    tokio::task::spawn_blocking(move || -> R {
+        let mut db = st.db.lock().unwrap();
+        own_import(&db, u.id, id)?;
+        let rows: Vec<(i64, String, String)> = {
+            let mut s = db
+                .prepare("SELECT pos, ext_id, title FROM import_items WHERE import_id = ? ORDER BY pos")
+                .map_err(crate::api::db_err)?;
+            let v = s
+                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(crate::api::db_err)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(crate::api::db_err)?;
+            v
+        };
+        let keys: Vec<(String, String)> = rows.iter().map(|(_, e, t)| (e.clone(), t.clone())).collect();
+        // the wished place as an index into the current order (or past the end when it is gone)
+        let wished: Vec<(usize, (String, String))> = b
+            .items
+            .iter()
+            .map(|x| {
+                let at = rows.iter().position(|r| r.0 == x.pos).unwrap_or(usize::MAX);
+                (at, (clip(&x.ext_id, 200), clip(&x.title, 300)))
+            })
+            .collect();
+        let gone = pick_removals(&keys, &wished);
+        let tx = db.transaction().map_err(crate::api::db_err)?;
+        for i in &gone {
+            tx.execute("DELETE FROM import_items WHERE import_id = ? AND pos = ?", params![id, rows[*i].0])
+                .map_err(crate::api::db_err)?;
+        }
+        if !gone.is_empty() {
+            tx.execute("UPDATE imports SET updated = ? WHERE id = ?", params![now_ms(), id]).map_err(crate::api::db_err)?;
+        }
+        tx.commit().map_err(crate::api::db_err)?;
+        Ok(Json(json!({ "ok": true, "removed": gone.len(), "left": rows.len() - gone.len() })))
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?
+}
+
 async fn get_import(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
     let db = st.db.lock().unwrap();
     own_import(&db, u.id, id)?;
@@ -1270,6 +1330,15 @@ fn serve_cached(file: std::path::PathBuf, ctype: String, size: u64, range: Optio
 }
 
 /// "bytes a-b/total" -> (a, b)
+/// The file size a googlevideo link names in its `clen` parameter.
+fn url_clen(u: &str) -> Option<u64> {
+    let q = u.split_once('?')?.1;
+    q.split('&').find_map(|kv| kv.strip_prefix("clen=")).and_then(|v| v.parse().ok())
+}
+/// The whole size from a `Content-Range: bytes a-b/total` header.
+fn range_total(v: &str) -> Option<u64> {
+    v.rsplit('/').next()?.trim().parse().ok()
+}
 fn parse_content_range(v: &str) -> Option<(u64, u64)> {
     let r = v.trim().strip_prefix("bytes ")?.split('/').next()?;
     let (a, b) = r.split_once('-')?;
@@ -1301,6 +1370,9 @@ fn pump(vid: &str, q: &str, first: Option<ureq::Response>, mut pos: u64, end: u6
         }
         Ok(true)
     };
+    // the size of the file the app started on: a fresh link that points to another file (other format,
+    // other client) must not continue it, its bytes at `pos` belong to other audio and the song broke off
+    let mut size: Option<u64> = first.as_ref().and_then(|r| r.header("content-range")).and_then(range_total);
     if let Some(r) = first {
         let mut rd = r.into_reader();
         match send(&mut rd, CHUNK.min(end + 1 - pos.min(end + 1)), &mut pos) {
@@ -1314,11 +1386,27 @@ fn pump(vid: &str, q: &str, first: Option<ureq::Response>, mut pos: u64, end: u6
         let to = (pos + CHUNK - 1).min(end);
         let r = (|| -> Result<ureq::Response, String> {
             let s = crate::ytdl::stream_with(vid, false)?;
-            let mut req = ureq::get(s.url_for(q));
+            // after a refresh: the link to the same file (same size, `clen`) if the new answer has one
+            let link = size
+                .and_then(|n| {
+                    std::iter::once(s.url_for(q))
+                        .chain(std::iter::once(s.url.as_str()))
+                        .chain(s.alts.iter().map(|a| a.1.as_str()))
+                        .find(|u| url_clen(u) == Some(n))
+                })
+                .unwrap_or(s.url_for(q));
+            let mut req = ureq::get(link);
             for (k, v) in &s.headers {
                 req = req.set(k, v);
             }
-            req.set("range", &format!("bytes={pos}-{to}")).call().map_err(|e| e.to_string())
+            let r = req.set("range", &format!("bytes={pos}-{to}")).call().map_err(|e| e.to_string())?;
+            let cr = r.header("content-range").unwrap_or_default();
+            let total = range_total(cr);
+            if r.status() != 206 || parse_content_range(cr).map(|x| x.0) != Some(pos) || (size.is_some() && total != size) {
+                return Err("other_file".into());
+            }
+            size = size.or(total);
+            Ok(r)
         })();
         let before = pos;
         let ok = match r {
@@ -1338,10 +1426,12 @@ fn pump(vid: &str, q: &str, first: Option<ureq::Response>, mut pos: u64, end: u6
         }
         fails += 1;
         crate::ytdl::forget(vid);
-        if fails > 3 {
+        if fails > 5 {
             tx.blocking_send(Err(std::io::Error::other("youtube_unreachable"))).ok();
             return;
         }
+        // a short break at YouTube passes: wait a little longer each time instead of giving up at once
+        std::thread::sleep(Duration::from_millis(400 * fails));
     }
 }
 
@@ -2504,6 +2594,26 @@ async fn public_cover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_sizes() {
+        assert_eq!(range_total("bytes 0-99/4000"), Some(4000));
+        assert_eq!(range_total("bytes 0-99/*"), None);
+        assert_eq!(url_clen("https://x.googlevideo.com/videoplayback?itag=140&clen=3512&dur=1"), Some(3512));
+        assert_eq!(url_clen("https://x/videoplayback?itag=140"), None);
+    }
+    #[test]
+    fn removes_the_shown_song_even_after_changes() {
+        // same place
+        assert_eq!(pick_removals(&[1, 2, 3], &[(1, 2)]), vec![1]);
+        // list changed: the same song nearest to where it was shown
+        assert_eq!(pick_removals(&[9, 1, 2, 3], &[(1, 2)]), vec![2]);
+        // duplicates: each place only once, the nearest first
+        assert_eq!(pick_removals(&[5, 7, 5, 5], &[(2, 5), (2, 5)]), vec![2, 3]);
+        // gone already: nothing
+        assert!(pick_removals(&[1, 3], &[(1, 2)]).is_empty());
+        // place unknown: still found
+        assert_eq!(pick_removals(&["a", "b"], &[(usize::MAX, "a")]), vec![0]);
+    }
     #[test]
     fn normalises_titles() {
         assert_eq!(

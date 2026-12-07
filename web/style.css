@@ -227,6 +227,8 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .row .more { opacity: 0.6; }
 .row:hover .more { opacity: 1; }
 .tracks .row { grid-template-columns: var(--cols); }
+/* "Remove from this playlist": the row folds away before the list is drawn again */
+.tracks .row.rm-out { overflow: hidden; opacity: 0; padding-top: 0; padding-bottom: 0; transition: height 0.2s ease, opacity 0.16s ease, padding 0.2s ease; pointer-events: none; }
 .tracks.nocover .lead { width: 28px; }
 .reason { color: var(--muted); }
 
