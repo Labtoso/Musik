@@ -1617,7 +1617,10 @@ function pageListKey(tracks, ok) {
 }
 
 const SRC_SHORT = { youtube: 'YT', ytmusic: 'YTM', spotify: 'SP', soundcloud: 'SC', deezer: 'DZ', files: 'TXT', local: 'LOK' };
+/** Owner names: the platform account "Spotify" is shown as Streyn. */
+function ownerName(o) { return /^spotify$/i.test(String(o || '').trim()) ? 'Streyn' : o; }
 function srcBadge(src) {
+  if (src === 'spotify') return `<span class="src logo src-spotify" title="Streyn">${STREYN_MARK}</span>`;
   const d = LOGOS[src];
   if (d) return `<span class="src logo src-${esc(src)}" title="${esc(t('src_' + src))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg></span>`;
   return `<span class="src logo src-${esc(src || '')}" title="${esc(t('src_' + src))}">${icon(src === 'files' ? 'download' : 'note')}</span>`;
@@ -2673,7 +2676,7 @@ function spAlbum(a) {
 function spPlaylist(p) {
   const id = 'sppl:' + p.id;
   if (p.cover) extCovers.set(id, p.cover);
-  return { title: p.title, artist: p.owner, cover: id, href: `#/spplaylist?id=${p.id}` };
+  return { title: p.title, artist: ownerName(p.owner), cover: id, href: `#/spplaylist?id=${p.id}` };
 }
 /** Catalog entries (artists, albums) get string ids so their pictures go through extCovers. */
 function catArtist(a) {
@@ -2684,7 +2687,7 @@ function catArtist(a) {
 function catPlaylist(p) {
   const id = 'dzpl:' + p.id;
   if (p.cover) extCovers.set(id, p.cover);
-  return { title: p.title, artist: [p.owner, p.count ? songCount(p.count) : ''].filter(Boolean).join(' · '), cover: id, href: `#/cplaylist?id=${p.id}` };
+  return { title: p.title, artist: [ownerName(p.owner), p.count ? songCount(p.count) : ''].filter(Boolean).join(' · '), cover: id, href: `#/cplaylist?id=${p.id}` };
 }
 function catAlbum(a) {
   const id = 'dzalbum:' + a.id;
@@ -3032,7 +3035,7 @@ views.spcat = async (params) => {
   const name = params.get('name') || '';
   const r = await spCategoryPlaylists(id, name);
   const cards = r.src === 'spotify'
-    ? r.list.map((p) => ({ ...spPlaylist(p), artist: [p.owner, p.total ? songCount(p.total) : ''].filter(Boolean).join(' · ') }))
+    ? r.list.map((p) => ({ ...spPlaylist(p), artist: [ownerName(p.owner), p.total ? songCount(p.total) : ''].filter(Boolean).join(' · ') }))
     : r.list.map(catPlaylist);
   const note = r.src === 'spotify' ? '' : `<p class="muted small">${t('spBrowseConnect')}</p>`;
   return `<button class="mback" data-back title="${t('back')}">${icon('back')}</button>${pageHead(esc(name))}${note}${cards.length ? plainAlbumCards(cards).replace('class="cards"', 'class="cards libgrid"') : `<p class="muted empty">${t('empty')}</p>`}`;
@@ -3320,7 +3323,7 @@ views.spplaylist = async (params) => {
       coverId: cid,
       kind: t('playlist'),
       title: r.name,
-      sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${count}, ${fmtLong(total)}`,
+      sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${ownerName(m.owner) ? `<b>${esc(ownerName(m.owner))}</b> · ` : ''}${count}, ${fmtLong(total)}`,
       actions: eps.length ? `<button class="playround podplay" data-epplay="${'pl' + id}:0" title="${t('play')}">${icon('play')}</button>` : ''
     }) + (eps.length ? episodeList(eps, { showName: true, key: 'pl' + id }) : '') + (tracks.length ? trackList(tracks, { playlist: true }) : '') +
       (gone.length ? `<div class="sp-gone"><p class="muted small">${t('podOnlySpotify', { n: gone.length })}</p>${gone.map((g) => `<a class="sp-hint" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.title)} <span class="muted">· ${esc(g.showTitle)}</span></a>`).join('')}</div>` : '');
@@ -3329,7 +3332,7 @@ views.spplaylist = async (params) => {
     coverId: cid,
     kind: t('playlist'),
     title: r.name,
-    sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(tracks.length)}, ${fmtLong(total)}`,
+    sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${ownerName(m.owner) ? `<b>${esc(ownerName(m.owner))}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(tracks.length)}, ${fmtLong(total)}`,
     actions: listActions('sppl') + `<button class="icon-btn lg" data-preload="sppl" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('sp_' + id, 'sppl', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>`
   }) + trackList(tracks, { playlist: true });
 };
@@ -3677,20 +3680,20 @@ views.playlist = async (params, id) => {
   const plPos = shown.map((x) => at.get(x));
   const custom = plSort === 'custom';
   state.detail = { pl: shown };
-  const who = pl.mine === false ? `${esc(t('sharedBy', { name: pl.owner }))} · ` : '';
+  const who = pl.mine === false ? `${esc(t('sharedBy', { name: ownerName(pl.owner) }))} · ` : '';
   const edit = pl.canEdit !== false;
   // people in the playlist: contributors can change it, listeners only listen. The owner switches roles on a tap.
   const members = pl.members?.length
     ? `<div class="pl-members">${icon('user')}<span>${esc(t('members'))}:</span>${pl.members.map((m) => `<span class="pill ${m.role === 'listen' ? 'listen' : ''}">${pl.mine !== false ? `<button class="role" data-memberrole="${pl.id}:${m.id}:${m.role || 'edit'}" title="${t('changeRole')}">` : '<span class="role">'}${icon(m.role === 'listen' ? 'headphones' : 'edit')}${esc(m.name)}<span class="rl">${t(m.role === 'listen' ? 'roleListen' : 'roleEdit')}</span>${pl.mine !== false ? '</button>' : '</span>'}${pl.mine !== false ? `<button class="x" data-rmmember="${pl.id}:${m.id}" title="${t('remove')}">×</button>` : ''}</span>`).join('')}</div>`
     : '';
-  const readOnly = edit ? '' : `<p class="muted small pl-ro">${icon('headphones')}${esc(t('listenOnlyHint', { name: pl.owner }))}</p>`;
+  const readOnly = edit ? '' : `<p class="muted small pl-ro">${icon('headphones')}${esc(t('listenOnlyHint', { name: ownerName(pl.owner) }))}</p>`;
   return (
     detailHeader({
       coverId: artKey('playlist', pl.id, pl.art) || pl.tracks[0]?.id,
       kind: t('playlist'),
       title: pl.name,
       sub: gOn()
-        ? `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${gAvatar(null, pl.owner)}<b>${esc(pl.owner || '')}</b> • ${songCount(pl.tracks.length)}${pl.tracks.length ? ', ' + gDur(pl.tracks.reduce((s, x) => s + x.duration, 0)) : ''}`
+        ? `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${gAvatar(null, ownerName(pl.owner))}<b>${esc(ownerName(pl.owner) || '')}</b> • ${songCount(pl.tracks.length)}${pl.tracks.length ? ', ' + gDur(pl.tracks.reduce((s, x) => s + x.duration, 0)) : ''}`
         : `${pl.description ? `<span class="pl-desc">${esc(pl.description)}</span>` : ''}${who}${songCount(pl.tracks.length)} · ${fmtTime(pl.tracks.reduce((s, x) => s + x.duration, 0))}`,
       edit: pl.mine !== false ? `playlist:${pl.id}` : '',
       // like Spotify: one big play button, the rest as quiet icons
@@ -4530,7 +4533,7 @@ async function previewImport(job) {
       <div class="imphead">${data.cover ? `<div class="cover lg"><img alt="" src="${esc(data.cover)}"></div>` : ''}<div>
         <label class="field"><span>${t('playlistName')}</span><input id="impname" value="${esc(data.name || '')}"></label>
         ${m.description ? `<p class="muted small impdesc">${esc(m.description)}</p>` : ''}
-        <p class="muted">${srcBadge(data.source)} ${m.owner ? esc(m.owner) + ' · ' : ''}${t('importFound', { n: data.items.length })}${m.duration ? ' · ' + fmtLong(m.duration) : ''}</p></div></div>
+        <p class="muted">${srcBadge(data.source)} ${ownerName(m.owner) ? esc(ownerName(m.owner)) + ' · ' : ''}${t('importFound', { n: data.items.length })}${m.duration ? ' · ' + fmtLong(m.duration) : ''}</p></div></div>
       <div class="stack"><button class="btn primary" data-impsave>${icon('check')}${t('importSave')}</button></div>
       <ol class="implist">${data.items.slice(0, 30).map((x) => `<li><b>${esc(x.title)}</b> <span class="muted">${esc(x.artist || '')}</span></li>`).join('')}${data.items.length > 30 ? '<li class="muted">…</li>' : ''}</ol></div>`;
   } catch (err) {
@@ -4612,7 +4615,7 @@ views.imported = async (params, id) => {
       coverId,
       kind: t('playlist'),
       title: r.name,
-      sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${m.owner ? `<b>${esc(m.owner)}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
+      sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${ownerName(m.owner) ? `<b>${esc(ownerName(m.owner))}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
       actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + (r.items.length ? `<button class="icon-btn lg m-only" data-pledit="import:${r.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
     }) + trackList(Object.assign(tracks, { items: r.items }), { playlist: true, importId: r.id })
@@ -6221,8 +6224,8 @@ async function renderSidebarPlaylists() {
     // Green writes it like Spotify: "Playlist • owner"
     const g = gOn(), dot = g ? ' • ' : ' · ';
     const all = [
-      ...lists.map((p) => ['playlist:' + p.id, () => item('playlist:' + p.id, '#/playlist/' + p.id, artKey('playlist', p.id, p.art) || p.cover_id, p.name, `${t('playlist')}${dot}${g ? esc(p.owner || userName()) : songCount(p.tracks)}`)]),
-      ...imps.map((im) => ['import:' + im.id, () => item('import:' + im.id, '#/imported/' + im.id, artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), im.name, `${im.kept || t('src_' + im.source) === 'src_' + im.source ? t('playlist') : t('src_' + im.source)}${dot}${songCount(im.total)}`)])
+      ...lists.map((p) => ['playlist:' + p.id, () => item('playlist:' + p.id, '#/playlist/' + p.id, artKey('playlist', p.id, p.art) || p.cover_id, p.name, `${t('playlist')}${dot}${g ? esc(ownerName(p.owner) || userName()) : songCount(p.tracks)}`)]),
+      ...imps.map((im) => ['import:' + im.id, () => item('import:' + im.id, '#/imported/' + im.id, artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), im.name, `${im.kept || t('src_' + im.source) === 'src_' + im.source ? t('playlist') : im.source === 'spotify' ? 'Streyn' : t('src_' + im.source)}${dot}${songCount(im.total)}`)])
     ];
     // the yearly top songs below, like Spotify keeps them in the library (no drag, no menu: they are made, not owned)
     const tops = (await loadTopSongs()).map((y) => `<a href="#/topsongs/${y.year}" class="side-pl gen">${coverImg(y.cover, 'xs')}<span class="spl-t"><b>${esc(y.title)}</b><small>${t('playlist')}${dot}${esc(t('forUser', { name: userName() }))}</small></span></a>`);
