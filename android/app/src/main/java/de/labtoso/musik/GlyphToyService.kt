@@ -15,10 +15,10 @@ import android.os.Messenger
  * which Nothing does not allow for an app drawing on its own.
  */
 class GlyphToyService : Service() {
-    // the phone sends button and always-on events here; the lights follow the music, so they need no answer
+    // the phone sends button and always-on events here: draw the current state again, no answer needed
     private val messenger = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
-            if (msg.what != com.nothing.ketchum.GlyphToy.MSG_GLYPH_TOY) super.handleMessage(msg)
+            if (msg.what == com.nothing.ketchum.GlyphToy.MSG_GLYPH_TOY) GlyphLights.toyEvent() else super.handleMessage(msg)
         }
     })
 
