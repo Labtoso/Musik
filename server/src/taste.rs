@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS ext_plays_archive (
   data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ext_plays_archive_user ON ext_plays_archive(user_id, ts);
-CREATE VIEW IF NOT EXISTS all_ext_plays AS
+DROP VIEW IF EXISTS all_ext_plays;
+CREATE VIEW all_ext_plays AS
   SELECT user_id, key, artist, ts, played, duration, kind, data FROM ext_plays
   UNION ALL SELECT user_id, key, artist, ts, played, duration, kind, data FROM ext_plays_archive;
 "#;
@@ -1284,10 +1285,38 @@ pub fn routes() -> Router<St> {
         .route("/catalog/playlists", get(playlists_route))
         .route("/taste/excluded", get(excluded_route))
         .route("/taste/reset", post(reset_route))
+        .route("/taste/history/delete", post(history_delete_route))
+}
+
+/// Deletes this user's whole listening history for good: the live plays and the archive that
+/// Wrapped and the top songs read. Likes, follows, playlists and settings stay.
+async fn history_delete_route(State(st): State<St>, Auth(u, _): Auth) -> R {
+    let uid = u.id;
+    let n = tokio::task::spawn_blocking(move || -> Result<usize, ApiError> {
+        let fail = |step: &str, e: rusqlite::Error| {
+            eprintln!("history delete: {step}: {e}");
+            ApiError::new(500, "internal")
+        };
+        let mut db = st.db.lock().unwrap();
+        let tx = db.transaction().map_err(|e| fail("begin", e))?;
+        let mut n = 0;
+        for t in ["ext_plays", "ext_plays_archive", "plays", "plays_archive"] {
+            n += tx
+                .execute(&format!("DELETE FROM {t} WHERE user_id = ?"), [uid])
+                .map_err(|e| fail(t, e))?;
+        }
+        tx.commit().map_err(|e| fail("commit", e))?;
+        st.rec.invalidate();
+        Ok(n)
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "internal"))??;
+    Ok(Json(json!({ "ok": true, "removed": n })))
 }
 
 /// Starts the suggestions over: forgets what this user played (own files and other platforms), so
-/// mixes, autoplay and the start page learn anew. Likes, follows, playlists and settings stay.
+/// mixes, autoplay and the start page learn anew. The plays move to the archive, so Wrapped and the
+/// yearly top songs keep them. Likes, follows, playlists and settings stay.
 async fn reset_route(State(st): State<St>, Auth(u, _): Auth) -> R {
     let uid = u.id;
     let n = tokio::task::spawn_blocking(move || -> Result<usize, ApiError> {

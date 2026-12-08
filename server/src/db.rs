@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS plays_archive (
 );
 CREATE INDEX IF NOT EXISTS plays_archive_user_ts ON plays_archive(user_id, ts);
 CREATE INDEX IF NOT EXISTS plays_archive_track ON plays_archive(track_id);
-CREATE VIEW IF NOT EXISTS all_plays AS
+DROP VIEW IF EXISTS all_plays;
+CREATE VIEW all_plays AS
   SELECT user_id, track_id, ts, played, duration, kind FROM plays
   UNION ALL SELECT user_id, track_id, ts, played, duration, kind FROM plays_archive;
 CREATE TABLE IF NOT EXISTS playlists (
