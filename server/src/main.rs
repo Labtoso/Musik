@@ -96,7 +96,12 @@ fn main() {
         }
     };
     let port: u16 = var("PORT").and_then(|p| p.parse().ok()).unwrap_or(8484);
-    let host = var("HOST").unwrap_or_else(|| "0.0.0.0".into());
+    let mut host = var("HOST").unwrap_or_else(|| if offline::enabled() { "127.0.0.1".into() } else { "0.0.0.0".into() });
+    // offline mode hands out sessions without a password: only ever reachable from this device
+    if offline::enabled() && !host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(host == "localhost") {
+        eprintln!("Offline mode listens on 127.0.0.1 only (HOST={host} ignored)");
+        host = "127.0.0.1".into();
+    }
     let data_dir = resolve(&var("DATA_DIR").unwrap_or_else(|| "data".into()));
     let sep: &[char] = if cfg!(windows) {
         &[';', '|']
@@ -212,7 +217,7 @@ fn main() {
                 }
             });
         }
-        if public_port != 0 && public_port != port {
+        if public_port != 0 && public_port != port && !offline::enabled() {
             let public_app = api::router(state.clone()).layer(axum::middleware::from_fn(api::public_guard));
             match bind(&public_host, public_port).await {
                 Ok(l) => {
