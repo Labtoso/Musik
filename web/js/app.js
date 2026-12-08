@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
+import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
@@ -2205,9 +2206,41 @@ views.topsongs = async (params, id) => {
     title: y.title,
     edit: 'gen:' + y.key,
     sub: `<span class="pl-desc">${esc(y.desc)}</span>${esc(t('forUser', { name: userName() }))} · ${songCount(y.tracks.length)} · ${fmtTime(y.tracks.reduce((s, x) => s + (x.duration || 0), 0))}`,
-    actions: genListActions('top', y.title) + `<button class="icon-btn lg" data-edit="gen:${y.key}" title="${t('editDetails')}">${icon('edit')}</button>`
+    actions: genListActions('top', y.title) + `<button class="icon-btn lg" data-edit="gen:${y.key}" title="${t('editDetails')}">${icon('edit')}</button>` +
+      (settings.wrapped !== false ? `<a class="btn wr-btn-open" href="#/wrapped/${y.year}">${icon('sparkle')}Wrapped</a>` : '')
   }) + trackList(y.tracks);
 };
+// ---------- Streyn Wrapped: the yearly story (web/js/wrapped.js) ----------
+/** The December banner on the start page (January: last year's), only when that year has a Wrapped. */
+async function wrappedBanner() {
+  const y = seasonYear();
+  if (!y || settings.wrapped === false) return '';
+  if (!(await wrappedYears()).includes(y)) return '';
+  return `<a class="wr-banner" href="#/wrapped/${y}"><span class="wr-banner-shapes"><i></i><i></i><i></i></span><span class="wr-banner-t"><small>Streyn Wrapped</small><b>${esc(t('wrBanner', { year: y }))}</b><span>${esc(t('wrBannerSub'))}</span></span><span class="wr-banner-go">${esc(t('wrOpen'))}</span></a>`;
+}
+views.wrapped = async (params, id) => {
+  const year = Number(id) || seasonYear() || new Date().getFullYear();
+  const hash = location.hash;
+  setTimeout(() => {
+    if (location.hash !== hash) return;
+    openWrapped(year, {
+      name: userName(),
+      player,
+      toast,
+      sound: prefs.wrappedSound !== false,
+      playList: (list) => player.playList(list, 0),
+      // closing the story goes back to where it was opened from
+      onClose: () => location.hash === hash && (history.length > 1 ? history.back() : (location.hash = '#/home'))
+    });
+  }, 0);
+  return `<div class="wr-landing"><button class="mback" data-back title="${t('back')}">${icon('back')}</button><a class="wr-banner" href="${esc(hash)}" data-wragain><span class="wr-banner-shapes"><i></i><i></i><i></i></span><span class="wr-banner-t"><small>Streyn Wrapped</small><b>${esc(t('wrIntro2', { year }))}</b></span><span class="wr-banner-go">${esc(t('wrOpen'))}</span></a></div>`;
+};
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-wragain]');
+  if (!a) return;
+  e.preventDefault();
+  render();
+});
 // keep a mix or a year as an own playlist (it then stays as it is, the mix itself goes on changing)
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-savegen]');
@@ -2235,6 +2268,7 @@ document.addEventListener('change', (e) => {
   saveSettings({ [k]: e.target.checked }).catch(() => {});
   fyLoad = null;
   topLoad = null;
+  dropWrappedYears();
   dropHome();
   renderSidebarPlaylists();
 });
@@ -2516,6 +2550,7 @@ async function buildHomeHtml(ctx) {
   // everything that does not need the answer of /api/home starts right away, side by side
   loadTopSongs();
   const pinsP = pinnedTiles().catch(() => '');
+  const wrapP = wrappedBanner().catch(() => '');
   const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
   const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
   const recentExt = extHistory().slice(0, 12).map(histTrack);
@@ -2523,7 +2558,7 @@ async function buildHomeHtml(ctx) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
     const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
     const [mixPart, fy] = parts;
-    let html = pageHead(greeting(), homeReloadBtn());
+    let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
     html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
@@ -2551,7 +2586,7 @@ async function buildHomeHtml(ctx) {
     seenAlb.add(k);
     quick.push(x);
   }
-  let html = pageHead(greeting(), homeReloadBtn());
+  let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -5519,6 +5554,7 @@ async function render() {
   }
   if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
+  if (state.route !== 'wrapped') closeWrapped();
   try {
     const html = await view(params, id);
     if (seq !== renderSeq) {
@@ -8385,6 +8421,7 @@ async function renderSettings() {
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
+      setRow(t('wrappedSet'), asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +

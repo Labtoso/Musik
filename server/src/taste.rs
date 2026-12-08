@@ -64,6 +64,9 @@ pub fn genre_of_tag(tag: &str) -> Option<u32> {
     let key = WORDS.iter().find(|(w, _)| t.contains(w)).map(|x| x.1).or_else(|| (t.contains("dance") || t.contains("edm")).then_some("dance"))?;
     GENRES.iter().find(|(k, _)| *k == key).map(|x| x.1)
 }
+pub fn genre_name_key(id: u32) -> &'static str {
+    genre_key(id)
+}
 fn genre_key(id: u32) -> &'static str {
     GENRES.iter().find(|x| x.1 == id).map(|x| x.0).unwrap_or("")
 }
