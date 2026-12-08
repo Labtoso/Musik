@@ -355,7 +355,7 @@ async fn info(State(st): State<St>, req: Request) -> Json<Value> {
     let public = public_url(&st);
     let here = req.extensions().get::<PublicSide>().is_some();
     Json(
-        json!({ "name": st.name, "app": "musik", "version": VERSION, "setup": setup && !here, "remote": remote, "public": public, "publicSide": here, "ytdlp": crate::ytdl::available(), "offline": crate::offline::enabled() }),
+        json!({ "name": st.name, "app": "musik", "version": VERSION, "match": crate::yt::match_version(), "setup": setup && !here, "remote": remote, "public": public, "publicSide": here, "ytdlp": crate::ytdl::available(), "offline": crate::offline::enabled() }),
     )
 }
 async fn set_public(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {

@@ -1256,7 +1256,7 @@ async fn proxy_audio(vid: String, headers: axum::http::HeaderMap, q: String) -> 
                 eprintln!("yt-dlp {vid}: {e}");
                 ApiError::new(502, "youtube_unreachable")
             })?;
-            let mut req = ureq::get(s.url_for(&q));
+            let mut req = crate::yt::http().get(s.url_for(&q));
             for (k, v) in &s.headers {
                 req = req.set(k, v);
             }
@@ -1424,7 +1424,7 @@ fn pump(vid: &str, q: &str, first: Option<ureq::Response>, mut pos: u64, end: u6
                         .find(|u| url_clen(u) == Some(n))
                 })
                 .unwrap_or(s.url_for(q));
-            let mut req = ureq::get(link);
+            let mut req = crate::yt::http().get(link);
             for (k, v) in &s.headers {
                 req = req.set(k, v);
             }
@@ -1443,7 +1443,13 @@ fn pump(vid: &str, q: &str, first: Option<ureq::Response>, mut pos: u64, end: u6
                 let mut rd = r.into_reader();
                 match send(&mut rd, to + 1 - pos, &mut pos) {
                     Ok(false) => return,
-                    Ok(true) => pos > before,
+                    Ok(true) => {
+                        // the whole chunk is in: its connection goes back for the next one
+                        if pos == to + 1 {
+                            crate::yt::finish(&mut rd);
+                        }
+                        pos > before
+                    }
                     Err(_) => pos > before,
                 }
             }
