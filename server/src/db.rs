@@ -150,13 +150,22 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     )?;
     // 'edit' = contributor (adds and removes songs), 'listen' = listener (only listens)
     add_column(&conn, "playlist_members", "role", "ALTER TABLE playlist_members ADD COLUMN role TEXT NOT NULL DEFAULT 'edit'")?;
-    // after every update the remembered YouTube matches are looked up again (better matching each time)
+    // the remembered YouTube matches are looked up again only when the matching rules change, not on
+    // every update: a fresh lookup of every song made each first play after an update slow
     conn.execute_batch("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
-    let seen: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'version'", [], |r| r.get(0)).ok();
-    if seen.as_deref() != Some(crate::api::VERSION) {
+    let rules = crate::yt::match_version();
+    let seen: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'match'", [], |r| r.get(0)).ok();
+    // no key yet: matches from 1.40 on were made by the same rules and stay, older ones are looked up again
+    let recent = || {
+        let v: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'version'", [], |r| r.get(0)).ok();
+        let mut p = v.as_deref().unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+        (p.next().unwrap_or(0), p.next().unwrap_or(0)) >= (1, 40)
+    };
+    if seen.as_deref() != Some(rules) && (seen.is_some() || !recent()) {
         conn.execute("DELETE FROM yt_find", [])?;
-        conn.execute("INSERT INTO kv (k, v) VALUES ('version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [crate::api::VERSION])?;
     }
+    conn.execute("INSERT INTO kv (k, v) VALUES ('match', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [rules])?;
+    conn.execute("INSERT INTO kv (k, v) VALUES ('version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [crate::api::VERSION])?;
     Ok(conn)
 }
 
@@ -178,4 +187,30 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Songs found on YouTube stay found over an update; only new matching rules look them up again.
+    #[test]
+    fn matches_survive_updates() {
+        let dir = std::env::temp_dir().join(format!("streyn-db-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let c = super::open(Some(&dir)).unwrap();
+        c.execute("INSERT INTO yt_find (q, vid, found) VALUES ('s:a|b', 'abcdefghijk', 1)", []).unwrap();
+        // the server starts again after an update (new VERSION, same rules)
+        c.execute("UPDATE kv SET v = '0.0.1' WHERE k = 'version'", []).unwrap();
+        drop(c);
+        let c = super::open(Some(&dir)).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM yt_find", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        // new matching rules: looked up again
+        c.execute("UPDATE kv SET v = 'old' WHERE k = 'match'", []).unwrap();
+        drop(c);
+        let c = super::open(Some(&dir)).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM yt_find", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        drop(c);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

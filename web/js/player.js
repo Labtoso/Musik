@@ -787,11 +787,13 @@ let serverStreams = true;
 get('/api/info')
   .then((i) => {
     serverStreams = i?.ytdlp !== false;
-    // after an update the songs are looked up again: forget what this device remembered
+    // the server found better matches (its matching rules changed): forget what this device remembered.
+    // Not on every update any more, so songs found once stay found and start at once.
     try {
-      if (i?.version && localStorage.getItem('musik.ytver') !== i.version) {
+      const rules = i?.match || i?.version;
+      if (rules && localStorage.getItem('musik.ytver') !== rules) {
         Object.keys(localStorage).filter((k) => k.startsWith('musik.ytmap')).forEach((k) => localStorage.removeItem(k));
-        localStorage.setItem('musik.ytver', i.version);
+        localStorage.setItem('musik.ytver', rules);
       }
     } catch {}
   })
