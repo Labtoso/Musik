@@ -879,6 +879,32 @@ class MainActivity : ComponentActivity() {
             }
             runCatching { startActivity(Intent.createChooser(send, null)) }
         }
+        /** Wrapped summary card: a PNG (base64) shared as a picture through the system share sheet. */
+        @JavascriptInterface fun shareImage(b64: String, title: String) {
+            if (!trustedPage || b64.length > 12_000_000) return
+            thread {
+                val uri = runCatching {
+                    val dir = java.io.File(cacheDir, "share").apply { mkdirs() }
+                    // every share its own file (a quick second share must not overwrite one still being read); old ones go
+                    val now = System.currentTimeMillis()
+                    dir.listFiles()?.filter { now - it.lastModified() > 10 * 60_000 }?.forEach { it.delete() }
+                    val f = java.io.File(dir, "streyn-wrapped-$now.png")
+                    val tmp = java.io.File(dir, "streyn-wrapped-$now.tmp")
+                    tmp.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                    if (!tmp.renameTo(f)) error("rename")
+                    FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f)
+                }.getOrNull() ?: return@thread
+                main.post {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { startActivity(Intent.createChooser(send, null)) }
+                }
+            }
+        }
         /** Chillscreen room open: the screen stays on, only while this app is in front (no wake lock permission). */
         @JavascriptInterface fun keepAwake(on: Boolean) = main.post {
             if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
