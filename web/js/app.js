@@ -8285,7 +8285,7 @@ document.addEventListener('change', (e) => {
 });
 // ---------- Nothing Glyph: the lights on the back of Nothing phones (Android app only) ----------
 const GLYPH_MODES = ['viz', 'progress', 'pulse', 'level', 'combo'];
-const glyphOpts = () => ({ on: !!prefs.glyphOn, mode: GLYPH_MODES.includes(prefs.glyphMode) ? prefs.glyphMode : 'viz', bright: Number(prefs.glyphBright ?? 0.8), sens: Number(prefs.glyphSens ?? 1), flash: prefs.glyphFlash ?? true });
+const glyphOpts = () => ({ on: prefs.glyphOn ?? true, mode: GLYPH_MODES.includes(prefs.glyphMode) ? prefs.glyphMode : 'viz', bright: Number(prefs.glyphBright ?? 0.8), sens: Number(prefs.glyphSens ?? 1), flash: prefs.glyphFlash ?? true });
 function glyphSync() {
   window.MusikAndroid?.setGlyph?.(JSON.stringify(glyphOpts()));
 }
@@ -8298,7 +8298,7 @@ function glyphInfo() {
 }
 /** Name of the phone and whether its lights answer, shown above the switches. */
 function glyphStatus(g = glyphInfo(), gaveUp = false) {
-  const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
+  const st = !(prefs.glyphOn ?? true) ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
   const hint = st === 'locked' ? t('glyphLockedHint') : st === 'none' ? t('glyphNoneHint') : st === 'ready' && g.matrix && !g.direct ? t('glyphFgHint') : '';
   // model, Android version and whether a toy is active: what it takes to tell why the lights stay dark
   const diag = [g.model, g.android ? 'Android API ' + g.android : '', g.toy ? 'Toy' : ''].filter(Boolean).join(' · ');
@@ -8321,10 +8321,10 @@ function glyphRows() {
   prefs.glyphBright = Number(o.bright ?? 0.8);
   prefs.glyphSens = Number(o.sens ?? 1);
   prefs.glyphFlash = o.flash ?? true;
-  if (prefs.glyphOn && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
+  if ((prefs.glyphOn ?? true) && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
   return `<h4 class="set-sub">${icon('bolt')}${t('glyph')}</h4>` + (
-    setRow(t('glyphOn'), psw('glyphOn', false), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
-    `<div class="glyph-only" ${prefs.glyphOn ? '' : 'hidden'}>` +
+    setRow(t('glyphOn'), psw('glyphOn', true), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
+    `<div class="glyph-only" ${(prefs.glyphOn ?? true) ? '' : 'hidden'}>` +
     setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
     setRow(t('glyphBright'), prng('glyphBright', 0.1, 1, 0.05, 0.8, pct), { keys: 'nothing glyph helligkeit brightness' }) +
     setRow(t('glyphSens'), prng('glyphSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('glyphSensHint'), keys: 'nothing glyph empfindlichkeit sensitivity' }) +
@@ -8336,7 +8336,7 @@ function glyphRows() {
 /** After switching on, the phone's Glyph service answers within a moment: show the new state then. */
 function glyphUi() {
   const box = $('.glyph-only');
-  if (box) box.hidden = !prefs.glyphOn;
+  if (box) box.hidden = !(prefs.glyphOn ?? true);
   const paint = () => {
     const el = $('#glyphst');
     if (el) el.innerHTML = glyphStatus();
@@ -8349,7 +8349,7 @@ let glyphPollT = 0;
 function glyphPoll(tries = 15) {
   clearTimeout(glyphPollT);
   const el = $('#glyphst');
-  if (!el || !prefs.glyphOn) return;
+  if (!el || !(prefs.glyphOn ?? true)) return;
   const g = glyphInfo();
   // after 15 s without an answer: say so instead of "connecting" forever
   el.innerHTML = glyphStatus(g, tries <= 0);

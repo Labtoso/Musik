@@ -104,7 +104,8 @@ object GlyphLights {
         val o = runCatching { JSONObject(p.getString("glyph", null) ?: "{}") }.getOrNull() ?: JSONObject()
         val mode = o.optString("mode", "viz").takeIf { it in MODES } ?: "viz"
         return Opts(
-            o.optBoolean("on", false),
+            // on by default on a Nothing phone: the lights only move while music plays
+            o.optBoolean("on", true),
             mode,
             o.optDouble("bright", 0.8).toFloat().takeIf { it.isFinite() }?.coerceIn(0.05f, 1f) ?: 0.8f,
             o.optDouble("sens", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0.3f, 2.5f) ?: 1f,
