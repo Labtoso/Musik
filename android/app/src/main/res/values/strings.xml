@@ -5,4 +5,6 @@
     <string name="car_likes">Liked songs</string>
     <string name="car_playlists">Playlists</string>
     <string name="car_signin">Open Streyn on your phone and sign in</string>
+    <string name="glyph_toy_name">Streyn</string>
+    <string name="glyph_toy_summary">Shows the music that plays in Streyn</string>
 </resources>

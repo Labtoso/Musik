@@ -52,6 +52,22 @@ CREATE TABLE IF NOT EXISTS plays (
 );
 CREATE INDEX IF NOT EXISTS plays_user_ts ON plays(user_id, ts);
 CREATE INDEX IF NOT EXISTS plays_track ON plays(track_id);
+-- plays from before an algorithm reset: the suggestions forget them, the yearly look backs keep them
+CREATE TABLE IF NOT EXISTS plays_archive (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  ts INTEGER NOT NULL,
+  played REAL NOT NULL DEFAULT 0,
+  duration REAL NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS plays_archive_user_ts ON plays_archive(user_id, ts);
+CREATE INDEX IF NOT EXISTS plays_archive_track ON plays_archive(track_id);
+DROP VIEW IF EXISTS all_plays;
+CREATE VIEW all_plays AS
+  SELECT user_id, track_id, ts, played, duration, kind FROM plays
+  UNION ALL SELECT user_id, track_id, ts, played, duration, kind FROM plays_archive;
 CREATE TABLE IF NOT EXISTS playlists (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

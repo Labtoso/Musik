@@ -132,7 +132,10 @@ object GlyphLights {
     private val bandBuf = IntArray(VizTap.BANDS)
 
     /** A Nothing phone with Glyph lights and Android 14+ (what the SDK needs). */
-    fun supported(): Boolean = Build.VERSION.SDK_INT >= 34 && Build.MANUFACTURER.equals("Nothing", true) && (layout() != null || matrix() != null)
+    fun supported(): Boolean = Build.VERSION.SDK_INT >= 34 && nothing() && (layout() != null || matrix() != null)
+
+    /** Nothing phones report "Nothing" as maker; some firmware adds more ("Nothing Technology"). */
+    private fun nothing() = (Build.MANUFACTURER ?: "").contains("nothing", true) || (Build.BRAND ?: "").contains("nothing", true)
 
     /** For the settings: which phone, whether the lights answer, and the current choices. */
     fun info(): String {
@@ -148,6 +151,9 @@ object GlyphLights {
             o.put("authorized", authorized)
             o.put("model", Build.MODEL ?: "")
             o.put("registered", registered)
+            o.put("android", Build.VERSION.SDK_INT)
+            o.put("toy", toy)
+            o.put("seen", seen)
             val p = opts
             o.put("opts", JSONObject().put("on", p.on).put("mode", p.mode).put("bright", p.bright.toDouble()).put("sens", p.sens.toDouble()).put("flash", p.flash))
         }
@@ -161,6 +167,7 @@ object GlyphLights {
     /** Called by PlaybackService (and the settings): binds Nothing's Glyph service once, if wanted. */
     @Synchronized fun start(c: Context) {
         if (!supported()) return
+        stopWanted = false
         if (ctx == null) {
             ctx = c.applicationContext
             prefs = c.applicationContext.getSharedPreferences("musik", Context.MODE_PRIVATE).also {
@@ -172,9 +179,42 @@ object GlyphLights {
 
     @Synchronized private fun apply(p: SharedPreferences) {
         opts = readOpts(p)
+        // the Glyph switch in Streyn decides, also for the toy: another app binding the toy service can not light anything
         if (opts.on) bind() else unbind()
         kick()
     }
+
+    /**
+     * Glyph Toy (Phone (3) and (4a) Pro): the phone itself shows Streyn on the matrix when the user picked it
+     * as a toy (on the 4a Pro: Always-on Glyph Toy). Nothing lets apps draw on their own only while they are
+     * on screen; a picked toy may draw also with the screen off, through setMatrixFrame instead.
+     */
+    @Volatile var toy = false
+        private set
+
+    @Synchronized fun toyBound(c: Context) {
+        toy = true
+        start(c)
+        android.util.Log.i("StreynGlyph", "toy bound")
+    }
+
+    @Synchronized fun toyUnbound() {
+        // the toy layer keeps its last frame on its own: clear it before drawing goes back to the app layer
+        if (toy) mm?.let { m -> runCatching { m.setMatrixFrame(IntArray(out.size.coerceAtLeast(levels.size))) } }
+        toy = false
+        lit = false
+        android.util.Log.i("StreynGlyph", "toy unbound")
+        if (stopWanted) stop() else prefs?.let { apply(it) }
+    }
+
+    /** The phone asks the toy for a picture (always-on display, wake up): draw the current state again. */
+    fun toyEvent() = kick()
+
+    /** PlaybackService ended while the toy was still picked: the full stop waits until the phone lets go of the toy. */
+    private var stopWanted = false
+
+    /** Whether Streyn is on screen (MainActivity): Nothing only lets apps draw on their own while they are. */
+    @Volatile var seen = false
 
     @Synchronized private fun bind() {
         val c = ctx ?: return
@@ -265,6 +305,14 @@ object GlyphLights {
 
     /** PlaybackService is going away: lights off, service unbound, thread ended. */
     @Synchronized fun stop() {
+        if (toy) {
+            // the phone still shows Streyn as its toy: keep the binding, only the music is gone
+            stopWanted = true
+            snap = Snap(false, 0L, 0L, 1f, 0L)
+            kick()
+            return
+        }
+        stopWanted = false
         unbind()
         prefs?.unregisterOnSharedPreferenceChangeListener(prefListener)
         prefs = null
@@ -295,10 +343,12 @@ object GlyphLights {
     fun test(c: Context) {
         start(c)
         flashAt = SystemClock.elapsedRealtime()
-        testUntil = flashAt + 900
+        // long enough to turn the phone around and look at the back
+        testUntil = flashAt + TEST_MS
         kick()
     }
     @Volatile private var testUntil = 0L
+    private const val TEST_MS = 4000L
 
     /** Starts the frame chain anew. The swap happens on the light thread itself, so two chains never run side by side. */
     private fun kick() {
@@ -387,7 +437,11 @@ object GlyphLights {
         synchronized(this) {
             if (gen != g0) return
             runCatching { gm?.turnOff() }
-            runCatching { mm?.closeAppMatrix() }
+            mm?.let { m ->
+                // a toy owns the matrix: it goes dark by an empty frame, the app's own layer is closed
+                if (toy) runCatching { m.setMatrixFrame(IntArray(out.size.coerceAtLeast(levels.size))) }
+                else runCatching { m.closeAppMatrix() }
+            }
         }
         lit = false
     }
@@ -436,7 +490,11 @@ object GlyphLights {
         val l = lay
         val mx = mat
         if (l != null) renderStrips(l, o, now, has, sn) else if (mx != null) renderMatrix(mx.second, o, now, has, sn)
-        if (flashing) {
+        if (now < testUntil) {
+            // the test: every light breathes for a few seconds, so it can be seen after turning the phone
+            val k = 0.55f + 0.45f * kotlin.math.cos((now - flashAt) / 250.0).toFloat()
+            for (i in levels.indices) levels[i] = max(levels[i], k)
+        } else if (flashing) {
             // the flash lies on top and fades out within 600 ms
             val k = (1f - (now - flashAt) / 600f).coerceIn(0f, 1f)
             for (i in levels.indices) levels[i] = max(levels[i], k)
@@ -598,6 +656,7 @@ object GlyphLights {
             if (g == null && m == null) return false
             runCatching {
                 if (g != null) g.setFrameColors(out)
+                else if (toy) m?.setMatrixFrame(out)
                 else m?.setAppMatrixFrame(out)
             }
         }
