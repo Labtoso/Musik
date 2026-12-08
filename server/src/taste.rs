@@ -695,6 +695,7 @@ fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
 
 // ---------- autoplay ----------
 
+#[derive(Clone)]
 pub struct Seed {
     pub artist: String,
     pub title: String,
@@ -1287,15 +1288,36 @@ async fn radio_route(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R 
     let now = now_ms();
     let uid = u.id;
     let out = tokio::task::spawn_blocking(move || {
-        let t = {
+        let (t, left_out) = {
             let db = st.db.lock().unwrap();
-            taste(&db, Some(&st.rec), uid, now)
+            (taste(&db, Some(&st.rec), uid, now), excluded_keys(&db, uid))
         };
+        let (seeds, context) = steer_without(seeds, context, &left_out);
         radio(&Deezer, &t, &seeds, &context, &exclude, limit, now, now as u64)
     })
         .await
         .map_err(|_| ApiError::new(500, "internal"))?;
     Ok(Json(json!(out)))
+}
+
+/// Songs left out of the taste profile do not steer autoplay: they leave the seeds and the playing
+/// list. When only such songs were played, the rest of the list leads; when nothing is left at all,
+/// the songs stay, so the music still goes on (the picks are scored against the taste either way).
+fn steer_without(seeds: Vec<Seed>, context: Vec<Seed>, left_out: &HashSet<String>) -> (Vec<Seed>, Vec<Seed>) {
+    if left_out.is_empty() {
+        return (seeds, context);
+    }
+    let keep = |s: &Seed| s.title.is_empty() || !left_out.contains(&song_key(&s.artist, &s.title));
+    let ctx: Vec<Seed> = context.iter().filter(|s| keep(s)).cloned().collect();
+    let mut kept: Vec<Seed> = seeds.iter().filter(|s| keep(s)).cloned().collect();
+    if kept.is_empty() {
+        let named: Vec<&Seed> = ctx.iter().filter(|s| !s.title.is_empty()).collect();
+        kept = named[named.len().saturating_sub(5)..].iter().map(|s| Seed { album: String::new(), ..(*s).clone() }).collect();
+    }
+    if kept.is_empty() {
+        return (seeds, context);
+    }
+    (kept, ctx)
 }
 
 /// Playlists of the catalog for a category name (browse without Spotify). ?q=rock
@@ -1669,5 +1691,21 @@ mod tests {
         assert_eq!(t.artists.get("partyband").copied().unwrap_or(0.0), 0.0, "{:?}", t.artists);
         assert!(t.artists["rocker"] > 5.0);
         assert!(!excluded_keys(&d, 1).contains(&song_key("Rocker", "Rock 1")));
+    }
+
+    #[test]
+    fn left_out_songs_do_not_steer_autoplay() {
+        let sd = |a: &str, t: &str| Seed { artist: a.into(), title: t.into(), album: String::new() };
+        let out: HashSet<String> = [song_key("Kids", "Song 1"), song_key("Kids", "Song 2")].into_iter().collect();
+        // mixed: the left-out songs drop out of seeds and list
+        let (s, c) = steer_without(vec![sd("Kids", "Song 1"), sd("Rocker", "Rock")], vec![sd("Kids", "Song 2"), sd("Rocker", "Rock")], &out);
+        assert_eq!(s.iter().map(|x| x.artist.as_str()).collect::<Vec<_>>(), ["Rocker"]);
+        assert_eq!(c.len(), 1);
+        // only left-out songs played lately: the rest of the list leads
+        let (s, _) = steer_without(vec![sd("Kids", "Song 1")], vec![sd("Kids", "Song 2"), sd("Jazzer", "Blue")], &out);
+        assert_eq!(s[0].artist, "Jazzer");
+        // nothing else at all: autoplay still goes on with what was played
+        let (s, c) = steer_without(vec![sd("Kids", "Song 1")], vec![sd("Kids", "Song 2")], &out);
+        assert_eq!((s.len(), c.len()), (1, 1));
     }
 }
