@@ -1311,8 +1311,8 @@ fn steer_without(seeds: Vec<Seed>, context: Vec<Seed>, left_out: &HashSet<String
     let ctx: Vec<Seed> = context.iter().filter(|s| keep(s)).cloned().collect();
     let mut kept: Vec<Seed> = seeds.iter().filter(|s| keep(s)).cloned().collect();
     if kept.is_empty() {
-        let named: Vec<&Seed> = ctx.iter().filter(|s| !s.title.is_empty()).collect();
-        kept = named[named.len().saturating_sub(5)..].iter().map(|s| Seed { album: String::new(), ..(*s).clone() }).collect();
+        // the radio steers by artist, so list songs without a title still do
+        kept = ctx[ctx.len().saturating_sub(5)..].iter().map(|s| Seed { album: String::new(), ..s.clone() }).collect();
     }
     if kept.is_empty() {
         return (seeds, context);
