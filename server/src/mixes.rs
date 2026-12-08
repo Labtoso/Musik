@@ -56,7 +56,7 @@ pub fn top_songs(db: &Connection, user_id: i64, tz: i64) -> rusqlite::Result<Vec
     let mut local: HashMap<i64, Value> = HashMap::new();
     {
         let sql = format!(
-            "SELECT p.ts, {} FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND (p.kind = 'complete' OR p.played >= 30)",
+            "SELECT p.ts, {} FROM all_plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND (p.kind = 'complete' OR p.played >= 30)",
             TRACK_COLS.split(", ").map(|c| format!("t.{c}")).collect::<Vec<_>>().join(", ")
         );
         let mut s = db.prepare(&sql)?;
@@ -87,7 +87,7 @@ pub fn top_songs(db: &Connection, user_id: i64, tz: i64) -> rusqlite::Result<Vec
     // catalog songs
     {
         let mut s = db
-            .prepare("SELECT key, ts, data FROM ext_plays WHERE user_id = ? AND (kind = 'complete' OR played >= 30)")?;
+            .prepare("SELECT key, ts, data FROM all_ext_plays WHERE user_id = ? AND (kind = 'complete' OR played >= 30)")?;
         let rows: Vec<(String, i64, String)> =
             s.query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(Result::ok).collect();
         for (key, ts, data) in rows {
