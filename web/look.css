@@ -72,7 +72,7 @@ lg-dot {
 [data-theme='glass'] input[type='range']::-webkit-slider-runnable-track { transition: height 0.3s var(--lg-spring); }
 [data-theme='glass'] input[type='range']:active::-webkit-slider-runnable-track { height: 6px; }
 [data-theme='glass'] input[type='range']:active::-webkit-slider-thumb {
-  opacity: 1; width: 34px; height: 22px; margin-top: -8px; border-radius: calc(999px * var(--rk, 1)); background: rgba(255, 255, 255, 0.22);
+  opacity: 1; width: 34px; height: 22px; margin-top: -8px; border-radius: var(--pill, 999px); background: rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.95), inset 0 -1px 0.5px rgba(255, 255, 255, 0.4), inset 0 0 8px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
@@ -96,7 +96,7 @@ lg-dot {
   background: linear-gradient(to top, #000, rgba(0, 0, 0, 0)), linear-gradient(to right, #fff, hsl(calc(var(--h, 220) * 1deg) 100% 50%));
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
-.cp-hue { position: relative; height: 18px; margin: 4px 0; border-radius: calc(999px * var(--rk, 1)); touch-action: none; cursor: pointer; outline: none; background: linear-gradient(to right, #f00, #ff0 16.7%, #0f0 33.3%, #0ff 50%, #00f 66.7%, #f0f 83.3%, #f00); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
+.cp-hue { position: relative; height: 18px; margin: 4px 0; border-radius: var(--pill, 999px); touch-action: none; cursor: pointer; outline: none; background: linear-gradient(to right, #f00, #ff0 16.7%, #0f0 33.3%, #0ff 50%, #00f 66.7%, #f0f 83.3%, #f00); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
 .cp-thumb {
   position: absolute; width: 22px; height: 22px; border-radius: 50%; translate: -50% -50%; pointer-events: none; background: var(--cur);
   border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 3px 10px rgba(0, 0, 0, 0.45); transition: scale 0.3s cubic-bezier(0.3, 1.5, 0.5, 1);
@@ -121,8 +121,8 @@ lg-dot {
 [data-mode='light'] .cp-hex { background: #fff; }
 /* in Liquid Glass the picker's parts are glass too */
 [data-theme='glass'] .cp-sv { border-radius: calc(20px * var(--rk, 1)); }
-[data-theme='glass'] .cp-hex { border-radius: calc(999px * var(--rk, 1)); background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12); box-shadow: var(--lg-rim); }
-[data-theme='glass'] .cp-prev, [data-theme='glass'] .cp-chip { border-radius: calc(999px * var(--rk, 1)); }
+[data-theme='glass'] .cp-hex { border-radius: var(--pill, 999px); background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12); box-shadow: var(--lg-rim); }
+[data-theme='glass'] .cp-prev, [data-theme='glass'] .cp-chip { border-radius: var(--pill, 999px); }
 [data-theme='glass'] .cp-thumb { border-color: rgba(255, 255, 255, 0.92); box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.18), 0 4px 14px rgba(0, 0, 0, 0.45); }
 [data-theme='glass'][data-mode='light'] .cp-hex { background: rgba(255, 255, 255, 0.7); border-color: rgba(20, 22, 40, 0.12); }
 [data-theme='green'] .cp-sv, [data-theme='green'] .cp-hex, [data-theme='green'] .cp-prev { border-radius: calc(6px * var(--rk, 1)); }
@@ -292,10 +292,10 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
 [data-theme='glass'] .fs-queue { border-radius: calc(30px * var(--rk, 1)); }
 @media (max-width: 899px) { [data-theme='glass'] .devsheet { border-radius: calc(34px * var(--rk, 1)) calc(34px * var(--rk, 1)) 0 0; } }
 [data-theme='glass'] .field input, [data-theme='glass'] .select, [data-theme='glass'] .textin, [data-theme='glass'] .field textarea { border-radius: calc(14px * var(--rk, 1)); }
-[data-theme='glass'] .icon-btn { border-radius: calc(999px * var(--rk, 1)); }
+[data-theme='glass'] .icon-btn { border-radius: var(--pill, 999px); }
 /* phone: the mini player is a capsule like the tab bar under it, its artwork sits concentric inside */
 @media (max-width: 899px) {
-  [data-theme='glass'] .player { border-radius: calc(999px * var(--rk, 1)); padding-left: 11px; padding-right: 14px; }
+  [data-theme='glass'] .player { border-radius: var(--pill, 999px); padding-left: 11px; padding-right: 14px; }
   [data-theme='glass'] .np .cover.md:not(.round) { border-radius: calc(16px * var(--rk, 1)); width: 48px; height: 48px; }
   [data-theme='glass'] #mini-progress { left: 34px; max-width: calc(100% - 68px); }
 }
@@ -446,7 +446,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 }
 /* the search field is glass too, not a white slab */
 [data-theme='glass'] .searchbar {
-  background: rgba(255, 255, 255, 0.09); color: var(--muted); border-radius: calc(999px * var(--rk, 1));
+  background: rgba(255, 255, 255, 0.09); color: var(--muted); border-radius: var(--pill, 999px);
   -webkit-backdrop-filter: blur(10px) saturate(1.6); backdrop-filter: blur(10px) saturate(1.6);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.3), inset 0 -1px 0.5px rgba(255, 255, 255, 0.08);
 }

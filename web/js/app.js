@@ -134,8 +134,13 @@ function applyPrefs() {
 }
 /** Corner rounding of the Standard theme: 0 = sharp, 1 = normal, 2 = very round. CSS only reads it in Standard. */
 function applyRound() {
-  const v = Number(prefs.round ?? 1);
-  document.documentElement.style.setProperty('--round', String(Number.isFinite(v) ? Math.min(2, Math.max(0, v)) : 1));
+  const raw = prefs.round;
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : 1;
+  const v = Number.isFinite(n) ? Math.min(2, Math.max(0, n)) : 1;
+  const root = document.documentElement.style;
+  root.setProperty('--round', String(v));
+  // pills (chips, pill buttons, search field) are fully round from 100 % up and get sharper below, like everything else
+  root.setProperty('--round-pill', v >= 1 ? '999px' : Math.round(18 * v * 10) / 10 + 'px');
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-savepublic]')) return;
