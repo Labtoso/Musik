@@ -2456,3 +2456,7 @@ body.display-mode #elsewhere { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .wr-in, .wr-pop, .wr-fx i, .wr-story, .wr-tc-in::after, .wr-heart, .wr-objs i, .wr-banner-shapes i { animation: none !important; }
 }
+/* Wrapped tile in the library overview */
+.wr-qt-c { display: grid; place-items: center; background: #121212; overflow: hidden; position: relative; }
+.wr-qt-c::before { content: ''; position: absolute; inset: -30%; filter: blur(4px); background: repeating-radial-gradient(ellipse 60% 100% at 50% 0%, #121212 0 10%, #3b2fc9 14%, #8f7bff 18%, #b6ea4f 22%, #8f7bff 26%, #121212 32%); }
+.wr-qt-c b { position: relative; font-family: 'Streyn Wide', system-ui, sans-serif; font-weight: 900; font-size: 13px; color: #a99cff; }

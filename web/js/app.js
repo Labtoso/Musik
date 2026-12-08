@@ -3535,8 +3535,10 @@ async function libOverview() {
   const n = songs.total || 0;
   // quick tiles at the top: liked songs, the newest yearly top songs and the first playlists
   const tile = (href, cover, name) => `<a class="qt" href="${href}">${cover}<span>${esc(name)}</span></a>`;
+  const wrYears = await wrappedYears().catch(() => []);
   const tiles = [
     likedTile(),
+    ...(settings.wrapped !== false ? wrYears.slice(0, 1).map((y) => `<a class="qt wr-qt" href="#/wrapped/${y}"><div class="cover wr-qt-c"><b>${y}</b></div><span>${esc(y)} Wrapped</span></a>`) : []),
     ...tops.slice(0, 1).map((y) => tile(`#/topsongs/${y.year}`, coverImg(y.cover), y.title)),
     ...pls.map(([ref, x]) => (ref.startsWith('playlist:') ? tile(`#/playlist/${x.id}`, coverImg(artKey('playlist', x.id, x.art) || x.cover_id), x.name) : tile(`#/imported/${x.id}`, coverImg(artKey('import', x.id, x.art) || (x.cover ? 'impc:' + x.id : x.cover_id)), x.name)))
   ].slice(0, 8);
@@ -8503,7 +8505,7 @@ async function renderSettings() {
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
-      setRow(t('wrappedSet'), asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
+      setRow(t('wrappedSet'), `<a class="btn" href="#/wrapped/${seasonYear() || new Date().getFullYear()}">${t('wrOpen')}</a>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
