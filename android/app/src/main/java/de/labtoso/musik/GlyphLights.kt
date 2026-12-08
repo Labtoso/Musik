@@ -132,7 +132,10 @@ object GlyphLights {
     private val bandBuf = IntArray(VizTap.BANDS)
 
     /** A Nothing phone with Glyph lights and Android 14+ (what the SDK needs). */
-    fun supported(): Boolean = Build.VERSION.SDK_INT >= 34 && Build.MANUFACTURER.equals("Nothing", true) && (layout() != null || matrix() != null)
+    fun supported(): Boolean = Build.VERSION.SDK_INT >= 34 && nothing() && (layout() != null || matrix() != null)
+
+    /** Nothing phones report "Nothing" as maker; some firmware adds more ("Nothing Technology"). */
+    private fun nothing() = (Build.MANUFACTURER ?: "").contains("nothing", true) || (Build.BRAND ?: "").contains("nothing", true)
 
     /** For the settings: which phone, whether the lights answer, and the current choices. */
     fun info(): String {
@@ -148,6 +151,9 @@ object GlyphLights {
             o.put("authorized", authorized)
             o.put("model", Build.MODEL ?: "")
             o.put("registered", registered)
+            o.put("android", Build.VERSION.SDK_INT)
+            o.put("toy", toy)
+            o.put("seen", seen)
             val p = opts
             o.put("opts", JSONObject().put("on", p.on).put("mode", p.mode).put("bright", p.bright.toDouble()).put("sens", p.sens.toDouble()).put("flash", p.flash))
         }
@@ -172,9 +178,32 @@ object GlyphLights {
 
     @Synchronized private fun apply(p: SharedPreferences) {
         opts = readOpts(p)
-        if (opts.on) bind() else unbind()
+        if (opts.on || toy) bind() else unbind()
         kick()
     }
+
+    /**
+     * Glyph Toy (Phone (3) and (4a) Pro): the phone itself shows Streyn on the matrix when the user picked it
+     * as a toy (on the 4a Pro: Always-on Glyph Toy). Nothing lets apps draw on their own only while they are
+     * on screen; a picked toy may draw also with the screen off, through setMatrixFrame instead.
+     */
+    @Volatile var toy = false
+        private set
+
+    @Synchronized fun toyBound(c: Context) {
+        toy = true
+        start(c)
+        android.util.Log.i("StreynGlyph", "toy bound")
+    }
+
+    @Synchronized fun toyUnbound() {
+        toy = false
+        android.util.Log.i("StreynGlyph", "toy unbound")
+        prefs?.let { apply(it) }
+    }
+
+    /** Whether Streyn is on screen (MainActivity): Nothing only lets apps draw on their own while they are. */
+    @Volatile var seen = false
 
     @Synchronized private fun bind() {
         val c = ctx ?: return
@@ -295,10 +324,12 @@ object GlyphLights {
     fun test(c: Context) {
         start(c)
         flashAt = SystemClock.elapsedRealtime()
-        testUntil = flashAt + 900
+        // long enough to turn the phone around and look at the back
+        testUntil = flashAt + TEST_MS
         kick()
     }
     @Volatile private var testUntil = 0L
+    private const val TEST_MS = 4000L
 
     /** Starts the frame chain anew. The swap happens on the light thread itself, so two chains never run side by side. */
     private fun kick() {
@@ -327,7 +358,7 @@ object GlyphLights {
             val now = SystemClock.elapsedRealtime()
             val flashing = now - flashAt < 600
             val testing = now < testUntil
-            if (!connected || !authorized || (!o.on && !testing)) {
+            if (!connected || !authorized || (!o.on && !testing && !toy)) {
                 VizTap.glyphWanted = false
                 return
             }
@@ -387,7 +418,11 @@ object GlyphLights {
         synchronized(this) {
             if (gen != g0) return
             runCatching { gm?.turnOff() }
-            runCatching { mm?.closeAppMatrix() }
+            mm?.let { m ->
+                // a toy owns the matrix: it goes dark by an empty frame, the app's own layer is closed
+                if (toy) runCatching { m.setMatrixFrame(IntArray(out.size.coerceAtLeast(levels.size))) }
+                else runCatching { m.closeAppMatrix() }
+            }
         }
         lit = false
     }
@@ -436,7 +471,11 @@ object GlyphLights {
         val l = lay
         val mx = mat
         if (l != null) renderStrips(l, o, now, has, sn) else if (mx != null) renderMatrix(mx.second, o, now, has, sn)
-        if (flashing) {
+        if (now < testUntil) {
+            // the test: every light breathes for a few seconds, so it can be seen after turning the phone
+            val k = 0.55f + 0.45f * kotlin.math.cos((now - flashAt) / 250.0).toFloat()
+            for (i in levels.indices) levels[i] = max(levels[i], k)
+        } else if (flashing) {
             // the flash lies on top and fades out within 600 ms
             val k = (1f - (now - flashAt) / 600f).coerceIn(0f, 1f)
             for (i in levels.indices) levels[i] = max(levels[i], k)
@@ -598,6 +637,7 @@ object GlyphLights {
             if (g == null && m == null) return false
             runCatching {
                 if (g != null) g.setFrameColors(out)
+                else if (toy) m?.setMatrixFrame(out)
                 else m?.setAppMatrixFrame(out)
             }
         }

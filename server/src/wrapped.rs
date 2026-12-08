@@ -268,11 +268,16 @@ fn club(hours: &[f64; 24], variety: f64) -> &'static str {
 
 /// Everything the Wrapped story shows, for one year. None when the year has too few plays.
 pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::Result<Option<Value>> {
+    wrapped_min(db, user_id, tz, year, MIN_PLAYS)
+}
+
+/// Like [`wrapped`], with its own lowest number of plays (the test in Settings → Experimental takes one).
+pub fn wrapped_min(db: &Connection, user_id: i64, tz: i64, year: i32, min: u32) -> rusqlite::Result<Option<Value>> {
     let start = days_of_year_start(year) * DAY - tz * 60_000;
     let end = days_of_year_start(year + 1) * DAY - tz * 60_000;
     let plays = load_plays(db, user_id, tz, start, end)?;
     let counted = plays.iter().filter(|p| p.counts).count() as u32;
-    if counted < MIN_PLAYS {
+    if counted < min.max(1) {
         return Ok(None);
     }
     let mut songs: HashMap<String, (Tally, Item)> = HashMap::new();
@@ -508,9 +513,17 @@ async fn wrapped_route(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<H
     let tz = tz_of(&q);
     let now_year = civil((crate::db::now_ms() + tz * 60_000).div_euclid(DAY)).0;
     let year = q.get("year").and_then(|s| s.parse::<i32>().ok()).unwrap_or(now_year).clamp(1970, now_year);
+    // test=1 (Settings → Experimental): one play is enough, and a year without any falls back to the year before
+    let test = q.get("test").is_some_and(|v| v == "1");
     let r = tokio::task::spawn_blocking(move || {
         let db = st.db.lock().unwrap();
-        wrapped(&db, u.id, tz, year)
+        if !test {
+            return wrapped(&db, u.id, tz, year);
+        }
+        match wrapped_min(&db, u.id, tz, year, 1)? {
+            Some(v) => Ok(Some(v)),
+            None => wrapped_min(&db, u.id, tz, year - 1, 1),
+        }
     })
     .await
     .map_err(|_| crate::api::ApiError::new(500, "error"))?
