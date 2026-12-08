@@ -2042,6 +2042,14 @@ function histTrack(x) {
   if (x.cover) extCovers.set(x.id, x.cover);
   return { id: x.id, title: x.title, artist: x.artist, album: x.album || '', duration: x.duration || 0, has_cover: !!x.cover, ext: x.ext, liked: false };
 }
+/** Songs played lately for the start page, without the ones left out of the taste profile (the full list at #/recent keeps them). */
+async function recentForHome() {
+  const skip = await tasteSkip().catch(() => new Set());
+  return extHistory()
+    .filter((x) => !skip.has(tasteKey(x)))
+    .slice(0, 12)
+    .map(histTrack);
+}
 /** Artists someone listens to most: local plays, platform plays, imported playlists. */
 async function favouriteArtists(h) {
   const score = new Map();
@@ -2607,8 +2615,7 @@ async function buildHomeHtml(ctx) {
   const pinsP = pinnedTiles().catch(() => '');
   const wrapP = wrappedBanner().catch(() => '');
   const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
-  const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
-  const recentExt = extHistory().slice(0, 12).map(histTrack);
+  const [h, lib, fol, recentExt] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true), recentForHome()]);
   if (!lib.tracks) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
     const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
@@ -9649,7 +9656,7 @@ views.gnew = async () => {
   const [lib, fol] = await Promise.all([get('/api/library').catch(() => ({})), loadFollows().catch(() => [])]);
   const albums = (lib.albums || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 24);
   let html = `<h1 class="gnew-h">${t('gWhatsNew')}</h1><p class="muted gnew-p">${t('gWhatsNewHint')}</p>`;
-  const recent = extHistory().slice(0, 12).map(histTrack);
+  const recent = await recentForHome();
   if (albums.length) html += section(t('newAlbums') !== 'newAlbums' ? t('newAlbums') : t('albums'), `<div class="cards">${albums.map((a) => `<a class="card" href="${albumHref(a.album || a.name, a.artist)}">${coverImg(a.cover_id, 'lg')}<div class="c-title">${esc(a.album || a.name || '')}</div><div class="c-sub">${esc(a.artist || '')}</div></a>`).join('')}</div>`);
   if (fol?.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
   if (recent.length) html += section(t('recent'), trackCards(recent, 'gnewrecent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
