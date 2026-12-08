@@ -373,10 +373,11 @@ async function summaryCard(w, songs, artists, genres) {
 // ---------- the story ----------
 /** Opens the story for a year. ctx: { player, toast, playList(tracks), onClose(), name, sound } */
 export async function openWrapped(year, ctx) {
-  document.querySelector('.wr')?.remove();
+  closeWrapped();
   const box = document.createElement('div');
   box.className = 'wr loading';
   box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
   box.setAttribute('aria-label', 'Streyn Wrapped');
   box.innerHTML = `<div class="wr-load">${fx('arcs')}<i></i></div>`;
   document.body.appendChild(box);
@@ -384,11 +385,15 @@ export async function openWrapped(year, ctx) {
   try {
     w = await get(`/api/wrapped?year=${year}&tz=${tz()}`);
   } catch (e) {
+    if (!box.isConnected) return;
     box.remove();
     ctx.toast?.(t(e?.status === 404 ? 'wrNone' : 'wrError'));
     ctx.onClose?.();
     return;
   }
+  // closed (back button, other page) while it was loading
+  if (!box.isConnected) return;
+  const before = document.activeElement;
   const list = stories(w, ctx.name || '');
   const songs = (w.topSongs || []).map((s) => ({ tr: trackOf(s) })).filter((s) => s.tr);
   const artists = (w.topArtists || []).map((a) => ({ ...a, tr: trackOf(a.song) }));
@@ -478,6 +483,7 @@ export async function openWrapped(year, ctx) {
     };
     phaseT = setTimeout(turn, 1400);
     el.querySelector('.wr-deck').addEventListener('click', (e) => {
+      if (swiped) return;
       e.stopPropagation();
       clearTimeout(phaseT);
       if (k >= cards.length - 1) {
@@ -503,28 +509,53 @@ export async function openWrapped(year, ctx) {
       k++;
     };
     c.addEventListener('click', (e) => {
+      if (swiped) return;
       e.stopPropagation();
       flick();
     });
     let sx = 0;
     c.addEventListener('pointerdown', (e) => (sx = e.clientX));
-    c.addEventListener('pointerup', (e) => Math.abs(e.clientX - sx) > 40 && (e.stopPropagation(), flick()));
+    // a sideways swipe flicks once (the click after it is swallowed by the story)
+    c.addEventListener('pointerup', (e) => Math.abs(e.clientX - sx) > 40 && flick());
     phaseT = setTimeout(function auto() {
       if (!c.isConnected || k > 5) return;
       flick();
       phaseT = setTimeout(auto, 1500);
     }, 1600);
   };
-  const close = () => {
+  let closed = false;
+  // stops everything the story started; also used when the page under it changes
+  const dispose = () => {
     clearTimeout(phaseT);
     clearInterval(nowTimer);
     removeEventListener('keydown', onKey, true);
+    try {
+      before?.focus?.();
+    } catch {}
+  };
+  box._dispose = () => {
+    if (closed) return;
+    closed = true;
+    dispose();
+    box.remove();
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    dispose();
     box.classList.add('out');
     setTimeout(() => box.remove(), 300);
     ctx.onClose?.();
   };
   const onKey = (e) => {
-    if (e.key === 'Escape') close();
+    // Tab stays inside the story
+    if (e.key === 'Tab') {
+      const f = [...box.querySelectorAll('button:not([disabled]):not([hidden])')].filter((b) => b.offsetParent);
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      const n = f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length];
+      n.focus();
+    } else if (e.key === 'Escape') close();
     else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') show(at + 1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') show(at - 1, -1);
     else return;
@@ -533,21 +564,23 @@ export async function openWrapped(year, ctx) {
   };
   addEventListener('keydown', onKey, true);
   // swipe up = next, swipe down = back, tap left/right
-  let sy = 0, sxp = 0;
+  let sy = 0, sxp = 0, swiped = false;
   box.addEventListener('pointerdown', (e) => {
     sy = e.clientY;
     sxp = e.clientX;
+    swiped = false;
   });
   box.addEventListener('pointerup', (e) => {
-    const dy = e.clientY - sy;
-    if (Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(e.clientX - sxp)) {
-      e.preventDefault();
-      show(dy < 0 ? at + 1 : at - 1, dy < 0 ? 1 : -1);
-      sy = -1e9;
-    }
+    const dy = e.clientY - sy, dx = e.clientX - sxp;
+    // a swipe is never also a tap: the click that follows it is ignored
+    if (Math.abs(dy) > 40 || Math.abs(dx) > 40) swiped = true;
+    if (Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(dx)) show(dy < 0 ? at + 1 : at - 1, dy < 0 ? 1 : -1);
   });
   box.addEventListener('click', async (e) => {
-    if (Math.abs(e.clientY - sy) > 70 && sy > -1e8) return;
+    if (swiped) {
+      swiped = false;
+      return;
+    }
     if (e.target.closest('[data-wrclose]')) return close();
     if (e.target.closest('[data-wrprev]')) return show(at - 1, -1);
     if (e.target.closest('[data-wrnext]')) return show(at + 1);
@@ -608,6 +641,14 @@ export async function openWrapped(year, ctx) {
     }
   });
   show(0);
+  box.querySelector('[data-wrnext]')?.focus({ preventScroll: true });
+}
+
+/** Closes an open story without going back in the history (the page under it changed). */
+export function closeWrapped() {
+  const b = document.querySelector('.wr');
+  if (b?._dispose) b._dispose();
+  else b?.remove();
 }
 
 async function sharePicture(canvas, year, key, ctx) {

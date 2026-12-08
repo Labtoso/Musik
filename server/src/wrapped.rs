@@ -202,6 +202,29 @@ fn listening_age(plays: &[Play], year: i32) -> Option<f64> {
     (n > 0.0 && n > secs * 0.3).then(|| ((f64::from(year) - sum / n) + 18.0).round().clamp(10.0, 99.0))
 }
 
+/// Last year's listening age with two sums in SQL instead of loading every play again.
+fn prev_age(db: &Connection, user_id: i64, from: i64, to: i64, year: i32) -> Option<f64> {
+    let secs = "CASE WHEN p.duration > 0 AND p.played > p.duration THEN p.duration ELSE MAX(p.played, 0) END";
+    let (rel_sum, rel_n, own): (f64, f64, f64) = db
+        .query_row(
+            &format!(
+                "SELECT COALESCE(SUM(CASE WHEN t.year BETWEEN 1900 AND 2100 THEN t.year * ({secs}) END), 0), COALESCE(SUM(CASE WHEN t.year BETWEEN 1900 AND 2100 THEN {secs} END), 0), COALESCE(SUM({secs}), 0) FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ?1 AND p.ts >= ?2 AND p.ts < ?3"
+            ),
+            params![user_id, from, to],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok()?;
+    let ext: f64 = db
+        .query_row(
+            "SELECT COALESCE(SUM(CASE WHEN duration > 0 AND played > duration THEN duration ELSE MAX(played, 0) END), 0) FROM ext_plays WHERE user_id = ?1 AND ts >= ?2 AND ts < ?3",
+            params![user_id, from, to],
+            |r| r.get(0),
+        )
+        .unwrap_or(0.0);
+    let total = own + ext;
+    (rel_n > 0.0 && rel_n > total * 0.3).then(|| ((f64::from(year) - rel_sum / rel_n) + 18.0).round().clamp(10.0, 99.0))
+}
+
 /// How someone relates to their music, one of six statuses.
 /// top1/top2 = share of the listening time of the two top artists, new_share = new artists / all,
 /// skip_share = skipped plays / all plays.
@@ -258,6 +281,7 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
     let mut genre_songs: HashMap<u32, HashMap<String, f64>> = HashMap::new();
     let mut albums: HashMap<String, (Tally, String, String, String)> = HashMap::new(); // key → (tally, album, artist, best song key)
     let mut skips = 0u32;
+    let mut song_artist: HashMap<String, String> = HashMap::new();
     let mut days: HashMap<i64, f64> = HashMap::new();
     let mut months = [0.0f64; 12];
     let mut hours = [0.0f64; 24];
@@ -270,6 +294,7 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
         months[(civil(day).1 - 1) as usize] += p.secs;
         hours[(p.local_ms.rem_euclid(DAY) / 3_600_000) as usize] += p.secs;
         songs.entry(p.key.clone()).or_insert_with(|| (Tally::default(), p.item.clone())).0.add(p);
+        song_artist.entry(p.key.clone()).or_insert_with(|| main_artist(&p.artist));
         let main = p.artist.split([',', '&', ';']).next().unwrap_or("").trim();
         if !main.is_empty() {
             artists.entry(main.to_lowercase()).or_insert_with(|| (Tally::default(), main.to_string(), String::new())).0.add(p);
@@ -296,8 +321,7 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
     song_list.sort_by(|a, b| b.1 .0.plays.cmp(&a.1 .0.plays).then(b.1 .0.secs.total_cmp(&a.1 .0.secs)).then(b.1 .0.last.cmp(&a.1 .0.last)));
     // the artist's picture = cover of their most played song
     for (key, (t, _)) in &song_list {
-        let a = plays.iter().find(|p| &p.key == *key).map(|p| p.artist.split([',', '&', ';']).next().unwrap_or("").trim().to_lowercase());
-        if let Some(e) = a.and_then(|a| artists.get_mut(&a)) {
+        if let Some(e) = song_artist.get(*key).and_then(|a| artists.get_mut(a)) {
             if e.2.is_empty() && t.plays > 0 {
                 e.2 = (*key).clone();
             }
@@ -379,7 +403,7 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
         set.extend(s.query_map(params![user_id, start], |r| r.get::<_, String>(0))?.filter_map(Result::ok));
         set.into_iter().map(|a| a.split([',', '&', ';']).next().unwrap_or("").trim().to_string()).collect()
     };
-    let new_artists = artists.keys().filter(|a| !known_before.contains(*a)).count();
+    let new_artists = artists.iter().filter(|(a, v)| v.0.plays > 0 && !known_before.contains(*a)).count();
 
     let total_g: f64 = genres.values().sum();
     let mut genre_list: Vec<(u32, f64)> = genres.into_iter().collect();
@@ -398,11 +422,11 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
         .collect();
 
     let (top_day, top_day_secs) = days.iter().fold((0i64, -1.0f64), |b, (d, s)| if *s > b.1 { (*d, *s) } else { b });
-    let variety = artists.len() as f64 / f64::from(counted.max(1));
+    let variety = artist_list.len() as f64 / f64::from(counted.max(1));
     let age_now = listening_age(&plays, year);
     // last year's age, for the "older, younger or the same?" question
     let prev_start = days_of_year_start(year - 1) * DAY - tz * 60_000;
-    let age_prev = load_plays(db, user_id, tz, prev_start, start).ok().and_then(|p| listening_age(&p, year - 1));
+    let age_prev = prev_age(db, user_id, prev_start, start, year - 1);
     let share = |i: usize| artist_list.get(i).map(|a| a.0.secs / secs.max(1.0)).unwrap_or(0.0);
     let status = sound_status(
         share(0),
@@ -457,17 +481,17 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
 /// The years with enough plays for a Wrapped, newest first.
 pub fn years(db: &Connection, user_id: i64, tz: i64) -> rusqlite::Result<Vec<i32>> {
     let shift = tz * 60_000;
-    let mut n: HashMap<i32, u32> = HashMap::new();
-    for sql in [
-        "SELECT ts FROM plays WHERE user_id = ? AND (kind = 'complete' OR played >= 30)",
-        "SELECT ts FROM ext_plays WHERE user_id = ? AND (kind = 'complete' OR played >= 30)",
-    ] {
-        let mut s = db.prepare(sql)?;
-        for ts in s.query_map([user_id], |r| r.get::<_, i64>(0))?.filter_map(Result::ok) {
-            *n.entry(civil((ts + shift).div_euclid(DAY)).0).or_default() += 1;
+    let mut n: HashMap<i32, i64> = HashMap::new();
+    for table in ["plays", "ext_plays"] {
+        // counted per year in SQL: the history is never loaded into memory
+        let mut s = db.prepare(&format!(
+            "SELECT CAST(strftime('%Y', (ts + ?2) / 1000, 'unixepoch') AS INTEGER), COUNT(*) FROM {table} WHERE user_id = ?1 AND (kind = 'complete' OR played >= 30) GROUP BY 1"
+        ))?;
+        for (y, c) in s.query_map(params![user_id, shift], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i64>(1)?)))?.filter_map(Result::ok) {
+            *n.entry(y).or_default() += c;
         }
     }
-    let mut out: Vec<i32> = n.into_iter().filter(|(_, c)| *c >= MIN_PLAYS).map(|(y, _)| y).collect();
+    let mut out: Vec<i32> = n.into_iter().filter(|(_, c)| *c >= i64::from(MIN_PLAYS)).map(|(y, _)| y).collect();
     out.sort_unstable_by(|a, b| b.cmp(a));
     Ok(out)
 }

@@ -9,7 +9,7 @@ import { icon } from './icons.js';
 import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
-import { openWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
+import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
@@ -5530,7 +5530,7 @@ async function render() {
   }
   if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
-  if (state.route !== 'wrapped') document.querySelector('.wr')?.remove();
+  if (state.route !== 'wrapped') closeWrapped();
   try {
     const html = await view(params, id);
     if (seq !== renderSeq) {
