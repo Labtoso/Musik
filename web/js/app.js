@@ -969,7 +969,7 @@ function healed(sp, url) {
   if (h.some((x) => x.id === key && x.cover !== url)) {
     h.forEach((x) => x.id === key && (x.cover = url));
     try {
-      localStorage.setItem(HIST_KEY, JSON.stringify(h));
+      localStorage.setItem(histKey(), JSON.stringify(h));
     } catch {}
   }
   if (typeof player !== 'undefined' && player?.current?.id === key) applyDyn(player.current, true);
@@ -1968,23 +1968,43 @@ document.addEventListener('click', (e) => {
 });
 
 // ---------- what was played from platforms, kept on this device for suggestions ----------
-const HIST_KEY = 'musik.exthist';
+// kept per server and account, so another account on the same browser never sees it
+const HIST_OLD = 'musik.exthist';
+let histOwner = null;
+function histKey() {
+  const owner = `${conn.server || ''}|${conn.user?.id ?? ''}`;
+  if (owner !== histOwner) {
+    histOwner = owner;
+    lastRemembered = null;
+  }
+  return `${HIST_OLD}:${owner}`;
+}
 function extHistory() {
+  if (!conn.user?.id) return [];
   try {
-    return JSON.parse(localStorage.getItem(HIST_KEY)) || [];
+    const key = histKey();
+    // the old shared list goes once to the account signed in when it is first read, then it is gone
+    const old = localStorage.getItem(HIST_OLD);
+    if (old != null) {
+      if (localStorage.getItem(key) == null) localStorage.setItem(key, old);
+      localStorage.removeItem(HIST_OLD);
+    }
+    return JSON.parse(localStorage.getItem(key)) || [];
   } catch {
     return [];
   }
 }
 let lastRemembered = null;
 function rememberPlay(tr) {
-  if (!tr?.ext || tr.id === lastRemembered) return;
+  if (!tr?.ext || !conn.user?.id) return;
+  const key = histKey();
+  if (tr.id === lastRemembered) return;
   lastRemembered = tr.id;
   const h = extHistory().filter((x) => x.id !== tr.id);
   const before = extHistory().find((x) => x.id === tr.id);
   h.unshift({ id: tr.id, title: tr.title, artist: tr.artist, album: tr.album, duration: tr.duration, cover: extCovers.get(tr.id) || tr.cover || before?.cover || '', ext: tr.ext, at: Date.now() });
   try {
-    localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 200)));
+    localStorage.setItem(key, JSON.stringify(h.slice(0, 200)));
   } catch {}
 }
 function histTrack(x) {
@@ -2368,16 +2388,18 @@ function dropHome() {
 }
 views.home = async () => {
   if (homeKept && homeKept.lang === getLang() && homeKept.user === conn.user?.id) {
-    const html = showHome(homeKept);
+    const k = homeKept;
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
       buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
     }
-    return html;
+    return { html: k.html, apply: () => showHome(k) };
   }
   const r = await buildHome();
   // a newer build (pull to refresh) finished first: show that one instead of this outdated page
-  return showHome(keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r));
+  const k = keepHome(r) || (homeKept?.user === conn.user?.id && homeKept?.lang === getLang() ? homeKept : r);
+  // its songs and mix are taken over only together with its html, once render() knows this page is still wanted
+  return { html: k.html, apply: () => showHome(k) };
 };
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
@@ -3180,8 +3202,8 @@ views.findartist = async (params) => {
     }
   }
   // the lookup takes the place of this stop in the history, so "back" returns to where the name was clicked
-  location.replace(to || `#/search?q=${encodeURIComponent(name)}`);
-  return loaderHtml('loadingPage');
+  // applied by render() only while this page is still the one asked for
+  return { redirect: to || `#/search?q=${encodeURIComponent(name)}` };
 };
 const relatedCards = (list) => (list || []).map((a) => {
   const id = 'dzartist:' + a.id;
@@ -3458,10 +3480,11 @@ views.library = async (params) => {
   if (tab === 'overview') {
     body = await libOverview();
   } else if (tab === 'tracks') {
-    const sort = params.get('sort') || 'artist';
-    const r = await get(`/api/tracks?limit=1000&sort=${sort}`);
-    state.libTracks = r.items;
     const SORTS = { artist: t('artist'), title: t('sortTitle'), album: t('album'), added: t('added') };
+    // only known sort keys reach the request and the markup
+    const sort = Object.hasOwn(SORTS, params.get('sort') || '') ? params.get('sort') : 'artist';
+    const r = await get(`/api/tracks?limit=1000&sort=${encodeURIComponent(sort)}`);
+    state.libTracks = r.items;
     // one quiet row like Spotify: sort on the left, count, shuffle and a round play button on the right
     body = `<div class="libbar"><button class="sortbtn" data-libsort="${sort}">${icon('sort')}<span>${SORTS[sort] || SORTS.artist}</span></button><span class="muted small">${songCount(r.total)}</span><span class="grow"></span><button class="icon-btn lg" data-shufflelib title="${t('shuffle')}">${icon('shuffle')}</button><button class="playround" data-playlib title="${t('playAll')}">${icon('play')}</button></div>
       ${trackList(r.items)}`;
@@ -5251,10 +5274,7 @@ views.spshow = async (params) => {
   const name = x?.name || '';
   const r = await get(`/api/podcasts/search?cc=${podCC()}&q=${encodeURIComponent(name)}`).catch(() => ({ shows: [] }));
   const same = (r.shows || []).find((s) => podFold(s.title) === podFold(name));
-  if (same) {
-    location.replace(`#/podcast/${same.id}`);
-    return loaderHtml('loadingPage');
-  }
+  if (same) return { redirect: `#/podcast/${same.id}` };
   const cid = 'spshow:' + id;
   const cover = spImg(x?.images);
   if (cover) extCovers.set(cid, cover);
@@ -5446,13 +5466,19 @@ async function render() {
   if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
   try {
-    const html = await view(params, id);
+    let html = await view(params, id);
     if (seq !== renderSeq) {
       // a slow page that lost the race must not leave its songs (or its save data) behind the buttons of the page on screen.
       // Views set them only after their last wait, right before they return, so a newer render still on its way has not set its own yet
       state.detail = shownRender.detail;
       state.spPending = shownRender.spPending;
       return;
+    }
+    // views may hand back a forward or their state with the html: both only count for the render that wins
+    if (html && typeof html === 'object') {
+      if (html.redirect) return location.replace(html.redirect);
+      html.apply?.();
+      html = html.html;
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
@@ -7730,7 +7756,9 @@ async function takeOver(id, again = true) {
   const d = remoteDevs.find((x) => x.device === id);
   if (!d?._q.length) return;
   const song = d._q[0].id;
-  const list = await resolveItems([d.track, ...(d.track.next || [])]);
+  const found = await resolveAligned([d.track, ...(d.track.next || [])]);
+  // the position belongs to the current song only: without it nothing is taken over
+  const list = found[0] ? found.filter(Boolean) : [];
   // the other device moved on to another song meanwhile: take that one
   const now = remoteDevs.find((x) => x.device === id);
   if (now?._q[0] && now._q[0].id !== song) {
