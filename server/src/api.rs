@@ -1502,7 +1502,8 @@ async fn rec_mix(
 ) -> R {
     let limit = int(q.get("limit"), 50, 1, 300) as usize;
     let db = st.db.lock().unwrap();
-    let picks = st.rec.mix(&db, u.id, limit);
+    let skip = crate::taste::party_library(&db, &st.rec, u.id, now_ms()).unwrap_or_default();
+    let picks = st.rec.mix(&db, u.id, limit, &skip);
     Ok(Json(json!(rec_tracks(&db, &u, &picks))))
 }
 async fn rec_radio(
@@ -1533,12 +1534,14 @@ async fn rec_shuffle(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R 
 }
 async fn home(State(st): State<St>, Auth(u, _): Auth) -> R {
     let db = st.db.lock().unwrap();
-    let (cold, recent, mix, top_artists, rediscover) = st.rec.home(&db, u.id);
+    // party songs nobody here listens to stay off the start page (mix and new albums)
+    let skip = crate::taste::party_library(&db, &st.rec, u.id, now_ms()).unwrap_or_default();
+    let (cold, recent, mix, top_artists, rediscover) = st.rec.home(&db, u.id, &skip);
     let mut s = db
         .prepare(
             "SELECT album, COALESCE(NULLIF(album_artist,''), artist), MIN(id), MAX(added) AS a
              FROM tracks WHERE album <> '' GROUP BY album, COALESCE(NULLIF(album_artist,''), artist)
-             ORDER BY a DESC LIMIT 12",
+             ORDER BY a DESC LIMIT 60",
         )
         .unwrap();
     let new_albums: Vec<Value> = s
@@ -1547,6 +1550,8 @@ async fn home(State(st): State<St>, Auth(u, _): Auth) -> R {
         })
         .unwrap()
         .filter_map(Result::ok)
+        .filter(|a: &Value| !a["cover_id"].as_i64().is_some_and(|id| skip.contains(&id)))
+        .take(12)
         .collect();
     Ok(Json(json!({
         "cold": cold,

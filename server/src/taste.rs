@@ -96,7 +96,7 @@ const PARTY_ARTISTS: &[&str] = &[
     "tim toupet", "markus becker", "dj robin", "schurze", "julian sommer", "mallorca cowboys", "zipfelbuben", "dj otzi",
     "anton aus tirol", "isi gluck", "honk", "jurgen milski", "willi herren", "michael wendler", "tobee", "stefan sturmer",
     "matze knop", "melanie muller", "die draufganger", "dorfrocker", "malle anja", "krumel", "lollies", "bierkapitan",
-    "dj mox", "partyshaker", "olaf henning", "axel fischer", "jorg bausch", "dj ostkurve", "partygeier", "lisa pac",
+    "dj mox", "partyshaker", "ingo ohne flamingo", "olaf henning", "axel fischer", "jorg bausch", "dj ostkurve", "partygeier", "lisa pac",
 ];
 
 /// A Ballermann / après-ski / drinking song?
@@ -545,6 +545,46 @@ fn party_artist(t: &Taste, name: &str) -> bool {
     }
     let (party, all) = t.party_counts.get(&a).copied().unwrap_or((0, 0));
     party >= 2 && party * 2 >= all
+}
+
+/// The own files that are party / drinking songs, for someone whose taste they are not (None = they are).
+/// A song counts when its name says so, when it sits in a party playlist of this user ("Party",
+/// "Ballermann", "Après Ski" …, own or imported), or when its artist has two or more such songs.
+pub fn party_library(db: &Connection, rec: &crate::recommend::Recommender, user_id: i64, now: i64) -> Option<HashSet<i64>> {
+    if taste(db, Some(rec), user_id, now).party_ok {
+        return None;
+    }
+    let tracks: Vec<(i64, String, String, String)> = rows_or_log(db, "SELECT id, COALESCE(NULLIF(artist,''), album_artist), title, album FROM tracks", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)));
+    let mut party: HashSet<i64> = rows_or_log(db, "SELECT p.name, pt.track_id FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id = p.id WHERE p.user_id = ?", [user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .into_iter()
+        .filter(|(n, _)| party_playlist(n))
+        .map(|(_, id)| id)
+        .collect();
+    let imported: HashSet<String> = rows_or_log(db, "SELECT i.name, it.artist, it.title FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? LIMIT 20000", [user_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    })
+    .into_iter()
+    .filter(|(n, _, _)| party_playlist(n))
+    .map(|(_, a, ti)| song_key(&a, &ti))
+    .collect();
+    for (id, a, ti, al) in &tracks {
+        if is_party(a, ti, al) || (!imported.is_empty() && imported.contains(&song_key(a, ti))) {
+            party.insert(*id);
+        }
+    }
+    // an artist with two or more party songs here makes party songs (their other songs too)
+    let mut per_artist: HashMap<String, u32> = HashMap::new();
+    for (id, a, _, _) in &tracks {
+        if party.contains(id) {
+            *per_artist.entry(main_artist(a)).or_default() += 1;
+        }
+    }
+    for (id, a, _, _) in &tracks {
+        if per_artist.get(&main_artist(a)).is_some_and(|n| *n >= 2) {
+            party.insert(*id);
+        }
+    }
+    Some(party)
 }
 
 /// All imported playlists count towards the taste, each by how much of it is really played:
@@ -1596,6 +1636,34 @@ mod tests {
             play(&d, "Mia Julia", &format!("Malle Song {i}"), "complete", 200.0, NOW - 2 * DAY);
         }
         assert!(taste(&d, None, 1, NOW).party_ok);
+    }
+
+    #[test]
+    fn party_files_stay_off_the_start_page() {
+        let d = db();
+        let ins = |id: i64, a: &str, ti: &str, al: &str| {
+            d.execute("INSERT INTO tracks (id, path, title, artist, album, duration, added) VALUES (?,?,?,?,?,200.0,0)", params![id, format!("/m/{id}.mp3"), ti, a, al]).unwrap();
+        };
+        ins(1, "Ingo ohne Flamingo", "Saufen morgens, mittags, abends", "Saufen morgens, mittags, abends");
+        ins(2, "Hut Band", "Ski-Twist", "Ski-Twist");
+        ins(3, "Hut Band", "Hurra die Gams", "Hurra die Gams");
+        ins(4, "Hut Band", "Noch eins", "Noch eins");
+        ins(5, "Rocker", "Rocker Song", "Best Of");
+        ins(6, "Loona", "Vamos a la Playa", "Stars");
+        d.execute_batch("INSERT INTO playlists (id, user_id, name, created, updated) VALUES (1,1,'Party',0,0),(2,1,'Rock',0,0);
+             INSERT INTO playlist_tracks (playlist_id, pos, track_id) VALUES (1,0,2),(1,1,3),(1,2,6),(2,0,5);").unwrap();
+        let rec = crate::recommend::Recommender::new(Some(1), None);
+        let skip = party_library(&d, &rec, 1, NOW).expect("no party taste");
+        // by name, by party playlist, by artist (two party songs make the third one party too)
+        for id in [1, 2, 3, 4, 6] {
+            assert!(skip.contains(&id), "{id}");
+        }
+        assert!(!skip.contains(&5));
+        // someone who plays them: nothing is left out
+        for i in 0..3 {
+            play(&d, "Mia Julia", &format!("Malle Song {i}"), "complete", 200.0, NOW - 2 * DAY);
+        }
+        assert!(party_library(&d, &rec, 1, NOW).is_none());
     }
 
     #[test]
