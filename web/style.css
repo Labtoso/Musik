@@ -315,6 +315,11 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .glyph-st.ready { color: var(--accent); }
 .glyph-st.locked, .glyph-st.none { color: #e5a50a; }
 .glyph-st + .sr-hint { display: block; }
+.glyph-diag { display: block; opacity: 0.7; font-variant-numeric: tabular-nums; }
+/* Settings → Experimental: a short note on top and a small heading per topic */
+.set-note { margin: 0 0 6px; }
+.set-sub { display: flex; align-items: center; gap: 8px; margin: 14px 0 2px; font-size: 14px; font-weight: 600; }
+.set-sub .ic { width: 16px; height: 16px; color: var(--accent); }
 .sr-hint:empty { display: none; }
 .sr-ctl { flex: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .set-row.wide .sr-ctl { justify-content: flex-start; }
@@ -2456,3 +2461,7 @@ body.display-mode #elsewhere { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .wr-in, .wr-pop, .wr-fx i, .wr-story, .wr-tc-in::after, .wr-heart, .wr-objs i, .wr-banner-shapes i { animation: none !important; }
 }
+/* Wrapped tile in the library overview */
+.wr-qt-c { display: grid; place-items: center; background: #121212; overflow: hidden; position: relative; }
+.wr-qt-c::before { content: ''; position: absolute; inset: -30%; filter: blur(4px); background: repeating-radial-gradient(ellipse 60% 100% at 50% 0%, #121212 0 10%, #3b2fc9 14%, #8f7bff 18%, #b6ea4f 22%, #8f7bff 26%, #121212 32%); }
+.wr-qt-c b { position: relative; font-family: 'Streyn Wide', system-ui, sans-serif; font-weight: 900; font-size: 13px; color: #a99cff; }

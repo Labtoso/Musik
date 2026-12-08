@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preview of the Streyn Glyph Toy: bars of a spectrum inside the round matrix -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="13"
+    android:viewportHeight="13">
+    <path android:fillColor="#FFFFFF" android:pathData="M2,5.5h1v2h-1z M4,4h1v5h-1z M6,2.5h1v8h-1z M8,4.5h1v4h-1z M10,5h1v3h-1z" />
+</vector>

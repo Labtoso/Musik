@@ -2292,11 +2292,14 @@ async function wrappedBanner() {
   return `<a class="wr-banner" href="#/wrapped/${y}"><span class="wr-banner-shapes"><i></i><i></i><i></i></span><span class="wr-banner-t"><small>Streyn Wrapped</small><b>${esc(t('wrBanner', { year: y }))}</b><span>${esc(t('wrBannerSub'))}</span></span><span class="wr-banner-go">${esc(t('wrOpen'))}</span></a>`;
 }
 views.wrapped = async (params, id) => {
-  const year = Number(id) || seasonYear() || new Date().getFullYear();
+  // #/wrapped/test (Settings → Experimental): this year's story with whatever plays there are
+  const test = id === 'test';
+  const year = (!test && Number(id)) || seasonYear() || new Date().getFullYear();
   const hash = location.hash;
   setTimeout(() => {
     if (location.hash !== hash) return;
     openWrapped(year, {
+      test,
       name: userName(),
       player,
       toast,
@@ -3515,7 +3518,7 @@ const showAllLink = (tab, extra = '') => `<a class="link" href="#/library?tab=${
 /** The first page of the library: everything at a glance, each kind in its own row with a link to the full list, like Spotify's start page. */
 async function libOverview() {
   const none = () => [];
-  const [songs, albums, artists, fol, lists, imps, subs, cont, tops] = await Promise.all([
+  const [songs, albums, artists, fol, lists, imps, subs, cont, tops, , wrYears] = await Promise.all([
     get('/api/tracks?limit=6&sort=added').catch(() => ({ items: [], total: 0 })),
     get('/api/albums').catch(none),
     get('/api/artists').catch(none),
@@ -3525,7 +3528,8 @@ async function libOverview() {
     loadPodSubs(true).catch(none),
     get('/api/podcasts/continue').catch(none),
     loadTopSongs(),
-    loadExtLikes().catch(() => {})
+    loadExtLikes().catch(() => {}),
+    settings.wrapped !== false ? wrappedYears().catch(() => []) : []
   ]);
   const kept = imps.filter((im) => im.kept);
   const open = imps.filter((im) => !im.kept);
@@ -3537,6 +3541,7 @@ async function libOverview() {
   const tile = (href, cover, name) => `<a class="qt" href="${href}">${cover}<span>${esc(name)}</span></a>`;
   const tiles = [
     likedTile(),
+    ...(settings.wrapped !== false ? wrYears.slice(0, 1).map((y) => `<a class="qt wr-qt" href="#/wrapped/${y}"><div class="cover wr-qt-c"><b>${y}</b></div><span>${esc(y)} Wrapped</span></a>`) : []),
     ...tops.slice(0, 1).map((y) => tile(`#/topsongs/${y.year}`, coverImg(y.cover), y.title)),
     ...pls.map(([ref, x]) => (ref.startsWith('playlist:') ? tile(`#/playlist/${x.id}`, coverImg(artKey('playlist', x.id, x.art) || x.cover_id), x.name) : tile(`#/imported/${x.id}`, coverImg(artKey('import', x.id, x.art) || (x.cover ? 'impc:' + x.id : x.cover_id)), x.name)))
   ].slice(0, 8);
@@ -8201,6 +8206,32 @@ async function setSink(id) {
     toast(t('error'), 'err');
   }
 }
+/** Settings → Taste & mix: opens the newest year that has enough plays, or says there is none. */
+async function openNewestWrapped() {
+  const years = await wrappedYears().catch(() => []);
+  if (!years.length) return toast(t('wrNone'));
+  location.hash = '#/wrapped/' + years[0];
+}
+/** Settings → Taste & mix: deletes every play for good, also the ones Wrapped and the top songs keep. */
+async function deleteHistory() {
+  const ok = await dialog({ title: t('histDelQ'), text: t('histDelText'), ok: t('histDelBtn'), danger: true });
+  if (!ok) return;
+  try {
+    await post('/api/taste/history/delete');
+  } catch (err) {
+    return toast(errorText(err), 'err');
+  }
+  try {
+    localStorage.removeItem(HIST_KEY);
+  } catch {}
+  lastRemembered = null;
+  fyLoad = null;
+  topLoad = null;
+  dropWrappedYears();
+  dropHome();
+  toast(t('histDelDone'));
+  render();
+}
 /** Settings → Taste & mix: forget the listening history the suggestions learn from, after an extra question. */
 async function resetTaste() {
   const ok = await dialog({ title: t('tasteResetQ'), text: t('tasteResetText'), ok: t('tasteResetBtn'), danger: true });
@@ -8228,6 +8259,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-devout]')) return window.MusikAndroid?.openOutput?.();
   if (e.target.closest('[data-devbt]')) return window.MusikAndroid?.openBluetooth?.();
   if (e.target.closest('[data-tastereset]')) return resetTaste();
+  if (e.target.closest('[data-histdel]')) return deleteHistory();
+  if (e.target.closest('[data-wropen]')) return openNewestWrapped();
   if (e.target.closest('[data-resetasks]')) { window.MusikAndroid?.resetAsks?.(); return toast(t('askAgainDone')); }
   if (e.target.closest('[data-devask]')) return loadOutputs(true).then(redrawDevices);
   if (e.target.closest('[data-devsheet]')) {
@@ -8266,9 +8299,19 @@ function glyphInfo() {
 /** Name of the phone and whether its lights answer, shown above the switches. */
 function glyphStatus(g = glyphInfo(), gaveUp = false) {
   const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
-  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b>${g.model ? ` (${esc(g.model)})` : ''} · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
+  const hint = st === 'locked' ? t('glyphLockedHint') : st === 'none' ? t('glyphNoneHint') : st === 'ready' && g.matrix ? t('glyphFgHint') : '';
+  // model, Android version and whether a toy is active: what it takes to tell why the lights stay dark
+  const diag = [g.model, g.android ? 'Android API ' + g.android : '', g.toy ? 'Toy' : ''].filter(Boolean).join(' · ');
+  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${hint ? `<span class="sr-hint">${hint}</span>` : ''}${diag ? `<span class="sr-hint glyph-diag">${esc(diag)}</span>` : ''}`;
 }
-function glyphCard() {
+/** Settings → Experimental: things that are new and still being tried out. Always there (Wrapped test); Glyph only on Nothing phones. */
+function experimentalCard() {
+  return setCard('experimental', 'flask', t('experimental'),
+    `<p class="muted small set-note">${t('experimentalHint')}</p>` +
+    glyphRows() +
+    setRow(t('wrTest'), `<button class="btn" data-wrtest>${icon('sparkle')}${t('wrTestBtn')}</button>`, { hint: t('wrTestHint'), keys: 'wrapped test testen rückblick jahresrückblick experimentell experimental' }));
+}
+function glyphRows() {
   const g = glyphInfo();
   if (!g.supported) return '';
   // the phone keeps the Glyph settings (the same for every server address); the card shows what it uses
@@ -8279,7 +8322,7 @@ function glyphCard() {
   prefs.glyphSens = Number(o.sens ?? 1);
   prefs.glyphFlash = o.flash ?? true;
   if (prefs.glyphOn && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
-  return setCard('glyph', 'bolt', t('glyph'),
+  return `<h4 class="set-sub">${icon('bolt')}${t('glyph')}</h4>` + (
     setRow(t('glyphOn'), psw('glyphOn', false), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
     `<div class="glyph-only" ${prefs.glyphOn ? '' : 'hidden'}>` +
     setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
@@ -8287,6 +8330,7 @@ function glyphCard() {
     setRow(t('glyphSens'), prng('glyphSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('glyphSensHint'), keys: 'nothing glyph empfindlichkeit sensitivity' }) +
     setRow(t('glyphFlash'), psw('glyphFlash', true), { hint: t('glyphFlashHint'), keys: 'nothing glyph blitz flash neuer song new' }) +
     setRow(t('glyphTest'), `<button class="btn" data-glyphtest>${icon('bolt')}${t('glyphTestBtn')}</button>`, { hint: t('glyphTestHint'), keys: 'nothing glyph test' }) +
+    (g.matrix && window.MusikAndroid?.glyphToys ? setRow(t('glyphToy'), `<button class="btn" data-glyphtoys>${icon('sparkle')}${t('glyphToyBtn')}</button>`, { hint: t('glyphToyHint'), keys: 'nothing glyph toy aod always on bildschirm aus screen off matrix' }) : '') +
     `</div>`);
 }
 /** After switching on, the phone's Glyph service answers within a moment: show the new state then. */
@@ -8313,6 +8357,8 @@ function glyphPoll(tries = 15) {
   glyphPollT = setTimeout(() => glyphPoll(tries - 1), 1000);
 }
 document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-glyphtoys]')) return window.MusikAndroid?.glyphToys?.();
+  if (e.target.closest('[data-wrtest]')) return (location.hash = '#/wrapped/test');
   if (!e.target.closest('[data-glyphtest]')) return;
   window.MusikAndroid?.glyphTest?.();
   setTimeout(() => glyphPoll(3), 900);
@@ -8497,17 +8543,18 @@ async function renderSettings() {
       setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { keys: 'bass tiefen lows' }) +
       setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { keys: 'mitten mids' }) +
       setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { keys: 'höhen highs treble' })),
-    glyphCard() +
+    experimentalCard() +
     (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
       setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity' }) +
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
-      setRow(t('wrappedSet'), asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
+      setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
-      setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' })) +
+      setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
+      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
     setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
