@@ -858,7 +858,7 @@ class MainActivity : ComponentActivity() {
             if (!trustedPage) return
             val i = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
             val o = org.json.JSONObject()
-                .put("on", i.optBoolean("on", false))
+                .put("on", i.optBoolean("on", true))
                 .put("mode", i.optString("mode", "viz").takeIf { it in GlyphLights.MODES } ?: "viz")
                 .put("bright", i.optDouble("bright", 0.8).takeIf { it.isFinite() }?.coerceIn(0.05, 1.0) ?: 0.8)
                 .put("sens", i.optDouble("sens", 1.0).takeIf { it.isFinite() }?.coerceIn(0.3, 2.5) ?: 1.0)
@@ -873,14 +873,13 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 // Phone (4a) Pro only has the always-on toy picker (the full toy list opens and closes at once
                 // there); Phone (3) has both. Older systems have neither: the phone's settings are the way there.
-                val pickers = listOf(
-                    "com.nothing.thirdparty.matrix.toys.manager.AodToySelectActivity",
-                    "com.nothing.thirdparty.matrix.toys.manager.ToysManagerActivity",
-                )
+                val aod = "com.nothing.thirdparty.matrix.toys.manager.AodToySelectActivity"
+                val list = "com.nothing.thirdparty.matrix.toys.manager.ToysManagerActivity"
+                val pickers = if (GlyphLights.is4aPro()) listOf(aod, list) else listOf(list, aod)
                 val opened = pickers.any { cls ->
                     val i = android.content.Intent().setComponent(android.content.ComponentName("com.nothing.thirdparty", cls))
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { startActivity(i) }.isSuccess
+                    i.resolveActivity(packageManager) != null && runCatching { startActivity(i) }.isSuccess
                 }
                 if (!opened) runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
