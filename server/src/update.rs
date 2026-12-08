@@ -187,7 +187,16 @@ async fn apply(State(_st): State<St>, Auth(u, _): Auth) -> R {
         }
         log(format!("New version: v{v}"));
         log("Backing up the database ...");
-        match backup_db(&db.lock().unwrap()) {
+        // a second connection of its own: the copy runs without holding the shared lock
+        let path = db.lock().unwrap().path().filter(|p| !p.is_empty()).map(String::from);
+        let made = match path {
+            Some(p) => rusqlite::Connection::open(&p)
+                .and_then(|c| c.busy_timeout(Duration::from_secs(10)).map(|_| c))
+                .map_err(|e| format!("opening {p}: {e}"))
+                .and_then(|c| backup_db(&c)),
+            None => Ok(None),
+        };
+        match made {
             Ok(Some(p)) => log(format!("Saved {}", p.display())),
             Ok(None) => log("No backup made (no database file)."),
             Err(e) => {

@@ -60,7 +60,10 @@ fn open_invite(db: &rusqlite::Connection, token: &str) -> Result<(), ApiError> {
 
 /// GET /api/invite/<token>: whether the link still works, and the server's name.
 async fn check(State(st): State<St>, Path(token): Path<String>) -> R {
-    open_invite(&st.db.lock().unwrap(), &token)?;
+    let db = st.db.clone();
+    tokio::task::spawn_blocking(move || open_invite(&db.lock().unwrap(), &token))
+        .await
+        .map_err(|_| ApiError::new(500, "internal"))??;
     Ok(Json(json!({ "ok": true, "server": st.name })))
 }
 
@@ -77,11 +80,14 @@ async fn signup(State(st): State<St>, Path(token): Path<String>, req: Request) -
     let b: SignupIn = body_json(req).await?;
     let st2 = st.clone();
     tokio::task::spawn_blocking(move || -> R {
+        // the slow hash first, without the DB lock
+        open_invite(&st2.db.lock().unwrap(), &token)?;
+        let hash = crate::auth::prepare_user(&b.name, &b.password)?;
         let db = st2.db.lock().unwrap();
         // account, used mark and session in one go: a failed step leaves the invite unused
         let tx = db.unchecked_transaction().map_err(|_| ApiError::new(500, "internal"))?;
         open_invite(&tx, &token)?;
-        let u = crate::auth::create_user(&tx, &b.name, &b.password, false)?;
+        let u = crate::auth::create_user_hashed(&tx, &b.name, &hash, false)?;
         let n = tx
             .execute("UPDATE invites SET used_by = ? WHERE token = ? AND used_by IS NULL", params![u.id, token])
             .map_err(|_| ApiError::new(500, "internal"))?;
