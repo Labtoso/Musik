@@ -180,13 +180,21 @@ async fn put_settings(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R
             .query_row("SELECT data FROM user_settings WHERE user_id = ?", [u.id], |r| r.get(0))
             .optional()
             .map_err(crate::api::db_err)?;
-        let merged = merge_settings(stored.and_then(|d| serde_json::from_str(&d).ok()), incoming);
+        let stored: Option<Value> = stored.and_then(|d| serde_json::from_str(&d).ok());
+        // songs or playlists taken out of (or back into) the taste profile: the shared song links are built anew
+        let taste_of = |v: Option<&Value>| v.map(|v| (v.get("tasteExclude").cloned(), v.get("tastePlaylists").cloned()));
+        let before = taste_of(stored.as_ref());
+        let merged = merge_settings(stored, incoming);
+        let taste_changed = before != taste_of(Some(&merged)) && !(before.is_none() && taste_of(Some(&merged)) == Some((None, None)));
         let text = merged.to_string();
         if text.len() > 64 * 1024 {
             return Err(ApiError::new(413, "too_large"));
         }
         db.execute("INSERT INTO user_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data", params![u.id, text])
             .map_err(crate::api::db_err)?;
+        if taste_changed {
+            st.rec.invalidate();
+        }
         Ok(Json(merged))
     })
     .await
