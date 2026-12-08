@@ -1061,6 +1061,7 @@ function toast(msg, kind) {
   clearTimeout(toastTimer);
   clearTimeout(toastOutTimer);
   if (el.classList.contains('show')) toastGhost(el);
+  delete el.dataset.vol;
   el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
   el.dataset.style = toastStyle();
   el.style.setProperty('--toast-ms', ms + 'ms');
@@ -7660,6 +7661,44 @@ const REMOTE_GET = {
   dormant: () => false,
   queueEnded: () => false
 };
+/** Volume of the steered device: the screen follows at once, the device gets at most one command every 150 ms (the
+ *  last value wins), and its own reports keep the new value for a moment, so a late report of the old level does not
+ *  make the slider jump back and forth (a slider drag used to send one request per pixel, which arrived late). */
+let volOut = null;
+function remoteVolume(d, v) {
+  v = Math.round(Math.min(1, Math.max(0, v)) * 100) / 100;
+  d.volume = v;
+  volHold = { dev: d.device, v, until: Date.now() + 2000 };
+  remoteEmit('state');
+  if (volOut && volOut.dev !== d.device) volOut = null;
+  if (volOut) return void (volOut.v = v);
+  volOut = { dev: d.device, v };
+  const send = () => {
+    const o = volOut;
+    if (!o) return;
+    if (o.sent === o.v) return void (volOut = null);
+    o.sent = o.v;
+    if (ctlDev()?.device === o.dev) remoteCmd(o.dev, 'volume', { vol: o.v });
+    setTimeout(send, 150);
+  };
+  send();
+}
+let volHold = null;
+/** The phone's volume keys while this app steers another device: they change that device's volume, like Spotify. */
+window.musikVolKey = (dir) => {
+  const d = ctlDev();
+  if (!d) return false;
+  const v = Math.round(Math.min(1, Math.max(0, (d.volume ?? 1) + (dir > 0 ? 0.05 : -0.05))) * 100) / 100;
+  remoteVolume(d, v);
+  const msg = `${t('volume')} ${Math.round(v * 100)} % · ${d.name || ''}`.trim();
+  const el = $('#toast');
+  if (el?.classList.contains('show') && el.dataset.vol && !el.classList.contains('out')) el.querySelector('.t-msg').textContent = msg;
+  else {
+    toast(msg, 'info');
+    if (el) el.dataset.vol = '1';
+  }
+  return true;
+};
 const REMOTE_DO = {
   toggle: (d) => ctlCmd(d.playing ? 'pause' : 'play', {}, (x) => (x.position = remotePos(x), x.recv = Date.now(), x.lag = 0, x.playing = !x.playing)),
   play: () => ctlCmd('play', {}, (x) => (x.recv = Date.now(), x.lag = 0, x.playing = true)),
@@ -7668,7 +7707,7 @@ const REMOTE_DO = {
   prev: () => ctlCmd('prev'),
   seek: (d, s) => ctlCmd('seek', { pos: s }, (x) => (x.position = s, x.recv = Date.now(), x.lag = 0)),
   skipBy: (d, s) => REMOTE_DO.seek(d, Math.max(0, remotePos(d) + s)),
-  setVolume: (d, v) => ctlCmd('volume', { vol: v }, (x) => (x.volume = v)),
+  setVolume: (d, v) => remoteVolume(d, v),
   jump: (d, i) => i > 0 && ctlCmd('jump', { ahead: i }),
   removeAt: (d, i) => i > 0 && ctlCmd('qremove', { ahead: i }),
   clearUpcoming: () => ctlCmd('clearq'),
@@ -7702,6 +7741,10 @@ let ctlTimer = 0;
 function setCtl(id) {
   if ((ctl || null) === (id || null)) return;
   ctl = id || null;
+  // Android: the volume keys steer that device now (and the phone itself again afterwards)
+  try {
+    window.MusikAndroid?.setRemoteVolume?.(!!ctl);
+  } catch {}
   clearInterval(ctlTimer);
   // the clock of the steered device runs here between its reports
   if (ctl) ctlTimer = setInterval(() => ctlDev()?.playing && remoteEmit('time'), 500);
@@ -7775,6 +7818,11 @@ function applyPresence(r) {
     d.recv = now;
     d.lag = Math.max(0, (r.now || d.at) - d.at);
     d._q = d.track ? [remoteTrack(d.track), ...(Array.isArray(d.track.next) ? d.track.next : []).map(remoteTrack)].filter(Boolean) : [];
+    // a report sent before the last volume change arrived there: the new level stays on screen
+    if (volHold && volHold.dev === d.device) {
+      if (now < volHold.until && Math.abs((d.volume ?? 1) - volHold.v) > 0.005) d.volume = volHold.v;
+      else if (now >= volHold.until) volHold = null;
+    }
     return d;
   });
   // the device this app steered went away, or this one plays again: it is the active one again
