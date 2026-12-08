@@ -80,10 +80,17 @@ function loadScript(src) {
   const p = new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = src;
-    s.onload = () => res();
+    // a CDN that never answers fails after a while too, so the callers' own error handling runs and a new try can start
+    const timer = setTimeout(() => s.onerror(), 20000);
+    s.onload = () => {
+      clearTimeout(timer);
+      res();
+    };
     s.onerror = () => {
+      clearTimeout(timer);
+      s.onload = s.onerror = null;
       s.remove();
-      scriptLoads.delete(src);
+      if (scriptLoads.get(src) === p) scriptLoads.delete(src);
       rej(new Error('script'));
     };
     document.head.appendChild(s);
@@ -186,32 +193,45 @@ export function playableItems(items) {
 // ---------- Spotify (PKCE login in the browser, or a pasted token) ----------
 const SP_KEY = 'musik.spotify';
 const SP_SCOPES = 'playlist-read-private playlist-read-collaborative user-library-read streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
+// a pasted token belongs to the Streyn account (and server) that pasted it: another account on this browser never gets it
+const spOwner = () => `${conn.server || ''}|${conn.user?.id ?? ''}`;
 function spLoad() {
   try {
-    return JSON.parse(localStorage.getItem(SP_KEY)) || {};
+    const v = JSON.parse(localStorage.getItem(SP_KEY)) || {};
+    return v.owner === spOwner() && conn.user?.id != null ? v : {};
   } catch {
     return {};
   }
 }
 function spSave(v) {
   try {
-    localStorage.setItem(SP_KEY, JSON.stringify(v));
+    localStorage.setItem(SP_KEY, JSON.stringify({ ...v, owner: spOwner() }));
   } catch {}
+}
+// the token cached in memory is dropped when the account changes, and answers asked for before are thrown away
+function spCheckOwner() {
+  if (spState.owner === spOwner()) return;
+  spState.owner = spOwner();
+  spState.gen++;
+  spState.access = '';
+  spState.exp = 0;
 }
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // The sign-in runs in the system browser; the server keeps the tokens (also the refresh token),
 // so every app on every device stays connected. A pasted token still works as a fallback.
 // gen counts disconnects: a token answer asked for before one is thrown away
-const spState = { server: false, access: '', exp: 0, gen: 0 };
+const spState = { server: false, access: '', exp: 0, gen: 0, owner: null };
 export const spotify = {
   redirectUri: () => 'https://musik.labtoso.de/spotify.html',
   canLogin: () => true,
   connected: () => {
+    spCheckOwner();
     const s = spLoad();
     return spState.server || !!(s.access && s.exp > Date.now());
   },
   /** Ask the server once on start whether this account is connected. */
   async init() {
+    spCheckOwner();
     try {
       spState.server = !!(await api('GET', '/api/spotify/status')).connected;
     } catch {
@@ -246,6 +266,7 @@ export const spotify = {
     await api('POST', '/api/spotify/disconnect').catch(() => {});
   },
   async token() {
+    spCheckOwner();
     if (spState.access && spState.exp > Date.now() + 30000) return spState.access;
     if (spState.server) {
       const gen = spState.gen;

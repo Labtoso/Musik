@@ -392,11 +392,15 @@ async fn setup(State(st): State<St>, req: Request) -> R {
     let b: Login = body_json(req).await?;
     // password hashing is CPU heavy: off the async workers
     tokio::task::spawn_blocking(move || -> R {
+        if !auth::needs_setup(&st.db.lock().unwrap()) {
+            return Err(ApiError::new(409, "already_setup"));
+        }
+        let hash = auth::prepare_user(&b.name, &b.password)?;
         let db = st.db.lock().unwrap();
         if !auth::needs_setup(&db) {
             return Err(ApiError::new(409, "already_setup"));
         }
-        let u = auth::create_user(&db, &b.name, &b.password, true)?;
+        let u = auth::create_user_hashed(&db, &b.name, &hash, true)?;
         let token = auth::issue(&db, u.id, &b.client)?;
         Ok(Json(json!({ "token": token, "user": u })))
     })
@@ -405,15 +409,16 @@ async fn setup(State(st): State<St>, req: Request) -> R {
 }
 
 /// Failed sign-ins per account name: after 10 failures within 15 minutes the name is locked
-/// for the rest of that window, on every listener.
-fn login_failures(name: &str, failed: Option<bool>) -> bool {
+/// for the rest of that window. The public listener and the home network count apart, so
+/// guesses from the internet never lock a person out at home.
+fn login_failures(public: bool, name: &str, failed: Option<bool>) -> bool {
     const WINDOW: i64 = 15 * 60_000;
     const MAX_FAILS: u32 = 10;
     const MAX_ENTRIES: usize = 10_000;
     // (entries, time of the last sweep for expired entries)
     static F: Mutex<Option<(HashMap<String, (i64, u32)>, i64)>> = Mutex::new(None);
     // Names are capped in length, so a key never takes more than a few hundred bytes.
-    let key: String = name.trim().to_lowercase().chars().take(64).collect();
+    let key: String = (if public { "p:" } else { "h:" }).chars().chain(name.trim().to_lowercase().chars().take(64)).collect();
     let now = now_ms();
     let mut guard = F.lock().unwrap_or_else(|e| e.into_inner());
     let (map, last_sweep) = guard.get_or_insert_with(|| (HashMap::new(), 0));
@@ -448,31 +453,37 @@ fn login_failures(name: &str, failed: Option<bool>) -> bool {
 async fn login(State(st): State<St>, req: Request) -> R {
     let public = req.extensions().get::<PublicSide>().is_some();
     let b: Login = body_json(req).await?;
-    if !login_failures(&b.name, None) {
+    if !login_failures(public, &b.name, None) {
         return Err(ApiError::new(429, "too_many"));
     }
     let name = b.name.clone();
     let st2 = st.clone();
-    // Password hashing is CPU heavy, keep it off the async workers.
-    // The lock check, the password check and counting a failure all happen while the DB lock
-    // is held, so no further password check can start once a name reached its limit.
+    // Password hashing is CPU heavy, keep it off the async workers and outside the DB lock.
+    // The lock check, the password check and counting a failure all happen under one gate,
+    // so no further password check can start once a name reached its limit.
     let res = tokio::task::spawn_blocking(move || {
-        let db = st2.db.lock().unwrap();
-        if !login_failures(&name, None) {
+        static GATE: Mutex<()> = Mutex::new(());
+        let _gate = GATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !login_failures(public, &name, None) {
             return Err(auth::AuthError(429, "too_many"));
         }
-        let res = auth::check_login(&db, &b.name, &b.password).and_then(|u| {
+        let res = auth::check_login(&st2.db, &b.name, &b.password).and_then(|(u, hash)| {
             if public && u.admin {
                 return Err(auth::AuthError(403, "local_only"));
             }
-            Ok(u)
+            Ok((u, hash))
         });
         match &res {
-            Err(auth::AuthError(401, _)) => login_failures(&name, Some(true)),
-            Ok(_) => login_failures(&name, Some(false)),
+            Err(auth::AuthError(401, _)) => login_failures(public, &name, Some(true)),
+            Ok(_) => login_failures(public, &name, Some(false)),
             Err(_) => true,
         };
-        let u = res?;
+        let (u, hash) = res?;
+        let db = st2.db.lock().unwrap();
+        // the password may have changed while it was checked
+        if !auth::hash_current(&db, u.id, &hash) {
+            return Err(auth::AuthError(401, "wrong_login"));
+        }
         Ok((auth::issue(&db, u.id, &b.client)?, u))
     })
     .await
@@ -508,13 +519,17 @@ async fn update_me(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
 
 async fn change_password(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     let b: PwChange = body_json(req).await?;
-    // two password hashes: off the async workers
+    // two password hashes: off the async workers and outside the DB lock
     tokio::task::spawn_blocking(move || -> R {
-        let db = st.db.lock().unwrap();
         // a wrong old password is not a lost session: 401 would sign the app out
-        auth::check_login(&db, &u.name, &b.old).map_err(|e| if e.0 == 401 { ApiError::new(403, "wrong_login") } else { e.into() })?;
-        auth::set_password(&db, u.id, &b.password)?;
-        let token = auth::issue(&db, u.id, &b.client)?;
+        let (_, old_hash) = auth::check_login(&st.db, &u.name, &b.old).map_err(|e| if e.0 == 401 { ApiError::new(403, "wrong_login") } else { e.into() })?;
+        let hash = auth::prepare_password(&b.password)?;
+        let db = st.db.lock().unwrap();
+        if !auth::hash_current(&db, u.id, &old_hash) {
+            return Err(ApiError::new(403, "wrong_login"));
+        }
+        // new hash, sign-out of old sessions and the new session land together
+        let token = auth::set_password_hashed(&db, u.id, &hash, &b.client)?;
         Ok(Json(json!({ "token": token, "user": u })))
     })
     .await
@@ -523,13 +538,16 @@ async fn change_password(State(st): State<St>, Auth(u, _): Auth, req: Request) -
 
 async fn list_users(State(st): State<St>, Auth(u, _): Auth) -> R {
     admin(&u)?;
-    Ok(Json(json!(auth::users(&st.db.lock().unwrap()))))
+    Ok(Json(json!(auth::users(&st.db.lock().unwrap()).map_err(db_err)?)))
 }
 
 async fn add_user(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     admin(&u)?;
     let b: NewUser = body_json(req).await?;
-    let nu = tokio::task::spawn_blocking(move || auth::create_user(&st.db.lock().unwrap(), &b.name, &b.password, b.admin))
+    let nu = tokio::task::spawn_blocking(move || {
+        let hash = auth::prepare_user(&b.name, &b.password)?;
+        auth::create_user_hashed(&st.db.lock().unwrap(), &b.name, &hash, b.admin)
+    })
         .await
         .map_err(|_| ApiError::new(500, "error"))??;
     Ok(Json(json!(nu)))
@@ -662,8 +680,9 @@ async fn delete_track(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
     }
     let path: String = st.db.lock().unwrap().query_row("SELECT path FROM tracks WHERE id = ?", [id], |r| r.get(0)).map_err(|_| nf())?;
     let roots = st.library.roots();
+    let path2 = path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), ApiError> {
-        let p = std::path::PathBuf::from(&path);
+        let p = std::path::PathBuf::from(&path2);
         match std::fs::canonicalize(&p) {
             Ok(real) => {
                 // compare real paths, so links and ".." segments can't point outside the music folders
@@ -683,6 +702,11 @@ async fn delete_track(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
     {
         let mut db = st.db.lock().unwrap();
         let tx = db.transaction().map_err(|_| ApiError::new(500, "error"))?;
+        // only the song that was read above: a scan may have given its id to another file since
+        let same: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ? AND path = ?)", params![id, path], |r| r.get(0)).map_err(db_err)?;
+        if !same {
+            return Ok(Json(json!({ "ok": true })));
+        }
         tx.execute("DELETE FROM playlist_tracks WHERE track_id = ?", [id]).map_err(|_| ApiError::new(500, "error"))?;
         tx.execute("DELETE FROM likes WHERE track_id = ?", [id]).map_err(|_| ApiError::new(500, "error"))?;
         tx.execute("DELETE FROM tracks WHERE id = ?", [id]).map_err(|_| ApiError::new(500, "error"))?;
@@ -1324,16 +1348,21 @@ async fn add_to_playlist(
 /// shown (another device, a contributor), the same entry nearest to that place. Each place once.
 pub fn pick_removals<K: PartialEq>(list: &[K], wished: &[(usize, K)]) -> Vec<usize> {
     let mut out = std::collections::BTreeSet::new();
+    // exact hits first, so a moved entry never takes the place another wish matches exactly
+    let mut rest = Vec::new();
     for (at, key) in wished {
-        let hit = if list.get(*at).is_some_and(|k| k == key) && !out.contains(at) {
-            Some(*at)
-        } else {
-            list.iter()
-                .enumerate()
-                .filter(|(i, k)| *k == key && !out.contains(i))
-                .min_by_key(|(i, _)| i.abs_diff(*at))
-                .map(|(i, _)| i)
-        };
+        if list.get(*at).is_some_and(|k| k == key) && out.insert(*at) {
+            continue;
+        }
+        rest.push((*at, key));
+    }
+    for (at, key) in rest {
+        let hit = list
+            .iter()
+            .enumerate()
+            .filter(|(i, k)| *k == key && !out.contains(i))
+            .min_by_key(|(i, _)| i.abs_diff(at))
+            .map(|(i, _)| i);
         if let Some(i) = hit {
             out.insert(i);
         }

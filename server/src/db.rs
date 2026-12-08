@@ -121,6 +121,17 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(crate::ext::SCHEMA)?;
     conn.execute_batch(crate::offline::SCHEMA)?;
+    // SQLite can give a deleted row's id to the next new row: links and offline copies that
+    // point at a deleted song or playlist go with it, so they never show the new one.
+    conn.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS track_gone AFTER DELETE ON tracks BEGIN
+           DELETE FROM shares WHERE kind = 'track' AND CAST(ref AS INTEGER) = OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS playlist_gone AFTER DELETE ON playlists BEGIN
+           DELETE FROM shares WHERE kind IN ('playlist','collab','listener') AND CAST(ref AS INTEGER) = OLD.id;
+           UPDATE offline_sets SET local_id = NULL WHERE local_id = OLD.id;
+         END;",
+    )?;
     // copies that were running when the process ended will not finish any more
     conn.execute("UPDATE offline_sets SET state = 'error' WHERE state = 'loading'", [])?;
     conn.execute_batch(crate::taste::SCHEMA)?;

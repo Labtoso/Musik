@@ -148,6 +148,9 @@ async fn wait(Auth(u, _): Auth, req: Request) -> R {
     let b: Value = body_json(req).await?;
     let dev = clean(b["device"].as_str().unwrap_or(""), 64);
     let since = b["v"].as_u64().unwrap_or(0);
+    let known = b["n"].as_u64();
+    // the body is not needed while waiting: free it now
+    drop(b);
     if dev.is_empty() {
         return Err(ApiError::new(400, "device"));
     }
@@ -171,7 +174,7 @@ async fn wait(Auth(u, _): Auth, req: Request) -> R {
     let ready = |acc: &Acc| {
         acc.devs.get(&dev).is_some_and(|d| !d.cmds.is_empty())
             || acc.devs.iter().any(|(k, d)| *k != dev && d.ver > since)
-            || b["n"].as_u64().is_some_and(|n| n != acc.devs.keys().filter(|k| **k != dev).count() as u64)
+            || known.is_some_and(|n| n != acc.devs.keys().filter(|k| **k != dev).count() as u64)
     };
     let deadline = tokio::time::Instant::now() + Duration::from_millis(WAIT_MS);
     loop {
