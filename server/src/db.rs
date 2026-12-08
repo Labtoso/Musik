@@ -144,8 +144,13 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
     let rules = crate::yt::match_version();
     let seen: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'match'", [], |r| r.get(0)).ok();
-    // (no key yet: the matches come from the version right before this one, whose rules are the same)
-    if seen.is_some() && seen.as_deref() != Some(rules) {
+    // no key yet: matches from 1.40 on were made by the same rules and stay, older ones are looked up again
+    let recent = || {
+        let v: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'version'", [], |r| r.get(0)).ok();
+        let mut p = v.as_deref().unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+        (p.next().unwrap_or(0), p.next().unwrap_or(0)) >= (1, 40)
+    };
+    if seen.as_deref() != Some(rules) && (seen.is_some() || !recent()) {
         conn.execute("DELETE FROM yt_find", [])?;
     }
     conn.execute("INSERT INTO kv (k, v) VALUES ('match', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [rules])?;

@@ -1420,7 +1420,13 @@ fn pump(vid: &str, q: &str, first: Option<ureq::Response>, mut pos: u64, end: u6
                 let mut rd = r.into_reader();
                 match send(&mut rd, to + 1 - pos, &mut pos) {
                     Ok(false) => return,
-                    Ok(true) => pos > before,
+                    Ok(true) => {
+                        // the whole chunk is in: its connection goes back for the next one
+                        if pos == to + 1 {
+                            crate::yt::finish(&mut rd);
+                        }
+                        pos > before
+                    }
                     Err(_) => pos > before,
                 }
             }
