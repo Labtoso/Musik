@@ -72,7 +72,7 @@ lg-dot {
 [data-theme='glass'] input[type='range']::-webkit-slider-runnable-track { transition: height 0.3s var(--lg-spring); }
 [data-theme='glass'] input[type='range']:active::-webkit-slider-runnable-track { height: 6px; }
 [data-theme='glass'] input[type='range']:active::-webkit-slider-thumb {
-  opacity: 1; width: 34px; height: 22px; margin-top: -8px; border-radius: 999px; background: rgba(255, 255, 255, 0.22);
+  opacity: 1; width: 34px; height: 22px; margin-top: -8px; border-radius: var(--pill, 999px); background: rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.95), inset 0 -1px 0.5px rgba(255, 255, 255, 0.4), inset 0 0 8px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
@@ -92,11 +92,11 @@ lg-dot {
   .cp-sv { grid-row: 1 / 4; }
 }
 .cp-sv {
-  position: relative; height: 172px; border-radius: 14px; touch-action: none; cursor: crosshair; outline: none;
+  position: relative; height: 172px; border-radius: calc(14px * var(--rk, 1)); touch-action: none; cursor: crosshair; outline: none;
   background: linear-gradient(to top, #000, rgba(0, 0, 0, 0)), linear-gradient(to right, #fff, hsl(calc(var(--h, 220) * 1deg) 100% 50%));
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
-.cp-hue { position: relative; height: 18px; margin: 4px 0; border-radius: 999px; touch-action: none; cursor: pointer; outline: none; background: linear-gradient(to right, #f00, #ff0 16.7%, #0f0 33.3%, #0ff 50%, #00f 66.7%, #f0f 83.3%, #f00); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
+.cp-hue { position: relative; height: 18px; margin: 4px 0; border-radius: var(--pill, 999px); touch-action: none; cursor: pointer; outline: none; background: linear-gradient(to right, #f00, #ff0 16.7%, #0f0 33.3%, #0ff 50%, #00f 66.7%, #f0f 83.3%, #f00); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
 .cp-thumb {
   position: absolute; width: 22px; height: 22px; border-radius: 50%; translate: -50% -50%; pointer-events: none; background: var(--cur);
   border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 3px 10px rgba(0, 0, 0, 0.45); transition: scale 0.3s cubic-bezier(0.3, 1.5, 0.5, 1);
@@ -104,9 +104,9 @@ lg-dot {
 .cp-hue .cp-thumb { top: 50%; width: 24px; height: 24px; background: hsl(calc(var(--h, 220) * 1deg) 100% 50%); }
 .drag .cp-thumb, [data-cpdrag]:focus-visible .cp-thumb { scale: 1.22; }
 .cp-row { display: flex; align-items: center; gap: 10px; }
-.cp-prev { flex: none; width: 42px; height: 42px; border-radius: 12px; background: var(--cur); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 6px 16px -8px var(--cur); transition: background 0.15s; }
+.cp-prev { flex: none; width: 42px; height: 42px; border-radius: calc(12px * var(--rk, 1)); background: var(--cur); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 6px 16px -8px var(--cur); transition: background 0.15s; }
 .cp-hex {
-  display: flex; align-items: center; gap: 2px; height: 42px; padding: 0 12px; flex: 1; min-width: 0; max-width: 180px; border-radius: 12px;
+  display: flex; align-items: center; gap: 2px; height: 42px; padding: 0 12px; flex: 1; min-width: 0; max-width: 180px; border-radius: calc(12px * var(--rk, 1));
   background: var(--surface); border: 1px solid var(--line); font: 600 15px/1 ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: 0.06em; transition: border-color 0.15s, box-shadow 0.15s;
 }
 .cp-hex span { color: var(--muted); }
@@ -115,18 +115,18 @@ lg-dot {
 .cp-hex input.bad { color: var(--danger); }
 .cp-list small { display: block; margin: 2px 0 7px; font-size: 12px; color: var(--muted); }
 .cp-list > div { display: flex; gap: 8px; flex-wrap: wrap; }
-.cp-chip { width: 28px; height: 28px; border-radius: 9px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); transition: transform 0.2s cubic-bezier(0.3, 1.5, 0.5, 1); }
+.cp-chip { width: 28px; height: 28px; border-radius: calc(9px * var(--rk, 1)); background: var(--c); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); transition: transform 0.2s cubic-bezier(0.3, 1.5, 0.5, 1); }
 .cp-chip:hover { transform: scale(1.12); }
 [data-mode='light'] .cp-sv, [data-mode='light'] .cp-chip, [data-mode='light'] .cp-prev { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1); }
 [data-mode='light'] .cp-hex { background: #fff; }
 /* in Liquid Glass the picker's parts are glass too */
-[data-theme='glass'] .cp-sv { border-radius: 20px; }
-[data-theme='glass'] .cp-hex { border-radius: 999px; background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12); box-shadow: var(--lg-rim); }
-[data-theme='glass'] .cp-prev, [data-theme='glass'] .cp-chip { border-radius: 999px; }
+[data-theme='glass'] .cp-sv { border-radius: calc(20px * var(--rk, 1)); }
+[data-theme='glass'] .cp-hex { border-radius: var(--pill, 999px); background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12); box-shadow: var(--lg-rim); }
+[data-theme='glass'] .cp-prev, [data-theme='glass'] .cp-chip { border-radius: var(--pill, 999px); }
 [data-theme='glass'] .cp-thumb { border-color: rgba(255, 255, 255, 0.92); box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.18), 0 4px 14px rgba(0, 0, 0, 0.45); }
 [data-theme='glass'][data-mode='light'] .cp-hex { background: rgba(255, 255, 255, 0.7); border-color: rgba(20, 22, 40, 0.12); }
-[data-theme='green'] .cp-sv, [data-theme='green'] .cp-hex, [data-theme='green'] .cp-prev { border-radius: 6px; }
-[data-theme='green'] .cp-chip { border-radius: 4px; }
+[data-theme='green'] .cp-sv, [data-theme='green'] .cp-hex, [data-theme='green'] .cp-prev { border-radius: calc(6px * var(--rk, 1)); }
+[data-theme='green'] .cp-chip { border-radius: calc(4px * var(--rk, 1)); }
 
 /* ---------- 3. OLED mode: pure black, dark mode only ---------- */
 [data-mode='light'] .oledrow { display: none; }
@@ -242,19 +242,19 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
 }
 
 /* content is not glass (Apple keeps glass for the floating layer): calm tiles, no rims, rounder corners */
-[data-theme='glass'] .qt { box-shadow: none; background: rgba(255, 255, 255, 0.075); border-radius: 12px; }
+[data-theme='glass'] .qt { box-shadow: none; background: rgba(255, 255, 255, 0.075); border-radius: calc(12px * var(--rk, 1)); }
 [data-theme='glass'] .qt:hover { background: rgba(255, 255, 255, 0.12); }
-[data-theme='glass'] .set-card { border-color: transparent; box-shadow: none; background: rgba(255, 255, 255, 0.06); border-radius: 26px; }
+[data-theme='glass'] .set-card { border-color: transparent; box-shadow: none; background: rgba(255, 255, 255, 0.06); border-radius: calc(26px * var(--rk, 1)); }
 [data-theme='glass'] .themeopt, [data-theme='glass'] .srccard { box-shadow: none; border-color: rgba(255, 255, 255, 0.1); }
 [data-theme='glass'][data-mode='light'] .qt { background: rgba(255, 255, 255, 0.6); }
 [data-theme='glass'][data-mode='light'] .set-card { background: rgba(255, 255, 255, 0.66); }
 
 /* menus like iOS: rounder, roomier rows, hairline separators */
-[data-theme='glass'] .menu { border-radius: 26px; padding: 8px; min-width: 220px; }
-[data-theme='glass'] .menu button { border-radius: 18px; min-height: 42px; padding: 0 14px; font-size: 15px; font-weight: 500; }
+[data-theme='glass'] .menu { border-radius: calc(26px * var(--rk, 1)); padding: 8px; min-width: 220px; }
+[data-theme='glass'] .menu button { border-radius: calc(18px * var(--rk, 1)); min-height: 42px; padding: 0 14px; font-size: 15px; font-weight: 500; }
 [data-theme='glass'] .menu hr { border-top-color: rgba(255, 255, 255, 0.1); margin: 6px 10px; }
 [data-theme='glass'][data-mode='light'] .menu hr { border-top-color: rgba(60, 60, 67, 0.16); }
-[data-theme='glass'] .modal { border-radius: 34px; }
+[data-theme='glass'] .modal { border-radius: calc(34px * var(--rk, 1)); }
 
 /* the big player lies on its own artwork, blurred and slowly breathing, like Apple Music */
 [data-theme='glass'] .fs { background: #0b0b0f; isolation: isolate; overflow: hidden; }
@@ -269,38 +269,38 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
 @keyframes lg-art { from { transform: scale(1.1) rotate(0deg); } to { transform: scale(1.25) rotate(12deg); } }
 [data-theme='glass'][data-mode='light'] .fs::before { filter: blur(80px) saturate(1.35) brightness(0.5); }
 [data-theme='glass'][data-oled] .fs::before { filter: blur(80px) saturate(1.5) brightness(0.45); }
-[data-theme='glass'] .fs .cover.huge { border-radius: 14px; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.6); }
+[data-theme='glass'] .fs .cover.huge { border-radius: calc(14px * var(--rk, 1)); box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.6); }
 @media (prefers-reduced-motion: reduce) { [data-theme='glass'] .fs::before { animation: none; } }
 
 /* corners like Apple's: continuous and concentric (an inner corner = outer corner minus the gap), artwork rounded by its size */
-[data-theme='glass'] .cover:not(.round) { border-radius: 10px; }
-[data-theme='glass'] .cover.sm:not(.round) { border-radius: 8px; }
-[data-theme='glass'] .cover.md:not(.round) { border-radius: 12px; }
-[data-theme='glass'] .cover.lg:not(.round) { border-radius: 14px; }
-[data-theme='glass'] .cover.xl:not(.round) { border-radius: 22px; }
-[data-theme='glass'] .cover.huge:not(.round), [data-theme='glass'] .fs .cover.huge:not(.round) { border-radius: 24px; }
-[data-theme='glass'] .libgrid .card .cover:not(.round) { border-radius: 12px; }
-[data-theme='glass'] .qt { border-radius: 14px; }
+[data-theme='glass'] .cover:not(.round) { border-radius: calc(10px * var(--rk, 1)); }
+[data-theme='glass'] .cover.sm:not(.round) { border-radius: calc(8px * var(--rk, 1)); }
+[data-theme='glass'] .cover.md:not(.round) { border-radius: calc(12px * var(--rk, 1)); }
+[data-theme='glass'] .cover.lg:not(.round) { border-radius: calc(14px * var(--rk, 1)); }
+[data-theme='glass'] .cover.xl:not(.round) { border-radius: calc(22px * var(--rk, 1)); }
+[data-theme='glass'] .cover.huge:not(.round), [data-theme='glass'] .fs .cover.huge:not(.round) { border-radius: calc(24px * var(--rk, 1)); }
+[data-theme='glass'] .libgrid .card .cover:not(.round) { border-radius: calc(12px * var(--rk, 1)); }
+[data-theme='glass'] .qt { border-radius: calc(14px * var(--rk, 1)); }
 [data-theme='glass'] .qt .cover:not(.round) { border-radius: 0; }
-[data-theme='glass'] .card { border-radius: 20px; }
-[data-theme='glass'] .row { border-radius: 14px; }
-[data-theme='glass'] .hero, [data-theme='glass'] .topres, [data-theme='glass'] .srccard, [data-theme='glass'] .themeopt { border-radius: 24px; }
-[data-theme='glass'] .themeprev { border-radius: 16px; }
+[data-theme='glass'] .card { border-radius: calc(20px * var(--rk, 1)); }
+[data-theme='glass'] .row { border-radius: calc(14px * var(--rk, 1)); }
+[data-theme='glass'] .hero, [data-theme='glass'] .topres, [data-theme='glass'] .srccard, [data-theme='glass'] .themeopt { border-radius: calc(24px * var(--rk, 1)); }
+[data-theme='glass'] .themeprev { border-radius: calc(16px * var(--rk, 1)); }
 /* bottom sheets only on the phone; on the PC the device picker is a floating dialog, round on every corner */
-[data-theme='glass'] .devsheet { border-radius: 34px; }
+[data-theme='glass'] .devsheet { border-radius: calc(34px * var(--rk, 1)); }
 /* the queue / lyrics panel in the big player floats above its buttons: round on every corner too */
-[data-theme='glass'] .fs-queue { border-radius: 30px; }
-@media (max-width: 899px) { [data-theme='glass'] .devsheet { border-radius: 34px 34px 0 0; } }
-[data-theme='glass'] .field input, [data-theme='glass'] .select, [data-theme='glass'] .textin, [data-theme='glass'] .field textarea { border-radius: 14px; }
-[data-theme='glass'] .icon-btn { border-radius: 999px; }
+[data-theme='glass'] .fs-queue { border-radius: calc(30px * var(--rk, 1)); }
+@media (max-width: 899px) { [data-theme='glass'] .devsheet { border-radius: calc(34px * var(--rk, 1)) calc(34px * var(--rk, 1)) 0 0; } }
+[data-theme='glass'] .field input, [data-theme='glass'] .select, [data-theme='glass'] .textin, [data-theme='glass'] .field textarea { border-radius: calc(14px * var(--rk, 1)); }
+[data-theme='glass'] .icon-btn { border-radius: var(--pill, 999px); }
 /* phone: the mini player is a capsule like the tab bar under it, its artwork sits concentric inside */
 @media (max-width: 899px) {
-  [data-theme='glass'] .player { border-radius: 999px; padding-left: 11px; padding-right: 14px; }
-  [data-theme='glass'] .np .cover.md:not(.round) { border-radius: 16px; width: 48px; height: 48px; }
+  [data-theme='glass'] .player { border-radius: var(--pill, 999px); padding-left: 11px; padding-right: 14px; }
+  [data-theme='glass'] .np .cover.md:not(.round) { border-radius: calc(16px * var(--rk, 1)); width: 48px; height: 48px; }
   [data-theme='glass'] #mini-progress { left: 34px; max-width: calc(100% - 68px); }
 }
-[data-theme='glass'] .bt { border-radius: 18px; }
-[data-theme='glass'] .bt .cover:not(.round) { border-radius: 10px; }
+[data-theme='glass'] .bt { border-radius: calc(18px * var(--rk, 1)); }
+[data-theme='glass'] .bt .cover:not(.round) { border-radius: calc(10px * var(--rk, 1)); }
 
 /* ---------- Liquid Glass sliders (1.28.2): seamless like Apple. The colour runs to the middle of the knob and the
    track goes on from there, so nothing is cut while the knob is solid. While dragging, the knob turns into clear glass:
@@ -351,7 +351,7 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
 .toast[data-kind='err'] .t-ic { color: #ff5a5f; }
 .toast[data-kind='info'] .t-ic { opacity: 0.8; }
 [data-mode='light'] .toast[data-kind='ok'] .t-ic, [data-theme='green'] .toast[data-kind='ok'] .t-ic { color: color-mix(in srgb, var(--accent) 78%, #000); }
-.toast .t-bar { display: none; position: absolute; left: 16px; right: 16px; bottom: 3px; height: 2px; border-radius: 2px; background: currentColor; opacity: 0.35; transform-origin: left center; }
+.toast .t-bar { display: none; position: absolute; left: 16px; right: 16px; bottom: 3px; height: 2px; border-radius: calc(2px * var(--rk, 1)); background: currentColor; opacity: 0.35; transform-origin: left center; }
 .toast.ghost { z-index: 79; }
 /* the parts only animate on the way in: the leaving copy must not replay them */
 html .toast.out .t-ic, html .toast.out .t-msg { animation: none; }
@@ -428,7 +428,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 .updbar { margin-top: calc(8px + var(--safe-t, 0px)); top: calc(8px + var(--safe-t, 0px)); }
 /* Liquid Glass: the update bar is a floating glass capsule like the other bars (glassPanes adds the bent rim) */
 [data-theme='glass'] .updbar {
-  position: sticky; border-radius: 22px; border: 0; color: var(--text);
+  position: sticky; border-radius: calc(22px * var(--rk, 1)); border: 0; color: var(--text);
   background: linear-gradient(180deg, rgba(16, 17, 24, 0.34), rgba(10, 11, 16, 0.44));
   -webkit-backdrop-filter: blur(8px) saturate(1.8); backdrop-filter: blur(8px) saturate(1.8);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.5), inset 0 -1px 0.5px rgba(255, 255, 255, 0.14), var(--lg-shadow);
@@ -446,7 +446,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 }
 /* the search field is glass too, not a white slab */
 [data-theme='glass'] .searchbar {
-  background: rgba(255, 255, 255, 0.09); color: var(--muted); border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09); color: var(--muted); border-radius: var(--pill, 999px);
   -webkit-backdrop-filter: blur(10px) saturate(1.6); backdrop-filter: blur(10px) saturate(1.6);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.3), inset 0 -1px 0.5px rgba(255, 255, 255, 0.08);
 }
