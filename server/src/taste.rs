@@ -39,6 +39,22 @@ CREATE TABLE IF NOT EXISTS ext_plays (
   data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ext_plays_user ON ext_plays(user_id, ts);
+-- streaming plays from before an algorithm reset (kept for the yearly look backs)
+CREATE TABLE IF NOT EXISTS ext_plays_archive (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  played REAL NOT NULL,
+  duration REAL NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ext_plays_archive_user ON ext_plays_archive(user_id, ts);
+CREATE VIEW IF NOT EXISTS all_ext_plays AS
+  SELECT user_id, key, artist, ts, played, duration, kind, data FROM ext_plays
+  UNION ALL SELECT user_id, key, artist, ts, played, duration, kind, data FROM ext_plays_archive;
 "#;
 
 const DAY: i64 = 86_400_000;
@@ -1281,6 +1297,17 @@ async fn reset_route(State(st): State<St>, Auth(u, _): Auth) -> R {
         };
         let mut db = st.db.lock().unwrap();
         let tx = db.transaction().map_err(|e| fail("begin", e))?;
+        // the suggestions forget the plays, Wrapped and the yearly top songs keep them (archive)
+        tx.execute(
+            "INSERT INTO ext_plays_archive (user_id, key, artist, ts, played, duration, kind, data) SELECT user_id, key, artist, ts, played, duration, kind, data FROM ext_plays WHERE user_id = ?",
+            [uid],
+        )
+        .map_err(|e| fail("archive ext_plays", e))?;
+        tx.execute(
+            "INSERT INTO plays_archive (user_id, track_id, ts, played, duration, kind) SELECT user_id, track_id, ts, played, duration, kind FROM plays WHERE user_id = ?",
+            [uid],
+        )
+        .map_err(|e| fail("archive plays", e))?;
         let a = tx.execute("DELETE FROM ext_plays WHERE user_id = ?", [uid]).map_err(|e| fail("delete ext_plays", e))?;
         let b = tx.execute("DELETE FROM plays WHERE user_id = ?", [uid]).map_err(|e| fail("delete plays", e))?;
         tx.commit().map_err(|e| fail("commit", e))?;

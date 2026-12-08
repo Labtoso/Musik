@@ -387,7 +387,8 @@ export async function openWrapped(year, ctx) {
   } catch (e) {
     if (!box.isConnected) return;
     box.remove();
-    ctx.toast?.(t(e?.status === 404 ? 'wrNone' : 'wrError'));
+    // 404 without our code = a server from before Wrapped
+    ctx.toast?.(t(e?.status === 404 ? (e.code === 'not_enough_plays' ? 'wrNone' : 'wrServerOld') : 'wrError'));
     ctx.onClose?.();
     return;
   }

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A year needs this many counted plays before it gets a Wrapped.
-pub const MIN_PLAYS: u32 = 20;
+pub const MIN_PLAYS: u32 = 5;
 const TOP: usize = 5;
 const DAY: i64 = 86_400_000;
 
@@ -102,7 +102,7 @@ fn load_plays(db: &Connection, user_id: i64, tz: i64, from: i64, to: i64) -> rus
     };
     {
         let mut s = db.prepare(
-            "SELECT p.ts, p.played, p.duration, p.kind, t.id, t.title, t.artist, t.genre, t.year, t.album FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND p.ts >= ? AND p.ts < ?",
+            "SELECT p.ts, p.played, p.duration, p.kind, t.id, t.title, t.artist, t.genre, t.year, t.album FROM all_plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND p.ts >= ? AND p.ts < ?",
         )?;
         let rows = s.query_map(params![user_id, from, to], |r| {
             Ok((
@@ -142,7 +142,7 @@ fn load_plays(db: &Connection, user_id: i64, tz: i64, from: i64, to: i64) -> rus
     }
     {
         let mut s = db.prepare(
-            "SELECT key, artist, ts, played, duration, kind, data FROM ext_plays WHERE user_id = ? AND ts >= ? AND ts < ?",
+            "SELECT key, artist, ts, played, duration, kind, data FROM all_ext_plays WHERE user_id = ? AND ts >= ? AND ts < ?",
         )?;
         let rows = s.query_map(params![user_id, from, to], |r| {
             Ok((
@@ -208,7 +208,7 @@ fn prev_age(db: &Connection, user_id: i64, from: i64, to: i64, year: i32) -> Opt
     let (rel_sum, rel_n, own): (f64, f64, f64) = db
         .query_row(
             &format!(
-                "SELECT COALESCE(SUM(CASE WHEN t.year BETWEEN 1900 AND 2100 THEN t.year * ({secs}) END), 0), COALESCE(SUM(CASE WHEN t.year BETWEEN 1900 AND 2100 THEN {secs} END), 0), COALESCE(SUM({secs}), 0) FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ?1 AND p.ts >= ?2 AND p.ts < ?3"
+                "SELECT COALESCE(SUM(CASE WHEN t.year BETWEEN 1900 AND 2100 THEN t.year * ({secs}) END), 0), COALESCE(SUM(CASE WHEN t.year BETWEEN 1900 AND 2100 THEN {secs} END), 0), COALESCE(SUM({secs}), 0) FROM all_plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ?1 AND p.ts >= ?2 AND p.ts < ?3"
             ),
             params![user_id, from, to],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -216,7 +216,7 @@ fn prev_age(db: &Connection, user_id: i64, from: i64, to: i64, year: i32) -> Opt
         .ok()?;
     let ext: f64 = db
         .query_row(
-            "SELECT COALESCE(SUM(CASE WHEN duration > 0 AND played > duration THEN duration ELSE MAX(played, 0) END), 0) FROM ext_plays WHERE user_id = ?1 AND ts >= ?2 AND ts < ?3",
+            "SELECT COALESCE(SUM(CASE WHEN duration > 0 AND played > duration THEN duration ELSE MAX(played, 0) END), 0) FROM all_ext_plays WHERE user_id = ?1 AND ts >= ?2 AND ts < ?3",
             params![user_id, from, to],
             |r| r.get(0),
         )
@@ -397,9 +397,9 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
     // artists heard this year for the first time ever
     let known_before: HashSet<String> = {
         let mut set = HashSet::new();
-        let mut s = db.prepare("SELECT DISTINCT lower(t.artist) FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND p.ts < ?")?;
+        let mut s = db.prepare("SELECT DISTINCT lower(t.artist) FROM all_plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = ? AND p.ts < ?")?;
         set.extend(s.query_map(params![user_id, start], |r| r.get::<_, String>(0))?.filter_map(Result::ok));
-        let mut s = db.prepare("SELECT DISTINCT lower(artist) FROM ext_plays WHERE user_id = ? AND ts < ?")?;
+        let mut s = db.prepare("SELECT DISTINCT lower(artist) FROM all_ext_plays WHERE user_id = ? AND ts < ?")?;
         set.extend(s.query_map(params![user_id, start], |r| r.get::<_, String>(0))?.filter_map(Result::ok));
         set.into_iter().map(|a| a.split([',', '&', ';']).next().unwrap_or("").trim().to_string()).collect()
     };
@@ -482,7 +482,7 @@ pub fn wrapped(db: &Connection, user_id: i64, tz: i64, year: i32) -> rusqlite::R
 pub fn years(db: &Connection, user_id: i64, tz: i64) -> rusqlite::Result<Vec<i32>> {
     let shift = tz * 60_000;
     let mut n: HashMap<i32, i64> = HashMap::new();
-    for table in ["plays", "ext_plays"] {
+    for table in ["all_plays", "all_ext_plays"] {
         // counted per year in SQL: the history is never loaded into memory
         let mut s = db.prepare(&format!(
             "SELECT CAST(strftime('%Y', (ts + ?2) / 1000, 'unixepoch') AS INTEGER), COUNT(*) FROM {table} WHERE user_id = ?1 AND (kind = 'complete' OR played >= 30) GROUP BY 1"
