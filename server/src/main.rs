@@ -14,6 +14,7 @@ mod taste;
 mod yt;
 mod ytdl;
 mod update;
+mod wrapped;
 
 use api::{AppState, VERSION};
 use std::path::{Path, PathBuf};
