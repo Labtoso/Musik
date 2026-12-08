@@ -72,7 +72,6 @@ object GlyphLights {
 
     private val model get() = (Build.MODEL ?: "").uppercase()
 
-    /** Phone (4a) Pro: the SDK only knows the exact model "A069P"; regional variants (like the "IN" ones of older phones) carry more letters. */
     /**
      * Phone (4a) Pro has no app layer on its matrix: setAppMatrixFrame() (made for the Phone (3)) is ignored there,
      * so Streyn stayed dark. Working 4a Pro apps (GlyphWorks, Matrix Lab, Glyph Marquee) all draw with
@@ -86,7 +85,8 @@ object GlyphLights {
         return IntArray(maxOf(out.size, levels.size, side * side))
     }
 
-    private fun is4aPro() = runCatching { Common.is25111p() }.getOrDefault(false) || model.contains("069P")
+    /** Phone (4a) Pro: the SDK only knows the exact model "A069P"; regional variants (like the "IN" ones of older phones) carry more letters. */
+    fun is4aPro() = runCatching { Common.is25111p() }.getOrDefault(false) || model.contains("069P")
 
     /** Phones with a dot matrix instead of strips: Phone (3) and Phone (4a) Pro. Side length of the square. */
     private fun matrix(): Pair<String, Int>? = runCatching {
@@ -104,8 +104,9 @@ object GlyphLights {
         val o = runCatching { JSONObject(p.getString("glyph", null) ?: "{}") }.getOrNull() ?: JSONObject()
         val mode = o.optString("mode", "viz").takeIf { it in MODES } ?: "viz"
         return Opts(
-            // on by default on a Nothing phone: the lights only move while music plays
-            o.optBoolean("on", true),
+            // on by default on matrix phones (Phone (3), (4a) Pro): only Streyn uses the matrix while music plays.
+            // Strip phones keep it off until switched on, so the phone's own notification lights stay untouched.
+            o.optBoolean("on", layout() == null && matrix() != null),
             mode,
             o.optDouble("bright", 0.8).toFloat().takeIf { it.isFinite() }?.coerceIn(0.05f, 1f) ?: 0.8f,
             o.optDouble("sens", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0.3f, 2.5f) ?: 1f,
@@ -277,13 +278,15 @@ object GlyphLights {
                         registered = runCatching { m.register(device) }.getOrDefault(false)
                         // the service may still be starting: ask once more a bit later, like working Glyph apps do
                         if (!registered) h?.postDelayed({
-                            synchronized(this@GlyphLights) {
-                                if (mm === m) registered = runCatching { m.register(device) }.getOrDefault(false)
+                            if (mm === m) {
+                                // the service call runs outside the lock, so frames are not held up by it
+                                val ok = runCatching { m.register(device) }.getOrDefault(false)
+                                synchronized(this@GlyphLights) { if (mm === m) registered = ok }
+                                android.util.Log.i("StreynGlyph", "register retry=$ok")
                             }
-                            android.util.Log.i("StreynGlyph", "register retry=$registered")
                         }, 2000L)
-                        // an app (not a Glyph Toy) keeps the matrix while the music plays instead of timing out
-                        if (!direct) runCatching { m.setGlyphMatrixTimeout(false) }
+                        // keeps the matrix lit while the music plays instead of timing out
+                        runCatching { m.setGlyphMatrixTimeout(false) }
                         android.util.Log.i("StreynGlyph", "matrix $device connected, register=$registered, model=${Build.MODEL}")
                         authorized = true
                         connected = true
@@ -315,8 +318,9 @@ object GlyphLights {
             runCatching { g.unInit() }
         }
         if (m != null) {
-            if (toy || direct) runCatching { m.setMatrixFrame(blank()) }
-            else runCatching { m.closeAppMatrix() }
+            // direct mode shares the matrix with the phone's own toys: only clear what Streyn drew itself
+            if (toy || (direct && lit)) runCatching { m.setMatrixFrame(blank()) }
+            else if (!direct) runCatching { m.closeAppMatrix() }
             runCatching { m.turnOff() }
             runCatching { m.unInit() }
         }
