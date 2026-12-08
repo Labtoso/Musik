@@ -1014,9 +1014,30 @@ function songCount(n) {
 
 // ---------- in-app messages: three presets, each with its own entrance and exit (settings → General) ----------
 const TOAST_STYLES = ['pop', 'slide', 'island'];
-const toastStyle = () => (TOAST_STYLES.includes(prefs.toastStyle) ? prefs.toastStyle : 'pop');
+// Green stays plain (a short fade and rise, like the big streaming app); Liquid Glass turns Pop into a calm glass rise
+const toastStyle = () => {
+  const theme = curTheme();
+  const st = TOAST_STYLES.includes(prefs.toastStyle) ? prefs.toastStyle : 'pop';
+  return theme === 'green' ? 'plain' : theme === 'glass' && st === 'pop' ? 'glass' : st;
+};
 const TOAST_ICON = { ok: 'check', err: 'alert', info: 'info', pod: 'mic' };
 let toastTimer, toastOutTimer, lastErrText = '';
+/** The toast on screen leaves as a copy that fades out right where it is, while the new message comes in: no jump, no pop. */
+function toastGhost(el) {
+  const ghost = el.cloneNode(true);
+  ghost.removeAttribute('id');
+  ghost.removeAttribute('role');
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.classList.add('ghost');
+  // a toast already on its way out carries on from where it was instead of starting its exit again
+  const left = el.classList.contains('out') ? el.getAnimations().find((a) => a.effect?.target === el && !a.effect.pseudoElement)?.currentTime : 0;
+  ghost.classList.add('out');
+  el.after(ghost);
+  if (left) for (const a of ghost.getAnimations()) if (a.effect?.target === ghost) a.currentTime = left;
+  const drop = () => ghost.remove();
+  ghost.addEventListener('animationend', (e) => e.target === ghost && drop());
+  setTimeout(drop, 400);
+}
 /** Show a short message. kind: ok (default), err, info or pod; errors from errorText() are found on their own. */
 function toast(msg, kind) {
   const el = $('#toast');
@@ -1026,6 +1047,7 @@ function toast(msg, kind) {
   const ms = kind === 'err' ? 3600 : kind === 'pod' ? 3200 : 2400;
   clearTimeout(toastTimer);
   clearTimeout(toastOutTimer);
+  if (el.classList.contains('show')) toastGhost(el);
   el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
   el.dataset.style = toastStyle();
   el.style.setProperty('--toast-ms', ms + 'ms');
@@ -1035,7 +1057,15 @@ function toast(msg, kind) {
   el.classList.add('show');
   toastTimer = setTimeout(() => {
     el.classList.add('out');
-    toastOutTimer = setTimeout(() => el.classList.remove('show', 'out'), 420);
+    // hidden once its exit has played (the timer only in case no animation runs, e.g. a hidden window)
+    const done = () => {
+      clearTimeout(toastOutTimer);
+      el.removeEventListener('animationend', onEnd);
+      if (el.classList.contains('out')) el.classList.remove('show', 'out');
+    };
+    const onEnd = (e) => e.target === el && done();
+    el.addEventListener('animationend', onEnd);
+    toastOutTimer = setTimeout(done, 400);
   }, ms);
 }
 
