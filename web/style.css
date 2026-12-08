@@ -1818,7 +1818,15 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 .ro-cover { width: 148px; height: 148px; border-radius: var(--r-cover, 8px); overflow: hidden; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); display: block; }
 .ro-cover > * { width: 100% !important; height: 100% !important; margin: 0 !important; }
 .ro-change { font-size: 13px; font-weight: 700; color: var(--text); opacity: 0.85; }
-.ro-name { font-size: 20px; font-weight: 800; text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ro-cover { padding: 0; border: 0; background: var(--surface2); color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.ro-cover > img { object-fit: cover; }
+.ro-change { background: none; border: 0; padding: 2px 8px; font: inherit; cursor: pointer; }
+/* like Spotify: name and description are typed in place, a thin line under each */
+.ro-name, .ro-desc { width: min(100%, 420px); background: none; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 30%, transparent); border-radius: 0; color: var(--text); font: inherit; text-align: center; padding: 8px 4px; outline: none; transition: border-color 0.15s; }
+.ro-name { font-size: 22px; font-weight: 800; margin-top: 6px; }
+.ro-desc { font-size: 14px; color: var(--muted); resize: none; overflow: hidden; line-height: 1.4; display: block; }
+.ro-desc::placeholder { color: var(--muted); }
+.ro-name:focus, .ro-desc:focus { border-bottom-color: var(--text); }
 .ro-row { will-change: transform; flex: none; }
 .ro-list.sorting .ro-row:not(.lifted) { transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); }
 .ro-row.settle { transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); z-index: 2; }
