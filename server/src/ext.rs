@@ -845,13 +845,10 @@ async fn import_to_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Pa
     };
     // songs from a platform stay where they are: the imported playlist itself becomes one of the own playlists
     let total: i64 = db.query_row("SELECT COUNT(*) FROM import_items WHERE import_id = ?", [id], |r| r.get(0)).unwrap_or(0);
-    if (ids.len() as i64) < total || ids.is_empty() {
+    // also when there are more songs than a playlist holds: keep the import whole instead of a cut-off copy
+    if (ids.len() as i64) < total || ids.is_empty() || ids.len() > crate::api::PLAYLIST_MAX {
         db.execute("UPDATE imports SET kept = 1, updated = ? WHERE id = ?", params![now_ms(), id]).ok();
         return Ok(Json(json!({ "id": id, "name": name, "tracks": total, "kept": true })));
-    }
-    // more songs than a playlist holds: no playlist that silently lacks the rest
-    if ids.len() > crate::api::PLAYLIST_MAX {
-        return Err(ApiError::new(409, "playlist_full"));
     }
     let now = now_ms();
     db.execute(
