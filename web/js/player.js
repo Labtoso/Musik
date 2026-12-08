@@ -158,7 +158,9 @@ class HtmlEngine extends EventTarget {
   }
   /** The server could not stream a song: ask it why, then say so or use the YouTube player (hidden) as a last way out. */
   async #streamFailed(cur) {
-    const mine = () => this.items[this.index] === cur;
+    // bound to this very load: a jump away and back to the same song starts a new load the old answer must not touch
+    const load = this.loadId;
+    const mine = () => load === this.loadId && this.items[this.index] === cur;
     let code = 'offline';
     // no answer in time counts as offline
     const ac = new AbortController();
@@ -187,7 +189,8 @@ class HtmlEngine extends EventTarget {
       cur._embedTried = true;
       cur.url = '';
       cur.streamed = false;
-      return this.#load(this.index, 0, true, 'retry');
+      // a song loaded paused (e.g. by a remote command) is only made ready, not started
+      return this.#load(this.index, 0, this.want !== false, 'retry');
     }
     this.#emit('error', { message: 'stream_failed' });
     this.#skipAfterError(900, mine);
@@ -348,7 +351,8 @@ class HtmlEngine extends EventTarget {
     this.want = autoplay;
     const kind = viaYt ? 'youtube' : it.ext?.player;
     const ad = it.ext && !it.url ? this.#adapter(kind) : null;
-    if (this.active && this.active !== ad) this.active.stop();
+    // the same adapter is stopped too when the new song is still looked up: the old one must not play on (and end) meanwhile
+    if (this.active && (this.active !== ad || viaYt)) this.active.stop();
     if (it.ext && !it.url) {
       this.ytVid = '';
       this.audio.pause();
@@ -364,7 +368,9 @@ class HtmlEngine extends EventTarget {
         const load = this.loadId;
         const mine = () => this.loadId === load && this.items[this.index] === it;
         this.ytVid = '';
+        this.looking = load;
         findOnYouTube(it.ext.source + ':' + it.ext.id, it, it._ytSkip || [])
+          .finally(() => this.looking === load && (this.looking = null))
           .then((vid) => {
             if (!mine()) return;
             if (!vid) throw Object.assign(new Error('notfound'), { code: 'notfound' });
@@ -524,6 +530,8 @@ class HtmlEngine extends EventTarget {
     this.want = true;
     // a resume is waiting: it starts the song at its place, not from the start of the broken stream
     if (this.resumeAt != null) return this.#emit('playing', { playing: true });
+    // the song is still being looked up: the wish is enough, the old song (stopped) must not start again
+    if (this.active && this.looking === this.loadId) return this.#emit('playing', { playing: true });
     if (this.active) return this.active.play();
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
     this.audio.play().catch(() => {});
@@ -1462,7 +1470,7 @@ export class Player extends EventTarget {
       // marked, so the playlist context sent next time only holds what was started
       more = (more || []).map((t) => t && { ...t, viaAutoplay: true });
       // the queue was replaced (or autoplay switched off) while the server was asked
-      if (seq !== this.queueSeq || !this.autoplay) return;
+      if (seq !== this.queueSeq || !this.autoplay || this.repeat !== 'off') return;
       // songs added by hand while the server was asked are not added a second time
       const songKey = (t) => (typeof t.id === 'number' ? 'id:' + t.id : 'n:' + String(t.title || '').toLowerCase() + '|' + String(t.artist || '').toLowerCase());
       const have = new Set(this.queue.map(songKey));

@@ -362,8 +362,17 @@ fi
 PUBLIC_OFF_FAILED=0
 if [ "$PUBLIC" = "0" ] && grep -q '^PUBLIC_URL=' "$ENV_FILE" 2>/dev/null; then
   step "Switching off public links"
-  if command -v tailscale >/dev/null; then tailscale funnel --https=8443 off >/dev/null 2>&1 || true; fi
-  if command -v tailscale >/dev/null && tailscale funnel status 2>/dev/null | grep -q ':8443'; then
+  FUNNEL_ON=0
+  if command -v tailscale >/dev/null; then
+    tailscale funnel --https=8443 off >/dev/null 2>&1 || true
+    # only a status that could be read and no longer lists 8443 counts as switched off
+    if FUNNEL_STATUS="$(tailscale funnel status 2>/dev/null)"; then
+      case "$FUNNEL_STATUS" in *:8443*) FUNNEL_ON=1 ;; esac
+    else
+      FUNNEL_ON=1
+    fi
+  fi
+  if [ "$FUNNEL_ON" = 1 ]; then
     echo "Tailscale Funnel could not be switched off, public links stay on. Try: tailscale funnel --https=8443 off" >&2
     PUBLIC_OFF_FAILED=1
   else

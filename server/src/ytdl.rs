@@ -506,6 +506,9 @@ static BUSY: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new(
 /// The audio stream of a video (cached until the link expires). `deep`: skip the light way and
 /// ask yt-dlp (after a link from the light way did not play).
 pub fn stream_with(vid: &str, deep: bool) -> Result<Stream, String> {
+    if !valid_vid(vid) {
+        return Err("bad id".into());
+    }
     let cache = STREAMS.get_or_init(|| Mutex::new(HashMap::new()));
     let busy = BUSY.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
     let t = Instant::now();
@@ -589,6 +592,9 @@ fn warm_head(vid: &str, s: &Stream) {
 /// Looks up the stream ahead of time (next songs) and fetches its beginning, errors are ignored.
 /// The whole song is then put into the song cache too, so it plays from disk without loading.
 pub fn prefetch(vid: String) {
+    if !valid_vid(&vid) {
+        return;
+    }
     std::thread::spawn(move || {
         if cached(&vid).is_some() {
             return;
@@ -600,8 +606,17 @@ pub fn prefetch(vid: String) {
     });
 }
 
+/// A YouTube video id: exactly 11 of [A-Za-z0-9_-]. Checked before an id names a cache file
+/// or goes to yt-dlp.
+pub fn valid_vid(vid: &str) -> bool {
+    vid.len() == 11 && vid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
 /// A song that is completely on disk: (file, content type, size).
 pub fn cached(vid: &str) -> Option<(PathBuf, String, u64)> {
+    if !valid_vid(vid) {
+        return None;
+    }
     let dir = CACHE.get()?;
     let f = dir.join(format!("{vid}.audio"));
     let size = std::fs::metadata(&f).ok()?.len();
@@ -615,34 +630,38 @@ pub fn cached(vid: &str) -> Option<(PathBuf, String, u64)> {
 }
 
 /// Whole songs are fetched one after the other in the background (two at a time).
-static FULL_Q: OnceLock<Mutex<std::collections::VecDeque<String>>> = OnceLock::new();
-static FULL_RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The waiting songs and how many workers run; both change under one lock, so a song queued
+/// while the last worker stops always gets a worker.
+static FULL_Q: OnceLock<Mutex<(std::collections::VecDeque<String>, usize)>> = OnceLock::new();
 fn queue_full(vid: String) {
-    let q = FULL_Q.get_or_init(|| Mutex::new(std::collections::VecDeque::new()));
+    let q = FULL_Q.get_or_init(|| Mutex::new((std::collections::VecDeque::new(), 0)));
     {
         let mut l = q.lock().unwrap();
-        if l.contains(&vid) {
+        if l.0.contains(&vid) {
             return;
         }
-        l.push_back(vid);
-        if l.len() > 400 {
-            l.pop_front();
+        l.0.push_back(vid);
+        if l.0.len() > 400 {
+            l.0.pop_front();
         }
+        if l.1 >= 2 {
+            return;
+        }
+        l.1 += 1;
     }
-    use std::sync::atomic::Ordering::SeqCst;
-    if FULL_RUN.fetch_add(1, SeqCst) >= 2 {
-        FULL_RUN.fetch_sub(1, SeqCst);
-        return;
-    }
-    std::thread::spawn(|| {
-        loop {
-            let next = FULL_Q.get().and_then(|q| q.lock().unwrap().pop_front());
-            let Some(v) = next else { break };
-            if let Err(e) = fetch_full(&v) {
-                eprintln!("song cache {v}: {e}");
+    std::thread::spawn(move || loop {
+        let next = {
+            let mut l = q.lock().unwrap();
+            let n = l.0.pop_front();
+            if n.is_none() {
+                l.1 -= 1;
             }
+            n
+        };
+        let Some(v) = next else { break };
+        if let Err(e) = fetch_full(&v) {
+            eprintln!("song cache {v}: {e}");
         }
-        FULL_RUN.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     });
 }
 /// When a song last started playing (ms): the preload button steps aside so playback never stutters.
@@ -677,6 +696,9 @@ pub fn preload_full(vid: &str) -> bool {
 }
 static FETCHING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
 fn fetch_full(vid: &str) -> Result<(), String> {
+    if !valid_vid(vid) {
+        return Err("bad id".into());
+    }
     let dir = CACHE.get().ok_or("no cache")?.clone();
     if cached(vid).is_some() {
         return Ok(());
@@ -725,6 +747,9 @@ pub fn progress(vid: &str) -> Option<f64> {
 /// Fetches a whole song onto this server's disk and returns (file, content type).
 /// Waits when the same song is already coming in (the play button or preload got there first).
 pub fn whole_song(vid: &str) -> Result<(PathBuf, String), String> {
+    if !valid_vid(vid) {
+        return Err("bad id".into());
+    }
     for _ in 0..240 {
         if let Some((f, ctype, _)) = cached(vid) {
             return Ok((f, ctype));
@@ -776,20 +801,28 @@ fn download_ranges(s: &Stream, to: &Path, vid: &str) -> Result<String, String> {
             200 if pos == 0 => {}
             _ => return Err("range not honoured".into()),
         }
+        let whole = range_end.is_none();
         if total == u64::MAX {
-            total = r
-                .header("content-range")
-                .and_then(|c| c.rsplit('/').next())
-                .and_then(|n| n.trim().parse::<u64>().ok())
-                .or_else(|| r.header("content-length").and_then(|n| n.parse().ok()))
-                .ok_or("no size")?;
+            // a part names the whole size after the '/'; its Content-Length is only the part's.
+            // Content-Length is the size only for a full (200) answer.
+            total = if whole {
+                r.header("content-length").and_then(|n| n.trim().parse::<u64>().ok())
+            } else {
+                r.header("content-range").and_then(|c| c.rsplit('/').next()).and_then(|n| n.trim().parse::<u64>().ok())
+            }
+            .ok_or("no size")?;
             if total > 80 * 1024 * 1024 {
                 return Err("too big".into());
             }
             ctype = r.header("content-type").unwrap_or("audio/mp4").to_string();
         }
         let mut buf = Vec::new();
-        r.into_reader().take(STEP).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        // a source that ignores Range sends the whole file at once: read all of it
+        let limit = if whole { total + 1 } else { STEP };
+        r.into_reader().take(limit).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        if whole && buf.len() as u64 != total {
+            return Err("size mismatch".into());
+        }
         if buf.is_empty() {
             return Err("empty".into());
         }

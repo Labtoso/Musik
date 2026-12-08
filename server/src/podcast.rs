@@ -217,12 +217,20 @@ fn parse_feed_checked(xml: &str) -> (Show, bool) {
     if show.cover.is_empty() {
         show.cover = img_url;
     }
+    // a picture address is short: a huge one (e.g. inline data) would be copied to every episode
+    const MAX_COVER: usize = 2048;
+    if show.cover.len() > MAX_COVER {
+        show.cover.clear();
+    }
     show.desc = html_to_text(&show.desc);
     show.title = html_to_text(&show.title);
     show.author = html_to_text(&show.author);
     for e in &mut show.episodes {
         e.desc = html_to_text(&e.desc);
         e.title = html_to_text(&e.title);
+        if e.cover.len() > MAX_COVER {
+            e.cover.clear();
+        }
         if e.cover.is_empty() {
             e.cover = show.cover.clone();
         }
@@ -837,16 +845,23 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
     }
-    let tri = |s: &str| -> Vec<String> {
+    // long names are cut: a title's first few hundred letters decide, and the work stays small
+    let cut = |s: &str| -> String { s.chars().take(300).collect() };
+    let (a, b) = (cut(a), cut(b));
+    let (a, b) = (a.as_str(), b.as_str());
+    let tri = |s: &str| -> Vec<[char; 3]> {
         let p: Vec<char> = format!("  {s} ").chars().collect();
-        p.windows(3).map(|w| w.iter().collect()).collect()
+        p.windows(3).map(|w| [w[0], w[1], w[2]]).collect()
     };
     let (ta, tb) = (tri(a), tri(b));
-    let mut rest = tb.clone();
+    let mut rest: HashMap<[char; 3], u32> = HashMap::new();
+    for y in &tb {
+        *rest.entry(*y).or_default() += 1;
+    }
     let mut common = 0;
     for x in &ta {
-        if let Some(i) = rest.iter().position(|y| y == x) {
-            rest.swap_remove(i);
+        if let Some(n) = rest.get_mut(x).filter(|n| **n > 0) {
+            *n -= 1;
             common += 1;
         }
     }
@@ -1127,17 +1142,20 @@ async fn match_episodes(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<
         let mut names: Vec<String> = list.iter().map(|x| x.0.clone()).collect();
         names.sort();
         names.dedup();
-        let shows: HashMap<String, Option<(i64, Arc<Show>)>> = std::thread::scope(|sc| {
-            let hs: Vec<_> = names
-                .iter()
-                .take(40)
-                .map(|n| {
-                    let (st, cc) = (&st, &cc);
-                    sc.spawn(move || (n.clone(), show_by_name(n, cc).and_then(|id| load_show(st, id, false).ok().map(|s| (id, s)))))
-                })
-                .collect();
-            hs.into_iter().filter_map(|h| h.join().ok()).collect()
-        });
+        // every show of the list, at most 20 looked up at the same time
+        let mut shows: HashMap<String, Option<(i64, Arc<Show>)>> = HashMap::new();
+        for group in names.chunks(20) {
+            std::thread::scope(|sc| {
+                let hs: Vec<_> = group
+                    .iter()
+                    .map(|n| {
+                        let (st, cc) = (&st, &cc);
+                        sc.spawn(move || (n.clone(), show_by_name(n, cc).and_then(|id| load_show(st, id, false).ok().map(|s| (id, s)))))
+                    })
+                    .collect();
+                shows.extend(hs.into_iter().filter_map(|h| h.join().ok()));
+            });
+        }
         let mut prog: HashMap<i64, HashMap<String, (f64, f64, bool)>> = HashMap::new();
         list.iter()
             .map(|(name, title, dur)| {
@@ -1364,15 +1382,21 @@ async fn new_episodes(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<Ha
     let limit: usize = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(30).min(100);
     // a few feeds at once, each one from the cache when it is fresh
     let mut all: Vec<Value> = Vec::new();
+    let mut loaded = 0usize;
     for chunk in ids.chunks(6) {
         let tasks: Vec<_> = chunk.iter().map(|&id| { let st = st.clone(); tokio::task::spawn_blocking(move || (id, load_show(&st, id, false))) }).collect();
         for t in tasks {
             if let Ok((id, Ok(s))) = t.await {
+                loaded += 1;
                 let prog = progress_map(&st, u.id, id);
                 // up to `limit` per show: one show may hold all of the newest episodes
                 all.extend(s.episodes.iter().take(limit).map(|e| ep_json(e, id, &s, &prog, 220)));
             }
         }
+    }
+    // no feed could be loaded at all: an error, not an empty list
+    if !ids.is_empty() && loaded == 0 {
+        return Err(ApiError::new(502, "unreachable"));
     }
     all.sort_by(|a, b| b["date"].as_i64().cmp(&a["date"].as_i64()));
     all.truncate(limit);

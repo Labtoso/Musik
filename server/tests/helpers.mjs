@@ -71,12 +71,21 @@ export async function startServer(opts = {}) {
   }
   let token = null;
   const api = async (method, p, body, headers = {}) => {
-    const res = await fetch(base + p, {
-      method,
-      headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      body: body === undefined ? undefined : typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body)
-    });
-    const text = await res.text();
+    // one deadline for the request and reading its answer, so a stuck call fails by name
+    const signal = AbortSignal.timeout(30_000);
+    let res, text;
+    try {
+      res = await fetch(base + p, {
+        method,
+        signal,
+        headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body === undefined ? undefined : typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body)
+      });
+      text = await res.text();
+    } catch (e) {
+      if (signal.aborted) throw new Error(`${method} ${p} timed out`);
+      throw e;
+    }
     let json = null;
     try {
       json = JSON.parse(text);

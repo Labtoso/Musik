@@ -111,13 +111,17 @@ export class Visualizer {
   #read() {
     // the mini player and the big player read the same sound once per frame
     const now = performance.now();
-    if (this.shared && this.shared.at > now - 8 && this.shared !== this) {
+    // only a reading made by the other visualizer is reused, never one's own (that would freeze the bars)
+    if (this.shared && this.shared.at > now - 8 && this.shared.by !== this) {
       this.smooth.set(this.shared.smooth);
       this.peaks.set(this.shared.peaks);
       this.real = this.shared.real;
       return;
     }
-    if (this.shared) this.shared.at = now;
+    if (this.shared) {
+      this.shared.at = now;
+      this.shared.by = this;
+    }
     this.real = this.player.spectrum(this.bands);
     if (this.real) this.#delay(now);
     // no sound to read (song paused, still starting, or a platform player without access to its sound):
@@ -393,10 +397,8 @@ export class MiniViz extends Visualizer {
       this.colors = this.big.colors;
     } else {
       this.readFrame();
-      if (this.shared) {
-        this.shared.at = performance.now();
-        this.shared.smooth = this.smooth;
-      }
+      // the time stamp is set by the reading itself (only when it really measured)
+      if (this.shared) this.shared.smooth = this.smooth;
     }
     const { w, h, dpr } = this.dim;
     const g = this.g;

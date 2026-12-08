@@ -1325,6 +1325,9 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const _sz = new THREE.Vector2();
   function targets() {
     renderer.getDrawingBufferSize(_sz);
+    // capped near 1080p whatever the pixel ratio: two multisampled half float targets at 4K would take far too much GPU memory
+    const k = Math.min(1, Math.sqrt((1920 * 1080) / Math.max(1, _sz.x * _sz.y)));
+    if (k < 1) _sz.set(Math.max(1, Math.round(_sz.x * k)), Math.max(1, Math.round(_sz.y * k)));
     if (!rtA) { const o = { type: THREE.HalfFloatType, samples: 4 }; rtA = new THREE.WebGLRenderTarget(_sz.x, _sz.y, o); rtB = new THREE.WebGLRenderTarget(_sz.x, _sz.y, o); }
     else if (rtA.width !== _sz.x || rtA.height !== _sz.y) { rtA.setSize(_sz.x, _sz.y); rtB.setSize(_sz.x, _sz.y); }
     compMat.uniforms.res.value.copy(_sz);
