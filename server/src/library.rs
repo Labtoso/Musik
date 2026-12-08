@@ -207,6 +207,8 @@ impl Library {
         };
         // roots that could be read in this scan; tracks under any other root are kept
         let mut live_roots: Vec<PathBuf> = Vec::new();
+        // folders that could not be read: their tracks are kept, nothing below them is removed
+        let mut unreadable: Vec<PathBuf> = Vec::new();
         for root in self.roots() {
             if !root.exists() {
                 continue;
@@ -216,7 +218,13 @@ impl Library {
                 .follow_links(true)
                 .into_iter()
                 .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
-                .filter_map(Result::ok)
+                .filter_map(|e| match e {
+                    Ok(e) => Some(e),
+                    Err(err) => {
+                        unreadable.push(err.path().map(Path::to_path_buf).unwrap_or_else(|| root.clone()));
+                        None
+                    }
+                })
             {
                 if !entry.file_type().is_file() || audio_type(entry.path()).is_none() {
                     continue;
@@ -261,7 +269,8 @@ impl Library {
                     continue;
                 }
                 let pp = Path::new(p);
-                if !roots.iter().any(|r| pp.starts_with(r)) || pp.exists() {
+                // removed only when the file is surely gone, not when it just could not be read
+                if !roots.iter().any(|r| pp.starts_with(r)) || unreadable.iter().any(|u| pp.starts_with(u)) || pp.try_exists().unwrap_or(true) {
                     continue;
                 }
                 tx.execute("DELETE FROM tracks WHERE id = ?", [id]).ok();

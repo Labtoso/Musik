@@ -203,9 +203,10 @@ async fn status(State(st): State<St>, Auth(u, _): Auth) -> R {
 /// "Signed out of Spotify" answers 404, never 401: a 401 means the Streyn session itself is gone
 /// and makes the app sign out of the server.
 async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
-    // one refresh at a time: Spotify may hand out a new refresh token and retire the old one,
-    // so a second refresh running alongside would fail with the old token
-    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    // one refresh at a time per person: Spotify may hand out a new refresh token and retire the
+    // old one, so a second refresh running alongside would fail with the old token. Other people
+    // do not wait for it.
+    static REFRESH: std::sync::Mutex<Option<HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::Mutex::new(None);
     let read = |st: &St| -> Option<(String, String, String, i64)> {
         st.db
             .lock()
@@ -219,7 +220,8 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
     if exp > now_ms() {
         return Ok(Json(json!({ "access": access, "exp": exp })));
     }
-    let _one = REFRESH.lock().await;
+    let mine = REFRESH.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(u.id).or_default().clone();
+    let _one = mine.lock().await;
     // another request may have refreshed it while this one waited
     let Some((client, access, refresh, exp)) = read(&st) else { return Err(ApiError::new(404, "spotify_login")) };
     if exp > now_ms() {
@@ -269,14 +271,15 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
         return Err(ApiError::new(404, "spotify_login"));
     };
     let exp = now_ms() + (v["expires_in"].as_i64().unwrap_or(3600) - 60) * 1000;
+    let old = refresh.clone();
     let refresh = v["refresh_token"].as_str().map(str::to_string).unwrap_or(refresh);
     let (st2, uid, a2) = (st.clone(), u.id, access.clone());
-    tokio::task::spawn_blocking(move || {
+    // only the sign-in that was refreshed: one made meanwhile (another account) has another token
+    let saved = tokio::task::spawn_blocking(move || {
         st2.db
             .lock()
             .unwrap()
-            .execute("UPDATE spotify_tokens SET access = ?, refresh = ?, exp = ? WHERE user_id = ?", params![a2, refresh, exp, uid])
-            .map(|_| ())
+            .execute("UPDATE spotify_tokens SET access = ?, refresh = ?, exp = ? WHERE user_id = ? AND refresh = ?", params![a2, refresh, exp, uid, old])
     })
     .await
     .map_err(|e| {
@@ -287,11 +290,16 @@ async fn token(State(st): State<St>, Auth(u, _): Auth) -> R {
         eprintln!("spotify: could not save the refreshed token: {e}");
         ApiError::new(500, "internal")
     })?;
+    if saved == 0 {
+        // signed in anew or signed out while this refresh ran: hand out what is stored now
+        let Some((_, access, _, exp)) = read(&st) else { return Err(ApiError::new(404, "spotify_login")) };
+        return Ok(Json(json!({ "access": access, "exp": exp })));
+    }
     Ok(Json(json!({ "access": access, "exp": exp })))
 }
 
 async fn disconnect(State(st): State<St>, Auth(u, _): Auth) -> R {
-    st.db.lock().unwrap().execute("DELETE FROM spotify_tokens WHERE user_id = ?", [u.id]).ok();
+    st.db.lock().unwrap().execute("DELETE FROM spotify_tokens WHERE user_id = ?", [u.id]).map_err(crate::api::db_err)?;
     Ok(Json(json!({ "ok": true })))
 }
 

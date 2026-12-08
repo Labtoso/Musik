@@ -207,6 +207,8 @@ export class SoundCloudAdapter extends Adapter {
   async load(id, pos = 0, autoplay = true, url = '') {
     showStage('sc');
     const my = (this.loadSeq = (this.loadSeq || 0) + 1);
+    // the current wish to play: a pause while the widget loads must win over the autoplay asked for at the start
+    this.want = autoplay;
     const target = url && /soundcloud\.com/.test(url) ? url : `https://api.soundcloud.com/tracks/${id}`;
     const w = await this.#widget(target);
     // replaced by a newer load or stopped while the widget was starting
@@ -220,7 +222,7 @@ export class SoundCloudAdapter extends Adapter {
       if (this.vol != null) w.setVolume(Math.round(this.vol * 100));
       w.getDuration((d) => my === this.loadSeq && (this.dur = d / 1000));
       if (pos) w.seekTo(pos * 1000);
-      if (autoplay) w.play();
+      if (this.want) w.play();
     };
     if (this.fresh && this.freshUrl === target) {
       this.fresh = false;
@@ -231,9 +233,11 @@ export class SoundCloudAdapter extends Adapter {
     }
   }
   play() {
+    this.want = true;
     this.w?.play();
   }
   pause() {
+    this.want = false;
     this.w?.pause();
   }
   seek(sec) {
@@ -355,6 +359,7 @@ export class SpotifyAdapter extends Adapter {
     this.cur = id;
     this.endedFor = null;
     this.started = false;
+    this.startedDev = null;
     const mode = await this.#sdk();
     if (!mine()) return;
     if (mode === 'sdk' && this.vol != null) this.player.setVolume(this.vol);
@@ -375,6 +380,8 @@ export class SpotifyAdapter extends Adapter {
       // the song that has just started must not play on
       if (!mine() && this.stoppedAt === this.loadSeq) await spotify.api('/me/player/pause' + dev, { method: 'PUT' }).catch(() => {});
       if (!mine()) return;
+      // the device this load started on: stop() pauses it even before the first poll has seen it play
+      if (autoplay) this.startedDev = dev;
       setTimeout(() => mine() && (this.started = true), 4000);
       this.#poll();
     } catch (e) {
@@ -401,7 +408,9 @@ export class SpotifyAdapter extends Adapter {
     this.loadSeq = (this.loadSeq || 0) + 1;
     this.stoppedAt = this.loadSeq;
     clearInterval(this.timer);
-    if (this.playing) this.pause();
+    if (this.startedDev && this.mode !== 'sdk') spotify.api('/me/player/pause' + this.startedDev, { method: 'PUT' }).catch(() => {});
+    else if (this.playing || this.startedDev) this.pause();
+    this.startedDev = null;
     this.playing = false;
   }
   get position() {

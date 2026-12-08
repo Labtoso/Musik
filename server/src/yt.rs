@@ -341,7 +341,7 @@ fn pick_song_within(songs: &[Value], title: &str, artist: &str, duration: f64, p
     let tfull = plain(title);
     let first = plain(artist.split(',').next().unwrap_or(""));
     let tw: Vec<&str> = tn.split_whitespace().collect();
-    let mut ok: Vec<(f64, usize, String)> = Vec::new();
+    let mut ok: Vec<(f64, bool, usize, String)> = Vec::new();
     for (i, s) in songs.iter().enumerate() {
         let st = plain(s["title"].as_str().unwrap_or(""));
         let sa = plain(s["artist"].as_str().unwrap_or(""));
@@ -370,10 +370,12 @@ fn pick_song_within(songs: &[Value], title: &str, artist: &str, duration: f64, p
         // whole seconds count, small differences (rounding, 1-2 s) are the same recording;
         // a hit without a length only comes after the measured ones
         let rank = if duration > 0.0 && d <= 0.0 { f64::MAX } else { (off / 3.0).floor() };
-        ok.push((rank, i, s["id"].as_str().unwrap_or("").to_string()));
+        // the exact title before one with more words ("Love Me" before "Love Me Again")
+        let inexact = sbase != tn;
+        ok.push((rank, inexact, i, s["id"].as_str().unwrap_or("").to_string()));
     }
-    ok.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
-    ok.into_iter().map(|x| x.2).filter(|x| !x.is_empty()).collect()
+    ok.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    ok.into_iter().map(|x| x.3).filter(|x| !x.is_empty()).collect()
 }
 
 fn words(s: &str) -> Vec<String> {
