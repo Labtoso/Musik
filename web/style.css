@@ -2263,7 +2263,7 @@ body.display-mode #elsewhere { display: none; }
 @media (min-width: 700px) and (min-height: 600px) {
   .wr-phone { width: min(440px, calc((100vh - 48px) * 0.5)); height: min(calc(100vh - 48px), 900px); border-radius: calc(22px * var(--rk, 1)); box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6); }
 }
-.wr-head { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 10px; right: 10px; display: flex; align-items: center; gap: 2px; z-index: 5; }
+.wr-head { position: absolute; top: calc(var(--safe-t) + 12px); left: 10px; right: 10px; display: flex; align-items: center; gap: 2px; z-index: 5; }
 .wr-now { flex: 1; display: flex; justify-content: center; min-width: 0; }
 .wr-logo { width: 28px; height: 28px; filter: invert(1); }
 .wr-logo[hidden], .wr-pill[hidden] { display: none; }
@@ -2275,7 +2275,7 @@ body.display-mode #elsewhere { display: none; }
 .wr-ic:hover { background: rgba(255, 255, 255, 0.12); }
 .wr-ic svg { width: 20px; height: 20px; }
 .wr-ic.round { background: rgba(255, 255, 255, 0.14); width: 42px; height: 42px; }
-.wr-foot { position: absolute; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); display: flex; align-items: flex-end; z-index: 5; pointer-events: none; }
+.wr-foot { position: absolute; left: 16px; right: 16px; bottom: calc(var(--safe-b) + 18px); display: flex; align-items: flex-end; z-index: 5; pointer-events: none; }
 .wr-foot > * { pointer-events: auto; }
 .wr-next { display: grid; justify-items: center; gap: 4px; }
 .wr-next small { font-size: 10px; opacity: 0.85; }
