@@ -885,8 +885,13 @@ class MainActivity : ComponentActivity() {
             thread {
                 val uri = runCatching {
                     val dir = java.io.File(cacheDir, "share").apply { mkdirs() }
-                    val f = java.io.File(dir, "streyn-wrapped.png")
-                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                    // every share its own file (a quick second share must not overwrite one still being read); old ones go
+                    val now = System.currentTimeMillis()
+                    dir.listFiles()?.filter { now - it.lastModified() > 10 * 60_000 }?.forEach { it.delete() }
+                    val f = java.io.File(dir, "streyn-wrapped-$now.png")
+                    val tmp = java.io.File(dir, "streyn-wrapped-$now.tmp")
+                    tmp.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                    if (!tmp.renameTo(f)) error("rename")
                     FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f)
                 }.getOrNull() ?: return@thread
                 main.post {
