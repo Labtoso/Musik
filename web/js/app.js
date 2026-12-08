@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
+import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
@@ -2258,9 +2259,41 @@ views.topsongs = async (params, id) => {
     title: y.title,
     edit: 'gen:' + y.key,
     sub: `<span class="pl-desc">${esc(y.desc)}</span>${esc(t('forUser', { name: userName() }))} · ${songCount(y.tracks.length)} · ${fmtTime(y.tracks.reduce((s, x) => s + (x.duration || 0), 0))}`,
-    actions: genListActions('top', y.title) + `<button class="icon-btn lg" data-edit="gen:${y.key}" title="${t('editDetails')}">${icon('edit')}</button>`
+    actions: genListActions('top', y.title) + `<button class="icon-btn lg" data-edit="gen:${y.key}" title="${t('editDetails')}">${icon('edit')}</button>` +
+      (settings.wrapped !== false ? `<a class="btn wr-btn-open" href="#/wrapped/${y.year}">${icon('sparkle')}Wrapped</a>` : '')
   }) + trackList(y.tracks);
 };
+// ---------- Streyn Wrapped: the yearly story (web/js/wrapped.js) ----------
+/** The December banner on the start page (January: last year's), only when that year has a Wrapped. */
+async function wrappedBanner() {
+  const y = seasonYear();
+  if (!y || settings.wrapped === false) return '';
+  if (!(await wrappedYears()).includes(y)) return '';
+  return `<a class="wr-banner" href="#/wrapped/${y}"><span class="wr-banner-shapes"><i></i><i></i><i></i></span><span class="wr-banner-t"><small>Streyn Wrapped</small><b>${esc(t('wrBanner', { year: y }))}</b><span>${esc(t('wrBannerSub'))}</span></span><span class="wr-banner-go">${esc(t('wrOpen'))}</span></a>`;
+}
+views.wrapped = async (params, id) => {
+  const year = Number(id) || seasonYear() || new Date().getFullYear();
+  const hash = location.hash;
+  setTimeout(() => {
+    if (location.hash !== hash) return;
+    openWrapped(year, {
+      name: userName(),
+      player,
+      toast,
+      sound: prefs.wrappedSound !== false,
+      playList: (list) => player.playList(list, 0),
+      // closing the story goes back to where it was opened from
+      onClose: () => location.hash === hash && (history.length > 1 ? history.back() : (location.hash = '#/home'))
+    });
+  }, 0);
+  return `<div class="wr-landing"><button class="mback" data-back title="${t('back')}">${icon('back')}</button><a class="wr-banner" href="${esc(hash)}" data-wragain><span class="wr-banner-shapes"><i></i><i></i><i></i></span><span class="wr-banner-t"><small>Streyn Wrapped</small><b>${esc(t('wrIntro2', { year }))}</b></span><span class="wr-banner-go">${esc(t('wrOpen'))}</span></a></div>`;
+};
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-wragain]');
+  if (!a) return;
+  e.preventDefault();
+  render();
+});
 // keep a mix or a year as an own playlist (it then stays as it is, the mix itself goes on changing)
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-savegen]');
@@ -2288,6 +2321,7 @@ document.addEventListener('change', (e) => {
   saveSettings({ [k]: e.target.checked }).catch(() => {});
   fyLoad = null;
   topLoad = null;
+  dropWrappedYears();
   dropHome();
   renderSidebarPlaylists();
 });
@@ -2296,6 +2330,8 @@ const asw = (k, d) => `<label class="switch"><input type="checkbox" data-aset="$
 // The start page is kept in memory once it has been built: coming back to it is instant until the app is closed.
 // A fresh copy is fetched quietly in the background when the kept one is older than a few minutes.
 let homeKept = null;
+// something lies over the start page (menu, sheet, full player, settings): it is not swapped underneath
+const HOME_BUSY = '.modal-wrap, .menu, .profile-wrap.open, .fs.open, .settings.open';
 const HOME_FRESH = 4 * 60 * 1000;
 const homeReloadBtn = () => `<button class="icon-btn desktop-only" data-homereload title="${t('reload')}">${icon('refresh')}</button>`;
 async function reloadHome() {
@@ -2352,7 +2388,7 @@ document.addEventListener('click', async (e) => {
     i.style.setProperty('--rot', `${Math.round(px * 2.6)}deg`);
     i.classList.toggle('ready', px >= NEED);
   };
-  const blocked = () => state.route !== 'home' || document.querySelector('.modal-wrap, .menu, .profile-wrap.open, .fs.open, .settings.open');
+  const blocked = () => state.route !== 'home' || document.querySelector(HOME_BUSY);
   document.addEventListener('touchstart', (e) => {
     g = null;
     if (busy || e.touches.length !== 1 || !e.target.closest?.('#content') || e.target.closest('input') || blocked()) return;
@@ -2421,7 +2457,23 @@ views.home = async () => {
     const k = homeKept;
     if (Date.now() - homeKept.at > HOME_FRESH && !homeKept.busy) {
       homeKept.busy = true;
-      buildHome().then((r) => keepHome(r) || (homeKept && (homeKept.busy = false))).catch(() => homeKept && (homeKept.busy = false));
+      buildHome()
+        .then((r) => {
+          const kept = keepHome(r);
+          if (!kept) return homeKept && (homeKept.busy = false);
+          // still on the start page and nothing scrolled yet: the fresh page fades in right away instead of on the next visit
+          const v = $('#view');
+          if (state.route === 'home' && v && ($('#content')?.scrollTop ?? 0) < 8 && !document.querySelector(HOME_BUSY)) {
+            v.innerHTML = showHome(kept);
+            tintAll(v);
+            warmSoon(200);
+            v.classList.remove('reloaded');
+            void v.offsetWidth;
+            v.classList.add('reloaded');
+            setTimeout(() => v.classList.remove('reloaded'), 450);
+          }
+        })
+        .catch(() => homeKept && (homeKept.busy = false));
     }
     return { html: k.html, apply: () => showHome(k) };
   }
@@ -2431,6 +2483,12 @@ views.home = async () => {
   // its songs and mix are taken over only together with its html, once render() knows this page is still wanted
   return { html: k.html, apply: () => showHome(k) };
 };
+// the app comes back from the background (phone, minimised window) with the start page open: refresh it once it is old,
+// so the suggestions follow what was played since instead of staying the same until the app is closed
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || state.route !== 'home' || !homeKept || homeKept.busy || document.querySelector(HOME_BUSY)) return;
+  if (Date.now() - homeKept.at > HOME_FRESH && ($('#content')?.scrollTop ?? 0) < 8) reloadHome().catch(() => {});
+});
 const laterDone = new Map();
 // every build gets a number and remembers whose page it is: an older build or one for another account is never kept
 let homeGen = 0;
@@ -2547,6 +2605,7 @@ async function buildHomeHtml(ctx) {
   // everything that does not need the answer of /api/home starts right away, side by side
   loadTopSongs();
   const pinsP = pinnedTiles().catch(() => '');
+  const wrapP = wrappedBanner().catch(() => '');
   const artistsP = cached('artists', () => get('/api/artists')).catch(() => []);
   const [h, lib, fol] = await Promise.all([get('/api/home'), get('/api/library'), loadFollows(true)]);
   const recentExt = extHistory().slice(0, 12).map(histTrack);
@@ -2554,7 +2613,7 @@ async function buildHomeHtml(ctx) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
     const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
     const [mixPart, fy] = parts;
-    let html = pageHead(greeting(), homeReloadBtn());
+    let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
     html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
@@ -2582,7 +2641,7 @@ async function buildHomeHtml(ctx) {
     seenAlb.add(k);
     quick.push(x);
   }
-  let html = pageHead(greeting(), homeReloadBtn());
+  let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -3757,7 +3816,6 @@ views.playlist = async (params, id) => {
         offBtn('pl' + pl.id, 'pl', pl.name) +
         `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon(gOn() ? 'userPlus' : 'share')}</button>` +
         (pl.mine !== false ? `<button class="icon-btn lg" data-edit="playlist:${pl.id}" title="${t('editDetails')}">${icon('edit')}</button>` : '') +
-        (pl.mine !== false && pl.tracks.length ? `<button class="icon-btn lg m-only" data-pledit="playlist:${pl.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') +
         `<button class="icon-btn lg" data-cmenu="playlist:${pl.id}" title="…">${icon('more')}</button>` +
         // desktop Green: Add and Name and details as chips under the toolbar, like the original
         // desktop Green: search in the playlist and the sort on the right, like the original
@@ -3910,40 +3968,83 @@ async function reorderDialog(ref) {
   // own playlists and imported playlists (songs from Spotify & co.) both have an edit mode
   const [kind, sid] = String(ref).includes(':') ? String(ref).split(':') : ['playlist', ref];
   const id = Number(sid);
-  let order, save, title = '';
+  let order, save, title = '', info, desc = '';
   if (kind === 'import') {
-    const r = await getImport(id);
+    const r = (info = await getImport(id));
+    if (r.mine === false) return;
     title = r.name;
+    desc = r.meta?.description || '';
     order = r.items.map((it) => {
       const cid = it.local ? it.local.id : 'ro:' + it.pos;
       if (!it.local && it.cover) extCovers.set(cid, it.cover);
       return { cid, title: it.local?.title || it.title, artist: it.local ? artistName(it.local) : it.artist, item: it };
     });
-    save = () => put('/api/imports/' + id, { items: order.map(({ item: it }) => ({ source: it.source, ext_id: it.ext_id, title: it.title, artist: it.artist, album: it.album, duration: it.duration, cover: it.cover, url: it.url })) });
+    // the songs are only sent when they were moved or removed: a name change keeps the stored list and its matches
+    save = (name, description, songs) => put('/api/imports/' + id, { name, meta: { ...(r.meta || {}), description }, items: !songs ? [] : order.map(({ item: it }) => ({ source: it.source, ext_id: it.ext_id, title: it.title, artist: it.artist, album: it.album, duration: it.duration, cover: it.cover, url: it.url })) });
   } else {
-    const pl = await get(`/api/playlists/${id}`);
+    const pl = (info = await get(`/api/playlists/${id}`));
+    if (pl.mine === false) return;
     title = pl.name;
+    desc = pl.description || '';
     order = pl.tracks.map((x) => ({ cid: x.id, title: x.title, artist: artistName(x), id: x.id }));
-    save = () => put(`/api/playlists/${id}`, { trackIds: order.map((x) => x.id) });
+    save = (name, description, songs) => put(`/api/playlists/${id}`, { name, description, ...(songs ? { trackIds: order.map((x) => x.id) } : {}) });
   }
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
   let shown = order; // the order the rows on screen were drawn in
   let folding = 0; // rows still folding away: dragging waits for them
   const rows = () => (shown = order.slice()).map((x, i) => `<div class="ro-row" data-ri="${i}"><button class="icon-btn sm ro-rm" data-rorm="${i}" title="${t('remove')}">${icon('minusCircle')}</button>${coverImg(x.cid, 'sm')}<div class="main"><div class="title">${esc(x.title)}</div><div class="sub">${esc(x.artist || '')}</div></div><span class="ro-grip" data-grip="${i}">${icon('drag')}</span></div>`).join('');
-  // like Spotify: cover and name on top (tap to change them), the songs below with minus and handle
+  // like Spotify: picture, name and description on top (changed right here), the songs below with minus and handle
   const cover = $('.detail-head .cover')?.cloneNode(true);
-  wrap.innerHTML = `<div class="modal reorder"><div class="modal-head"><button class="icon-btn" data-x>${icon('close')}</button><h2>${t('editPlaylist')}</h2><button class="btn primary sm" data-ok>${t('save')}</button></div><div class="ro-list"><button class="ro-head" data-edit="${kind}:${id}"><span class="ro-cover"></span><span class="ro-change">${t('changeImage')}</span><b class="ro-name">${esc(title)}</b></button>${rows()}</div></div>`;
-  if (cover) wrap.querySelector('.ro-cover').appendChild(cover);
+  const start = order.slice();
+  let blob = null, removeArt = false, preview = '', own = !!info.art;
+  wrap.innerHTML = `<div class="modal reorder"><div class="modal-head"><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button><h2>${t('editPlaylist')}</h2><button class="btn primary sm" data-ok>${t('save')}</button></div><div class="ro-list"><div class="ro-head"><button type="button" class="ro-cover" data-rophoto aria-label="${t('changeImage')}"></button><button type="button" class="ro-change" data-rophoto>${t('changeImage')}</button><input class="ro-name" maxlength="80" value="${esc(title)}" aria-label="${t('playlistName')}" autocomplete="off" enterkeyhint="next"><textarea class="ro-desc" maxlength="300" rows="1" placeholder="${t('addDescription')}" aria-label="${t('description')}">${esc(desc)}</textarea></div>${rows()}</div></div>`;
+  const coverEl = wrap.querySelector('.ro-cover');
+  if (cover) coverEl.appendChild(cover);
   document.body.appendChild(wrap);
   const list = wrap.querySelector('.ro-list');
+  const nameIn = wrap.querySelector('.ro-name'), descIn = wrap.querySelector('.ro-desc');
+  const showArt = (src) => coverEl.replaceChildren(Object.assign(document.createElement('img'), { alt: '', src }));
+  // the picture menu of "Edit details": choose a photo, make a cover, remove it
+  const photoMenu = (anchor) =>
+    menu(anchor, [
+      { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) setArt(b); } },
+      { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(nameIn.value, coverChoices(info, kind)); if (b) setArt(b); } },
+      own && {
+        label: t('removePhoto'),
+        icon: 'trash',
+        run: () => {
+          blob = null;
+          removeArt = true;
+          own = false;
+          const std = kind === 'import' ? info.cover || coverUrl(info.items?.find((x) => x.local)?.local.id || '') || info.items?.find((x) => x.cover)?.cover || '' : coverUrl(info.tracks?.[0]?.id || info.cover_id || '');
+          std ? showArt(std) : coverEl.replaceChildren(document.createRange().createContextualFragment(icon('note')));
+        }
+      }
+    ]);
+  const setArt = (b) => {
+    blob = b;
+    removeArt = false;
+    own = true;
+    if (preview) URL.revokeObjectURL(preview);
+    showArt((preview = URL.createObjectURL(b)));
+  };
+  const moved = () => order.length !== start.length || order.some((x, i) => x !== start[i]);
+  const dirty = () => blob || removeArt || nameIn.value.trim() !== title.trim() || descIn.value.trim() !== desc.trim() || moved();
+  // the description grows with its lines
+  const fit = () => ((descIn.style.height = 'auto'), (descIn.style.height = descIn.scrollHeight + 'px'));
+  descIn.addEventListener('input', fit);
+  requestAnimationFrame(fit);
+  const close = () => (closeMenu(), wrap.remove(), preview && URL.revokeObjectURL(preview));
+  nameIn.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), descIn.focus()));
   const redraw = () => {
     list.querySelectorAll('.ro-row').forEach((r) => r.remove());
     list.insertAdjacentHTML('beforeend', rows());
   };
   wrap.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-x]')) return wrap.remove();
-    if (e.target.closest('[data-edit]')) return wrap.remove();
+    // like Spotify: leaving with changes asks first
+    if (e.target.closest('[data-x]')) return (!dirty() || (await dialog({ title: t('discardQ'), ok: t('discard'), danger: true }))) && close();
+    if (e.target.closest('[data-rophoto]')) return (e.stopPropagation(), photoMenu(coverEl));
     const rm = e.target.closest('[data-rorm]');
     if (rm) {
       // no removing while a row is dragged or still settling: the move uses the indices from its start
@@ -3962,14 +4063,25 @@ async function reorderDialog(ref) {
       }, 200);
       return;
     }
-    if (e.target.closest('[data-ok]')) {
+    const ok = e.target.closest('[data-ok]');
+    if (ok) {
+      const name = nameIn.value.trim();
+      if (!name) return nameIn.focus();
+      if (ok.disabled) return;
+      ok.disabled = true;
       try {
-        await save();
+        await save(name, descIn.value.trim(), moved());
+        if (blob) {
+          const r = await fetch(`${conn.server}/api/art/${kind}/${id}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + conn.token, 'Content-Type': 'image/jpeg' }, body: blob });
+          if (!r.ok) throw new Error('error');
+        } else if (removeArt) await del(`/api/art/${kind}/${id}`).catch(() => {});
       } catch (err) {
-        // keep the dialog and the edited order, so saving can be tried again
+        ok.disabled = false;
+        // keep the dialog and the edits, so saving can be tried again
         return toast(errorText(err));
       }
-      wrap.remove();
+      close();
+      renderSidebarPlaylists();
       render();
     }
   });
@@ -4670,7 +4782,7 @@ views.imported = async (params, id) => {
       title: r.name,
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${ownerName(m.owner) ? `<b>${esc(ownerName(m.owner))}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
-      actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + (r.items.length ? `<button class="icon-btn lg m-only" data-pledit="import:${r.id}" title="${t('editMode')}">${icon('drag')}</button>` : '') + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
+      actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
     }) + trackList(Object.assign(tracks, { items: r.items }), { playlist: true, importId: r.id })
   );
 };
@@ -5495,6 +5607,7 @@ async function render() {
   }
   if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
+  if (state.route !== 'wrapped') closeWrapped();
   try {
     let html = await view(params, id);
     if (seq !== renderSeq) {
@@ -6859,6 +6972,8 @@ function likesArtKey() {
 }
 /** Picture, name and description of a playlist (own or imported) are changed in one dialog. */
 async function editDetails(kind, id, info) {
+  // phone: one edit screen for picture, name, description and the songs (pencil and the "…" menu alike)
+  if ((kind === 'playlist' || kind === 'import') && matchMedia('(max-width: 899px)').matches) return reorderDialog(`${kind}:${id}`);
   if (kind === 'gen') {
     // Streyn Mixes and Your Top Songs: the list as it is shown now
     const list = id.startsWith('top~') ? (await loadTopSongs()).find((x) => x.key === id) : streynMixList(await (fyLoad?.p || loadForYou(null))).find((x) => x.key === id);
@@ -8067,10 +8182,33 @@ async function setSink(id) {
     toast(t('error'), 'err');
   }
 }
+/** Settings → Taste & mix: forget the listening history the suggestions learn from, after an extra question. */
+async function resetTaste() {
+  const ok = await dialog({ title: t('tasteResetQ'), text: t('tasteResetText'), ok: t('tasteResetBtn'), danger: true });
+  if (!ok) return;
+  try {
+    await post('/api/taste/reset');
+  } catch (err) {
+    return toast(errorText(err), 'err');
+  }
+  // the streaming songs this device remembers belong to the history too
+  try {
+    localStorage.removeItem(HIST_KEY);
+  } catch {}
+  lastRemembered = null;
+  fyLoad = null;
+  topLoad = null;
+  dropHome();
+  toast(t('tasteResetDone'));
+  // the page behind the settings and the sidebar (top songs) show the fresh state
+  render();
+  renderSidebarPlaylists();
+}
 navigator.mediaDevices?.addEventListener?.('devicechange', () => loadOutputs(false).then(redrawDevices));
 document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-devout]')) return window.MusikAndroid?.openOutput?.();
   if (e.target.closest('[data-devbt]')) return window.MusikAndroid?.openBluetooth?.();
+  if (e.target.closest('[data-tastereset]')) return resetTaste();
   if (e.target.closest('[data-resetasks]')) { window.MusikAndroid?.resetAsks?.(); return toast(t('askAgainDone')); }
   if (e.target.closest('[data-devask]')) return loadOutputs(true).then(redrawDevices);
   if (e.target.closest('[data-devsheet]')) {
@@ -8109,7 +8247,7 @@ function glyphInfo() {
 /** Name of the phone and whether its lights answer, shown above the switches. */
 function glyphStatus(g = glyphInfo(), gaveUp = false) {
   const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
-  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
+  return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b>${g.model ? ` (${esc(g.model)})` : ''} · ${t('glyphSt_' + st)}</span>${st === 'locked' ? `<span class="sr-hint">${t('glyphLockedHint')}</span>` : st === 'none' ? `<span class="sr-hint">${t('glyphNoneHint')}</span>` : ''}`;
 }
 function glyphCard() {
   const g = glyphInfo();
@@ -8344,9 +8482,11 @@ async function renderSettings() {
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
+      setRow(t('wrappedSet'), asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
-      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' })) +
+      setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
+      setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
     setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
