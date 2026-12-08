@@ -1768,6 +1768,7 @@ pub fn router(st: St) -> Router {
         .merge(crate::ext::routes())
         .merge(crate::taste::routes())
         .merge(crate::mixes::routes())
+        .merge(crate::wrapped::routes())
         .merge(crate::offline::routes())
         .merge(crate::presence::routes())
         .merge(crate::update::routes())

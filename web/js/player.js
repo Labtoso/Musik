@@ -142,9 +142,12 @@ class HtmlEngine extends EventTarget {
     }, 500 * cur._resumes);
     return true;
   }
-  /** After an error: on to the next song, but stop when several in a row fail (server or network down). */
-  #skipAfterError(ms, guard = () => true) {
-    this.fails = (this.fails || 0) + 1;
+  /**
+   * After an error: on to the next song, but stop when several in a row fail (server or network down).
+   * Songs that are simply nowhere to be found (missing) are skipped further, so autoplay keeps going on its own.
+   */
+  #skipAfterError(ms, guard = () => true, missing = false) {
+    this.fails = (this.fails || 0) + (missing ? 0.25 : 1);
     if (this.fails >= 3) {
       this.fails = 0;
       return this.#emit('playing', { playing: false });
@@ -175,7 +178,7 @@ class HtmlEngine extends EventTarget {
     if (!mine()) return;
     if (code === 'notfound') {
       this.#emit('error', { message: 'song_not_on_ytm' });
-      return this.#skipAfterError(900, mine);
+      return this.#skipAfterError(900, mine, true);
     }
     if (code === 'offline' || code === 'unauthorized') {
       this.#emit('error', { message: code === 'offline' ? 'offline' : 'playback' });
@@ -213,7 +216,8 @@ class HtmlEngine extends EventTarget {
       this.#emit('error', { message: d.message || 'playback' });
       // a missing device would fail the same way for every song: stop instead of skipping the whole list
       if (d.message === 'spotify_no_device') return this.#emit('playing', { playing: false });
-      this.#skipAfterError(1200, () => ad === this.active);
+      // a video that cannot be played anywhere is like a missing song: skip it and keep autoplay going
+      this.#skipAfterError(1200, () => ad === this.active, d.message === 'youtube_blocked');
     }));
     ad.addEventListener('ended', mine(() => {
       if (this.repeat === 'one') {
@@ -387,11 +391,16 @@ class HtmlEngine extends EventTarget {
                 .load(it.ext.id, pos, this.want, it.ext.url)
                 // paused while the preview was loading
                 .then(() => mine() && !this.want && dz.pause())
-                .catch(() => {
-                if (!mine()) return;
-                this.#emit('error', { message: setup ? code : 'song_not_on_ytm' });
-                this.#emit('playing', { playing: false });
-              });
+                .catch((pe) => {
+                  if (!mine()) return;
+                  // the connection dropped while asking for the preview: stop and say so, like before
+                  const stop = setup ? code : pe?.code === 'offline' ? 'offline' : '';
+                  this.#emit('error', { message: stop || 'song_not_on_ytm' });
+                  // the setup is broken for every song: stop; a single missing song: on to the next one by itself
+                  if (stop) return this.#emit('playing', { playing: false });
+                  // a pause pressed while it waits stays a pause
+                  this.#skipAfterError(1200, () => mine() && this.want !== false, true);
+                });
             }
             // no YouTube: play it on Spotify itself when that works (Spotify Premium, browser or Spotify app open)
             if (setup && it.ext.source === 'spotify' && spotifyReady()) {
@@ -406,8 +415,9 @@ class HtmlEngine extends EventTarget {
               this.#emit('playing', { playing: false });
               return;
             }
-            // counts towards the errors in a row, so a list of songs that are nowhere to be found stops
-            this.#skipAfterError(1200, mine);
+            // a song that is nowhere to be found counts only a little towards the errors in a row,
+            // so autoplay skips it by itself and only a long run of them (search broken) stops
+            this.#skipAfterError(1200, mine, code === 'notfound');
           });
       } else ad.load(it.ext.id, pos, autoplay, it.ext.url).catch(() => this.#emit('error', { message: 'playback' }));
       this.#emit('index', { index: i, reason });
