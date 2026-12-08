@@ -8299,7 +8299,7 @@ function glyphInfo() {
 /** Name of the phone and whether its lights answer, shown above the switches. */
 function glyphStatus(g = glyphInfo(), gaveUp = false) {
   const st = !prefs.glyphOn ? 'off' : !g.ready ? (gaveUp ? 'none' : 'wait') : g.authorized ? 'ready' : 'locked';
-  const hint = st === 'locked' ? t('glyphLockedHint') : st === 'none' ? t('glyphNoneHint') : st === 'ready' ? t('glyphFgHint') : '';
+  const hint = st === 'locked' ? t('glyphLockedHint') : st === 'none' ? t('glyphNoneHint') : st === 'ready' && g.matrix ? t('glyphFgHint') : '';
   // model, Android version and whether a toy is active: what it takes to tell why the lights stay dark
   const diag = [g.model, g.android ? 'Android API ' + g.android : '', g.toy ? 'Toy' : ''].filter(Boolean).join(' · ');
   return `<span class="glyph-st ${st}"><b>${esc(g.name || 'Nothing')}</b> · ${t('glyphSt_' + st)}</span>${hint ? `<span class="sr-hint">${hint}</span>` : ''}${diag ? `<span class="sr-hint glyph-diag">${esc(diag)}</span>` : ''}`;

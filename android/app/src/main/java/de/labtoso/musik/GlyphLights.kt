@@ -167,6 +167,7 @@ object GlyphLights {
     /** Called by PlaybackService (and the settings): binds Nothing's Glyph service once, if wanted. */
     @Synchronized fun start(c: Context) {
         if (!supported()) return
+        stopWanted = false
         if (ctx == null) {
             ctx = c.applicationContext
             prefs = c.applicationContext.getSharedPreferences("musik", Context.MODE_PRIVATE).also {
@@ -178,7 +179,8 @@ object GlyphLights {
 
     @Synchronized private fun apply(p: SharedPreferences) {
         opts = readOpts(p)
-        if (opts.on || toy) bind() else unbind()
+        // the Glyph switch in Streyn decides, also for the toy: another app binding the toy service can not light anything
+        if (opts.on) bind() else unbind()
         kick()
     }
 
@@ -197,10 +199,19 @@ object GlyphLights {
     }
 
     @Synchronized fun toyUnbound() {
+        // the toy layer keeps its last frame on its own: clear it before drawing goes back to the app layer
+        if (toy) mm?.let { m -> runCatching { m.setMatrixFrame(IntArray(out.size.coerceAtLeast(levels.size))) } }
         toy = false
+        lit = false
         android.util.Log.i("StreynGlyph", "toy unbound")
-        prefs?.let { apply(it) }
+        if (stopWanted) stop() else prefs?.let { apply(it) }
     }
+
+    /** The phone asks the toy for a picture (always-on display, wake up): draw the current state again. */
+    fun toyEvent() = kick()
+
+    /** PlaybackService ended while the toy was still picked: the full stop waits until the phone lets go of the toy. */
+    private var stopWanted = false
 
     /** Whether Streyn is on screen (MainActivity): Nothing only lets apps draw on their own while they are. */
     @Volatile var seen = false
@@ -294,6 +305,14 @@ object GlyphLights {
 
     /** PlaybackService is going away: lights off, service unbound, thread ended. */
     @Synchronized fun stop() {
+        if (toy) {
+            // the phone still shows Streyn as its toy: keep the binding, only the music is gone
+            stopWanted = true
+            snap = Snap(false, 0L, 0L, 1f, 0L)
+            kick()
+            return
+        }
+        stopWanted = false
         unbind()
         prefs?.unregisterOnSharedPreferenceChangeListener(prefListener)
         prefs = null
@@ -358,7 +377,7 @@ object GlyphLights {
             val now = SystemClock.elapsedRealtime()
             val flashing = now - flashAt < 600
             val testing = now < testUntil
-            if (!connected || !authorized || (!o.on && !testing && !toy)) {
+            if (!connected || !authorized || (!o.on && !testing)) {
                 VizTap.glyphWanted = false
                 return
             }
