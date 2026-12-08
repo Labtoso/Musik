@@ -770,17 +770,25 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val code = event.keyCode
         if (code != android.view.KeyEvent.KEYCODE_VOLUME_UP && code != android.view.KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event)
-        if (audio.mode != android.media.AudioManager.MODE_NORMAL) return super.dispatchKeyEvent(event)
-        if (event.action != android.view.KeyEvent.ACTION_DOWN) return true
+        if (event.action == android.view.KeyEvent.ACTION_UP) {
+            // only the release of a press handled here; one the system got goes back to it as a pair
+            if (volKeyDown != code) return super.dispatchKeyEvent(event)
+            volKeyDown = -1
+            return true
+        }
+        if (event.action != android.view.KeyEvent.ACTION_DOWN || event.isCanceled) return super.dispatchKeyEvent(event)
+        if (event.repeatCount == 0) volKeyDown = if (audio.mode == android.media.AudioManager.MODE_NORMAL) code else -1
+        if (volKeyDown != code) return super.dispatchKeyEvent(event)
         val up = code == android.view.KeyEvent.KEYCODE_VOLUME_UP
         if (remoteVol && trustedPage && !pageGone) {
-            // the page changes the steered device's volume; if it steers none any more, the phone's own volume changes
-            web.evaluateJavascript("(window.musikVolKey ? window.musikVolKey(${if (up) 1 else -1}) : false)") { r ->
-                if (r != "true") phoneVolume(up)
-            }
+            // the page changes the steered device's volume without this key waiting for it (a held key: every other repeat,
+            // so it does not race through); if the page steers nothing any more it hands the step back (phoneVolume)
+            if (event.repeatCount % 2 == 0) web.evaluateJavascript("window.musikVolKey && window.musikVolKey(${if (up) 1 else -1})", null)
         } else phoneVolume(up)
         return true
     }
+    /** The volume key whose press was handled here (its release belongs to it too), -1 = none. */
+    private var volKeyDown = -1
 
     private fun phoneVolume(up: Boolean) = runCatching {
         audio.adjustStreamVolume(
@@ -791,7 +799,9 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class Bridge {
-        @JavascriptInterface fun setRemoteVolume(on: Boolean) { remoteVol = on }
+        @JavascriptInterface fun setRemoteVolume(on: Boolean) { if (trustedPage) remoteVol = on }
+        /** A volume key step the page handed back (it steers no other device any more). */
+        @JavascriptInterface fun phoneVolume(up: Boolean) { if (trustedPage) main.post { this@MainActivity.phoneVolume(up) } }
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
             val items = toItems(json) ?: return
             withController { c ->
