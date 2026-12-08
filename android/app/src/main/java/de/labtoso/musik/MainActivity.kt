@@ -871,10 +871,18 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun glyphToys() {
             if (!trustedPage) return
             runOnUiThread {
-                val toys = android.content.Intent().setComponent(android.content.ComponentName("com.nothing.thirdparty", "com.nothing.thirdparty.matrix.toys.manager.ToysManagerActivity"))
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                // older systems have no toy list yet: the phone's settings are the way there
-                runCatching { startActivity(toys) }.onFailure { runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                // Phone (4a) Pro only has the always-on toy picker (the full toy list opens and closes at once
+                // there); Phone (3) has both. Older systems have neither: the phone's settings are the way there.
+                val pickers = listOf(
+                    "com.nothing.thirdparty.matrix.toys.manager.AodToySelectActivity",
+                    "com.nothing.thirdparty.matrix.toys.manager.ToysManagerActivity",
+                )
+                val opened = pickers.any { cls ->
+                    val i = android.content.Intent().setComponent(android.content.ComponentName("com.nothing.thirdparty", cls))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { startActivity(i) }.isSuccess
+                }
+                if (!opened) runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
         @JavascriptInterface fun setEq(json: String) {

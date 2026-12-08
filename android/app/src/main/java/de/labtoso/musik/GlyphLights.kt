@@ -73,6 +73,19 @@ object GlyphLights {
     private val model get() = (Build.MODEL ?: "").uppercase()
 
     /** Phone (4a) Pro: the SDK only knows the exact model "A069P"; regional variants (like the "IN" ones of older phones) carry more letters. */
+    /**
+     * Phone (4a) Pro has no app layer on its matrix: setAppMatrixFrame() (made for the Phone (3)) is ignored there,
+     * so Streyn stayed dark. Working 4a Pro apps (GlyphWorks, Matrix Lab, Glyph Marquee) all draw with
+     * setMatrixFrame(), also outside a toy, and so does Streyn now.
+     */
+    private val direct by lazy { is4aPro() }
+
+    /** An all-dark matrix frame, sized for the matrix even before the first real frame. */
+    private fun blank(): IntArray {
+        val side = mat?.second ?: 0
+        return IntArray(maxOf(out.size, levels.size, side * side))
+    }
+
     private fun is4aPro() = runCatching { Common.is25111p() }.getOrDefault(false) || model.contains("069P")
 
     /** Phones with a dot matrix instead of strips: Phone (3) and Phone (4a) Pro. Side length of the square. */
@@ -153,6 +166,7 @@ object GlyphLights {
             o.put("registered", registered)
             o.put("android", Build.VERSION.SDK_INT)
             o.put("toy", toy)
+            o.put("direct", l == null && direct)
             o.put("seen", seen)
             val p = opts
             o.put("opts", JSONObject().put("on", p.on).put("mode", p.mode).put("bright", p.bright.toDouble()).put("sens", p.sens.toDouble()).put("flash", p.flash))
@@ -200,7 +214,7 @@ object GlyphLights {
 
     @Synchronized fun toyUnbound() {
         // the toy layer keeps its last frame on its own: clear it before drawing goes back to the app layer
-        if (toy) mm?.let { m -> runCatching { m.setMatrixFrame(IntArray(out.size.coerceAtLeast(levels.size))) } }
+        if (toy) mm?.let { m -> runCatching { m.setMatrixFrame(blank()) } }
         toy = false
         lit = false
         android.util.Log.i("StreynGlyph", "toy unbound")
@@ -260,8 +274,15 @@ object GlyphLights {
                         // setAppMatrixFrame() does not ask for it. Phone (4a) Pro answered false and the lights stayed
                         // dark, so the answer is only kept for the settings and the frames are sent anyway.
                         registered = runCatching { m.register(device) }.getOrDefault(false)
+                        // the service may still be starting: ask once more a bit later, like working Glyph apps do
+                        if (!registered) h?.postDelayed({
+                            synchronized(this@GlyphLights) {
+                                if (mm === m) registered = runCatching { m.register(device) }.getOrDefault(false)
+                            }
+                            android.util.Log.i("StreynGlyph", "register retry=$registered")
+                        }, 2000L)
                         // an app (not a Glyph Toy) keeps the matrix while the music plays instead of timing out
-                        runCatching { m.setGlyphMatrixTimeout(false) }
+                        if (!direct) runCatching { m.setGlyphMatrixTimeout(false) }
                         android.util.Log.i("StreynGlyph", "matrix $device connected, register=$registered, model=${Build.MODEL}")
                         authorized = true
                         connected = true
@@ -293,7 +314,8 @@ object GlyphLights {
             runCatching { g.unInit() }
         }
         if (m != null) {
-            runCatching { m.closeAppMatrix() }
+            if (toy || direct) runCatching { m.setMatrixFrame(blank()) }
+            else runCatching { m.closeAppMatrix() }
             runCatching { m.turnOff() }
             runCatching { m.unInit() }
         }
@@ -439,7 +461,7 @@ object GlyphLights {
             runCatching { gm?.turnOff() }
             mm?.let { m ->
                 // a toy owns the matrix: it goes dark by an empty frame, the app's own layer is closed
-                if (toy) runCatching { m.setMatrixFrame(IntArray(out.size.coerceAtLeast(levels.size))) }
+                if (toy || direct) runCatching { m.setMatrixFrame(blank()) }
                 else runCatching { m.closeAppMatrix() }
             }
         }
@@ -656,7 +678,7 @@ object GlyphLights {
             if (g == null && m == null) return false
             runCatching {
                 if (g != null) g.setFrameColors(out)
-                else if (toy) m?.setMatrixFrame(out)
+                else if (toy || direct) m?.setMatrixFrame(out)
                 else m?.setAppMatrixFrame(out)
             }
         }
