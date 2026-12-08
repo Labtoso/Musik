@@ -221,11 +221,14 @@ impl Recommender {
                 Ok((r.get(0)?, Event { track_id: r.get(1)?, ts: r.get(2)?, played: r.get(3)?, duration: r.get(4)?, kind: r.get(5)? }))
             });
         events.reverse();
+        // each person's songs left out of the taste profile do not link songs for anyone
+        let mut left_out: HashMap<i64, HashSet<i64>> = HashMap::new();
         let mut per_user: HashMap<i64, Vec<Event>> = HashMap::new();
         for (u, e) in events {
-            if event_weight(&e) >= 0.5 {
-                per_user.entry(u).or_default().push(e);
+            if event_weight(&e) < 0.5 || left_out.entry(u).or_insert_with(|| excluded(db, u)).contains(&e.track_id) {
+                continue;
             }
+            per_user.entry(u).or_default().push(e);
         }
         let mut co: HashMap<i64, HashMap<i64, f64>> = HashMap::new();
         let mut add = |a: i64, b: i64, w: f64| {
@@ -541,8 +544,11 @@ impl Recommender {
         let now = (self.now)();
         let mut recent = Vec::new();
         let mut seen = HashSet::new();
+        // the start page shows what to go on with: songs left out of the taste profile stay off it
+        // (the full history at #/recent still has them)
+        let left_out = excluded(db, user_id);
         for id in rows_or_log(db, "SELECT track_id FROM plays WHERE user_id = ? ORDER BY ts DESC LIMIT 200", [user_id], |r| r.get::<_, i64>(0)) {
-            if !ctx.by_id.contains_key(&id) || !seen.insert(id) {
+            if !ctx.by_id.contains_key(&id) || left_out.contains(&id) || !seen.insert(id) {
                 continue;
             }
             recent.push(id);
