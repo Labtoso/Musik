@@ -233,11 +233,20 @@ fn set_part(key: &str, p: f64) {
     part_map().lock().unwrap().insert(key.to_string(), p.clamp(0.0, 1.0));
 }
 
+/// A half-written ".part" file: removed when the download stops before it was renamed.
+struct PartFile<'a>(&'a Path);
+impl Drop for PartFile<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
 /// Like save, but counts the bytes along: by the size the server names, else guessed from the length (128 kbit/s).
 fn save_counted(res: ureq::Response, dest: &Path, key: &str, duration: f64) -> Result<u64, &'static str> {
     use std::io::Write;
     let size: f64 = res.header("Content-Length").and_then(|n| n.parse::<f64>().ok()).filter(|n| *n > 0.0).unwrap_or(duration.max(60.0) * 16_000.0);
     let tmp = dest.with_extension("part");
+    let _part = PartFile(&tmp);
     let mut r = res.into_reader().take(2 << 30);
     let mut f = std::fs::File::create(&tmp).map_err(|_| "error_disk")?;
     let mut buf = vec![0u8; 64 * 1024];
@@ -264,6 +273,7 @@ fn save_counted(res: ureq::Response, dest: &Path, key: &str, duration: f64) -> R
 
 fn save(res: ureq::Response, dest: &Path) -> Result<u64, &'static str> {
     let tmp = dest.with_extension("part");
+    let _part = PartFile(&tmp);
     let mut r = res.into_reader().take(2 << 30);
     let mut f = std::fs::File::create(&tmp).map_err(|_| "error_disk")?;
     let n = std::io::copy(&mut r, &mut f).map_err(|_| "error_network")?;
@@ -304,6 +314,8 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
     let root = st.library.roots().into_iter().next().ok_or("error_disk")?;
     let base = root.join("songs");
     let mut files: Vec<PathBuf> = Vec::new();
+    // platform songs the server could not hand over for a reason other than "not found"
+    let mut unreachable = 0usize;
     for (i, t) in tracks.iter().enumerate() {
         let title = t["title"].as_str().unwrap_or("").to_string();
         let artist = t["artist"].as_str().unwrap_or("").to_string();
@@ -326,7 +338,11 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
                         t["duration"].as_f64().unwrap_or(0.0).round()
                     );
                     // one song that cannot be found must not stop the whole list
-                    let Ok(res) = ag.get(&url).call() else {
+                    let res = ag.get(&url).call();
+                    if !matches!(res, Ok(_) | Err(ureq::Error::Status(400..=499, _))) {
+                        unreachable += 1;
+                    }
+                    let Ok(res) = res else {
                         let _ = std::fs::remove_dir(&dir);
                         st.db.lock().unwrap().execute("UPDATE offline_sets SET done = ? WHERE key = ?", params![i as i64 + 1, key]).ok();
                         continue;
@@ -386,6 +402,11 @@ fn copy_tracks(st: &St, key: &str, server: &str, token: &str, id: i64, ip: &str,
         };
         files.push(file);
         st.db.lock().unwrap().execute("UPDATE offline_sets SET done = ? WHERE key = ?", params![i as i64 + 1, key]).ok();
+    }
+    // nothing came through because the server or YouTube was not reachable: keep the copy
+    // there is instead of replacing it with an empty list
+    if files.is_empty() && unreachable > 0 {
+        return Err("error_network");
     }
     // index the new files, then build the playlist from them in the same order
     loop {

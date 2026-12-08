@@ -845,7 +845,8 @@ async fn import_to_playlist(State(st): State<St>, Auth(u, _): Auth, Path(id): Pa
     };
     // songs from a platform stay where they are: the imported playlist itself becomes one of the own playlists
     let total: i64 = db.query_row("SELECT COUNT(*) FROM import_items WHERE import_id = ?", [id], |r| r.get(0)).unwrap_or(0);
-    if (ids.len() as i64) < total || ids.is_empty() {
+    // also when there are more songs than a playlist holds: keep the import whole instead of a cut-off copy
+    if (ids.len() as i64) < total || ids.is_empty() || ids.len() > crate::api::PLAYLIST_MAX {
         db.execute("UPDATE imports SET kept = 1, updated = ? WHERE id = ?", params![now_ms(), id]).ok();
         return Ok(Json(json!({ "id": id, "name": name, "tracks": total, "kept": true })));
     }
@@ -979,17 +980,33 @@ fn image_host_ok(u: &str) -> bool {
         || host.ends_with(".mzstatic.com")
 }
 
+/// Fetches a picture from an allowed host. Redirects are followed by hand, at most three, and
+/// only to allowed hosts, so the server never connects anywhere else.
+fn fetch_image(u: &str, max: u64) -> Option<Vec<u8>> {
+    let agent = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(15)).build();
+    let mut url = u.to_string();
+    for _ in 0..4 {
+        if !image_host_ok(&url) {
+            return None;
+        }
+        let r = agent.get(&url).call().ok()?;
+        if (300..400).contains(&r.status()) {
+            url = r.header("location")?.to_string();
+            continue;
+        }
+        let mut v = Vec::new();
+        r.into_reader().take(max).read_to_end(&mut v).ok()?;
+        return Some(v);
+    }
+    None
+}
+
 async fn img_proxy(AuthQ(_u): AuthQ, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
     let u = q.get("u").cloned().unwrap_or_default();
     if !image_host_ok(&u) {
         return Err(ApiError::new(400, "bad_request"));
     }
-    let data = tokio::task::spawn_blocking(move || -> Option<Vec<u8>> {
-        let r = ureq::get(&u).timeout(std::time::Duration::from_secs(15)).call().ok()?;
-        let mut v = Vec::new();
-        r.into_reader().take(4 << 20).read_to_end(&mut v).ok()?;
-        Some(v)
-    })
+    let data = tokio::task::spawn_blocking(move || fetch_image(&u, 4 << 20))
     .await
     .ok()
     .flatten()
@@ -1158,18 +1175,21 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
         let v = res["items"][0]["id"]["videoId"].as_str().unwrap_or("").to_string();
         return Ok(v);
     }
-    let db = st.db.lock().unwrap();
-    db.execute(
-        "INSERT INTO yt_find (q, vid, found) VALUES (?, ?, ?) ON CONFLICT(q) DO UPDATE SET vid = excluded.vid, found = excluded.found",
-        params![ck, vid, now_ms() / 1000],
-    )
-    .ok();
+    // a search that passed over some videos is only for the one who asked: not remembered for all
+    if skip.is_empty() {
+        let db = st.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO yt_find (q, vid, found) VALUES (?, ?, ?) ON CONFLICT(q) DO UPDATE SET vid = excluded.vid, found = excluded.found",
+            params![ck, vid, now_ms() / 1000],
+        )
+        .ok();
+    }
     Ok(vid)
 }
 
 fn song_query(q: &HashMap<String, String>) -> (String, String, f64, String, Vec<String>) {
     let g = |k: &str| q.get(k).map(|s| s.trim().chars().take(200).collect::<String>()).unwrap_or_default();
-    let skip = g("skip").split(',').map(|x| x.trim().to_string()).filter(|x| x.len() == 11).collect();
+    let skip = g("skip").split(',').map(|x| x.trim().to_string()).filter(|x| crate::ytdl::valid_vid(x)).collect();
     (g("title"), g("artist"), g("duration").parse().unwrap_or(0.0), g("q"), skip)
 }
 
@@ -1217,8 +1237,11 @@ async fn proxy_audio(vid: String, headers: axum::http::HeaderMap, q: String) -> 
     let q2 = q.clone();
     // the whole song is on disk already (fetched ahead): no loading at all
     if crate::ytdl::is_default_q(&q) {
-        if let Some((file, ctype, size)) = crate::ytdl::cached(&vid) {
-            return serve_cached(file, ctype, size, range.as_deref());
+        // file system work: off the async workers
+        let (v, r) = (vid.clone(), range.clone());
+        let hit = tokio::task::spawn_blocking(move || crate::ytdl::cached(&v).map(|(file, ctype, size)| serve_cached(file, ctype, size, r.as_deref())));
+        if let Ok(Some(resp)) = hit.await {
+            return resp;
         }
     }
     if from_start && crate::ytdl::is_default_q(&q) {
@@ -1504,7 +1527,7 @@ async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value
         .unwrap_or_default();
     let ids: Vec<String> = b["ids"].as_array().map(|a| a.iter().take(8).filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let wait = b["wait"].as_bool().unwrap_or(false);
-    let ids: Vec<String> = ids.into_iter().filter(|i| i.len() == 11).collect();
+    let ids: Vec<String> = ids.into_iter().filter(|i| crate::ytdl::valid_vid(i)).collect();
     if !wait {
         for id in ids.iter().cloned() {
             crate::ytdl::prefetch(id);
@@ -2436,6 +2459,8 @@ async fn signup_share(State(st): State<St>, Path(token): Path<String>, req: Requ
     let b: SignupIn = body_json(req).await?;
     let st2 = st.clone();
     tokio::task::spawn_blocking(move || -> R {
+        // the slow hash first, without the DB lock
+        let hash = crate::auth::prepare_user(&b.name, &b.password)?;
         let db = st2.db.lock().unwrap();
         let (owner, pid, kind): (i64, i64, String) = db
             .query_row("SELECT user_id, CAST(ref AS INTEGER), kind FROM shares WHERE token = ? AND kind IN ('collab','listener')", [&token], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))
@@ -2453,7 +2478,7 @@ async fn signup_share(State(st): State<St>, Path(token): Path<String>, req: Requ
         }
         // account, signup count and session in one go: a failed step makes no account
         let tx = db.unchecked_transaction().map_err(crate::api::db_err)?;
-        let u = crate::auth::create_user(&tx, &b.name, &b.password, false)?;
+        let u = crate::auth::create_user_hashed(&tx, &b.name, &hash, false)?;
         let now = now_ms();
         tx.execute("INSERT OR IGNORE INTO share_signups (token, user_id, created) VALUES (?,?,?)", params![token, u.id, now])
             .map_err(crate::api::db_err)?;
@@ -2481,7 +2506,7 @@ async fn public_song(State(st): State<St>, Path((token, k)): Path<(String, usize
     // a YouTube song is its own video
     let direct = if matches!(e["source"].as_str(), Some("youtube" | "ytmusic")) { s("ext_id") } else { String::new() };
     let st2 = st.clone();
-    let vid = if direct.len() == 11 {
+    let vid = if crate::ytdl::valid_vid(&direct) {
         direct
     } else {
         match tokio::task::spawn_blocking(move || find_video(&st2, uid, &title, &artist, duration, "", &[], false)).await {
@@ -2625,6 +2650,8 @@ mod tests {
         assert!(pick_removals(&[1, 3], &[(1, 2)]).is_empty());
         // place unknown: still found
         assert_eq!(pick_removals(&["a", "b"], &[(usize::MAX, "a")]), vec![0]);
+        // exact places are kept before a moved one looks for its nearest copy
+        assert_eq!(pick_removals(&["X", "A", "X", "B", "X"], &[(3, "X"), (2, "X")]), vec![2, 4]);
     }
     #[test]
     fn normalises_titles() {
@@ -2719,11 +2746,8 @@ async fn store_start(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>
                 std::fs::copy(&file, &dest).ok()?;
                 write_tags(&dest, &title, &artist, &album);
                 if image_host_ok(&cover) && !folder.join("cover.jpg").exists() {
-                    if let Ok(r) = ureq::get(&cover).timeout(Duration::from_secs(15)).call() {
-                        let mut buf = Vec::new();
-                        if r.into_reader().take(8 << 20).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                            std::fs::write(folder.join("cover.jpg"), &buf).ok();
-                        }
+                    if let Some(buf) = fetch_image(&cover, 8 << 20).filter(|b| !b.is_empty()) {
+                        std::fs::write(folder.join("cover.jpg"), &buf).ok();
                     }
                 }
                 let db = st.db.lock().unwrap();

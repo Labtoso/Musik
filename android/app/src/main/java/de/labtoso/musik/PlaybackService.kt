@@ -252,7 +252,10 @@ class PlaybackService : MediaLibraryService() {
                 lastK = k
                 applyVol(p)
             }
-            if (cf > 0 || tail != null) ui.postDelayed(this, 50)
+            // paused or stopped: no 20 Hz wake-ups; the next start of playback starts the tick again (applyOpts)
+            val active = p.playWhenReady && p.playbackState != androidx.media3.common.Player.STATE_IDLE &&
+                p.playbackState != androidx.media3.common.Player.STATE_ENDED
+            if ((cf > 0 && active) || tail != null) ui.postDelayed(this, 50)
         }
     }
     private val prefs by lazy { getSharedPreferences("musik", Context.MODE_PRIVATE) }
