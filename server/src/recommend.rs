@@ -453,13 +453,15 @@ impl Recommender {
     }
 
     /// "Mix für dich": personal mix from the whole library.
-    pub fn mix(&self, db: &Connection, user_id: i64, limit: usize) -> Vec<Pick> {
+    /// `skip`: songs left out unless this person plays them (party songs for someone who doesn't listen to them).
+    pub fn mix(&self, db: &Connection, user_id: i64, limit: usize, skip: &HashSet<i64>) -> Vec<Pick> {
         let ctx = self.ctx(db);
         let p = self.profile_with(db, user_id, &ctx);
         let collab = Self::collab(&ctx, &p.track_aff);
         let mut cands = Vec::new();
         for (i, t) in ctx.rows.iter().enumerate() {
-            if p.track_aff.get(&t.id).copied().unwrap_or(0.0) <= -1.5 {
+            let aff = p.track_aff.get(&t.id).copied().unwrap_or(0.0);
+            if aff <= -1.5 || (aff <= 0.5 && skip.contains(&t.id)) {
                 continue;
             }
             let (s, reason) = self.score(t, &p, &ctx, &collab);
@@ -538,7 +540,7 @@ impl Recommender {
     }
 
     /// Data for the start page.
-    pub fn home(&self, db: &Connection, user_id: i64) -> (bool, Vec<i64>, Vec<Pick>, Vec<String>, Vec<i64>) {
+    pub fn home(&self, db: &Connection, user_id: i64, skip: &HashSet<i64>) -> (bool, Vec<i64>, Vec<Pick>, Vec<String>, Vec<i64>) {
         let ctx = self.ctx(db);
         let p = self.profile_with(db, user_id, &ctx);
         let now = (self.now)();
@@ -576,7 +578,7 @@ impl Recommender {
         let rediscover = red.into_iter().take(12).map(|(id, _)| id).collect();
         drop(ctx);
         // like Spotify: a real list on the start page, the first ten shown, the rest behind "See more"
-        let mix = self.mix(db, user_id, 30);
+        let mix = self.mix(db, user_id, 30, skip);
         (p.cold, recent, mix, top_artists, rediscover)
     }
 }
@@ -660,7 +662,7 @@ mod tests {
         for i in 19..=22 {
             play(&db, 1, i, NOW - 4 * DAY + i * 60_000, "skip", 5.0);
         }
-        let mix = rec(7).mix(&db, 1, 12);
+        let mix = rec(7).mix(&db, 1, 12, &HashSet::new());
         assert_eq!(mix.len(), 12);
         let top8 = &mix[..8];
         let rock = top8.iter().filter(|m| m.id <= 12 || m.id >= 25).count();
@@ -693,7 +695,7 @@ mod tests {
             play(&db, 1, i, NOW - 60 * DAY, "complete", 200.0);
         }
         play(&db, 1, 2, NOW - 10 * 60_000, "complete", 200.0);
-        let mix = rec(5).mix(&db, 1, 30);
+        let mix = rec(5).mix(&db, 1, 30, &HashSet::new());
         let rocker: Vec<i64> = mix.iter().filter(|m| m.id <= 6).map(|m| m.id).collect();
         assert_eq!(*rocker.last().unwrap(), 2, "{rocker:?}");
     }
@@ -706,7 +708,7 @@ mod tests {
         }
         let r = rec(9);
         assert!(r.profile(&db, 1).cold);
-        let mix = r.mix(&db, 1, 30);
+        let mix = r.mix(&db, 1, 30, &HashSet::new());
         assert_eq!(mix.len(), 30);
         assert!(mix.iter().position(|m| m.id == 20).unwrap() < 5);
     }
@@ -723,7 +725,7 @@ mod tests {
         db.execute("INSERT INTO user_settings (user_id, data) VALUES (1, '{\"genres\":[\"jazz\"]}')", []).unwrap();
         let r = rec(4);
         assert!(!r.profile(&db, 1).cold);
-        let mix = r.mix(&db, 1, 31);
+        let mix = r.mix(&db, 1, 31, &HashSet::new());
         assert!(!(mix.iter().any(|m| m.id == 1) && mix.iter().any(|m| m.id == 99)), "duplicate song");
         let jazz = mix[..6].iter().filter(|m| (19..=24).contains(&m.id)).count();
         assert!(jazz >= 2, "assistant genre jazz near the top: {jazz}");
