@@ -1,7 +1,39 @@
 //! YouTube search without a key, through the web API youtube.com itself uses (one request,
 //! a few hundred ms). Only finds videos; playback stays the official embedded player.
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// One shared HTTP client for YouTube: its connections stay open between requests, so a lookup,
+/// a stream link or the next 1 MB of a song does not pay a new TCP + TLS handshake every time.
+pub fn http() -> &'static ureq::Agent {
+    static A: OnceLock<ureq::Agent> = OnceLock::new();
+    A.get_or_init(|| ureq::AgentBuilder::new().max_idle_connections(64).max_idle_connections_per_host(8).build())
+}
+
+/// POST with JSON over the shared connections. A connection YouTube closed while it sat idle
+/// fails at once: that request is sent once more on a fresh connection (slow failures are not).
+#[allow(clippy::result_large_err)]
+pub fn post_json(make: impl Fn() -> ureq::Request, body: Value) -> Result<ureq::Response, ureq::Error> {
+    let t = Instant::now();
+    match make().send_json(body.clone()) {
+        Err(ureq::Error::Transport(_)) if t.elapsed() < Duration::from_secs(2) => make().send_json(body),
+        r => r,
+    }
+}
+
+/// Which matching rules found the remembered songs. The remembered YouTube matches are only looked
+/// up again when these rules change (not on every update): this file is part of the key by itself,
+/// raise MATCH_REV when the search in `ext::find_video` changes.
+const MATCH_REV: u32 = 1;
+pub fn match_version() -> &'static str {
+    static V: OnceLock<String> = OnceLock::new();
+    V.get_or_init(|| {
+        // FNV-1a over this file's text: any change to the picking rules gives a new key
+        let h = include_str!("yt.rs").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+        format!("{MATCH_REV}-{h:016x}")
+    })
+}
 
 const ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
 const VERSION: &str = "2.20251105.01.00";
@@ -85,15 +117,20 @@ pub fn search(query: &str) -> Result<Vec<Value>, String> {
         "query": query,
         "params": VIDEOS,
     });
-    let res = ureq::post(ENDPOINT)
-        .set("content-type", "application/json")
-        .set("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
-        .set("x-youtube-client-name", "1")
-        .set("x-youtube-client-version", VERSION)
-        .set("origin", "https://www.youtube.com")
-        .timeout(Duration::from_secs(8))
-        .send_json(body)
-        .map_err(|e| e.to_string())?
+    let res = post_json(
+        || {
+            http()
+                .post(ENDPOINT)
+                .set("content-type", "application/json")
+                .set("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+                .set("x-youtube-client-name", "1")
+                .set("x-youtube-client-version", VERSION)
+                .set("origin", "https://www.youtube.com")
+                .timeout(Duration::from_secs(8))
+        },
+        body,
+    )
+    .map_err(|e| e.to_string())?
         .into_json::<Value>()
         .map_err(|e| e.to_string())?;
     Ok(parse_search(&res))
@@ -202,16 +239,21 @@ pub fn music_search(query: &str) -> Result<Vec<Value>, String> {
         "query": query,
         "params": SONGS,
     });
-    let res = ureq::post(MUSIC_ENDPOINT)
-        .set("content-type", "application/json")
-        .set("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
-        .set("x-youtube-client-name", "67")
-        .set("x-youtube-client-version", MUSIC_VERSION)
-        .set("origin", "https://music.youtube.com")
-        .set("referer", "https://music.youtube.com/")
-        .timeout(Duration::from_secs(8))
-        .send_json(body)
-        .map_err(|e| e.to_string())?
+    let res = post_json(
+        || {
+            http()
+                .post(MUSIC_ENDPOINT)
+                .set("content-type", "application/json")
+                .set("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+                .set("x-youtube-client-name", "67")
+                .set("x-youtube-client-version", MUSIC_VERSION)
+                .set("origin", "https://music.youtube.com")
+                .set("referer", "https://music.youtube.com/")
+                .timeout(Duration::from_secs(8))
+        },
+        body,
+    )
+    .map_err(|e| e.to_string())?
         .into_json::<Value>()
         .map_err(|e| e.to_string())?;
     Ok(parse_music(&res))
@@ -343,7 +385,7 @@ pub fn best(videos: &[Value], title: &str, artist: &str, duration: f64) -> Optio
 pub fn embeddable(id: &str) -> bool {
     let url = format!("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{id}");
     !matches!(
-        ureq::get(&url).timeout(Duration::from_secs(5)).call(),
+        http().get(&url).timeout(Duration::from_secs(5)).call(),
         Err(ureq::Error::Status(401 | 403 | 404, _))
     )
 }
@@ -394,6 +436,49 @@ pub fn rank(videos: &[Value], title: &str, artist: &str, duration: f64) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_client_keeps_the_connection() {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let accepts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let a2 = accepts.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                a2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut r = BufReader::new(c.try_clone().unwrap());
+                    let mut w = c;
+                    loop {
+                        let mut line = String::new();
+                        // headers of one request, up to the empty line
+                        loop {
+                            line.clear();
+                            if r.read_line(&mut line).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" {
+                                break;
+                            }
+                        }
+                        w.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").unwrap();
+                    }
+                });
+            }
+        });
+        for _ in 0..3 {
+            let body = http().get(&format!("http://127.0.0.1:{port}/")).call().unwrap().into_string().unwrap();
+            assert_eq!(body, "ok");
+        }
+        assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 1, "three requests, one connection");
+    }
+
+    #[test]
+    fn match_key_is_stable() {
+        assert_eq!(match_version(), match_version());
+        assert!(match_version().starts_with(&format!("{MATCH_REV}-")));
+    }
 
     #[test]
     fn lengths() {

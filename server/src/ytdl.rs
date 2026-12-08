@@ -315,7 +315,7 @@ pub fn diagnose(vid: &str) -> serde_json::Value {
     let d = direct(vid);
     let direct_ms = t.elapsed().as_millis() as u64;
     let opens = d.as_ref().ok().map(|s| {
-        let mut req = ureq::get(&s.url).set("range", "bytes=0-1023").timeout(Duration::from_secs(10));
+        let mut req = crate::yt::http().get(&s.url).set("range", "bytes=0-1023").timeout(Duration::from_secs(10));
         for (k, v) in &s.headers {
             req = req.set(k, v);
         }
@@ -432,48 +432,81 @@ pub fn pick_audio(player: &serde_json::Value) -> Option<String> {
         .and_then(|f| f["url"].as_str().map(String::from))
 }
 
+/// Asks one of YouTube's apps (CLIENTS[i]) for the stream links of a video.
+fn ask_client(i: usize, vid: &str) -> Result<Stream, String> {
+    let (name, version, id, ua, extra) = CLIENTS[i];
+    let mut client: serde_json::Value = serde_json::from_str(extra).unwrap_or_else(|_| serde_json::json!({}));
+    client["clientName"] = name.into();
+    client["clientVersion"] = version.into();
+    client["hl"] = "en".into();
+    client["gl"] = "DE".into();
+    let body = serde_json::json!({ "context": { "client": client }, "videoId": vid, "contentCheckOk": true, "racyCheckOk": true });
+    let res = crate::yt::post_json(
+        || {
+            crate::yt::http()
+                .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .set("content-type", "application/json")
+                .set("user-agent", ua)
+                .set("x-youtube-client-name", id)
+                .set("x-youtube-client-version", version)
+                .set("origin", "https://www.youtube.com")
+                .timeout(Duration::from_secs(8))
+        },
+        body,
+    );
+    let json: serde_json::Value = res.map_err(|e| e.to_string()).and_then(|r| r.into_json().map_err(|e| e.to_string())).map_err(|e| format!("{name}: {e}"))?;
+    let Some(url) = pick_audio(&json) else {
+        return Err(format!("{name}: {}", json["playabilityStatus"]["reason"].as_str().or(json["playabilityStatus"]["status"].as_str()).unwrap_or("no audio")));
+    };
+    let alts = json["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .map(|f| {
+            f.iter()
+                .filter(|f| f["mimeType"].as_str().map(|m| m.starts_with("audio/")).unwrap_or(false))
+                .filter(|f| f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true))
+                .filter_map(|f| Some((f["bitrate"].as_i64().unwrap_or(0), f["url"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Stream { until: expires(&url), url, headers: vec![("User-Agent".into(), ua.to_string())], alts })
+}
+
+/// When the first app has not answered after this long, the next one is asked at the same time
+/// (whichever answers first wins), so one slow answer from YouTube does not hold up the song.
+const HEDGE: Duration = Duration::from_millis(1200);
+
 fn direct(vid: &str) -> Result<Stream, String> {
-    let mut last = String::new();
-    for (name, version, id, ua, extra) in CLIENTS {
-        let mut client: serde_json::Value = serde_json::from_str(extra).unwrap_or_else(|_| serde_json::json!({}));
-        client["clientName"] = (*name).into();
-        client["clientVersion"] = (*version).into();
-        client["hl"] = "en".into();
-        client["gl"] = "DE".into();
-        let body = serde_json::json!({ "context": { "client": client }, "videoId": vid, "contentCheckOk": true, "racyCheckOk": true });
-        let res = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .set("content-type", "application/json")
-            .set("user-agent", ua)
-            .set("x-youtube-client-name", id)
-            .set("x-youtube-client-version", version)
-            .set("origin", "https://www.youtube.com")
-            .timeout(Duration::from_secs(8))
-            .send_json(body);
-        let json: serde_json::Value = match res.map_err(|e| e.to_string()).and_then(|r| r.into_json().map_err(|e| e.to_string())) {
-            Ok(j) => j,
-            Err(e) => {
-                last = format!("{last}{name}: {e}; ");
-                continue;
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Stream, String>)>();
+    let start = |i: usize| {
+        let (tx, vid) = (tx.clone(), vid.to_string());
+        std::thread::spawn(move || {
+            tx.send((i, ask_client(i, &vid))).ok();
+        });
+    };
+    let mut errs = vec![String::new(); CLIENTS.len()];
+    let (mut started, mut done) = (1, 0);
+    start(0);
+    while done < started {
+        // the next app is asked when the last one failed or takes too long
+        let wait = if started < CLIENTS.len() { HEDGE } else { Duration::from_secs(30) };
+        match rx.recv_timeout(wait) {
+            Ok((_, Ok(s))) => return Ok(s),
+            Ok((i, Err(e))) => {
+                errs[i] = e;
+                done += 1;
+                if started < CLIENTS.len() {
+                    start(started);
+                    started += 1;
+                }
             }
-        };
-        match pick_audio(&json) {
-            Some(url) => {
-                let alts = json["streamingData"]["adaptiveFormats"]
-                    .as_array()
-                    .map(|f| {
-                        f.iter()
-                            .filter(|f| f["mimeType"].as_str().map(|m| m.starts_with("audio/")).unwrap_or(false))
-                            .filter(|f| f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true))
-                            .filter_map(|f| Some((f["bitrate"].as_i64().unwrap_or(0), f["url"].as_str()?.to_string())))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                return Ok(Stream { until: expires(&url), url, headers: vec![("User-Agent".into(), ua.to_string())], alts });
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if started < CLIENTS.len() => {
+                start(started);
+                started += 1;
             }
-            None => last = format!("{last}{name}: {}; ", json["playabilityStatus"]["reason"].as_str().or(json["playabilityStatus"]["status"].as_str()).unwrap_or("no audio")),
+            Err(_) => break,
         }
     }
-    Err(last)
+    Err(errs.into_iter().filter(|e| !e.is_empty()).collect::<Vec<_>>().join("; "))
 }
 
 /// Only one yt-dlp at a time: each run needs a lot of memory on a small server.
@@ -549,6 +582,8 @@ pub struct Head {
 }
 static HEADS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Head>>>> = OnceLock::new();
 const HEAD_LEN: u64 = 512 * 1024;
+/// How many song beginnings are kept (the songs on screen and the next ones in the queue)
+const HEADS_MAX: usize = 40;
 
 pub fn head(vid: &str) -> Option<std::sync::Arc<Head>> {
     let h = HEADS.get()?.lock().unwrap().get(vid).cloned()?;
@@ -559,7 +594,7 @@ fn warm_head(vid: &str, s: &Stream) {
     if head(vid).is_some() {
         return;
     }
-    let mut req = ureq::get(&s.url).timeout(Duration::from_secs(15));
+    let mut req = crate::yt::http().get(&s.url).timeout(Duration::from_secs(15));
     for (k, v) in &s.headers {
         req = req.set(k, v);
     }
@@ -578,7 +613,7 @@ fn warm_head(vid: &str, s: &Stream) {
     }
     let heads = HEADS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut m = heads.lock().unwrap();
-    if m.len() >= 16 {
+    if m.len() >= HEADS_MAX {
         if let Some(old) = m.iter().min_by_key(|(_, h)| h.at).map(|(k, _)| k.clone()) {
             m.remove(&old);
         }
@@ -749,7 +784,7 @@ fn download_ranges(s: &Stream, to: &Path, vid: &str) -> Result<String, String> {
     let (mut pos, mut total, mut ctype) = (0u64, u64::MAX, String::from("audio/mp4"));
     const STEP: u64 = 1024 * 1024;
     while pos < total {
-        let mut req = ureq::get(&s.url).timeout(Duration::from_secs(30));
+        let mut req = crate::yt::http().get(&s.url).timeout(Duration::from_secs(30));
         for (k, v) in &s.headers {
             req = req.set(k, v);
         }
@@ -883,7 +918,7 @@ mod tests {
             println!("  PICK {id}: {} by {} ({}s, want {dur}s)", chosen["title"], chosen["artist"], chosen["duration"]);
             match super::direct(id) {
                 Ok(s) => {
-                    let mut req = ureq::get(&s.url).set("range", "bytes=0-65535");
+                    let mut req = crate::yt::http().get(&s.url).set("range", "bytes=0-65535");
                     for (k, v) in &s.headers {
                         req = req.set(k, v);
                     }

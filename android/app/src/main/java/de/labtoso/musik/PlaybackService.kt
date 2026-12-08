@@ -330,10 +330,10 @@ class PlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(prefs.getBoolean("play_pauseOnDisconnect", true))
             .setWakeMode(C.WAKE_MODE_NETWORK)
             // a big buffer: most of a song is loaded ahead, so a slow or briefly lost connection
-            // (screen off, another app busy) is not heard
+            // (screen off, another app busy) is not heard; a song starts after 1 s of sound is in, like Spotify
             .setLoadControl(
                 androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(60_000, 240_000, 2_500, 4_000)
+                    .setBufferDurationsMs(60_000, 240_000, 1_000, 4_000)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             )
