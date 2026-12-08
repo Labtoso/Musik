@@ -272,9 +272,10 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .check { display: flex; align-items: flex-start; gap: 10px; margin: 6px 0; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 2px 0 0; flex: none; }
 .toast {
-  position: fixed; left: 50%; bottom: calc(var(--bar) + 16px); transform: translate(-50%, 10px); z-index: 80; opacity: 0; pointer-events: none;
-  background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 9px; font-weight: 600; transition: opacity 0.15s, transform 0.15s; max-width: calc(100vw - 32px);
+  position: fixed; left: 50%; bottom: calc(var(--bar) + 16px); transform: translate(-50%, 0); z-index: 80; opacity: 0; pointer-events: none;
+  background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 9px; font-weight: 600; max-width: calc(100vw - 32px);
 }
+/* shown and hidden only by the animations in look.css (no transition fighting them) */
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---------- settings panel ---------- */
