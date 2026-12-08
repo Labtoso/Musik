@@ -383,7 +383,7 @@ export async function openWrapped(year, ctx) {
   document.body.appendChild(box);
   let w;
   try {
-    w = await get(`/api/wrapped?year=${year}&tz=${tz()}`);
+    w = await get(`/api/wrapped?year=${year}&tz=${tz()}${ctx.test ? '&test=1' : ''}`);
   } catch (e) {
     if (!box.isConnected) return;
     box.remove();

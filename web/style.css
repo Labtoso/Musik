@@ -315,6 +315,11 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .glyph-st.ready { color: var(--accent); }
 .glyph-st.locked, .glyph-st.none { color: #e5a50a; }
 .glyph-st + .sr-hint { display: block; }
+.glyph-diag { display: block; opacity: 0.7; font-variant-numeric: tabular-nums; }
+/* Settings → Experimental: a short note on top and a small heading per topic */
+.set-note { margin: 0 0 6px; }
+.set-sub { display: flex; align-items: center; gap: 8px; margin: 14px 0 2px; font-size: 14px; font-weight: 600; }
+.set-sub .ic { width: 16px; height: 16px; color: var(--accent); }
 .sr-hint:empty { display: none; }
 .sr-ctl { flex: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .set-row.wide .sr-ctl { justify-content: flex-start; }
