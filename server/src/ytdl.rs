@@ -474,6 +474,8 @@ fn ask_client(i: usize, vid: &str) -> Result<Stream, String> {
 /// When the first app has not answered after this long, the next one is asked at the same time
 /// (whichever answers first wins), so one slow answer from YouTube does not hold up the song.
 const HEDGE: Duration = Duration::from_millis(1200);
+/// How long a faster answer from a later app waits for the first one
+const PREFER: Duration = Duration::from_millis(300);
 
 fn direct(vid: &str) -> Result<Stream, String> {
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Stream, String>)>();
@@ -490,6 +492,13 @@ fn direct(vid: &str) -> Result<Stream, String> {
         // the next app is asked when the last one failed or takes too long
         let wait = if started < CLIENTS.len() { HEDGE } else { Duration::from_secs(30) };
         match rx.recv_timeout(wait) {
+            // the first app is the one asked for: a later one that answers first waits a moment for it
+            Ok((i, Ok(s))) if i > 0 && done == 0 => {
+                return match rx.recv_timeout(PREFER) {
+                    Ok((0, Ok(first))) => Ok(first),
+                    _ => Ok(s),
+                };
+            }
             Ok((_, Ok(s))) => return Ok(s),
             Ok((i, Err(e))) => {
                 errs[i] = e;
@@ -503,7 +512,10 @@ fn direct(vid: &str) -> Result<Stream, String> {
                 start(started);
                 started += 1;
             }
-            Err(_) => break,
+            Err(_) => {
+                errs.push("timeout".into());
+                break;
+            }
         }
     }
     Err(errs.into_iter().filter(|e| !e.is_empty()).collect::<Vec<_>>().join("; "))
@@ -608,9 +620,11 @@ fn warm_head(vid: &str, s: &Stream) {
     let ctype = r.header("content-type").unwrap_or("audio/webm").to_string();
     let Some(total) = total else { return };
     let mut bytes = Vec::with_capacity(HEAD_LEN as usize);
-    if r.into_reader().take(HEAD_LEN).read_to_end(&mut bytes).is_err() || bytes.is_empty() {
+    let mut rd = r.into_reader();
+    if (&mut rd).take(HEAD_LEN).read_to_end(&mut bytes).is_err() || bytes.is_empty() {
         return;
     }
+    crate::yt::finish(&mut rd);
     let heads = HEADS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut m = heads.lock().unwrap();
     if m.len() >= HEADS_MAX {
@@ -824,7 +838,9 @@ fn download_ranges(s: &Stream, to: &Path, vid: &str) -> Result<String, String> {
             ctype = r.header("content-type").unwrap_or("audio/mp4").to_string();
         }
         let mut buf = Vec::new();
-        r.into_reader().take(STEP).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        let mut rd = r.into_reader();
+        (&mut rd).take(STEP).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        crate::yt::finish(&mut rd);
         if buf.is_empty() {
             return Err("empty".into());
         }

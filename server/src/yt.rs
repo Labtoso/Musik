@@ -11,6 +11,14 @@ pub fn http() -> &'static ureq::Agent {
     A.get_or_init(|| ureq::AgentBuilder::new().max_idle_connections(64).max_idle_connections_per_host(8).build())
 }
 
+/// After exactly the bytes of a range were read: one more read sees the end of the answer, which
+/// is what gives the connection back to the pool (ureq only does that at the end). A server that
+/// sent more than asked for just has its connection closed.
+pub fn finish(rd: &mut impl std::io::Read) {
+    let mut one = [0u8; 1];
+    rd.read(&mut one).ok();
+}
+
 /// POST with JSON over the shared connections. A connection YouTube closed while it sat idle
 /// fails at once: that request is sent once more on a fresh connection (slow failures are not).
 #[allow(clippy::result_large_err)]
@@ -471,6 +479,13 @@ mod tests {
             let body = http().get(&format!("http://127.0.0.1:{port}/")).call().unwrap().into_string().unwrap();
             assert_eq!(body, "ok");
         }
+        // a range read to its exact length, then `finish`: the connection still goes back
+        let mut rd = http().get(&format!("http://127.0.0.1:{port}/")).call().unwrap().into_reader();
+        let mut two = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut rd, 2), &mut two).unwrap();
+        finish(&mut rd);
+        drop(rd);
+        http().get(&format!("http://127.0.0.1:{port}/")).call().unwrap().into_string().unwrap();
         assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 1, "three requests, one connection");
     }
 
