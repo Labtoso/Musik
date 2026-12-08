@@ -65,6 +65,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Streyn as a Glyph Toy on Phone (3) and (4a) Pro: the phone binds it while it is picked as toy -->
+        <service
+            android:name=".GlyphToyService"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="com.nothing.glyph.TOY" />
+            </intent-filter>
+            <meta-data android:name="com.nothing.glyph.toy.name" android:resource="@string/glyph_toy_name" />
+            <meta-data android:name="com.nothing.glyph.toy.image" android:resource="@drawable/glyph_toy_preview" />
+            <meta-data android:name="com.nothing.glyph.toy.summary" android:resource="@string/glyph_toy_summary" />
+            <meta-data android:name="com.nothing.glyph.toy.introduction" android:value="de.labtoso.musik.MainActivity" />
+            <meta-data android:name="com.nothing.glyph.toy.aod_support" android:value="1" />
+        </service>
+
         <service
             android:name=".PlaybackService"
             android:exported="true"

@@ -867,6 +867,16 @@ class MainActivity : ComponentActivity() {
             GlyphLights.start(applicationContext)
         }
         @JavascriptInterface fun glyphTest() { if (trustedPage) GlyphLights.test(applicationContext) }
+        /** Opens Nothing's list of Glyph Toys, so Streyn can be picked there (Phone (3), (4a) Pro). */
+        @JavascriptInterface fun glyphToys() {
+            if (!trustedPage) return
+            runOnUiThread {
+                val toys = android.content.Intent().setComponent(android.content.ComponentName("com.nothing.thirdparty", "com.nothing.thirdparty.matrix.toys.manager.ToysManagerActivity"))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                // older systems have no toy list yet: the phone's settings are the way there
+                runCatching { startActivity(toys) }.onFailure { runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+            }
+        }
         @JavascriptInterface fun setEq(json: String) {
             // PlaybackService listens for this key and applies it to the system equalizer
             prefs.edit().putString("eq", json).apply()
@@ -1115,11 +1125,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        GlyphLights.seen = true
         if (vizWasOn) VizTap.wanted = true
         vizWasOn = false
     }
 
     override fun onStop() {
+        GlyphLights.seen = false
         // nobody sees the bars now: the audio thread stops copying the sound for them
         vizWasOn = VizTap.wanted
         VizTap.wanted = false
