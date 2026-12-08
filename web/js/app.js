@@ -2243,6 +2243,8 @@ const asw = (k, d) => `<label class="switch"><input type="checkbox" data-aset="$
 // The start page is kept in memory once it has been built: coming back to it is instant until the app is closed.
 // A fresh copy is fetched quietly in the background when the kept one is older than a few minutes.
 let homeKept = null;
+// something lies over the start page (menu, sheet, full player, settings): it is not swapped underneath
+const HOME_BUSY = '.modal-wrap, .menu, .profile-wrap.open, .fs.open, .settings.open';
 const HOME_FRESH = 4 * 60 * 1000;
 const homeReloadBtn = () => `<button class="icon-btn desktop-only" data-homereload title="${t('reload')}">${icon('refresh')}</button>`;
 async function reloadHome() {
@@ -2299,7 +2301,7 @@ document.addEventListener('click', async (e) => {
     i.style.setProperty('--rot', `${Math.round(px * 2.6)}deg`);
     i.classList.toggle('ready', px >= NEED);
   };
-  const blocked = () => state.route !== 'home' || document.querySelector('.modal-wrap, .menu, .profile-wrap.open, .fs.open, .settings.open');
+  const blocked = () => state.route !== 'home' || document.querySelector(HOME_BUSY);
   document.addEventListener('touchstart', (e) => {
     g = null;
     if (busy || e.touches.length !== 1 || !e.target.closest?.('#content') || e.target.closest('input') || blocked()) return;
@@ -2374,9 +2376,10 @@ views.home = async () => {
           if (!kept) return homeKept && (homeKept.busy = false);
           // still on the start page and nothing scrolled yet: the fresh page fades in right away instead of on the next visit
           const v = $('#view');
-          if (state.route === 'home' && v && ($('#content')?.scrollTop ?? 0) < 8 && !document.querySelector('.menu, .modal-wrap')) {
+          if (state.route === 'home' && v && ($('#content')?.scrollTop ?? 0) < 8 && !document.querySelector(HOME_BUSY)) {
             v.innerHTML = showHome(kept);
             tintAll(v);
+            warmSoon(200);
             v.classList.remove('reloaded');
             void v.offsetWidth;
             v.classList.add('reloaded');
@@ -2394,7 +2397,7 @@ views.home = async () => {
 // the app comes back from the background (phone, minimised window) with the start page open: refresh it once it is old,
 // so the suggestions follow what was played since instead of staying the same until the app is closed
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || state.route !== 'home' || !homeKept || homeKept.busy) return;
+  if (document.visibilityState !== 'visible' || state.route !== 'home' || !homeKept || homeKept.busy || document.querySelector(HOME_BUSY)) return;
   if (Date.now() - homeKept.at > HOME_FRESH && ($('#content')?.scrollTop ?? 0) < 8) reloadHome().catch(() => {});
 });
 const laterDone = new Map();

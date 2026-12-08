@@ -365,6 +365,8 @@ pub struct Taste {
     pub lib_genres: HashMap<u32, f64>,
     /// party / drinking songs are part of this person's taste (they play or like some)
     pub party_ok: bool,
+    /// per folded main artist: (party songs, all songs) among the songs heard here
+    party_counts: HashMap<String, (u32, u32)>,
 }
 
 impl Taste {
@@ -416,6 +418,8 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
     );
     let mut repeat: HashMap<String, f64> = HashMap::new();
+    // what was really played (no like bonus): the share of party songs is measured on this
+    let mut played_w: HashMap<String, f64> = HashMap::new();
     // songs the user took out of the taste profile (settings: tasteExclude) do not count
     let left_out = excluded_keys(db, user_id);
     for (key, artist, ts, played, duration, kind, data) in rows {
@@ -425,6 +429,7 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
         let w = event_weight(&crate::recommend::Event { track_id: 0, ts, played, duration, kind });
         let decay = 0.5f64.powf((now - ts).max(0) as f64 / HALF_LIFE);
         *t.songs.entry(key.clone()).or_insert(0.0) += w * decay;
+        *played_w.entry(key.clone()).or_insert(0.0) += w * decay;
         t.add_artist(&artist, w * decay);
         t.last.entry(key.clone()).or_insert(ts);
         if w > 0.5 && now - ts < 30 * DAY {
@@ -493,7 +498,14 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
     }
     // party songs only count as taste when they are a real part of the listening: a few plays at one
     // party (or an autoplay that ran into them) must not fill the start page with them for weeks
-    t.party_ok = party_taste(&t);
+    for v in t.known.values() {
+        let e = t.party_counts.entry(main_artist(v["artist"].as_str().unwrap_or(""))).or_insert((0, 0));
+        e.1 += 1;
+        if is_party("", v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")) {
+            e.0 += 1;
+        }
+    }
+    t.party_ok = party_taste(&t, &played_w);
     // after the party check: a party playlist that only sits in the library does not open the door for them
     imported_playlists(db, user_id, &left_out, &mut t);
     let mut r: Vec<(String, f64)> = repeat.into_iter().filter(|(_, n)| *n >= 2.0).collect();
@@ -504,13 +516,13 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
 
 /// Party / drinking songs are part of this person's taste: liked on purpose, an artist of them followed,
 /// or a fair share (15 %) of everything played lately.
-fn party_taste(t: &Taste) -> bool {
+fn party_taste(t: &Taste, played: &HashMap<String, f64>) -> bool {
     let party_key = |k: &String| t.known.get(k).is_some_and(|v| is_party(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")));
     if t.liked.iter().filter(|k| party_key(k)).count() >= 3 || t.followed.iter().any(|a| PARTY_ARTISTS.contains(&a.as_str())) {
         return true;
     }
     let (mut all, mut party, mut n) = (0.0, 0.0, 0);
-    for (k, s) in t.songs.iter().filter(|(_, s)| **s > 0.0) {
+    for (k, s) in played.iter().filter(|(_, s)| **s > 0.0) {
         all += s;
         if party_key(k) {
             party += s;
@@ -528,13 +540,7 @@ fn party_artist(t: &Taste, name: &str) -> bool {
     if PARTY_ARTISTS.contains(&a.as_str()) {
         return true;
     }
-    let (mut all, mut party) = (0, 0);
-    for v in t.known.values().filter(|v| main_artist(v["artist"].as_str().unwrap_or("")) == a) {
-        all += 1;
-        if is_party("", v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")) {
-            party += 1;
-        }
-    }
+    let (party, all) = t.party_counts.get(&a).copied().unwrap_or((0, 0));
     party >= 2 && party * 2 >= all
 }
 
