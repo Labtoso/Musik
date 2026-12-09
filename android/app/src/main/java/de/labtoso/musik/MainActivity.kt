@@ -165,6 +165,8 @@ class MainActivity : ComponentActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             allowFileAccess = true
         }
+        // the volume keys always change the music volume here, also between two songs (not the ringer)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         web.addJavascriptInterface(Bridge(), "MusikAndroid")
         audio.registerAudioDeviceCallback(deviceCallback, main)
         web.webViewClient = object : WebViewClient() {
@@ -179,6 +181,8 @@ class MainActivity : ComponentActivity() {
                 statusStrip.setBackgroundColor(Color.parseColor("#111214"))
                 navStrip.setBackgroundColor(Color.parseColor("#111214"))
                 trustedPage = url != null && isTrusted(Uri.parse(url))
+                // a new page steers no other device yet: the volume keys are the phone's own again
+                remoteVol = false
                 // a new page never inherits "screen stays on" from the room of the page before
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
@@ -754,7 +758,50 @@ class MainActivity : ComponentActivity() {
         } else "notmusik" to null
     }.getOrElse { "offline" to null }
 
+    /** True while the page steers another device of the account (Streyn Connect): the volume keys go there. */
+    @Volatile private var remoteVol = false
+
+    /**
+     * The volume keys, handled here before the page and the media session see them: one press is exactly one
+     * step of the music volume, straight away (before, the key went through the window and the media session
+     * routing of the system, which could lag and then apply two presses at once).
+     * During a call or while it rings, the system keeps them (call and ringer volume).
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code != android.view.KeyEvent.KEYCODE_VOLUME_UP && code != android.view.KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event)
+        if (event.action == android.view.KeyEvent.ACTION_UP) {
+            // only the release of a press handled here; one the system got goes back to it as a pair
+            if (volKeyDown != code) return super.dispatchKeyEvent(event)
+            volKeyDown = -1
+            return true
+        }
+        if (event.action != android.view.KeyEvent.ACTION_DOWN || event.isCanceled) return super.dispatchKeyEvent(event)
+        if (event.repeatCount == 0) volKeyDown = if (audio.mode == android.media.AudioManager.MODE_NORMAL) code else -1
+        if (volKeyDown != code) return super.dispatchKeyEvent(event)
+        val up = code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+        if (remoteVol && trustedPage && !pageGone) {
+            // the page changes the steered device's volume without this key waiting for it (a held key: every other repeat,
+            // so it does not race through); if the page steers nothing any more it hands the step back (phoneVolume)
+            if (event.repeatCount % 2 == 0) web.evaluateJavascript("window.musikVolKey && window.musikVolKey(${if (up) 1 else -1})", null)
+        } else phoneVolume(up)
+        return true
+    }
+    /** The volume key whose press was handled here (its release belongs to it too), -1 = none. */
+    private var volKeyDown = -1
+
+    private fun phoneVolume(up: Boolean) = runCatching {
+        audio.adjustStreamVolume(
+            android.media.AudioManager.STREAM_MUSIC,
+            if (up) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
+            android.media.AudioManager.FLAG_SHOW_UI
+        )
+    }
+
     inner class Bridge {
+        @JavascriptInterface fun setRemoteVolume(on: Boolean) { if (trustedPage) remoteVol = on }
+        /** A volume key step the page handed back (it steers no other device any more). */
+        @JavascriptInterface fun phoneVolume(up: Boolean) { if (trustedPage) main.post { this@MainActivity.phoneVolume(up) } }
         @JavascriptInterface fun setQueue(json: String, index: Int, posMs: Long, autoplay: Boolean) {
             val items = toItems(json) ?: return
             withController { c ->
