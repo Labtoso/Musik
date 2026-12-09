@@ -1,0 +1,160 @@
+/* ---------- Minecraft theme (data-theme='mc') ----------
+   Own pixel fonts (tools/pixelfont, drawn for Streyn), own pixel textures made in code (mcTextures() in app.js),
+   no game files, logos or textures. Corners are pixel steps: the rounding slider (--round) sets how big the steps are,
+   0 % is square. Loaded after look.css. */
+@font-face { font-family: 'Streyn Pixel'; src: url('vendor/streyn-pixel.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Streyn Pixel Bold'; src: url('vendor/streyn-pixel-bold.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Streyn Pixel 10'; src: url('vendor/streyn-pixel-10.woff2') format('woff2'); font-display: swap; }
+
+:root[data-theme='mc'] {
+  --bg: #1c1712;
+  --bg2: #2a2a2d;
+  --surface: #3a3a3e;
+  --surface2: #55555a;
+  --line: #000;
+  --text: #fff;
+  --muted: #b5b5b5;
+  --danger: #e04a3a;
+  --rk: 0;
+  --pill: 0px;
+  --mk: var(--round, 1);
+  --mc-veil: rgba(20, 20, 22, 0.5);
+  --mc-font: 'Streyn Pixel';
+  /* raised block: light top-left, dark bottom-right, like a button in a block game */
+  --mc-up: inset 2px 2px 0 rgba(255, 255, 255, 0.28), inset -2px -2px 0 rgba(0, 0, 0, 0.38);
+  --mc-down: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.12);
+  --mc-shadow: 0.1em 0.1em 0 rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+:root[data-theme='mc'][data-accent='green'] { --accent: #62b82f; --accent-ink: #fff; }
+:root[data-theme='mc'][data-mcfont='bold'] { --mc-font: 'Streyn Pixel Bold'; }
+:root[data-theme='mc'][data-mcfont='ten'] { --mc-font: 'Streyn Pixel 10'; }
+/* light mode: the grey of an inventory window */
+:root[data-theme='mc'][data-mode='light'] {
+  --bg: #c6c6c6; --bg2: #b4b4b4; --surface: #8b8b8b; --surface2: #a9a9a9; --line: #373737;
+  --text: #2b2b2b; --muted: #4f4f4f; --mc-shadow: none;
+  --mc-up: inset 2px 2px 0 rgba(255, 255, 255, 0.85), inset -2px -2px 0 rgba(0, 0, 0, 0.3);
+  --mc-down: inset 2px 2px 0 #373737, inset -2px -2px 0 #fff;
+  color-scheme: light;
+}
+:root[data-theme='mc'][data-oled] { --bg: #000; --bg2: #0b0b0b; --surface: #1c1c1e; --surface2: #2e2e31; }
+
+/* ---------- type: pixel font everywhere, a block shadow under it in dark mode ---------- */
+[data-theme='mc'] body { font-family: var(--mc-font), ui-monospace, monospace; letter-spacing: 0; font-weight: 400; text-shadow: var(--mc-shadow); -webkit-font-smoothing: none; font-synthesis: none; }
+[data-theme='mc'] :is(button, input, select, textarea, h1, h2, h3, b, strong, .btn, .themename) { font-family: inherit; font-weight: 400; letter-spacing: 0; }
+[data-theme='mc'] :is(input, textarea) { text-shadow: none; }
+[data-theme='mc'] h1 { font-size: 30px; line-height: 1.2; }
+[data-theme='mc'] ::selection { background: var(--accent); color: #fff; }
+[data-theme='mc'] *, [data-theme='mc'] *::before, [data-theme='mc'] *::after { border-radius: 0 !important; }
+
+/* ---------- pixel corners: two steps per corner, step size from the rounding slider ---------- */
+[data-theme='mc'] :is(.btn, .chip, .seg, .seg button, .field input, .field textarea, .tb-search, .switch span, .side-pl, .side-nav a, .menu button, .bottomnav a, .swatch, .icon-btn:hover) { --s: calc(2px * var(--mk)); }
+[data-theme='mc'] :is(.cover, .card, .set-card, .menu, .toast, .themeprev, .themeopt, .row, .srccard, .topres) { --s: calc(3px * var(--mk)); }
+[data-theme='mc'] :is(.modal, .fs-cover, .pld-cover, .detail-head .cover) { --s: calc(5px * var(--mk)); }
+[data-theme='mc'] :is(.btn, .chip, .seg, .seg button, .field input, .field textarea, .tb-search, .switch span, .side-pl, .side-nav a, .menu button, .bottomnav a, .swatch, .icon-btn:hover,
+  .cover:not(.round), .card, .set-card, .menu, .toast, .themeprev, .themeopt, .row, .srccard, .topres, .modal, .fs-cover, .pld-cover) {
+  clip-path: polygon(
+    0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s), calc(var(--s) * 2) 0,
+    calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s), calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2),
+    100% calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s)), calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%,
+    calc(var(--s) * 2) 100%, calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2), 0 calc(100% - var(--s) * 2));
+}
+/* what is a circle elsewhere (artists, round play buttons) becomes a pixel circle */
+[data-theme='mc'] :is(.cover.round, .playround, .playpause, .avatar) {
+  clip-path: polygon(25% 0, 75% 0, 75% 12.5%, 87.5% 12.5%, 87.5% 25%, 100% 25%, 100% 75%, 87.5% 75%, 87.5% 87.5%, 75% 87.5%, 75% 100%, 25% 100%, 25% 87.5%, 12.5% 87.5%, 12.5% 75%, 0 75%, 0 25%, 12.5% 25%, 12.5% 12.5%, 25% 12.5%);
+}
+[data-theme='mc'] .cover img { image-rendering: auto; }
+
+/* ---------- ground: dark dirt under everything, slate panels ---------- */
+[data-theme='mc'] body {
+  background: linear-gradient(rgba(12, 9, 6, 0.78), rgba(12, 9, 6, 0.78)), var(--mc-dirt) 0 0 / 64px 64px, var(--bg);
+  image-rendering: pixelated;
+}
+[data-theme='mc'][data-mode='light'] body { background: var(--bg); }
+[data-theme='mc'][data-oled] body { background: #000; }
+[data-theme='mc'] :is(.side, .player, .bottomnav, .topbar) {
+  background: linear-gradient(var(--mc-veil), var(--mc-veil)), var(--mc-slate) 0 0 / 64px 64px, var(--bg2);
+  image-rendering: pixelated; border-color: #000; border-width: 0; box-shadow: var(--mc-up);
+}
+[data-theme='mc'] .side { border-right: 3px solid #000; }
+[data-theme='mc'] .player { border-top: 3px solid #000; }
+[data-theme='mc'] .bottomnav { border-top: 3px solid #000; }
+[data-theme='mc'][data-mode='light'] :is(.side, .player, .bottomnav, .topbar) { background: linear-gradient(#b4b4b4cc, #b4b4b4cc), var(--mc-noise) 0 0 / 64px 64px, #b4b4b4; }
+[data-theme='mc'][data-oled] :is(.side, .player, .bottomnav, .topbar) { background: #0b0b0b; box-shadow: none; }
+/* the top of the side bar is a strip of grass */
+[data-theme='mc'] .side { background: linear-gradient(#5d9b34 0 6px, #3f6e22 6px 9px, transparent 9px), linear-gradient(var(--mc-veil), var(--mc-veil)), var(--mc-slate) 0 0 / 64px 64px, var(--bg2); }
+[data-theme='mc'][data-mode='light'] .side { background: linear-gradient(#5d9b34 0 6px, #3f6e22 6px 9px, transparent 9px), #b4b4b4; }
+[data-theme='mc'][data-oled] .side { background: linear-gradient(#5d9b34 0 6px, #3f6e22 6px 9px, transparent 9px), #0b0b0b; }
+
+/* ---------- buttons: stone blocks ---------- */
+[data-theme='mc'] .btn, [data-theme='mc'] .chip, [data-theme='mc'] .seg button.on, [data-theme='mc'] .side-nav a.on, [data-theme='mc'] .bottomnav a.on {
+  background-color: #7a7a7e; background-image: var(--mc-noise); background-size: 32px 32px; background-blend-mode: multiply;
+  color: #fff; box-shadow: var(--mc-up); border: 2px solid #000; image-rendering: pixelated; text-shadow: 0.1em 0.1em 0 #3f3f3f;
+}
+[data-theme='mc'] .chip { padding: 6px 12px; }
+[data-theme='mc'] .btn:hover, [data-theme='mc'] .chip:hover { background-color: #8e8e94; border-color: #fff; }
+[data-theme='mc'] .btn:active, [data-theme='mc'] .chip:active { box-shadow: var(--mc-down); }
+[data-theme='mc'] :is(.btn.primary, .chip.on, .seg button.on) { background-color: var(--accent); color: var(--accent-ink); }
+[data-theme='mc'] .btn.primary:hover { opacity: 1; filter: brightness(1.12); }
+[data-theme='mc'] .btn.danger { background-color: var(--danger); }
+[data-theme='mc'] :is(.btn.ghost) { background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }
+[data-theme='mc'] .btn.ghost:hover { background-color: rgba(255, 255, 255, 0.1); border-color: transparent; }
+[data-theme='mc'] .side-nav a.on .ic, [data-theme='mc'] .bottomnav a.on .ic { color: #fff; }
+[data-theme='mc'] .side-nav a:hover, [data-theme='mc'] .side-pl:hover, [data-theme='mc'] .menu button:hover { background: rgba(255, 255, 255, 0.12); }
+[data-theme='mc'] .side-pl.on, [data-theme='mc'] a.side-pl[aria-current] { background: rgba(0, 0, 0, 0.35); box-shadow: var(--mc-down); }
+[data-theme='mc'] :is(.playround, .playpause) { background-color: var(--accent); background-image: var(--mc-noise); background-size: 24px 24px; background-blend-mode: multiply; box-shadow: var(--mc-up); image-rendering: pixelated; }
+[data-theme='mc'][data-mode='light'] :is(.btn, .chip, .seg button.on, .side-nav a.on, .bottomnav a.on) { background-color: #a0a0a4; color: #2b2b2b; text-shadow: none; border-color: #373737; }
+[data-theme='mc'][data-mode='light'] :is(.btn.primary, .chip.on, .seg button.on) { background-color: var(--accent); color: #fff; }
+
+/* ---------- slots: fields, segments, search ---------- */
+[data-theme='mc'] :is(.seg, .field input, .field textarea, .tb-search) { background: rgba(0, 0, 0, 0.55); border: 2px solid #a0a0a0; box-shadow: none; }
+[data-theme='mc'] .seg { padding: 2px; border-color: #000; box-shadow: var(--mc-down); }
+[data-theme='mc'] :is(.field input:focus, .field textarea:focus, .tb-search:focus-within) { border-color: #fff; }
+[data-theme='mc'][data-mode='light'] :is(.seg, .field input, .field textarea, .tb-search) { background: #8b8b8b; border-color: #373737; color: #fff; }
+
+/* ---------- panels: menus, dialogs, settings cards, toasts ---------- */
+[data-theme='mc'] :is(.menu, .modal, .set-card) {
+  background: linear-gradient(var(--mc-veil), var(--mc-veil)), var(--mc-slate) 0 0 / 64px 64px, var(--bg2);
+  border: 3px solid #000; box-shadow: var(--mc-up); image-rendering: pixelated;
+}
+[data-theme='mc'][data-mode='light'] :is(.menu, .modal, .set-card) { background: #c6c6c6; border-color: #373737; }
+[data-theme='mc'][data-oled] :is(.menu, .modal, .set-card) { background: #111; }
+[data-theme='mc'] .modal-wrap { backdrop-filter: none; background: rgba(16, 10, 6, 0.72); }
+[data-theme='mc'] .toast { background: #1d1d1f; color: #fff; border: 2px solid #5a2fa0; box-shadow: inset 0 0 0 2px #2a0f55; text-shadow: var(--mc-shadow); }
+[data-theme='mc'] .card:hover, [data-theme='mc'] .row:hover { background: rgba(255, 255, 255, 0.08); }
+[data-theme='mc'] .cover { background-color: var(--surface); box-shadow: none; }
+
+/* ---------- switches and sliders ---------- */
+[data-theme='mc'] .switch span { background: #3a3a3e; box-shadow: var(--mc-down); border: 2px solid #000; }
+[data-theme='mc'] .switch span::after { top: 2px; left: 2px; width: 18px; height: 18px; background: #b0b0b4 var(--mc-noise) 0 0 / 16px 16px; background-blend-mode: multiply; box-shadow: var(--mc-up); }
+[data-theme='mc'] .switch input:checked + span { background: var(--accent); }
+[data-theme='mc'] .switch input:checked + span::after { transform: translateX(16px); }
+[data-theme='mc'] input[type='range']::-webkit-slider-runnable-track { height: 6px; }
+[data-theme='mc'] input[type='range']::-webkit-slider-thumb { width: 10px; height: 18px; margin-top: -6px; border-radius: 0; background: #c6c6c6; box-shadow: inset -2px -2px 0 #555, inset 2px 2px 0 #fff, 0 0 0 2px #000; opacity: 1; }
+[data-theme='mc'] input[type='range']::-moz-range-thumb { width: 10px; height: 18px; border-radius: 0; background: #c6c6c6; box-shadow: inset -2px -2px 0 #555, inset 2px 2px 0 #fff; }
+
+/* ---------- scroll bars: square stone ---------- */
+@media (hover: hover) {
+  [data-theme='mc'] ::-webkit-scrollbar { width: 12px; height: 12px; background: rgba(0, 0, 0, 0.35); }
+  [data-theme='mc'] ::-webkit-scrollbar-thumb { background: #8b8b8b; border: 0; box-shadow: inset 2px 2px 0 #c6c6c6, inset -2px -2px 0 #555; }
+  [data-theme='mc'] ::-webkit-scrollbar-thumb:hover { background: #a0a0a0; }
+  [data-theme='mc'] ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+}
+
+/* ---------- theme preview tile and the font picker ---------- */
+.themeprev.mc { background: linear-gradient(#5d9b34 0 12px, #3f6e22 12px 16px, transparent 16px), #79553a var(--mc-dirt) 0 0 / 48px 48px; image-rendering: pixelated; border-radius: 0; }
+.themeprev.mc i { left: 10px; border-radius: 0; background: rgba(0, 0, 0, 0.45); }
+.themeprev.mc i:nth-child(1) { top: 24px; background: #fff; box-shadow: 2px 2px 0 #3f3f3f; }
+.themeprev.mc i:nth-child(2) { top: 40px; }
+.themeprev.mc i:nth-child(3) { top: 54px; }
+.themeprev.mc b { border-radius: 0; background: #7a7a7e; border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.3), inset -2px -2px 0 rgba(0, 0, 0, 0.4); }
+.themeprev.mc b::after { border-radius: 0; background: #62b82f; }
+[data-theme-pick='mc'] .themename { font-family: 'Streyn Pixel', ui-monospace, monospace; font-weight: 400; }
+[data-prefseg='mcFont'][data-v='regular'] { font-family: 'Streyn Pixel', ui-monospace, monospace !important; }
+[data-prefseg='mcFont'][data-v='bold'] { font-family: 'Streyn Pixel Bold', ui-monospace, monospace !important; }
+[data-prefseg='mcFont'][data-v='ten'] { font-family: 'Streyn Pixel 10', ui-monospace, monospace !important; }
+
+/* motion: blocky, no soft scaling */
+[data-theme='mc'] :is(.btn, .chip, .playround, .themeopt):active { transform: none; }
+[data-theme='mc'] :is(.row .cover, .cover.xs, .cover.sm, .side-pl .cover) { --s: calc(2px * var(--mk)); }
+[data-theme='mc'] .themeopt.on { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
