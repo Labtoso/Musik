@@ -1052,7 +1052,7 @@ function toastGhost(el) {
   setTimeout(drop, 400);
 }
 /** Show a short message. kind: ok (default), err, info or pod; errors from errorText() are found on their own. */
-function toast(msg, kind) {
+function toast(msg, kind, tag) {
   const el = $('#toast');
   if (!el) return;
   if (!kind) kind = msg && (msg === lastErrText || msg === t('error')) ? 'err' : 'ok';
@@ -1060,14 +1060,28 @@ function toast(msg, kind) {
   const ms = kind === 'err' ? 3600 : kind === 'pod' ? 3200 : 2400;
   clearTimeout(toastTimer);
   clearTimeout(toastOutTimer);
-  if (el.classList.contains('show')) toastGhost(el);
-  el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
-  el.dataset.style = toastStyle();
-  el.style.setProperty('--toast-ms', ms + 'ms');
-  el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-msg">${esc(msg)}</span><i class="t-bar"></i>`;
-  el.classList.remove('show', 'out');
-  void el.offsetWidth; // restart the entrance when a second message follows right away
-  el.classList.add('show');
+  // the same kind of message again while it shows (volume keys held): only its text changes and it stays longer
+  const same = tag && el.dataset.tag === tag && el.classList.contains('show') && !el.classList.contains('out');
+  if (same) {
+    el.querySelector('.t-msg').textContent = msg;
+    const bar = el.querySelector('.t-bar');
+    if (bar) {
+      bar.style.animation = 'none';
+      void bar.offsetWidth;
+      bar.style.animation = '';
+    }
+  } else {
+    if (el.classList.contains('show')) toastGhost(el);
+    if (tag) el.dataset.tag = tag;
+    else delete el.dataset.tag;
+    el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
+    el.dataset.style = toastStyle();
+    el.style.setProperty('--toast-ms', ms + 'ms');
+    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-msg">${esc(msg)}</span><i class="t-bar"></i>`;
+    el.classList.remove('show', 'out');
+    void el.offsetWidth; // restart the entrance when a second message follows right away
+    el.classList.add('show');
+  }
   toastTimer = setTimeout(() => {
     el.classList.add('out');
     // hidden once its exit has played (the timer only in case no animation runs, e.g. a hidden window)
@@ -7660,6 +7674,46 @@ const REMOTE_GET = {
   dormant: () => false,
   queueEnded: () => false
 };
+/** Volume of the steered device: the screen follows at once, the device gets at most one command every 150 ms (the
+ *  last value wins), and its own reports keep the new value for a moment, so a late report of the old level does not
+ *  make the slider jump back and forth (a slider drag used to send one request per pixel, which arrived late). */
+let volOut = null;
+let volHold = null;
+function remoteVolume(d, v) {
+  v = Math.round(Math.min(1, Math.max(0, v)) * 100) / 100;
+  d.volume = v;
+  volHold = { dev: d.device, v, until: Date.now() + 2000 };
+  remoteEmit('state');
+  if (volOut && volOut.dev === d.device) return void (volOut.v = v);
+  // another device: the last value for the old one still goes out, the new one gets its own loop
+  if (volOut && volOut.sent !== volOut.v) remoteCmd(volOut.dev, 'volume', { vol: volOut.v });
+  const o = (volOut = { dev: d.device, v });
+  const send = () => {
+    if (volOut !== o) return;
+    if (o.sent === o.v) return void (volOut = null);
+    o.sent = o.v;
+    setTimeout(send, 150);
+    // the hold runs from the last command that left, so the device's report of it has time to come back
+    if (volHold?.dev === o.dev) volHold.until = Date.now() + 2000;
+    remoteCmd(o.dev, 'volume', { vol: o.v });
+  };
+  send();
+}
+/** The phone's volume keys while this app steers another device: they change that device's volume, like Spotify.
+ *  With no device to steer any more the phone's own volume changes. */
+window.musikVolKey = (dir) => {
+  const d = ctlDev();
+  if (!d) {
+    try {
+      window.MusikAndroid?.phoneVolume?.(dir > 0);
+    } catch {}
+    return false;
+  }
+  const v = Math.round(Math.min(1, Math.max(0, (d.volume ?? 1) + (dir > 0 ? 0.05 : -0.05))) * 100) / 100;
+  remoteVolume(d, v);
+  toast(`${t('volume')} ${Math.round(v * 100)} %${d.name ? ' · ' + d.name : ''}`, 'info', 'vol');
+  return true;
+};
 const REMOTE_DO = {
   toggle: (d) => ctlCmd(d.playing ? 'pause' : 'play', {}, (x) => (x.position = remotePos(x), x.recv = Date.now(), x.lag = 0, x.playing = !x.playing)),
   play: () => ctlCmd('play', {}, (x) => (x.recv = Date.now(), x.lag = 0, x.playing = true)),
@@ -7668,7 +7722,7 @@ const REMOTE_DO = {
   prev: () => ctlCmd('prev'),
   seek: (d, s) => ctlCmd('seek', { pos: s }, (x) => (x.position = s, x.recv = Date.now(), x.lag = 0)),
   skipBy: (d, s) => REMOTE_DO.seek(d, Math.max(0, remotePos(d) + s)),
-  setVolume: (d, v) => ctlCmd('volume', { vol: v }, (x) => (x.volume = v)),
+  setVolume: (d, v) => remoteVolume(d, v),
   jump: (d, i) => i > 0 && ctlCmd('jump', { ahead: i }),
   removeAt: (d, i) => i > 0 && ctlCmd('qremove', { ahead: i }),
   clearUpcoming: () => ctlCmd('clearq'),
@@ -7702,6 +7756,10 @@ let ctlTimer = 0;
 function setCtl(id) {
   if ((ctl || null) === (id || null)) return;
   ctl = id || null;
+  // Android: the volume keys steer that device now (and the phone itself again afterwards)
+  try {
+    window.MusikAndroid?.setRemoteVolume?.(!!ctl);
+  } catch {}
   clearInterval(ctlTimer);
   // the clock of the steered device runs here between its reports
   if (ctl) ctlTimer = setInterval(() => ctlDev()?.playing && remoteEmit('time'), 500);
@@ -7775,6 +7833,12 @@ function applyPresence(r) {
     d.recv = now;
     d.lag = Math.max(0, (r.now || d.at) - d.at);
     d._q = d.track ? [remoteTrack(d.track), ...(Array.isArray(d.track.next) ? d.track.next : []).map(remoteTrack)].filter(Boolean) : [];
+    // a report sent before the last volume change arrived there: the new level stays on screen
+    if (volHold && volHold.dev === d.device) {
+      // the device reports the new level: from now on its reports count again
+      if (Math.abs((d.volume ?? 1) - volHold.v) <= 0.005 || now >= volHold.until) volHold = null;
+      else d.volume = volHold.v;
+    }
     return d;
   });
   // the device this app steered went away, or this one plays again: it is the active one again
