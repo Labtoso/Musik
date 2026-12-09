@@ -8493,7 +8493,7 @@ function prefChanged(k) {
   if (k === 'discord') discordSync();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'round') applyRound();
-  if (k === 'mcFont') applyPrefs();
+  if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
   if (k.startsWith('glyph')) {
     glyphSync();

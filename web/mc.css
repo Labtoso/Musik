@@ -49,10 +49,10 @@
 
 /* ---------- pixel corners: two steps per corner, step size from the rounding slider ---------- */
 [data-theme='mc'] :is(.btn, .chip, .seg, .seg button, .field input, .field textarea, .tb-search, .switch span, .side-pl, .side-nav a, .menu button, .bottomnav a, .swatch, .icon-btn:hover) { --s: calc(2px * var(--mk)); }
-[data-theme='mc'] :is(.cover, .card, .set-card, .menu, .toast, .themeprev, .themeopt, .row, .srccard, .topres) { --s: calc(3px * var(--mk)); }
+[data-theme='mc'] :is(.cover, .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres) { --s: calc(3px * var(--mk)); }
 [data-theme='mc'] :is(.modal, .fs-cover, .pld-cover, .detail-head .cover) { --s: calc(5px * var(--mk)); }
 [data-theme='mc'] :is(.btn, .chip, .seg, .seg button, .field input, .field textarea, .tb-search, .switch span, .side-pl, .side-nav a, .menu button, .bottomnav a, .swatch, .icon-btn:hover,
-  .cover:not(.round), .card, .set-card, .menu, .toast, .themeprev, .themeopt, .row, .srccard, .topres, .modal, .fs-cover, .pld-cover) {
+  .cover:not(.round), .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover) {
   clip-path: polygon(
     0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s), calc(var(--s) * 2) 0,
     calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s), calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2),
@@ -65,11 +65,15 @@
 }
 [data-theme='mc'] .cover img { image-rendering: auto; }
 
+/* the clipped corners would cut an outside focus ring: draw it inside */
+[data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid #fff; outline-offset: -2px; }
 /* ---------- ground: dark dirt under everything, slate panels ---------- */
 [data-theme='mc'] body {
   background: linear-gradient(rgba(12, 9, 6, 0.78), rgba(12, 9, 6, 0.78)), var(--mc-dirt) 0 0 / 64px 64px, var(--bg);
   image-rendering: pixelated;
 }
+/* pixelated only for the textures, never for photos and covers */
+[data-theme='mc'] body * { image-rendering: auto; }
 [data-theme='mc'][data-mode='light'] body { background: var(--bg); }
 [data-theme='mc'][data-oled] body { background: #000; }
 [data-theme='mc'] :is(.side, .player, .bottomnav, .topbar) {
@@ -103,8 +107,11 @@
 [data-theme='mc'] .side-nav a:hover, [data-theme='mc'] .side-pl:hover, [data-theme='mc'] .menu button:hover { background: rgba(255, 255, 255, 0.12); }
 [data-theme='mc'] .side-pl.on, [data-theme='mc'] a.side-pl[aria-current] { background: rgba(0, 0, 0, 0.35); box-shadow: var(--mc-down); }
 [data-theme='mc'] :is(.playround, .playpause) { background-color: var(--accent); background-image: var(--mc-noise); background-size: 24px 24px; background-blend-mode: multiply; box-shadow: var(--mc-up); image-rendering: pixelated; }
-[data-theme='mc'][data-mode='light'] :is(.btn, .chip, .seg button.on, .side-nav a.on, .bottomnav a.on) { background-color: #a0a0a4; color: #2b2b2b; text-shadow: none; border-color: #373737; }
+[data-theme='mc'][data-mode='light'] :is(.btn:not(.ghost, .danger), .chip, .seg button.on, .side-nav a.on, .bottomnav a.on) { background-color: #a0a0a4; color: #2b2b2b; text-shadow: none; border-color: #373737; }
 [data-theme='mc'][data-mode='light'] :is(.btn.primary, .chip.on, .seg button.on) { background-color: var(--accent); color: #fff; }
+[data-theme='mc'][data-mode='light'] .btn.danger { color: #fff; text-shadow: none; border-color: #373737; }
+[data-theme='mc'][data-mode='light'] :is(.btn:not(.ghost, .danger, .primary), .chip:not(.on)):hover { background-color: #b8b8bc; border-color: #fff; }
+[data-theme='mc'][data-mode='light'] .btn.ghost:hover { background-color: rgba(0, 0, 0, 0.08); }
 
 /* ---------- slots: fields, segments, search ---------- */
 [data-theme='mc'] :is(.seg, .field input, .field textarea, .tb-search) { background: rgba(0, 0, 0, 0.55); border: 2px solid #a0a0a0; box-shadow: none; }
