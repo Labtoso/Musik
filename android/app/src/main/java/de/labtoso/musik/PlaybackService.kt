@@ -299,6 +299,11 @@ class PlaybackService : MediaLibraryService() {
     /** When headphones or a Bluetooth device went away while music was playing (0 = not the case). */
     private var lostAt = 0L
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+            // headphones gone while paused for an assistant or a call: do not carry on out of the speaker
+            val gone = removed.any { it.isSink && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE && it.type != android.media.AudioDeviceInfo.TYPE_TELEPHONY }
+            if (gone && focus?.waiting == true && prefs.getBoolean("play_pauseOnDisconnect", true)) focus?.cancelWait()
+        }
         override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
             val p = session?.player ?: return
             val mine = added.any { it.isSink && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE && it.type != android.media.AudioDeviceInfo.TYPE_TELEPHONY }
@@ -356,12 +361,15 @@ class PlaybackService : MediaLibraryService() {
         // the volume set in the app, also after the process was restarted (not 100 % for the first song)
         userVol = prefs.getFloat("userVol", 1f).coerceIn(0f, 1f)
         applyVol(player)
-        focus = FocusKeeper(this, player, prefs) { k ->
+        focus = FocusKeeper(this, player, prefs, duck = { k ->
             if (k != duckK) {
                 duckK = k
                 applyVol(player)
             }
-        }
+        }, onWaitGiveUp = {
+            // the app was swiped away while the music waited to carry on: nothing will start it again
+            if (taskGone && !player.playWhenReady) stopSelf()
+        })
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
                 focus?.ownTrackChanged(+1)
@@ -567,6 +575,17 @@ class PlaybackService : MediaLibraryService() {
                 }
 
                 // a new queue starts a new error streak (adding songs does not)
+                // a pause (or stop) while the music waits to carry on after an assistant or a call: the player is
+                // paused already, so this sends no event of its own; the user wants it to stay paused
+                @Deprecated("Media3 still calls it for every player command")
+                override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
+                    if ((playerCommand == androidx.media3.common.Player.COMMAND_PLAY_PAUSE || playerCommand == androidx.media3.common.Player.COMMAND_STOP) && focus?.waiting == true) {
+                        focus?.cancelWait()
+                    }
+                    @Suppress("DEPRECATION")
+                    return super.onPlayerCommandRequest(session, controller, playerCommand)
+                }
+
                 override fun onSetMediaItems(
                     mediaSession: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -741,7 +760,11 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
+    /** The app was swiped away from the recent apps. */
+    private var taskGone = false
+
     override fun onTaskRemoved(rootIntent: Intent?) {
+        taskGone = true
         saveSpot()
         val p = session?.player
         // paused for an assistant or a call and about to carry on by itself: the service must stay
