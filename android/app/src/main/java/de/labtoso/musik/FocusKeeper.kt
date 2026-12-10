@@ -77,7 +77,7 @@ class FocusKeeper(
         .apply { setReferenceCounted(false) }
     /** Calls and voice chats of AI apps (communication mode) end without any audio event: watch the mode too. */
     private val modeListener: Any? = if (android.os.Build.VERSION.SDK_INT >= 31)
-        AudioManager.OnModeChangedListener { if (waitBase != null) checkResume() } else null
+        AudioManager.OnModeChangedListener { if (waitBase != null) checkResume() else resumeIfBack() } else null
     /** Audio outputs our own player has open right now; they are taken out of every count. */
     private var ownTracks = 0
     /** Our player just opened or closed an output: the system's list may lag behind until then. */
@@ -130,11 +130,7 @@ class FocusKeeper(
             if (waitBase != null) return checkResume()
             // paused for a short loss (also with the setting off), focus is back and the recording that held
             // the music has ended now: carry on
-            if (held && resumeOnGain && !inCall()) {
-                resumeOnGain = false
-                player.play()
-                return
-            }
+            if (resumeIfBack()) return
             if (!player.playWhenReady || !keepOn || configs.none(::realRecording)) return
             // someone records (voice message, assistant listening): pause until it is over, then carry on by itself
             softPause(expectGain = !held && ((watching && watchTransient) || (decide != null && decideTransient)))
@@ -147,6 +143,14 @@ class FocusKeeper(
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             am.addOnModeChangedListener({ main.post(it) }, modeListener as AudioManager.OnModeChangedListener)
         }
+    }
+
+    /** Focus is back after a short loss and the call or recording that held the music is over: carry on. */
+    private fun resumeIfBack(): Boolean {
+        if (stopped || !held || !resumeOnGain || inCall()) return false
+        resumeOnGain = false
+        player.play()
+        return true
     }
 
     /** Paused and waiting to carry on by itself after an assistant, a call or a recording. */
@@ -345,6 +349,14 @@ class FocusKeeper(
         onWaitGiveUp()
     }
 
+    /** The user pressed play/pause or stop while the music was paused for another app: no automatic resume. */
+    fun userPaused() {
+        if (waitBase != null) return cancelWait()
+        if (!resumeOnGain || player.playWhenReady) return
+        resumeOnGain = false
+        release()
+    }
+
     private fun recentResumes(t: Long): Int {
         while (resumes.isNotEmpty() && t - resumes.first() > 600_000) resumes.removeFirst()
         return resumes.size
@@ -376,7 +388,8 @@ class FocusKeeper(
         if (now.rawMedia > b.rawMedia) return cancelWait()
         // a spoken or unknown stream that runs on and on is a podcast, an audio book or a video, not an answer
         val busy = now.talk > b.talk || now.unknown > b.unknown
-        if (!busy) talkSince = 0L
+        // a voice chat or call is not a podcast: it may run as long as it likes
+        if (!busy || inCall()) talkSince = 0L
         else if (talkSince == 0L) talkSince = t
         else if (t - talkSince > LONG_TALK && !inCall()) return cancelWait()
         // something that played before stopped meanwhile: a new start of the same kind counts as new
