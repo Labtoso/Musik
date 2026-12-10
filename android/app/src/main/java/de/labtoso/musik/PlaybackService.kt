@@ -301,7 +301,7 @@ class PlaybackService : MediaLibraryService() {
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
             // headphones gone while paused for an assistant or a call: do not carry on out of the speaker
-            val gone = removed.any { it.isSink && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE && it.type != android.media.AudioDeviceInfo.TYPE_TELEPHONY }
+            val gone = removed.any { it.isSink && it.type in HEADPHONES }
             if (gone && focus?.waiting == true && prefs.getBoolean("play_pauseOnDisconnect", true)) focus?.cancelWait()
         }
         override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
@@ -368,7 +368,8 @@ class PlaybackService : MediaLibraryService() {
             }
         }, onWaitGiveUp = {
             // the app was swiped away while the music waited to carry on: nothing will start it again
-            if (taskGone && !player.playWhenReady) stopSelf()
+            // (posted: a press on play gives up the wait first and starts the music right after)
+            ui.post { if (taskGone && !player.playWhenReady) stopSelf() }
         })
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
@@ -579,8 +580,8 @@ class PlaybackService : MediaLibraryService() {
                 // paused already, so this sends no event of its own; the user wants it to stay paused
                 @Deprecated("Media3 still calls it for every player command")
                 override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
-                    if ((playerCommand == androidx.media3.common.Player.COMMAND_PLAY_PAUSE || playerCommand == androidx.media3.common.Player.COMMAND_STOP) && focus?.waiting == true) {
-                        focus?.cancelWait()
+                    if (playerCommand == androidx.media3.common.Player.COMMAND_PLAY_PAUSE || playerCommand == androidx.media3.common.Player.COMMAND_STOP) {
+                        focus?.userPaused()
                     }
                     @Suppress("DEPRECATION")
                     return super.onPlayerCommandRequest(session, controller, playerCommand)
@@ -772,6 +773,12 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        /** Outputs that mean "headphones": when one goes away, the music must not carry on out of the speaker. */
+        private val HEADPHONES = setOf(
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+            26 /* TYPE_BLE_HEADSET */,
+        )
         /** The server answered that this song is nowhere to be found (404/410), so a retry cannot help. */
         /** Tells the open app screen about a song that was skipped (the player error itself is cleared by then). */
         @Volatile var onNotice: ((String) -> Unit)? = null
