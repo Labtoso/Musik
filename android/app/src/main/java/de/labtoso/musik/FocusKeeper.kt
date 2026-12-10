@@ -387,6 +387,9 @@ class FocusKeeper(
         val now = count(am.activePlaybackConfigurations)
         // a music or video app took over meanwhile: stay paused, as in Spotify
         if (b.rawMedia != UNSET && now.rawMedia > b.rawMedia) return cancelWait()
+        // before that measure: compare with the other apps' music from before the pause; more than that plus all
+        // our own outputs, or more after taking ours out, can only be another app
+        if (b.rawMedia == UNSET && (now.media > b.media || now.rawMedia > b.media + ownTracks)) return cancelWait()
         // a spoken or unknown stream that runs on and on is a podcast, an audio book or a video, not an answer
         val busy = now.talk > b.talk || now.unknown > b.unknown
         // a voice chat or call is not a podcast: it may run as long as it likes
