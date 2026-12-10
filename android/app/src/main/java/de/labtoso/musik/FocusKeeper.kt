@@ -128,6 +128,13 @@ class FocusKeeper(
             if (stopped) return
             // waiting already: maybe the recording that held us is over now
             if (waitBase != null) return checkResume()
+            // paused for a short loss (also with the setting off), focus is back and the recording that held
+            // the music has ended now: carry on
+            if (held && resumeOnGain && !inCall()) {
+                resumeOnGain = false
+                player.play()
+                return
+            }
             if (!player.playWhenReady || !keepOn || configs.none(::realRecording)) return
             // someone records (voice message, assistant listening): pause until it is over, then carry on by itself
             softPause(expectGain = !held && ((watching && watchTransient) || (decide != null && decideTransient)))
@@ -308,7 +315,9 @@ class FocusKeeper(
         duck(1f)
         resumeOnGain = true
         player.pause()
-        waitBase = b
+        // own paused output may or may not stay in the system's list: compare all music outputs, ours included,
+        // so a music app that starts meanwhile is always seen (taking ours out could hide it)
+        waitBase = b.copy(rawMedia = count(am.activePlaybackConfigurations).rawMedia)
         waitExpectGain = expectGain
         waitStart = SystemClock.elapsedRealtime()
         quietSince = waitStart
@@ -364,14 +373,14 @@ class FocusKeeper(
         if (t - waitStart > MAX_WAIT || recentResumes(t) >= MAX_RESUMES) return cancelWait()
         val now = count(am.activePlaybackConfigurations)
         // a music or video app took over meanwhile: stay paused, as in Spotify
-        if (now.media > b.media) return cancelWait()
+        if (now.rawMedia > b.rawMedia) return cancelWait()
         // a spoken or unknown stream that runs on and on is a podcast, an audio book or a video, not an answer
         val busy = now.talk > b.talk || now.unknown > b.unknown
         if (!busy) talkSince = 0L
         else if (talkSince == 0L) talkSince = t
         else if (t - talkSince > LONG_TALK && !inCall()) return cancelWait()
         // something that played before stopped meanwhile: a new start of the same kind counts as new
-        waitBase = Counts(minOf(b.media, now.media), minOf(b.talk, now.talk), minOf(b.unknown, now.unknown), minOf(b.game, now.game))
+        waitBase = Counts(minOf(b.media, now.media), minOf(b.talk, now.talk), minOf(b.unknown, now.unknown), minOf(b.game, now.game), minOf(b.rawMedia, now.rawMedia))
         val quiet = !inCall() && now.talk <= b.talk && now.unknown <= b.unknown && now.game <= b.game
         if (!quiet) quietSince = t
         else if (t - quietSince >= quietNeeded(t)) {
@@ -423,7 +432,8 @@ class FocusKeeper(
     }
 
     /** media = music and video, talk = assistants, voice chats and spoken content, unknown = no content type. */
-    private data class Counts(val media: Int, val talk: Int, val unknown: Int, val game: Int)
+    /** rawMedia = music and video outputs including our own (only used while paused and waiting). */
+    private data class Counts(val media: Int, val talk: Int, val unknown: Int, val game: Int, val rawMedia: Int = 0)
 
     private fun count(list: List<AudioPlaybackConfiguration>): Counts {
         var media = 0
@@ -445,7 +455,7 @@ class FocusKeeper(
             }
         }
         // our own player plays music: take its outputs out
-        return Counts((media - ownTracks).coerceAtLeast(0), talk, unknown, game)
+        return Counts((media - ownTracks).coerceAtLeast(0), talk, unknown, game, media)
     }
 
     companion object {
