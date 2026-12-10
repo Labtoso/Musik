@@ -29,6 +29,8 @@ class FocusKeeper(
     private val prefs: SharedPreferences,
     /** Volume factor for ducking (1 = normal). The service multiplies it into the player volume. */
     private val duck: (Float) -> Unit,
+    /** The wait ended without the music playing again (given up, another music app, the user's pause). */
+    private val onWaitGiveUp: () -> Unit = {},
 ) {
     private val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val main = Handler(Looper.getMainLooper())
@@ -64,6 +66,8 @@ class FocusKeeper(
     /** The other app only borrowed the focus: it should hand it back, so give it more time before taking it. */
     private var waitExpectGain = false
     private var quietSince = 0L
+    /** Since when another app's stream has been running without a break while waiting (0 = none). */
+    private var talkSince = 0L
     /** Recent automatic resumes: an app that keeps taking the focus back gets longer and longer breaks. */
     private val resumes = ArrayDeque<Long>()
     private val waitTick = Runnable { checkResume() }
@@ -308,6 +312,7 @@ class FocusKeeper(
         waitExpectGain = expectGain
         waitStart = SystemClock.elapsedRealtime()
         quietSince = waitStart
+        talkSince = 0L
         waitLock.acquire(MAX_WAIT + 10_000)
         main.removeCallbacks(waitTick)
         main.postDelayed(waitTick, TICK)
@@ -320,15 +325,31 @@ class FocusKeeper(
         if (waitLock.isHeld) waitLock.release()
     }
 
+    /**
+     * Stop waiting and stay paused like any player, for example because the user paused or the headphones
+     * went away meanwhile (a pause on a paused player sends no event of its own).
+     */
+    fun cancelWait() {
+        if (waitBase == null) return
+        resumeOnGain = false
+        release()
+        onWaitGiveUp()
+    }
+
+    private fun recentResumes(t: Long): Int {
+        while (resumes.isNotEmpty() && t - resumes.first() > 600_000) resumes.removeFirst()
+        return resumes.size
+    }
+
     /** How long it must stay quiet before the music carries on. */
     private fun quietNeeded(t: Long): Long {
         // the other app should hand the focus back by itself: only step in if it forgets to
         if (!held && waitExpectGain) return 20_000
-        while (resumes.isNotEmpty() && t - resumes.first() > 180_000) resumes.removeFirst()
-        return when (resumes.size) {
-            0 -> 2_500
-            1 -> 6_000
-            2 -> 15_000
+        // an assistant is often silent for a few seconds between listening and answering: do not cut in there
+        return when (recentResumes(t)) {
+            0 -> 5_000
+            1 -> 10_000
+            2 -> 20_000
             else -> 45_000
         }
     }
@@ -339,19 +360,16 @@ class FocusKeeper(
         val b = waitBase ?: return
         if (stopped || player.playWhenReady) return endWait()
         val t = SystemClock.elapsedRealtime()
-        // a long break: stay paused like any player (the app can still start it again)
-        if (t - waitStart > MAX_WAIT) {
-            resumeOnGain = false
-            release()
-            return
-        }
+        // a long break, or an app that keeps taking the focus back: stay paused like any player
+        if (t - waitStart > MAX_WAIT || recentResumes(t) >= MAX_RESUMES) return cancelWait()
         val now = count(am.activePlaybackConfigurations)
         // a music or video app took over meanwhile: stay paused, as in Spotify
-        if (now.media > b.media) {
-            resumeOnGain = false
-            release()
-            return
-        }
+        if (now.media > b.media) return cancelWait()
+        // a spoken or unknown stream that runs on and on is a podcast, an audio book or a video, not an answer
+        val busy = now.talk > b.talk || now.unknown > b.unknown
+        if (!busy) talkSince = 0L
+        else if (talkSince == 0L) talkSince = t
+        else if (t - talkSince > LONG_TALK && !inCall()) return cancelWait()
         // something that played before stopped meanwhile: a new start of the same kind counts as new
         waitBase = Counts(minOf(b.media, now.media), minOf(b.talk, now.talk), minOf(b.unknown, now.unknown), minOf(b.game, now.game))
         val quiet = !inCall() && now.talk <= b.talk && now.unknown <= b.unknown && now.game <= b.game
@@ -363,6 +381,8 @@ class FocusKeeper(
                 base = now
                 resumeOnGain = false
                 resumes.addLast(t)
+                // a stream that broke off while paused needs loading again
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 player.play()
                 return
             }
@@ -432,9 +452,13 @@ class FocusKeeper(
         private const val DUCK = 0.25f
         private const val GRACE = 1500L
         /** How often the wait looks whether it is quiet again (events trigger a look in between). */
-        private const val TICK = 1_000L
-        /** Same as the time the player keeps its notification and service after a pause (Media3). */
-        private const val MAX_WAIT = 10 * 60_000L
+        private const val TICK = 2_000L
+        /** A bit below the 10 minutes the player keeps its service in the foreground after a pause (Media3). */
+        private const val MAX_WAIT = 9 * 60_000L
+        /** Automatic resumes within 10 minutes before giving up on an app that keeps taking the focus. */
+        private const val MAX_RESUMES = 4
+        /** Another app talking this long without a break is a podcast or video, not an assistant's answer. */
+        private const val LONG_TALK = 60_000L
         /** MediaRecorder.AudioSource.HOTWORD (hidden in the SDK). */
         private const val HOTWORD_SOURCE = 1999
     }
