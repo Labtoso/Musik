@@ -321,7 +321,8 @@ class FocusKeeper(
         player.pause()
         // own paused output may or may not stay in the system's list: compare all music outputs, ours included,
         // so a music app that starts meanwhile is always seen (taking ours out could hide it)
-        waitBase = b.copy(rawMedia = count(am.activePlaybackConfigurations).rawMedia)
+        // measured at the first check, once our pause has reached the player thread and the system's list
+        waitBase = b.copy(rawMedia = UNSET)
         waitExpectGain = expectGain
         waitStart = SystemClock.elapsedRealtime()
         quietSince = waitStart
@@ -385,7 +386,7 @@ class FocusKeeper(
         if (t - waitStart > MAX_WAIT || recentResumes(t) >= MAX_RESUMES) return cancelWait()
         val now = count(am.activePlaybackConfigurations)
         // a music or video app took over meanwhile: stay paused, as in Spotify
-        if (now.rawMedia > b.rawMedia) return cancelWait()
+        if (b.rawMedia != UNSET && now.rawMedia > b.rawMedia) return cancelWait()
         // a spoken or unknown stream that runs on and on is a podcast, an audio book or a video, not an answer
         val busy = now.talk > b.talk || now.unknown > b.unknown
         // a voice chat or call is not a podcast: it may run as long as it likes
@@ -393,7 +394,12 @@ class FocusKeeper(
         else if (talkSince == 0L) talkSince = t
         else if (t - talkSince > LONG_TALK && !inCall()) return cancelWait()
         // something that played before stopped meanwhile: a new start of the same kind counts as new
-        waitBase = Counts(minOf(b.media, now.media), minOf(b.talk, now.talk), minOf(b.unknown, now.unknown), minOf(b.game, now.game), minOf(b.rawMedia, now.rawMedia))
+        waitBase = Counts(minOf(b.media, now.media), minOf(b.talk, now.talk), minOf(b.unknown, now.unknown), minOf(b.game, now.game), when {
+            b.rawMedia != UNSET -> minOf(b.rawMedia, now.rawMedia)
+            // give our own pause a moment to show up in the system's list before taking the measure
+            t - waitStart >= TICK -> now.rawMedia
+            else -> UNSET
+        })
         val quiet = !inCall() && now.talk <= b.talk && now.unknown <= b.unknown && now.game <= b.game
         if (!quiet) quietSince = t
         else if (t - quietSince >= quietNeeded(t)) {
@@ -476,6 +482,8 @@ class FocusKeeper(
         private const val GRACE = 1500L
         /** How often the wait looks whether it is quiet again (events trigger a look in between). */
         private const val TICK = 2_000L
+        /** rawMedia of the wait not measured yet. */
+        private const val UNSET = -1
         /** A bit below the 10 minutes the player keeps its service in the foreground after a pause (Media3). */
         private const val MAX_WAIT = 9 * 60_000L
         /** Automatic resumes within 10 minutes before giving up on an app that keeps taking the focus. */
