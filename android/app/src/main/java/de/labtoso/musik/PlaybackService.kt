@@ -744,7 +744,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveSpot()
         val p = session?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        // paused for an assistant or a call and about to carry on by itself: the service must stay
+        if (p == null || p.mediaItemCount == 0 || (!p.playWhenReady && focus?.waiting != true)) stopSelf()
     }
 
     companion object {
