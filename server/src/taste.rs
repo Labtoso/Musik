@@ -1804,6 +1804,18 @@ mod tests {
              INSERT INTO playlist_tracks (playlist_id, pos, track_id) VALUES (3,0,10),(3,1,11),(3,2,12),(3,3,13);").unwrap();
         let skip = party_library_now(&d, &rec, 1, NOW).expect("no party taste");
         assert!(skip.contains(&13) && !skip.contains(&5));
+        // a big import with a few party songs is no party playlist, even if only those few are on the server
+        d.execute("INSERT INTO imports (id, user_id, source, name, created, updated) VALUES (9,1,'spotify','Alles',0,0)", []).unwrap();
+        for i in 0..40 {
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist) VALUES (9, ?, 'spotify', ?, 'Indie')", params![i, format!("Indie {i}")]).unwrap();
+        }
+        ins(14, "Neue Band 2", "Lied", "Neu");
+        d.execute("INSERT INTO import_items (import_id, pos, source, title, artist, track_id) VALUES (9, 40, 'spotify', 'Lied', 'Neue Band 2', 14)", []).unwrap();
+        for (i, id) in [(41, 10), (42, 11), (43, 12)] {
+            d.execute("INSERT INTO import_items (import_id, pos, source, title, artist, track_id) VALUES (9, ?, 'spotify', 'x', 'Mickie Krause', ?)", params![i, id]).unwrap();
+        }
+        let skip = party_library_now(&d, &rec, 1, NOW).expect("no party taste");
+        assert!(!skip.contains(&14));
         // one song of a normal artist in the party playlist does not hide the artist
         assert!(!skip.contains(&7) && skip.contains(&8));
         // someone who plays them: nothing is left out
