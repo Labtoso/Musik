@@ -593,23 +593,37 @@ fn party_library_now(db: &Connection, rec: &crate::recommend::Recommender, user_
         let (a, ti, al): (String, String, String) = (r.get(1)?, r.get(2)?, r.get(3)?);
         Ok((r.get(0)?, main_artist(&a), is_party(&a, &ti, &al)))
     });
-    let mut party: HashSet<i64> = rows_or_log(db, "SELECT p.name, pt.track_id FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id = p.id WHERE p.user_id = ?", [user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+    let by_name: HashSet<i64> = tracks.iter().filter(|t| t.2).map(|t| t.0).collect();
+    // every playlist of this user (own and imported) as (name, its songs on the server, its party songs by name)
+    let mut lists: HashMap<String, (String, Vec<i64>, u32)> = HashMap::new();
+    for (pid, name, tid) in rows_or_log(db, "SELECT p.id, p.name, pt.track_id FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id = p.id WHERE p.user_id = ?", [user_id], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+    }) {
+        let e = lists.entry(format!("p{pid}")).or_insert_with(|| (name, Vec::new(), 0));
+        e.1.push(tid);
+        e.2 += u32::from(by_name.contains(&tid));
+    }
+    let keys: HashMap<String, i64> = rows_or_log(db, "SELECT id, COALESCE(NULLIF(artist,''), album_artist), title FROM tracks", [], |r| Ok((song_key(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?), r.get::<_, i64>(0)?)))
         .into_iter()
-        .filter(|(n, _)| party_playlist(n))
-        .map(|(_, id)| id)
         .collect();
-    let imported: HashSet<String> = rows_or_log(db, "SELECT i.name, it.artist, it.title FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? LIMIT 20000", [user_id], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-    })
-    .into_iter()
-    .filter(|(n, _, _)| party_playlist(n))
-    .map(|(_, a, ti)| song_key(&a, &ti))
-    .collect();
-    if !imported.is_empty() {
-        for (id, a, ti) in rows_or_log(db, "SELECT id, COALESCE(NULLIF(artist,''), album_artist), title FROM tracks", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
-            if imported.contains(&song_key(&a, &ti)) {
-                party.insert(id);
-            }
+    for (iid, name, a, ti, al, tid) in rows_or_log(
+        db,
+        "SELECT i.id, i.name, it.artist, it.title, it.album, it.track_id FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? LIMIT 20000",
+        [user_id],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<i64>>(5)?)),
+    ) {
+        let e = lists.entry(format!("i{iid}")).or_insert_with(|| (name, Vec::new(), 0));
+        e.2 += u32::from(is_party(&a, &ti, &al));
+        if let Some(id) = tid.or_else(|| keys.get(&song_key(&a, &ti)).copied()) {
+            e.1.push(id);
+        }
+    }
+    // a party playlist: by its name, or because a fair part of it (a quarter, at least three) are party songs.
+    // Its songs are downloaded to the server for it, but are no taste of their own.
+    let mut party: HashSet<i64> = HashSet::new();
+    for (name, ids, n_party) in lists.values() {
+        if party_playlist(name) || (*n_party >= 3 && *n_party as usize * 4 >= ids.len().max(1)) {
+            party.extend(ids.iter().copied());
         }
     }
     for (id, _, by_name) in &tracks {
@@ -654,21 +668,31 @@ fn party_library_now(db: &Connection, rec: &crate::recommend::Recommender, user_
 /// All imported playlists count towards the taste, each by how much of it is really played:
 /// a playlist that only sits there gives its artists a small push, one that runs every day a big one.
 fn imported_playlists(db: &Connection, user_id: i64, left_out: &HashSet<String>, t: &mut Taste) {
-    let items: Vec<(i64, String, String)> = rows_or_log(
+    let items: Vec<(i64, String, String, String, String)> = rows_or_log(
         db,
-        "SELECT i.id, it.artist, it.title FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? AND it.artist != '' ORDER BY i.updated DESC, i.id, it.pos LIMIT 20000",
+        "SELECT i.id, i.name, it.artist, it.title, it.album FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? AND it.artist != '' ORDER BY i.updated DESC, i.id, it.pos LIMIT 20000",
         [user_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     );
     // capped, so a huge collection does not hold the shared database lock for long (newest imports first)
     let mut lists: std::collections::BTreeMap<i64, Vec<(String, String)>> = std::collections::BTreeMap::new();
-    for (id, a, ti) in items {
+    // per import: (name, party songs by name, songs)
+    let mut kind: HashMap<i64, (String, usize, usize)> = HashMap::new();
+    for (id, name, a, ti, al) in items {
+        let e = kind.entry(id).or_insert_with(|| (name, 0, 0));
+        e.2 += 1;
+        e.1 += usize::from(is_party(&a, &ti, &al));
         let key = song_key(&a, &ti);
         if !left_out.contains(&key) {
             lists.entry(id).or_default().push((a, key));
         }
     }
-    for list in lists.values() {
+    for (id, list) in &lists {
+        // a party playlist (by name or mostly party songs) only shapes the taste of someone who listens to party songs
+        let (name, n_party, n) = &kind[id];
+        if !t.party_ok && (party_playlist(name) || (*n_party >= 3 && n_party * 4 >= *n)) {
+            continue;
+        }
         // how much of this playlist was played lately (plays and likes of its songs, already decayed)
         let heard: f64 = list.iter().map(|(_, k)| t.songs.get(k).copied().unwrap_or(0.0).max(0.0)).sum();
         let listened = (heard / (list.len() as f64 * 0.3).clamp(5.0, 40.0)).min(1.0);
@@ -1765,6 +1789,15 @@ mod tests {
             assert!(skip.contains(&id), "{id}");
         }
         assert!(!skip.contains(&5));
+        // a playlist with an ordinary name that is mostly party songs counts as a party playlist
+        ins(10, "Mickie Krause", "Schatzi", "Hits");
+        ins(11, "Mia Julia", "Mallorca da bin ich daheim", "Hits");
+        ins(12, "Peter Wackel", "Scheiß drauf", "Hits");
+        ins(13, "Neue Band", "Sommerlied", "Neu");
+        d.execute_batch("INSERT INTO playlists (id, user_id, name, created, updated) VALUES (3,1,'Sommer 2026',0,0);
+             INSERT INTO playlist_tracks (playlist_id, pos, track_id) VALUES (3,0,10),(3,1,11),(3,2,12),(3,3,13);").unwrap();
+        let skip = party_library_now(&d, &rec, 1, NOW).expect("no party taste");
+        assert!(skip.contains(&13) && !skip.contains(&5));
         // one song of a normal artist in the party playlist does not hide the artist
         assert!(!skip.contains(&7) && skip.contains(&8));
         // someone who plays them: nothing is left out
@@ -1848,7 +1881,7 @@ mod tests {
         let d = db();
         d.execute_batch(
             "INSERT INTO users (id, name, pass_hash, admin, created) VALUES (2,'b','x',0,0);
-             INSERT INTO imports (id, user_id, source, name, created, updated) VALUES (1,1,'spotify','party',0,0),(2,1,'spotify','rock',0,0),(3,2,'spotify','other',0,0);",
+             INSERT INTO imports (id, user_id, source, name, created, updated) VALUES (1,1,'spotify','favs',0,0),(2,1,'spotify','rock',0,0),(3,2,'spotify','other',0,0);",
         )
         .unwrap();
         for i in 0..5 {
