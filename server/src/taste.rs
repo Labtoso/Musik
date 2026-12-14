@@ -588,59 +588,65 @@ fn party_library_now(db: &Connection, rec: &crate::recommend::Recommender, user_
     if taste(db, Some(rec), user_id, now).party_ok {
         return None;
     }
-    // (id, folded main artist, party by its name)
-    let tracks: Vec<(i64, String, bool)> = rows_or_log(db, "SELECT id, COALESCE(NULLIF(artist,''), album_artist), title, album FROM tracks", [], |r| {
+    // (id, folded main artist, party by its name, song key)
+    let tracks: Vec<(i64, String, bool, String)> = rows_or_log(db, "SELECT id, COALESCE(NULLIF(artist,''), album_artist), title, album FROM tracks", [], |r| {
         let (a, ti, al): (String, String, String) = (r.get(1)?, r.get(2)?, r.get(3)?);
-        Ok((r.get(0)?, main_artist(&a), is_party(&a, &ti, &al)))
+        Ok((r.get(0)?, main_artist(&a), is_party(&a, &ti, &al), song_key(&a, &ti)))
     });
     let by_name: HashSet<i64> = tracks.iter().filter(|t| t.2).map(|t| t.0).collect();
-    // every playlist of this user (own and imported) as (name, its songs on the server, its party songs by name)
-    let mut lists: HashMap<String, (String, Vec<i64>, u32)> = HashMap::new();
+    // every playlist of this user (own and imported) as (name, its songs on the server, its party songs by name, all its songs)
+    let mut lists: HashMap<String, (String, Vec<i64>, u32, u32)> = HashMap::new();
     for (pid, name, tid) in rows_or_log(db, "SELECT p.id, p.name, pt.track_id FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id = p.id WHERE p.user_id = ?", [user_id], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
     }) {
-        let e = lists.entry(format!("p{pid}")).or_insert_with(|| (name, Vec::new(), 0));
+        let e = lists.entry(format!("p{pid}")).or_insert_with(|| (name, Vec::new(), 0, 0));
         e.1.push(tid);
         e.2 += u32::from(by_name.contains(&tid));
+        e.3 += 1;
     }
-    let keys: HashMap<String, i64> = rows_or_log(db, "SELECT id, COALESCE(NULLIF(artist,''), album_artist), title FROM tracks", [], |r| Ok((song_key(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?), r.get::<_, i64>(0)?)))
-        .into_iter()
-        .collect();
+    // the same song can be on the server more than once (album + best-of): all copies
+    let mut keys: HashMap<&str, Vec<i64>> = HashMap::new();
+    for (id, _, _, k) in &tracks {
+        keys.entry(k.as_str()).or_default().push(*id);
+    }
     for (iid, name, a, ti, al, tid) in rows_or_log(
         db,
         "SELECT i.id, i.name, it.artist, it.title, it.album, it.track_id FROM imports i JOIN import_items it ON it.import_id = i.id WHERE i.user_id = ? LIMIT 20000",
         [user_id],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<i64>>(5)?)),
     ) {
-        let e = lists.entry(format!("i{iid}")).or_insert_with(|| (name, Vec::new(), 0));
+        let e = lists.entry(format!("i{iid}")).or_insert_with(|| (name, Vec::new(), 0, 0));
         e.2 += u32::from(is_party(&a, &ti, &al));
-        if let Some(id) = tid.or_else(|| keys.get(&song_key(&a, &ti)).copied()) {
-            e.1.push(id);
+        e.3 += 1;
+        e.1.extend(tid);
+        if let Some(ids) = keys.get(song_key(&a, &ti).as_str()) {
+            e.1.extend(ids.iter().copied());
         }
     }
     // a party playlist: by its name, or because a fair part of it (a quarter, at least three) are party songs.
     // Its songs are downloaded to the server for it, but are no taste of their own.
     let mut party: HashSet<i64> = HashSet::new();
-    for (name, ids, n_party) in lists.values() {
-        if party_playlist(name) || (*n_party >= 3 && *n_party as usize * 4 >= ids.len().max(1)) {
+    // the share is taken of the whole playlist, not of the part that is on the server
+    for (name, ids, n_party, n) in lists.values() {
+        if party_playlist(name) || (*n_party >= 3 && n_party * 4 >= *n) {
             party.extend(ids.iter().copied());
         }
     }
-    for (id, _, by_name) in &tracks {
+    for (id, _, by_name, _) in &tracks {
         if *by_name {
             party.insert(*id);
         }
     }
     // an artist most of whose songs here are party songs (at least two): all of theirs
     let mut per_artist: HashMap<&str, (u32, u32)> = HashMap::new();
-    for (id, a, _) in &tracks {
+    for (id, a, _, _) in &tracks {
         let e = per_artist.entry(a.as_str()).or_default();
         e.1 += 1;
         if party.contains(id) {
             e.0 += 1;
         }
     }
-    for (id, a, _) in &tracks {
+    for (id, a, _, _) in &tracks {
         if !a.is_empty() && per_artist.get(a.as_str()).is_some_and(|(p, all)| *p >= 2 && p * 2 > *all) {
             party.insert(*id);
         }
