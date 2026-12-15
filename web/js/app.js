@@ -10315,3 +10315,90 @@ requestAnimationFrame(rszApply);
 // ---------- focus rings only for the keyboard: a click or tap never leaves a frame ----------
 addEventListener('keydown', (e) => { if (e.key === 'Tab') document.documentElement.classList.add('kbd'); }, true);
 addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
+
+// ---------- sideways rows (settings categories, chips, filters, card rows) on a PC ----------
+// Their scrollbar is hidden, so a mouse could not reach the end: the wheel and a mouse drag scroll them sideways.
+{
+  const hRow = (el) => {
+    for (; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth - el.clientWidth < 2) continue;
+      const cs = getComputedStyle(el);
+      if (cs.overflowX !== 'auto' && cs.overflowX !== 'scroll') continue;
+      // a page that scrolls up and down keeps its normal wheel
+      if (el.scrollHeight - el.clientHeight > 1 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) return null;
+      return el;
+    }
+    return null;
+  };
+  const maxX = (el) => el.scrollWidth - el.clientWidth;
+  // the wheel glides like a normal page scroll; a touchpad that already scrolls sideways stays native
+  let glide = null;
+  addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.defaultPrevented || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    const el = hRow(e.target);
+    if (!el) return;
+    const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
+    const from = glide?.el === el ? glide.to : el.scrollLeft;
+    const to = Math.max(0, Math.min(maxX(el), from + d));
+    if (Math.abs(to - el.scrollLeft) < 1 && Math.abs(to - from) < 1) return; // at the end: the page scrolls on
+    e.preventDefault();
+    if (Math.abs(d) < 40) { glide = null; el.scrollLeft = to; return; } // touchpad: follow the fingers 1:1
+    if (glide?.el === el) { glide.to = to; return; }
+    glide = { el, to };
+    const step = () => {
+      if (!glide || glide.el !== el) return;
+      const left = glide.to - el.scrollLeft;
+      if (Math.abs(left) < 1) { el.scrollLeft = glide.to; glide = null; return; }
+      const before = el.scrollLeft;
+      el.scrollLeft += left * 0.25;
+      if (el.scrollLeft === before) { glide = null; return; } // snapped or blocked
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }, { passive: false });
+  // drag with the mouse like a finger; a real drag never counts as a click
+  let drag = null, eatClick = false;
+  addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest?.('input, textarea, select, [contenteditable], [draggable="true"]')) return;
+    const el = hRow(e.target);
+    if (el) drag = { el, x: e.clientX, left: el.scrollLeft, on: false };
+  }, true);
+  addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!(e.buttons & 1)) { drag = null; return; }
+    const dx = e.clientX - drag.x;
+    if (!drag.on) {
+      if (Math.abs(dx) < 6) return;
+      drag.on = true;
+      glide = null;
+      drag.snap = drag.el.style.scrollSnapType;
+      drag.el.style.scrollSnapType = 'none';
+      document.documentElement.classList.add('hdrag');
+    }
+    drag.el.scrollLeft = drag.left - dx;
+  });
+  const stop = () => {
+    if (!drag) return;
+    if (drag.on) {
+      const { el, snap } = drag;
+      eatClick = true;
+      setTimeout(() => (eatClick = false), 0);
+      document.documentElement.classList.remove('hdrag');
+      el.style.scrollSnapType = snap;
+    }
+    drag = null;
+  };
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+  addEventListener('click', (e) => {
+    if (!eatClick) return;
+    eatClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  // pictures and links inside a row must not start the browser's own drag instead
+  addEventListener('dragstart', (e) => {
+    if (e.target.closest?.('[draggable="true"]')) return;
+    if (hRow(e.target)) e.preventDefault();
+  }, true);
+}
