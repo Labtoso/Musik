@@ -10333,33 +10333,23 @@ addEventListener('pointerdown', () => document.documentElement.classList.remove(
     return null;
   };
   const maxX = (el) => el.scrollWidth - el.clientWidth;
-  const snaps = (el) => getComputedStyle(el).scrollSnapType.startsWith('x') || getComputedStyle(el).scrollSnapType.startsWith('both');
-  // only a real mouse wheel (lines, or 120 notches); a touchpad keeps scrolling the page as before
-  const mouseWheel = (e) => e.deltaMode !== 0 || (e.wheelDeltaY && Math.abs(e.wheelDeltaY) % 120 === 0);
+  // only a mouse wheel (lines, 120 notches, or a big straight step); a touchpad keeps scrolling the page as before
+  const mouseWheel = (e) => e.deltaMode !== 0 || (e.wheelDeltaY && Math.abs(e.wheelDeltaY) % 120 === 0) || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50);
+  // the browser's own smooth scroll glides to one target; quick wheel turns add up instead of stuttering
   let glide = null;
   addEventListener('wheel', (e) => {
     if (e.ctrlKey || e.defaultPrevented || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || !mouseWheel(e)) return;
     const el = hRow(e.target);
     if (!el) return;
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
-    const from = glide?.el === el ? glide.to : el.scrollLeft;
-    const to = Math.max(0, Math.min(maxX(el), from + d));
-    if (Math.abs(to - el.scrollLeft) < 1 && Math.abs(to - from) < 1) return; // at the end: the page scrolls on
+    const now = performance.now();
+    if (!glide || glide.el !== el || now - glide.t > 700) glide = { el, to: el.scrollLeft }; // a smooth scroll is long over by then
+    const to = Math.max(0, Math.min(maxX(el), glide.to + d));
+    if (Math.abs(to - glide.to) < 1 && Math.abs(to - el.scrollLeft) < 1) return; // at the end: the page scrolls on
     e.preventDefault();
-    // rows that snap to cards: let the browser glide and snap
-    if (snaps(el)) { glide = null; el.scrollBy({ left: d, behavior: 'smooth' }); return; }
-    if (glide?.el === el) { glide.to = to; return; }
-    glide = { el, to };
-    const step = () => {
-      if (!glide || glide.el !== el) return;
-      const left = glide.to - el.scrollLeft;
-      if (Math.abs(left) < 1) { el.scrollLeft = glide.to; glide = null; return; }
-      const before = el.scrollLeft;
-      el.scrollLeft += left * 0.25;
-      if (el.scrollLeft === before) { glide = null; return; } // blocked
-      requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+    glide.to = to;
+    glide.t = now;
+    el.scrollTo({ left: to, behavior: 'smooth' });
   }, { passive: false });
   // drag with the mouse like a finger; a real drag never counts as a click
   let drag = null, eatClick = false;
@@ -10409,4 +10399,19 @@ addEventListener('pointerdown', () => document.documentElement.classList.remove(
     if (e.target.closest?.('[draggable="true"]')) return;
     if (hRow(e.target)) e.preventDefault();
   }, true);
+  // chip rows fade out at the edge that still has more, instead of a hard cut through a button
+  const FADE = '.setnav, .tabs, .smode, .sfilters, .sortrow, .relchips, .chips';
+  const fade = (el) => {
+    const m = maxX(el);
+    el.classList.toggle('hfade', m > 1);
+    el.style.setProperty('--fl', el.scrollLeft > 1 ? '36px' : '0px');
+    el.style.setProperty('--fr', m - el.scrollLeft > 1 ? '36px' : '0px');
+  };
+  addEventListener('scroll', (e) => e.target.nodeType === 1 && e.target.matches?.(FADE) && fade(e.target), { capture: true, passive: true });
+  let fq = 0;
+  const fadeAll = () => { if (!fq) fq = requestAnimationFrame(() => { fq = 0; document.querySelectorAll(FADE).forEach(fade); }); };
+  new MutationObserver(fadeAll).observe(document.body, { childList: true, subtree: true });
+  addEventListener('resize', fadeAll);
+  addEventListener('pointerover', (e) => { const r = e.target.closest?.(FADE); if (r) fade(r); }, { passive: true });
+  fadeAll();
 }

@@ -292,10 +292,12 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 }
 .settings.open { opacity: 1; transform: none; pointer-events: auto; }
 .set-top { width: 100%; max-width: 860px; margin: 0 auto; padding: 14px 24px 0; display: grid; gap: 12px; }
+/* the divider under the categories sits on the box around them, so the fading chip row does not fade it too */
+#settings > .set-top { background: linear-gradient(var(--line), var(--line)) bottom / 100% 1px no-repeat content-box; }
 .set-head { display: flex; align-items: center; gap: 10px; }
 .set-head h2 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
 .set-search { margin: 0; max-width: none; }
-.setnav { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 12px; border-bottom: 1px solid var(--line); transition: opacity 0.15s; }
+.setnav { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 0 12px; margin-top: -4px; transition: opacity 0.15s; }
 .setnav::-webkit-scrollbar { display: none; }
 .setnav.dim { opacity: 0.35; pointer-events: none; }
 .setnav button { flex: none; height: 32px; padding: 0 14px; border-radius: calc(16px * var(--rk, 1)); background: var(--surface); font-weight: 600; font-size: 13.5px; color: var(--muted); }
@@ -2467,3 +2469,5 @@ body.display-mode #elsewhere { display: none; }
 .wr-qt-c b { position: relative; font-family: 'Streyn Wide', system-ui, sans-serif; font-weight: 900; font-size: 13px; color: #a99cff; }
 /* while a sideways row is dragged with the mouse: no text selection, grab cursor everywhere */
 html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+/* sideways chip rows: soft edge where more buttons wait, no hard cut through a button */
+.hfade { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl, 0px), #000 calc(100% - var(--fr, 0px)), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl, 0px), #000 calc(100% - var(--fr, 0px)), transparent 100%); }
