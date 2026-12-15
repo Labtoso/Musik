@@ -6417,7 +6417,7 @@ function toggleFsQueue() {
     if (!el.classList.contains('full')) {
       e.preventDefault();
       if (e.deltaY > 0) setFull(el, true);
-    } else if (e.deltaY < -30 && el.scrollTop <= 0) setFull(el, false);
+    } else if (e.deltaY < -30 && el.scrollTop <= 0) { e.preventDefault(); setFull(el, false); }
   }, { passive: false });
   document.addEventListener('click', (e) => {
     const el = sheet(e.target);
@@ -10315,3 +10315,98 @@ requestAnimationFrame(rszApply);
 // ---------- focus rings only for the keyboard: a click or tap never leaves a frame ----------
 addEventListener('keydown', (e) => { if (e.key === 'Tab') document.documentElement.classList.add('kbd'); }, true);
 addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
+
+// ---------- sideways rows (settings categories, chips, filters, card rows) on a PC ----------
+// Their scrollbar is hidden, so a mouse could not reach the end: the wheel and a mouse drag scroll them sideways.
+{
+  const hRow = (el) => {
+    for (; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth - el.clientWidth < 2) continue;
+      const cs = getComputedStyle(el);
+      if (cs.overflowX !== 'auto' && cs.overflowX !== 'scroll') continue;
+      // a page that really scrolls up and down keeps its normal wheel (a few px of glow overflow do not count)
+      if (el.scrollHeight - el.clientHeight > 8 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) return null;
+      // rows with a visible scrollbar can already be used with the mouse
+      if (el.offsetHeight - el.clientHeight - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth) > 1) return null;
+      return el;
+    }
+    return null;
+  };
+  const maxX = (el) => el.scrollWidth - el.clientWidth;
+  const snaps = (el) => getComputedStyle(el).scrollSnapType.startsWith('x') || getComputedStyle(el).scrollSnapType.startsWith('both');
+  // only a real mouse wheel (lines, or 120 notches); a touchpad keeps scrolling the page as before
+  const mouseWheel = (e) => e.deltaMode !== 0 || (e.wheelDeltaY && Math.abs(e.wheelDeltaY) % 120 === 0);
+  let glide = null;
+  addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.defaultPrevented || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || !mouseWheel(e)) return;
+    const el = hRow(e.target);
+    if (!el) return;
+    const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
+    const from = glide?.el === el ? glide.to : el.scrollLeft;
+    const to = Math.max(0, Math.min(maxX(el), from + d));
+    if (Math.abs(to - el.scrollLeft) < 1 && Math.abs(to - from) < 1) return; // at the end: the page scrolls on
+    e.preventDefault();
+    // rows that snap to cards: let the browser glide and snap
+    if (snaps(el)) { glide = null; el.scrollBy({ left: d, behavior: 'smooth' }); return; }
+    if (glide?.el === el) { glide.to = to; return; }
+    glide = { el, to };
+    const step = () => {
+      if (!glide || glide.el !== el) return;
+      const left = glide.to - el.scrollLeft;
+      if (Math.abs(left) < 1) { el.scrollLeft = glide.to; glide = null; return; }
+      const before = el.scrollLeft;
+      el.scrollLeft += left * 0.25;
+      if (el.scrollLeft === before) { glide = null; return; } // blocked
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }, { passive: false });
+  // drag with the mouse like a finger; a real drag never counts as a click
+  let drag = null, eatClick = false;
+  const end = (wasDrag) => {
+    if (!drag) return;
+    if (drag.on) {
+      if (wasDrag) {
+        eatClick = true;
+        setTimeout(() => (eatClick = false), 0);
+      }
+      document.documentElement.classList.remove('hdrag');
+      drag.el.style.scrollSnapType = drag.snap;
+    }
+    drag = null;
+  };
+  addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest?.('input, textarea, select, [contenteditable], [draggable="true"]')) return;
+    const el = hRow(e.target);
+    if (el) drag = { el, x: e.clientX, left: el.scrollLeft, on: false };
+  }, true);
+  addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!(e.buttons & 1)) return end(false); // released outside the window
+    const dx = e.clientX - drag.x;
+    if (!drag.on) {
+      if (Math.abs(dx) < 6) return;
+      drag.on = true;
+      glide = null;
+      drag.snap = drag.el.style.scrollSnapType;
+      drag.el.style.scrollSnapType = 'none';
+      document.documentElement.classList.add('hdrag');
+      getSelection()?.removeAllRanges();
+    }
+    drag.el.scrollLeft = drag.left - dx;
+  });
+  addEventListener('pointerup', () => end(true));
+  addEventListener('pointercancel', () => end(false));
+  addEventListener('blur', () => end(false));
+  addEventListener('click', (e) => {
+    if (!eatClick) return;
+    eatClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  // pictures and links inside a row must not start the browser's own drag instead
+  addEventListener('dragstart', (e) => {
+    if (e.target.closest?.('[draggable="true"]')) return;
+    if (hRow(e.target)) e.preventDefault();
+  }, true);
+}

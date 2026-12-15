@@ -2465,3 +2465,5 @@ body.display-mode #elsewhere { display: none; }
 .wr-qt-c { display: grid; place-items: center; background: #121212; overflow: hidden; position: relative; }
 .wr-qt-c::before { content: ''; position: absolute; inset: -30%; filter: blur(4px); background: repeating-radial-gradient(ellipse 60% 100% at 50% 0%, #121212 0 10%, #3b2fc9 14%, #8f7bff 18%, #b6ea4f 22%, #8f7bff 26%, #121212 32%); }
 .wr-qt-c b { position: relative; font-family: 'Streyn Wide', system-ui, sans-serif; font-weight: 900; font-size: 13px; color: #a99cff; }
+/* while a sideways row is dragged with the mouse: no text selection, grab cursor everywhere */
+html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
