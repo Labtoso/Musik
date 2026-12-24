@@ -61,6 +61,8 @@ final class Player: NSObject {
     /// One more try for a song that failed (a dropped connection), then it is skipped.
     private var retried = false
     private var failGen = 0
+    /// The item a failure was already handled for (KVO and the notification both report it).
+    private weak var failedItem: AVPlayerItem?
     private var ended = false
     private var spotSaved: CFTimeInterval = 0
     /// Interruption (call, other app) while playing: carries on afterwards if the setting allows.
@@ -75,8 +77,9 @@ final class Player: NSObject {
         setOptions(Store.playOptions)
         bind(cur)
         let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(itemEnded(_:)), name: .AVPlayerItemDidPlayToEndTime, object: nil)
-        nc.addObserver(self, selector: #selector(itemFailed(_:)), name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
+        // AVFoundation may post these on any thread: the player only ever changes on the main thread
+        _ = nc.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in self?.itemEnded(n) }
+        _ = nc.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] n in self?.itemFailed(n) }
         nc.addObserver(self, selector: #selector(interruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         remoteCommands()
@@ -114,7 +117,8 @@ final class Player: NSObject {
         let a = min(max(0, at), items.count)
         items.insert(contentsOf: list, at: a)
         if a <= index { index += list.count }
-        dropSpare()
+        // songs added further down (autoplay) keep the song loaded ahead
+        if a <= index + 1 { dropSpare() } else if spareIndex >= a { spareIndex += list.count }
     }
 
     func remove(_ i: Int) {
@@ -134,6 +138,7 @@ final class Player: NSObject {
                 ended = true
                 playWhenReady = false
                 sendIndex("end")
+                lastPlaying = false
                 emit?(["type": "playing", "playing": false])
             }
         }
@@ -157,7 +162,7 @@ final class Player: NSObject {
 
     func play() {
         guard !items.isEmpty else { return }
-        if ended || cur.currentItem == nil {
+        if ended || cur.currentItem == nil || cur.currentItem?.status == .failed {
             // at the end of the list: from the start again, like the Android player
             load(ended ? 0 : max(0, index), at: 0, play: true)
             sendIndex("user")
@@ -183,8 +188,10 @@ final class Player: NSObject {
         endFade()
         let t = CMTime(seconds: max(0, ms / 1000), preferredTimescale: 1000)
         cur.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            self?.sendTime()
-            self?.nowPlaying()
+            DispatchQueue.main.async {
+                self?.sendTime()
+                self?.nowPlaying()
+            }
         }
     }
 
@@ -219,6 +226,13 @@ final class Player: NSObject {
         let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
         crossfade = (o["crossfade"] as? NSNumber)?.doubleValue ?? 0
         if crossfade <= 0 { endFade() }
+    }
+
+    /// Back in the foreground: where the song stands now (time events wait while the app is in the background).
+    func refresh() {
+        guard items.indices.contains(index) else { return }
+        emit?(["type": "playing", "playing": cur.timeControlStatus == .playing])
+        sendTime()
     }
 
     /// The page (re)loaded: what the player holds, then "ready".
@@ -332,19 +346,23 @@ final class Player: NSObject {
         spareIndex = n
     }
 
-    @objc private func itemEnded(_ n: Notification) {
+    private func itemEnded(_ n: Notification) {
         guard let item = n.object as? AVPlayerItem else { return }
-        if item === tail?.currentItem {
-            endFade()
+        if let t = tail, item === t.currentItem {
+            // the old song ended before the fade did: the new one keeps rising to full volume
+            t.pause()
+            t.replaceCurrentItem(with: nil)
+            tail = nil
             return
         }
         guard item === cur.currentItem else { return }
         if repeatMode == "one" {
             cur.seek(to: .zero) { [weak self] _ in
-                guard let self else { return }
-                self.cur.play()
-                self.sendIndex("repeat")
-                self.sendTime()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.cur.play()
+                    self.sendIndex("repeat")
+                }
             }
             return
         }
@@ -356,18 +374,23 @@ final class Player: NSObject {
             ended = true
             playWhenReady = false
             sendIndex("end")
+            lastPlaying = false
             emit?(["type": "playing", "playing": false])
             nowPlaying()
         }
     }
 
-    @objc private func itemFailed(_ n: Notification) {
+    private func itemFailed(_ n: Notification) {
         guard let item = n.object as? AVPlayerItem, item === cur.currentItem else { return }
         fail()
     }
 
     /// The song can't be played: one more try (a dropped connection), then the next song.
     private func fail() {
+        if let item = cur.currentItem {
+            if item === failedItem { return }
+            failedItem = item
+        }
         let gen = failGen
         let t = items.indices.contains(index) ? items[index] : nil
         if !retried, let t, t.url != nil {
@@ -375,6 +398,8 @@ final class Player: NSObject {
             let pos = cur.currentTime().seconds
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self, gen == self.failGen else { return }
+                // the new try counts on its own: a skip planned for the old item no longer applies
+                self.failGen += 1
                 self.cur.replaceCurrentItem(with: self.makeItem(t))
                 if pos.isFinite && pos > 1 { self.cur.seek(to: CMTime(seconds: pos, preferredTimescale: 1000)) }
                 self.bindItem()
@@ -385,7 +410,8 @@ final class Player: NSObject {
         emit?(["type": "error", "message": "ERROR_CODE_IO_UNSPECIFIED"])
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, gen == self.failGen else { return }
-            if let n = self.nextIndex(), n != self.index {
+            let n = self.nextIndex() ?? (self.index + 1 < self.items.count ? self.index + 1 : nil)
+            if let n, n != self.index {
                 self.load(n, at: 0, play: self.playWhenReady)
                 self.sendIndex("user")
             }
@@ -448,7 +474,7 @@ final class Player: NSObject {
     }
 
     private func bindItem() {
-        itemObs = cur.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
+        itemObs = cur.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, item === self.cur.currentItem else { return }
                 if item.status == .failed { self.fail() }
@@ -517,21 +543,21 @@ final class Player: NSObject {
 
     private func remoteCommands() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
-        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+        _ = c.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
+        _ = c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        _ = c.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
             self.cur.timeControlStatus == .paused ? self.play() : self.pause()
             return .success
         }
-        c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
-        c.previousTrackCommand.addTarget { [weak self] _ in
+        _ = c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
+        _ = c.previousTrackCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
             // like other players: back to the start first, the song before only in its first seconds
             if self.cur.currentTime().seconds > 3 { self.seek(0) } else { self.prev() }
             return .success
         }
-        c.changePlaybackPositionCommand.addTarget { [weak self] e in
+        _ = c.changePlaybackPositionCommand.addTarget { [weak self] e in
             guard let self, let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             self.seek(e.positionTime * 1000)
             return .success
@@ -630,7 +656,7 @@ final class Player: NSObject {
 
     /// Where the sound goes right now, in the form the page knows from Android.
     static func devices() -> [[String: Any]] {
-        AVAudioSession.sharedInstance().currentRoute.outputs.enumerated().map { i, o in
+        AVAudioSession.sharedInstance().currentRoute.outputs.enumerated().map { (i, o) -> [String: Any] in
             let kind: String
             switch o.portType {
             case .builtInSpeaker, .builtInReceiver: kind = "phone"

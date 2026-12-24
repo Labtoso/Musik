@@ -14,6 +14,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// The last time an address was picked (a failure right after it shows the connect page instead of looping).
     private var lastOpen: Date?
     private var firstOpen = true
+    private var lanRetried = false
     /// Raised by every choice of a page: a probe started before it does not navigate any more.
     private var selection = 0
     private let routePicker = AVRoutePickerView(frame: .zero)
@@ -42,7 +43,9 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         web.uiDelegate = self
         root.addSubview(web)
 
-        routePicker.isHidden = true
+        // the system's output picker: tiny and see-through, but on screen so it can open its menu
+        routePicker.alpha = 0.02
+        routePicker.isUserInteractionEnabled = false
         root.addSubview(routePicker)
 
         // swipe from the left edge: back, like the Android back gesture
@@ -58,6 +61,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         nc.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         nc.addObserver(self, selector: #selector(devicesChanged), name: Player.devicesChanged, object: nil)
+        nc.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
         if Store.server == nil { showConnect("") } else { openBest() }
     }
 
@@ -70,6 +74,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         let wide = b.width - s.left - s.right >= 900
         let f = wide ? b.inset(by: s) : CGRect(x: s.left, y: 0, width: b.width - s.left - s.right, height: b.height)
         if web.frame != f { web.frame = f }
+        routePicker.frame = CGRect(x: b.midX, y: b.maxY - s.bottom - 60, width: 1, height: 1)
         pushSafeArea()
     }
 
@@ -116,21 +121,22 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         ]
     }
 
-    /// The bridge with fresh values, for the next page.
-    private func refreshScript() {
+    /// The bridge with fresh values, for the next page; another site gets none of it.
+    private func refreshScript(for target: URL?) {
         let ucc = web.configuration.userContentController
         ucc.removeAllUserScripts()
+        guard isTrusted(target) else { return }
         ucc.addUserScript(WKUserScript(source: Bridge.script(state: state()), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     private func load(_ u: URL) {
-        refreshScript()
+        refreshScript(for: u)
         web.load(URLRequest(url: u))
     }
 
     private func loadFile(_ name: String, query: [URLQueryItem] = []) {
         guard let f = Bundle.main.url(forResource: name, withExtension: "html") else { return }
-        refreshScript()
+        refreshScript(for: f)
         var c = URLComponents(url: f, resolvingAgainstBaseURL: false)
         if !query.isEmpty { c?.queryItems = query }
         web.loadFileURL(c?.url ?? f, allowingReadAccessTo: Bundle.main.bundleURL)
@@ -171,7 +177,17 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                     self.load(u)
                 } else if pending == 0 {
                     done = true
-                    self.showConnect("offline")
+                    if first && !self.lanRetried {
+                        // the very first start: iOS asks for local network access meanwhile and the first try fails
+                        self.lanRetried = true
+                        self.lastOpen = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                            guard let self, gen == self.selection else { return }
+                            self.openBest()
+                        }
+                    } else {
+                        self.showConnect("offline")
+                    }
                 }
             }
         }
@@ -194,7 +210,8 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                     st = "notmusik"
                 }
             }
-            DispatchQueue.main.async { done(st, rem) }
+            let state = st, remote = rem
+            DispatchQueue.main.async { done(state, remote) }
         }.resume()
     }
 
@@ -205,8 +222,8 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         let scheme = u.scheme?.lowercased() ?? ""
         let main = action.targetFrame?.isMainFrame ?? true
         if !["http", "https", "file", "about", "blob", "data"].contains(scheme) {
-            // spotify:, mailto:, … belong to their apps
-            if main { UIApplication.shared.open(u) }
+            // spotify:, mailto:, … belong to their apps, opened only by a tap on Streyn's own pages
+            if main && action.navigationType == .linkActivated && isTrusted(webView.url) { UIApplication.shared.open(u) }
             return decisionHandler(.cancel)
         }
         guard main else { return decisionHandler(.allow) }
@@ -224,8 +241,17 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                 return decisionHandler(.cancel)
             }
         }
-        // a reload or a link inside the app: the bridge with fresh values
-        if u != webView.url { refreshScript() }
+        // every page (also a reload, e.g. after a language switch): the bridge with fresh values
+        refreshScript(for: u)
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        // a file the page can't show (an export, a download link): Safari takes it, the app stays where it is
+        if !response.canShowMIMEType, response.isForMainFrame, let u = response.response.url {
+            openOutside(u)
+            return decisionHandler(.cancel)
+        }
         decisionHandler(.allow)
     }
 
@@ -252,8 +278,9 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let e = error as NSError
-        if e.code == NSURLErrorCancelled { return }
-        if let u = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL, u.isFileURL { return }
+        // only a server that can't be reached counts (not a stopped load, a download or a frame WebKit interrupted)
+        guard e.domain == NSURLErrorDomain, e.code != NSURLErrorCancelled else { return }
+        if let u = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL, u.isFileURL || !isTrusted(u) { return }
         openBest()
     }
 
@@ -283,35 +310,56 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     // MARK: - bridge
 
     private func send(_ e: [String: Any]) {
+        // the page sleeps in the background: positions would only pile up, the rest is handed over at once
+        if e["type"] as? String == "time" && UIApplication.shared.applicationState == .background { return }
         guard trusted, let d = try? JSONSerialization.data(withJSONObject: e), let s = String(data: d, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.__musikNative && window.__musikNative(\(s))")
     }
 
     private func setState(_ k: String, _ v: Any) {
-        guard let d = try? JSONSerialization.data(withJSONObject: [v]), let s = String(data: d, encoding: .utf8) else { return }
+        guard trusted, let d = try? JSONSerialization.data(withJSONObject: [v]), let s = String(data: d, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.__streynState && window.__streynState('\(k)', \(s)[0])")
     }
 
+    @objc private func foreground() {
+        player.refresh()
+        devicesChanged()
+    }
+
     @objc private func devicesChanged() {
+        guard trusted else { return }
         setState("devices", Player.devices())
         setState("latency", Player.latency())
         web.evaluateJavaScript("window.musikDevices && window.musikDevices()")
     }
 
+    /// The document that sent the message is Streyn's own: judged by its origin, not by the address the
+    /// web view is loading meanwhile (a page that is being left could still send).
+    private func fromOwnPage(_ f: WKFrameInfo) -> Bool {
+        let o = f.securityOrigin
+        if o.protocol == "file" { return f.request.url.map { isTrusted($0) } ?? false }
+        var c = URLComponents()
+        c.scheme = o.protocol
+        c.host = o.host
+        if o.port != 0 { c.port = o.port }
+        return isTrusted(c.url)
+    }
+
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         // only Streyn's own pages, never a frame or another site
-        guard message.frameInfo.isMainFrame, trusted, isTrusted(web.url),
+        guard message.frameInfo.isMainFrame, trusted, fromOwnPage(message.frameInfo),
               let body = message.body as? [String: Any], let c = body["c"] as? String else { return }
         let a = body["a"] as? [Any] ?? []
         func str(_ i: Int) -> String { a.indices.contains(i) ? (a[i] as? String ?? "") : "" }
         func num(_ i: Int) -> Double { a.indices.contains(i) ? ((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
+        func int(_ i: Int) -> Int { let v = num(i); return v.isFinite ? Int(max(-1_000_000, min(1_000_000, v))) : 0 }
         func flag(_ i: Int) -> Bool { a.indices.contains(i) ? ((a[i] as? NSNumber)?.boolValue ?? false) : false }
         switch c {
-        case "setQueue": player.setQueue(str(0), Int(num(1)), num(2), flag(3))
-        case "insert": player.insert(Int(num(0)), str(1))
-        case "remove": player.remove(Int(num(0)))
-        case "move": player.move(Int(num(0)), Int(num(1)))
-        case "jump": player.jump(Int(num(0)))
+        case "setQueue": player.setQueue(str(0), int(1), num(2), flag(3))
+        case "insert": player.insert(int(0), str(1))
+        case "remove": player.remove(int(0))
+        case "move": player.move(int(0), int(1))
+        case "jump": player.jump(int(0))
         case "play": player.play()
         case "pause": player.pause()
         case "seek": player.seek(num(0))
@@ -322,8 +370,12 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         case "setRepeat": player.setRepeat(str(0))
         case "resync": player.announce()
         case "setPlayOptions": player.setOptions(str(0))
-        case "setPlayPref": Store.setPlayPref(str(0), flag(1))
-        case "setLang": Store.lang = str(0)
+        case "setPlayPref":
+            Store.setPlayPref(str(0), flag(1))
+            setState("prefs", Store.playPrefs)
+        case "setLang":
+            Store.lang = str(0)
+            setState("lang", Store.lang)
         case "openOutput":
             // the system's own output picker (AirPlay, Bluetooth, car)
             (routePicker.subviews.first { $0 is UIButton } as? UIButton)?.sendActions(for: .touchUpInside)

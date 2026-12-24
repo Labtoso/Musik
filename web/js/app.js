@@ -7428,7 +7428,7 @@ function devicesHtmlInner() {
     try { list = JSON.parse(A.audioDevices()); } catch {}
     return (
       setRow(t('devOutput'), `<div class="devlist">${list.map((d) => line(DEV_ICON[d.kind] || 'speaker', d.name || t('dev_' + d.kind), d.active, A.setOutput ? `data-pickdev="${esc(String(d.id ?? ''))}"` : '')).join('') || line('phone', t('dev_phone'), true)}</div>`, { hint: t('devOutputHint'), wide: true, keys: 'bluetooth kopfhörer headphones lautsprecher speaker ausgabe output gerät device' }) +
-      setRow(t('devSwitch'), `<div class="stack"><button class="btn" data-devout>${icon('speaker')}${t('devSwitchBtn')}</button><button class="btn" data-devbt>${icon('bluetooth')}${t('devBtSettings')}</button></div>`, { hint: t('devSwitchHint'), keys: 'bluetooth verbinden connect koppeln pair' }) +
+      setRow(t('devSwitch'), `<div class="stack"><button class="btn" data-devout>${icon('speaker')}${t('devSwitchBtn')}</button>${A.openBluetooth ? `<button class="btn" data-devbt>${icon('bluetooth')}${t('devBtSettings')}</button>` : ''}</div>`, { hint: t('devSwitchHint'), keys: 'bluetooth verbinden connect koppeln pair' }) +
       setRow(t('devPause'), sw('devpause', A.getPlayPref('pauseOnDisconnect'), t('devPause')), { hint: t('devPauseHint'), keys: 'bluetooth pause trennen disconnect' }) +
       setRow(t('devResume'), sw('devresume', A.getPlayPref('resumeOnConnect'), t('devResume')), { hint: t('devResumeHint'), keys: 'bluetooth weiter resume verbinden auto' }) +
       setRow(t('devKeepApps'), sw('devkeepapps', A.getPlayPref('keepWithApps'), t('devKeepApps')), { hint: t('devKeepAppsHint'), keys: 'spiel game app pause stopp stop fokus focus weiter keep hintergrund background' }) +

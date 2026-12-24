@@ -604,6 +604,8 @@ fn main() {
         }
         win::clean_leftovers();
     }
+    #[cfg(target_os = "macos")]
+    mac::clean_leftovers();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![connect, saved_server, self_update, open_saved, use_offline, can_offline])
         .setup(|app| {
