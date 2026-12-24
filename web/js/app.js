@@ -485,6 +485,7 @@ function gPureSync() {
   chillSync();
   vizSync();
   miniVizSync();
+  snowSync();
   // the default song columns depend on plain Green: when that flips, refresh the column chips, the kept start page and the page shown
   const pure = gPure();
   if (pure !== lastPure && !Array.isArray(prefs.cols)) {
@@ -494,6 +495,8 @@ function gPureSync() {
     render();
   }
   lastPure = pure;
+  // rows of the theme switched to (or away from) join or leave an open settings search
+  if ($('#settings-body')) filterSettings($('#setq')?.value || '');
 }
 
 // ---------- Liquid Glass: light bends at the rim of a pane ----------
@@ -808,6 +811,22 @@ function applyDyn(tr, force = false) {
   });
 }
 applyPrefs();
+// Settings → Snow: the overlay module is fetched only once it is switched on; not in plain Green (an extra there)
+let snowMod = null;
+function snowSync() {
+  if (!prefs.snow || gPure()) return snowMod?.stop();
+  import('./snow.js').then((m) => {
+    snowMod = m;
+    if (!prefs.snow || gPure()) return;
+    snowCover();
+    m.start();
+  }).catch(() => {});
+}
+/** The snow pauses while the chill room or the big player covers the screen. Called after either opens or closes. */
+function snowCover() {
+  snowMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
+}
+snowSync();
 
 /* Android: the strip behind the status bar takes the colour of what is at the top of the page right now
    (big player, a tinted album or artist header, or the plain background), nothing moves. */
@@ -1357,7 +1376,7 @@ function trackMenu(anchor, tr, ctx = {}) {
     rm,
     !tr.ext && { label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
     { label: t('share'), icon: 'share', run: () => shareTrack(tr) },
-    tr.ext?.url && { label: t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
+    tr.ext?.url && { label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
     '-',
     ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
     tr.album && !tr.ext && {
@@ -2808,7 +2827,7 @@ views.search = async (params) => {
   state.sfilter = 'all';
   const mode = searchMode();
   return `${pageHead(t('search'))}<div class="searchbar">${icon('search')}<input id="q" type="search" placeholder="${t('searchPlaceholder_' + mode)}" value="${esc(q)}" autocomplete="off"></div>
-    <div class="smode" role="tablist">${SMODES.map((m) => `<button class="${m === mode ? 'on' : ''}" data-smode="${m}">${m === 'all' ? '' : srcBadge(m === 'spotify' ? 'spotify' : 'ytmusic')}${t('smode_' + m)}</button>`).join('')}</div><div id="results"></div>`;
+    <div class="smode" role="tablist">${SMODES.map((m) => `<button class="${m === mode ? 'on' : ''}" data-smode="${m}">${t('smode_' + m)}</button>`).join('')}</div><div id="results"></div>`;
 };
 /** Where search looks: everything, only Spotify, or only YouTube Music. */
 const SMODES = ['all', 'spotify', 'ytmusic'];
@@ -4378,6 +4397,7 @@ async function offlineHtml() {
 async function redrawOffline() {
   const c = $('#set-offline');
   if (c) c.outerHTML = setCard('offline', 'download', t('offTitle'), await offlineHtml());
+  if (c) filterSettings($('#setq')?.value || '');
 }
 // an invitation link lands here once the user is signed in
 views.join = async (params, token) => {
@@ -5674,7 +5694,9 @@ async function render() {
     clearTimeout(searchTimer);
     srDone('searching');
   }
-  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
+  const fresh = state.route !== state.prevRoute;
+  if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
+  const placeholderAt = performance.now();
   state.prevRoute = state.route;
   if (state.route !== 'wrapped') closeWrapped();
   try {
@@ -5695,6 +5717,9 @@ async function render() {
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
     main.innerHTML = html;
+    // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
+    // loader that was on screen (from it to an empty page and back would flash)
+    main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
     warmSoon(200);
@@ -6126,6 +6151,7 @@ function openFs(open, fromHistory = false, animate = true) {
   if (open) renderTime();
   if (open) fitFsCover();
   if (open) playerMarquees();
+  snowCover();
   vizSync();
   if (!open) $('#fs-queue').classList.remove('open', 'full');
   if (!open) $('#fs-lyrics').classList.remove('open', 'full');
@@ -6146,6 +6172,22 @@ function chillSync() {
   if (!on && chill) closeChill();
 }
 const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '';
+// once the room is likely to open (pointer, focus or touch on the room button): its modules (room.js → Babylon.js →
+// Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click; not on data saver
+let roomPreloaded = false;
+function roomPreload() {
+  if (roomPreloaded || navigator.connection?.saveData || !prefs.chill || gPure()) return;
+  roomPreloaded = true;
+  const add = (u) => { const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = new URL(u, import.meta.url).href; document.head.appendChild(l); };
+  add('./room.js');
+  add('../vendor/babylon/babylon.js');
+  // the chunks Babylon imports right away (written next to the build; missing after a rebuild, then they load on the click)
+  fetch(new URL('../vendor/babylon/preload.json', import.meta.url)).then((r) => (r.ok ? r.json() : [])).then((l) => l.forEach((c) => add('../vendor/babylon/' + c))).catch(() => {});
+}
+const roomHint = (e) => { if (!roomPreloaded && e.target.closest?.('#fs-chill')) roomPreload(); };
+document.addEventListener('pointerover', roomHint, { passive: true });
+document.addEventListener('touchstart', roomHint, { passive: true });
+document.addEventListener('focusin', roomHint);
 function chillShow(m) {
   if (!chill || !m) return;
   chill.last = m;
@@ -6154,6 +6196,7 @@ function chillShow(m) {
   // phone like Spotify: every artist on its own link, long lines run in a loop; desktop stays as it is
   if (matchMedia('(max-width: 899px)').matches && m.links) ar.innerHTML = m.links; else ar.textContent = m.artist;
   chill.el.querySelector('.ch-cover').innerHTML = m.src ? `<img src="${esc(m.src)}" alt="">` : '';
+  chill.room?.setSong?.({ title: m.title, artist: m.artist, cover: m.src });
   requestAnimationFrame(() => { spotMarquee(ti); spotMarquee(ar); });
 }
 addEventListener('resize', () => chill?.last && chillShow(chill.last));
@@ -6167,12 +6210,13 @@ function chillDecor() {
   const cur = player.current;
   chill?.room?.setDecor(urls.length ? urls : [chillCover()], urls.length ? names : cur ? [{ artist: artistName(cur), title: cur.title || '' }] : null);
 }
+const chillNow = (tr) => ({ id: tr.id, title: tr.title || '', artist: artistName(tr), links: artistLinks(tr), src: chillCover() });
 function chillMeta() {
   if (!chill) return;
   const tr = player.current;
   chill.el.querySelector('[data-chill="toggle"]').innerHTML = icon(player.playing || chill.hold != null ? 'pause' : 'play');
   if (!tr) return;
-  const m = { id: tr.id, title: tr.title || '', artist: artistName(tr), links: artistLinks(tr), src: chillCover() };
+  const m = chillNow(tr);
   if (!chill.room) { chill.first = m; chill.id = m.id; chillShow(m); return; }
   chillDecor();
   // a new song: the record change runs completely, the title switches once the new record spins
@@ -6201,6 +6245,7 @@ async function openChill() {
     <div class="ch-ctl"><button class="icon-btn" data-chill="prev">${icon('prev')}</button><button class="icon-btn ch-play" data-chill="toggle"></button><button class="icon-btn" data-chill="next">${icon('next')}</button></div></div></div>`;
   document.body.appendChild(el);
   chill = { el, room: null, hide: 0, lock: null, meta: [], id: player.current.id };
+  snowCover();
   const room = chill; // this room, taken before any await
   const pinSync = () => { const on = !!prefs.chillPin; el.classList.toggle('pinned', on); const b = el.querySelector('.ch-pin'); b.innerHTML = icon('pin'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
   pinSync();
@@ -6226,27 +6271,66 @@ async function openChill() {
   history.pushState({ chill: 1 }, '');
   try { await el.requestFullscreen?.({ navigationUI: 'hide' }); } catch {}
   if (chill === room) chillAwake(true);
+  // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
+  if (chill === room) player.startViz();
+  if (chill === room) room.tick = setInterval(() => {
+    const r = chill?.room;
+    if (!r || document.hidden) return;
+    r.setAccent(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff');
+    r.setPlaying?.(player.playing || player.buffering || chill.hold != null);
+    r.setProgress?.(player.position, player.duration || player.current?.duration || 0);
+  }, 100);
+  await chillBuild(room);
+}
+/** Builds the 3D room into the open chill screen `room` (again after a lost graphics context). The build runs in steps
+ *  and keeps the loader until it is done; closing meanwhile aborts it and frees what was built. */
+async function chillBuild(room) {
+  const el = room.el;
+  room.ac?.abort();
+  const ac = (room.ac = new AbortController());
   try {
     const { createTurntable } = await import('./room.js');
-    if (!chill || chill.el !== el) return;
+    if (chill !== room || ac.signal.aborted) return;
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
-    chill.meta = [chill.first];
-    chill.room = createTurntable(el.querySelector('canvas'), { accent, tracks: [{ cover: chill.first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+    let first = room.last || room.first;
+    room.meta = [first];
+    const r = await createTurntable(el.querySelector('canvas'), {
+      accent, tracks: [{ cover: first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
+      bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      signal: ac.signal, onLost: (restored) => chillLost(room, restored),
+    });
+    if (!r) return;
+    if (chill !== room || ac.signal.aborted) return r.dispose();
+    room.room = r;
+    // the song changed while the room was built (it plays already): its record goes on before the first frame instead of
+    // the one the build started with, so the room never stays on the old song (the build waits for its shaders first)
+    const now = player.current;
+    if (now && now.id !== first?.id) {
+      const m = chillNow(now);
+      if (m.src) { r.setCover(m.src, 0); room.meta[0] = first = m; }
+    }
+    if (first) r.setSong?.({ title: first.title, artist: first.artist, cover: first.src });
+    // what the room shows; a song that differs (no cover yet above) goes through next() in chillMeta like any change
+    room.id = first?.id ?? room.id;
     chillMeta();
+    chillDecor();
     el.classList.add('ready');
-    // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
-    player.startViz();
-    chill.tick = setInterval(() => {
-      const r = chill?.room;
-      if (!r) return;
-      r.setAccent(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || accent);
-      r.setPlaying?.(player.playing || player.buffering || chill.hold != null);
-    }, 100);
   } catch (err) {
     console.warn('chill', err);
+    if (chill !== room) return;
     toast(t('error'));
     closeChill();
   }
+}
+/** The graphics context of the room was lost (the room has freed itself): back → build it again on a new canvas, else close. */
+function chillLost(room, restored) {
+  if (chill !== room) return;
+  room.room = null;
+  chillRelease(); // a song waiting for its record plays now
+  if (!restored) { toast(t('chillLost')); closeChill(); return; }
+  room.el.classList.remove('ready');
+  room.el.querySelector('canvas').replaceWith(document.createElement('canvas'));
+  chillBuild(room);
 }
 function closeChill(fromHistory) {
   const c = chill;
@@ -6254,6 +6338,8 @@ function closeChill(fromHistory) {
   chillRelease();
   if (!viz?.running && !miniViz?.running) player.stopViz();
   chill = null;
+  c.ac?.abort();
+  snowCover();
   clearInterval(c.tick); clearTimeout(c.hide);
   chillAwake(false, c);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -7305,35 +7391,170 @@ document.addEventListener('contextmenu', (e) => {
 }
 
 // ---------- settings panel ----------
+/** Words typed in the search, lower case and without accents, so "schnee" and "Schnée" match the same. */
+const setFold = (x) => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Folded text (setFold) with, for every folded character, where it came from in the original, so a match found in
+ *  the folded text ("uber") can be marked in the original ("über"). */
+function setFoldMap(s) {
+  let f = '';
+  const at = [];
+  for (let i = 0; i < s.length; ) {
+    const ch = String.fromCodePoint(s.codePointAt(i));
+    const x = setFold(ch);
+    for (let k = 0; k < x.length; k++) at.push(i);
+    f += x;
+    i += ch.length;
+  }
+  return { f, at };
+}
+/** Mark every typed word (folded, see setFold) in the visible text of a row (label, hint, group and card titles). */
+function setMark(el, words) {
+  if (!el || !words.length) return;
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('button, a, select, input, mark, .sr-ctl') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const hits = [];
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const s = n.nodeValue, { f, at } = setFoldMap(s);
+    // every match of every word, as ranges of the original text, overlapping ones merged
+    const rs = [];
+    for (const w of words) for (let i = f.indexOf(w); i >= 0; i = f.indexOf(w, i + 1)) {
+      const last = at[i + w.length - 1];
+      rs.push([at[i], last + String.fromCodePoint(s.codePointAt(last)).length]);
+    }
+    if (!rs.length) continue;
+    rs.sort((x, y) => x[0] - y[0]);
+    const merged = [rs[0]];
+    for (const r of rs.slice(1)) { const m = merged[merged.length - 1]; if (r[0] <= m[1]) m[1] = Math.max(m[1], r[1]); else merged.push(r); }
+    hits.push([n, merged]);
+  }
+  for (const [n, rs] of hits) {
+    const s = n.nodeValue, f = document.createDocumentFragment();
+    let pos = 0;
+    for (const [a, b] of rs) {
+      if (a > pos) f.appendChild(document.createTextNode(s.slice(pos, a)));
+      const m = document.createElement('mark');
+      m.className = 'set-hl';
+      m.textContent = s.slice(a, b);
+      f.appendChild(m);
+      pos = b;
+    }
+    if (pos < s.length) f.appendChild(document.createTextNode(s.slice(pos)));
+    n.replaceWith(f);
+  }
+}
+function setUnmark(box) {
+  box.querySelectorAll('mark.set-hl').forEach((m) => m.replaceWith(m.textContent));
+  box.normalize();
+}
+// a settings row that is not shown whatever the search: another theme's block, or one of Streyn's extras in plain Green
+const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')));
+/** Search: every word has to appear in the row, its hint, its keywords or its category title. */
 function filterSettings(q) {
-  q = q.trim().toLowerCase();
+  q = q.trim();
   const box = $('#settings-body');
   if (!box) return;
+  setUnmark(box);
+  const words = setFold(q).split(/\s+/).filter(Boolean);
   let any = false;
   box.querySelectorAll('.set-card').forEach((c) => {
-    const whole = !q || c.dataset.k.includes(q);
-    let n = 0;
-    c.querySelectorAll('.set-row').forEach((r) => {
-      const hit = whole || r.dataset.k.includes(q) || r.textContent.toLowerCase().includes(q);
-      r.hidden = !hit;
+    const title = setFold(c.dataset.k);
+    let n = 0, shown = 0;
+    const rows = c.querySelectorAll('.set-row');
+    rows.forEach((r) => {
+      // rows of another theme (std-only, green-only, mc-only, wall-only …) stay out even when they match,
+      // and so do Streyn's extras in plain Green (hidden there by .gpure .gx)
+      const off = rowOff(r);
+      if (!off) shown++;
+      const hay = title + ' ' + setFold(r.dataset.k + ' ' + r.querySelector('.sr-text')?.textContent);
+      const hit = !off && (!words.length || words.every((w) => hay.includes(w)));
+      r.hidden = !!words.length && !hit;
       if (hit) n++;
     });
-    c.hidden = !n;
+    // a block or a card without a row to show goes too (search, or plain Green without the extras)
+    c.querySelectorAll('.set-group').forEach((g) => (g.hidden = ![...g.querySelectorAll('.set-row')].some((r) => !r.hidden && !rowOff(r))));
+    c.hidden = words.length ? !n : rows.length > 0 && !shown;
     if (n) any = true;
+    if (words.length && n) setMark(c, words);
+    // no divider above the first row of the card or of a block, counting only what is shown
+    let prev = null;
+    c.querySelectorAll('.set-gh, .set-row').forEach((el) => {
+      el.classList.remove('sr-first');
+      if (el.closest('[hidden]')) return;
+      if (!prev || prev.classList.contains('set-gh')) el.classList.add('sr-first');
+      prev = el;
+    });
   });
   const none = box.querySelector('.set-none');
-  if (none) none.hidden = any;
-  $('#setnav')?.classList.toggle('dim', !!q);
+  if (none) none.hidden = any || !words.length;
+  // while searching the chip row lists only the categories with hits
+  document.querySelectorAll('#setnav [data-setjump]').forEach((b) => (b.hidden = !!document.getElementById(b.dataset.setjump)?.hidden));
+  $('#setnav')?.classList.toggle('searching', !!words.length);
+  if (words.length) box.scrollTop = 0;
 }
 document.addEventListener('input', (e) => {
   if (e.target.id === 'setq') filterSettings(e.target.value);
 });
+document.addEventListener('keydown', (e) => {
+  if (e.target.id !== 'setq' || e.key !== 'Escape' || !e.target.value) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.target.value = '';
+  filterSettings('');
+});
+/** Where a category starts inside the scrolling settings body (independent of offsetParent, which themes change). */
+const setTopOf = (c, body) => c.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+const setSmooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+/** Bring a category to the top of the settings and mark its chip. */
+function setJump(id, behavior = setSmooth()) {
+  const c = document.getElementById(id);
+  const body = $('#settings-body');
+  if (!c || !body) return;
+  setSpyHold = Date.now() + (behavior === 'smooth' ? 700 : 0);
+  body.scrollTo({ top: setTopOf(c, body) - 12, behavior });
+  setNavOn(id);
+}
+function setNavOn(id) {
+  let on = null;
+  document.querySelectorAll('#setnav [data-setjump]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.setjump === id);
+    if (b.dataset.setjump === id) on = b;
+  });
+  if (on) {
+    const nav = on.parentElement;
+    const x = on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2;
+    nav.scrollTo({ left: Math.max(0, x), behavior: setSmooth() });
+  }
+  if (id) setCatKeep(id);
+}
+/** The category shown last is remembered for this session only (a new start opens Settings at the top). */
+const SET_CAT_KEY = 'musik.setCat';
+function setCatKeep(id) {
+  try { sessionStorage.setItem(SET_CAT_KEY, id); } catch {}
+}
+function setCatLast() {
+  try { return sessionStorage.getItem(SET_CAT_KEY) || ''; } catch { return ''; }
+}
+// while scrolling: the chip of the category at the top lights up and is remembered for this session
+let setSpyHold = 0, setSpyRaf = 0;
+function setSpy() {
+  setSpyRaf = 0;
+  const body = $('#settings-body');
+  if (!body || Date.now() < setSpyHold || $('#setq')?.value.trim()) return;
+  const top = body.getBoundingClientRect().top + 40;
+  let cur = null;
+  for (const c of body.querySelectorAll('.set-card:not([hidden])')) {
+    if (c.getBoundingClientRect().top <= top) cur = c;
+    else break;
+  }
+  // at the very end the last short categories cannot reach the top: the last one wins
+  if (body.scrollTop + body.clientHeight >= body.scrollHeight - 4) cur = [...body.querySelectorAll('.set-card:not([hidden])')].pop() || cur;
+  if (cur && !document.querySelector(`#setnav [data-setjump="${cur.id}"].on`)) setNavOn(cur.id);
+}
+document.addEventListener('scroll', (e) => {
+  if (e.target.id === 'settings-body' && !setSpyRaf) setSpyRaf = requestAnimationFrame(setSpy);
+}, true);
 document.addEventListener('click', (e) => {
   const j = e.target.closest('[data-setjump]');
-  if (!j) return;
-  const c = document.getElementById(j.dataset.setjump);
-  c?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  document.querySelectorAll('[data-setjump]').forEach((b) => b.classList.toggle('on', b === j));
+  if (j) setJump(j.dataset.setjump);
 });
 let settingsOpener = null;
 function openSettings(section = '') {
@@ -7345,7 +7566,14 @@ function openSettings(section = '') {
   $('#settings').classList.add('open');
   $('#settings').inert = false;
   $('#scrim').classList.add('show');
-  if (section) Promise.resolve(done).then(() => setTimeout(() => $('#set-' + section)?.scrollIntoView({ block: 'start' }), 50));
+  // a named section wins; otherwise the category from last time
+  const id = section ? 'set-' + section : setCatLast();
+  // older versions kept it in the prefs for good
+  if ('setCat' in prefs) { delete prefs.setCat; savePrefs(); }
+  Promise.resolve(done).then(() => requestAnimationFrame(() => {
+    if (id && document.getElementById(id)) setJump(id, 'auto');
+    else setNavOn($('#settings-body .set-card')?.id);
+  }));
 }
 const openSettingsPage = openSettings;
 // ---------- settings submenus: a page inside settings with its own back arrow (excluded songs) ----------
@@ -7436,7 +7664,11 @@ function devicesHtmlInner() {
     );
   }
   if (outDevices === null) {
-    loadOutputs(false).then(() => $('#set-devices') && ($('#set-devices').outerHTML = setCard('devices', 'bluetooth', t('devices'), devicesHtml())));
+    loadOutputs(false).then(() => {
+      if (!$('#set-devices')) return;
+      $('#set-devices').outerHTML = setCard('devices', 'bluetooth', t('devices'), devicesHtml());
+      filterSettings($('#setq')?.value || '');
+    });
     return setRow(t('devOutput'), `<span class="muted small">…</span>`, { hint: t('devOutputHint') });
   }
   if (!outDevices.length) return setRow(t('devOutput'), `<span class="muted small">${t('devSystem')}</span>`, { hint: t('devNoPick'), keys: 'bluetooth ausgabe output' });
@@ -7448,7 +7680,10 @@ function devicesHtmlInner() {
   );
 }
 const redrawDevices = () => {
-  if ($('#set-devices')) $('#set-devices').outerHTML = setCard('devices', 'bluetooth', t('devices'), devicesHtml());
+  if ($('#set-devices')) {
+    $('#set-devices').outerHTML = setCard('devices', 'bluetooth', t('devices'), devicesHtml());
+    filterSettings($('#setq')?.value || '');
+  }
   paintDevice();
   if ($('.devsheet')) fillDevSheet();
 };
@@ -8403,7 +8638,6 @@ function glyphStatus(g = glyphInfo(), gaveUp = false) {
 /** Settings → Experimental: things that are new and still being tried out. Always there (Wrapped test); Glyph only on Nothing phones. */
 function experimentalCard() {
   return setCard('experimental', 'flask', t('experimental'),
-    `<p class="muted small set-note">${t('experimentalHint')}</p>` +
     glyphRows() +
     setRow(t('wrTest'), `<button class="btn" data-wrtest>${icon('sparkle')}${t('wrTestBtn')}</button>`, { hint: t('wrTestHint'), keys: 'wrapped test testen rückblick jahresrückblick experimentell experimental' }));
 }
@@ -8459,16 +8693,30 @@ document.addEventListener('click', (e) => {
   window.MusikAndroid?.glyphTest?.();
   setTimeout(() => glyphPoll(3), 900);
 });
+/** A category: title, one line on what it holds (setd_<id> when there is one), then its rows. */
 function setCard(id, ic, title, rows) {
-  return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><h3>${icon(ic)}<span>${title}</span></h3>${rows}</section>`;
+  const d = t('setd_' + id);
+  const desc = d && d !== 'setd_' + id ? `<p class="set-desc">${d}</p>` : '';
+  return `<section class="set-card" id="set-${id}" data-k="${esc(title.toLowerCase())}"><header class="set-ch"><h3>${icon(ic)}<span>${title}</span></h3>${desc}</header>${rows}</section>`;
 }
+/** A titled block of rows inside a category; search hides it when none of its rows match. */
+const setGroup = (title, rows) => `<div class="set-group"><h4 class="set-gh">${title}</h4>${rows}</div>`;
 const sw = (id, on, label = '') => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}${label ? ` aria-label="${esc(label)}"` : ''}><span></span></label>`;
 // settings kept in prefs: a switch, a slider with its value, a row of choices
 const pct = (v) => Math.round(Number(v) * 100) + ' %';
 const pv = (k, d) => (prefs[k] ?? d);
 const psw = (k, d) => `<label class="switch"><input type="checkbox" data-pref="${k}" ${pv(k, d) ? 'checked' : ''}><span></span></label>`;
 const rngP = (v, min, max) => `${(((Number(v) - min) / (max - min)) * 100).toFixed(1)}%`;
-const prng = (k, min, max, step, d, fmt = (v) => v) => `<div class="prng"><input type="range" data-pref="${k}" min="${min}" max="${max}" step="${step}" value="${pv(k, d)}" style="--p:${rngP(pv(k, d), min, max)};--pn:${parseFloat(rngP(pv(k, d), min, max)) / 100}"><b data-prefval="${k}">${fmt(pv(k, d))}</b></div>`;
+const prng = (k, min, max, step, d, fmt = (v) => v) => `<div class="prng"><input type="range" data-pref="${k}" data-d="${d}" min="${min}" max="${max}" step="${step}" value="${pv(k, d)}" style="--p:${rngP(pv(k, d), min, max)};--pn:${parseFloat(rngP(pv(k, d), min, max)) / 100}"><b data-prefval="${k}">${fmt(pv(k, d))}</b><button type="button" class="prst" data-prefreset="${k}" title="${esc(t('setReset'))}" aria-label="${esc(t('setReset'))}" ${Number(pv(k, d)) === d ? 'hidden' : ''}>${icon('refresh')}</button></div>`;
+/** Slider moved or reset: value label, fill and the reset button follow. */
+function prngShow(inp) {
+  const k = inp.dataset.pref;
+  setP(inp, rngP(inp.value, Number(inp.min), Number(inp.max)));
+  const b = $(`[data-prefval="${k}"]`);
+  if (b) b.textContent = (PREF_FMT[k] || ((v) => v))(prefs[k]);
+  const r = inp.parentElement.querySelector('[data-prefreset]');
+  if (r) r.hidden = Number(inp.value) === Number(inp.dataset.d);
+}
 const PREF_FMT = { round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
@@ -8484,6 +8732,7 @@ function prefChanged(k) {
     carAuth();
   }
   if (k === 'logos') applyLogos();
+  if (k === 'snow') snowSync();
   if (k === 'chill') chillSync();
   if (k === 'greenExtras') {
     applyPrefs();
@@ -8506,11 +8755,21 @@ document.addEventListener('input', (e) => {
   const k = e.target.dataset?.pref;
   if (!k || e.target.type !== 'range') return;
   prefs[k] = Number(e.target.value);
-  setP(e.target, rngP(e.target.value, Number(e.target.min), Number(e.target.max)));
-  const b = $(`[data-prefval="${k}"]`);
-  if (b) b.textContent = (PREF_FMT[k] || ((v) => v))(prefs[k]);
+  prngShow(e.target);
   savePrefs();
   prefChanged(k);
+});
+document.addEventListener('click', (e) => {
+  const r = e.target.closest('[data-prefreset]');
+  const inp = r?.parentElement.querySelector('input[type="range"]');
+  if (!inp) return;
+  const k = r.dataset.prefreset;
+  inp.value = inp.dataset.d;
+  prefs[k] = Number(inp.dataset.d);
+  prngShow(inp);
+  savePrefs();
+  prefChanged(k);
+  inp.focus();
 });
 document.addEventListener('change', (e) => {
   const k = e.target.dataset?.pref;
@@ -8605,43 +8864,50 @@ async function renderSettings() {
   } catch {}
   const accents = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
   const cards = [
-    setCard('general', 'gear', t('set_general'),
-      setRow(t('language'), `<div class="seg">${['de', 'en'].map((l) => `<button data-lang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`, { keys: 'deutsch english sprache language' }) +
-      setRow(t('theme'), themePicker(), { hint: t('themeHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
+    setCard('look', 'palette', t('look'),
+      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
       `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'minecraft schrift font pixel bold fett 10 ten schriftart' })}</div>` +
-      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos' })}</div>` +
-      setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true }) +
-      `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
-      setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
-      setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
-      setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker green grün', wide: true }) +
-      setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
-      setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: t('look') }) +
-      setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
-      setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
-      setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
-      (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '') +
-      setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true })),
+      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}</div>` +
+      setGroup(t('sg_colors'),
+        setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
+        setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
+        setRow(t('accent'), accentPicker(accents), { hint: t('accentHint'), keys: 'farbe color theme cover akzent accent hex eigene custom farbwähler picker green grün', wide: true }) +
+        setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
+        setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: 'dynamisch dynamic cover farbe color hintergrund background automatisch auto' })) +
+      setGroup(t('sg_bg'),
+        setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' }) +
+        `<div class="wall-only gx" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
+        setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
       setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, (v) => (Number(v) ? v + ' s' : t('off'))), { hint: t('crossfadeHint'), keys: 'crossfade überblendung übergang fade gapless' }) +
       setRow(t('normalize'), psw('normalize', false), { hint: t('normalizeHint'), keys: 'lautstärke normalisieren normalize volume loudness gleiche' }) +
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
       setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
-      setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
-      setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), keys: 'chillscreen beat takt bar übergänge transitions rhythmus' })),
+      setGroup(t('sg_chill'),
+        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
+        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
+    setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
-      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), keys: 'visualizer bars ring wave' }) +
-      setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), keys: 'mini player visualizer klein', wide: true }) +
-      setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { keys: 'farbe color regenbogen rainbow akzent' }) +
-      `<div class="rainbow-only" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { keys: 'regenbogen rainbow speed tempo' })}</div>` +
-      setRow(t('vizDelay'), prng('vizDelay', 0, 500, 10, 0, (v) => (Number(v) ? v + ' ms' : t('q_auto'))), { hint: t('vizDelayHint'), keys: 'verzögerung delay sync synchron bluetooth latenz latency' }) +
-      setRow(t('vizSens'), prng('vizSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('vizSensHint'), keys: 'empfindlichkeit sensitivity' }) +
-      setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { keys: 'bass tiefen lows' }) +
-      setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { keys: 'mitten mids' }) +
-      setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { keys: 'höhen highs treble' })),
-    experimentalCard() +
+      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer bars ring wave' }) +
+      setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), cls: 'gx', keys: 'mini player visualizer klein', wide: true }) +
+      setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { cls: 'gx', keys: 'farbe color regenbogen rainbow akzent' }) +
+      `<div class="rainbow-only gx" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { cls: 'gx', keys: 'regenbogen rainbow speed tempo' })}</div>` +
+      setRow(t('vizDelay'), prng('vizDelay', 0, 500, 10, 0, (v) => (Number(v) ? v + ' ms' : t('q_auto'))), { hint: t('vizDelayHint'), cls: 'gx', keys: 'verzögerung delay sync synchron bluetooth latenz latency' }) +
+      setGroup(t('sg_tune'),
+        setRow(t('vizSens'), prng('vizSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('vizSensHint'), cls: 'gx', keys: 'empfindlichkeit sensitivity' }) +
+        setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { cls: 'gx', keys: 'bass tiefen lows' }) +
+        setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { cls: 'gx', keys: 'mitten mids' }) +
+        setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { cls: 'gx', keys: 'höhen highs treble' }))),
+    setCard('devices', 'bluetooth', t('devices'), devicesHtml()),
+    setCard('general', 'gear', t('set_general'),
+      setRow(t('language'), `<div class="seg">${['de', 'en'].map((l) => `<button data-lang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`, { keys: 'deutsch english sprache language' }) +
+      setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
+      setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
+      setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
+      setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
+      (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
       setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity' }) +
       setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
@@ -8654,8 +8920,6 @@ async function renderSettings() {
       setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
       setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
-    setCard('devices', 'bluetooth', t('devices'), devicesHtml()) +
-    setCard('sound', 'eq', t('equalizer'), setRow(t('equalizer'), eqHtml(), { wide: true, keys: 'eq bass treble klang sound preset' })),
     setCard('sources', 'link', t('sources'),
       setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => t('src_' + x)).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
       setRow(t('importAdd'), `<a class="btn" href="#/add" data-closesettings>${icon('download')}${t('importAdd')}</a>`, { hint: t('importHint'), keys: 'import playlist csv m3u' })),
@@ -8677,9 +8941,10 @@ async function renderSettings() {
       (conn.user?.admin
         ? setRow(t('publicLinks'), `<div class="remoteedit"><input id="publicurl" class="textin" value="${esc(info?.public || '')}" placeholder="https://streyn.tail1234.ts.net:8443" autocomplete="off" spellcheck="false" inputmode="url"><button class="btn primary" data-savepublic>${t('save')}</button></div>`, { hint: `${info?.public ? t('publicOn') : t('publicOff')} <a href="${GUIDE}#public" target="_blank" rel="noopener">${t('guide')}</a>`, keys: 'öffentlich public teilen share funnel link', wide: true })
         : '')),
-    user.admin ? setCard('users', 'user', t('users'), setRow(t('users'), `<button class="btn" data-invite>${icon('share')}${t('inviteLink')}</button><button class="btn" data-adduser>${icon('plus')}${t('addUser')}</button>`, { hint: '<span id="userlist">…</span>', keys: 'nutzer users admin konto' })) : '',
+    user.admin ? setCard('users', 'user', t('users'), setRow('', `<button class="btn" data-invite>${icon('share')}${t('inviteLink')}</button><button class="btn" data-adduser>${icon('plus')}${t('addUser')}</button>`, { hint: '<span id="userlist">…</span>', keys: 'nutzer users admin konto' })) : '',
+    experimentalCard(),
     setCard('updates', 'download', t('updates'),
-      setRow(t('updates'), `<button class="btn" data-updcheck>${icon('refresh')}${t('checkUpdates')}</button>`, { wide: true, hint: '<div id="updinfo" class="upd"></div>', keys: 'update version neu' }) +
+      setRow('', `<button class="btn" data-updcheck>${icon('refresh')}${t('checkUpdates')}</button>`, { wide: true, hint: '<div id="updinfo" class="upd"></div>', keys: 'updates update version neu' }) +
       setRow(t('playCheck'), `<button class="btn" data-playcheck>${icon('play')}${t('playCheckRun')}</button>`, { wide: true, hint: `${t('playCheckHint')}<div id="playcheck" class="upd"></div>`, keys: 'test check youtube stream wiedergabe playback prüfen' }) +
       setRow(t('allDownloads'), `<a class="btn" href="${RELEASES}" target="_blank" rel="noopener">${icon('download')}${t('allDownloads')}</a>`, { hint: 'LabtosoStudios', keys: 'apk exe appimage download' }))
   ].join('');

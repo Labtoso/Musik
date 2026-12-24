@@ -638,9 +638,36 @@ fn warm_head(vid: &str, s: &Stream) {
     m.insert(vid.to_string(), std::sync::Arc::new(Head { total, ctype, bytes, at: Instant::now() }));
 }
 
-/// Looks up the stream ahead of time (next songs) and fetches its beginning, errors are ignored.
-/// The whole song is then put into the song cache too, so it plays from disk without loading.
-pub fn prefetch(vid: String) {
+/// How much of a song is fetched ahead.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Warm {
+    /// on screen or under the finger: stream link and beginning only (a few hundred kB)
+    Head,
+    /// next in the queue: beginning, then the whole song, ahead of songs that were only on screen
+    Next,
+}
+
+/// Looks up the stream ahead of time and fetches its beginning (with Warm::Next the whole song
+/// too, so it plays from disk without loading); errors are ignored.
+/// Place in the line of whole-song fetches: the newest batch first, and within one batch the
+/// order it was asked in (the song right after the current one before the one after that).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Rank {
+    batch: std::cmp::Reverse<u64>,
+    pos: usize,
+}
+impl Rank {
+    pub fn new(batch: u64, pos: usize) -> Self {
+        Rank { batch: std::cmp::Reverse(batch), pos }
+    }
+}
+/// A new batch number; later batches go ahead of earlier ones.
+pub fn new_batch() -> u64 {
+    static B: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    B.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+pub fn prefetch_with(vid: String, how: Warm, rank: Rank) {
     if !valid_vid(&vid) {
         return;
     }
@@ -648,11 +675,42 @@ pub fn prefetch(vid: String) {
         if cached(&vid).is_some() {
             return;
         }
+        // a song that is starting right now gets the line first
+        let_start_pass();
         // the light way first, yt-dlp when YouTube refuses it
         let Ok(s) = stream_with(&vid, false) else { return };
         warm_head(&vid, &s);
-        queue_full(vid);
+        if how == Warm::Next {
+            queue_full(vid, rank);
+        }
     });
+}
+
+/// Songs whose first bytes are on their way to a player right now.
+static STARTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Held while a song starts (lookup until the first bytes); background fetches wait for it.
+pub struct Starting(());
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+pub fn starting() -> Starting {
+    STARTING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Starting(())
+}
+/// Waits (at most 2 s) while a song is starting, so fetching ahead never slows its first bytes.
+pub fn let_start_pass() {
+    let t = Instant::now();
+    while STARTING.load(std::sync::atomic::Ordering::Relaxed) > 0 && t.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// STREYN_DEBUG=1: one line per song start with where the sound came from and how long it took.
+pub fn debug() -> bool {
+    static D: OnceLock<bool> = OnceLock::new();
+    *D.get_or_init(|| crate::brand_env("DEBUG").map(|v| !matches!(v.trim(), "" | "0" | "false")).unwrap_or(false))
 }
 
 /// A YouTube video id: exactly 11 of [A-Za-z0-9_-]. Checked before an id names a cache file
@@ -681,17 +739,24 @@ pub fn cached(vid: &str) -> Option<(PathBuf, String, u64)> {
 /// Whole songs are fetched one after the other in the background (two at a time).
 /// The waiting songs and how many workers run; both change under one lock, so a song queued
 /// while the last worker stops always gets a worker.
-static FULL_Q: OnceLock<Mutex<(std::collections::VecDeque<String>, usize)>> = OnceLock::new();
-fn queue_full(vid: String) {
+type FullQueue = (std::collections::VecDeque<(Rank, String)>, usize);
+static FULL_Q: OnceLock<Mutex<FullQueue>> = OnceLock::new();
+/// Puts a song in line by its rank: the newest batch goes first (it holds the songs that come next
+/// in a queue), and a batch keeps its own order.
+fn queue_insert(l: &mut std::collections::VecDeque<(Rank, String)>, vid: String, rank: Rank) {
+    if let Some(i) = l.iter().position(|(_, v)| *v == vid) {
+        l.remove(i);
+    }
+    let at = l.partition_point(|(r, _)| *r <= rank);
+    l.insert(at, (rank, vid));
+}
+fn queue_full(vid: String, rank: Rank) {
     let q = FULL_Q.get_or_init(|| Mutex::new((std::collections::VecDeque::new(), 0)));
     {
         let mut l = q.lock().unwrap();
-        if l.0.contains(&vid) {
-            return;
-        }
-        l.0.push_back(vid);
+        queue_insert(&mut l.0, vid, rank);
         if l.0.len() > 400 {
-            l.0.pop_front();
+            l.0.pop_back();
         }
         if l.1 >= 2 {
             return;
@@ -701,14 +766,14 @@ fn queue_full(vid: String) {
     std::thread::spawn(move || loop {
         let next = {
             let mut l = q.lock().unwrap();
-            let n = l.0.pop_front();
+            let n = l.0.pop_front().map(|(_, v)| v);
             if n.is_none() {
                 l.1 -= 1;
             }
             n
         };
         let Some(v) = next else { break };
-        if let Err(e) = fetch_full(&v) {
+        if let Err(e) = fetch_full(&v, true) {
             eprintln!("song cache {v}: {e}");
         }
     });
@@ -735,7 +800,7 @@ pub fn preload_full(vid: &str) -> bool {
         return true;
     }
     yield_to_play();
-    match fetch_full(vid) {
+    match fetch_full(vid, false) {
         Ok(()) => true,
         Err(e) => {
             eprintln!("preload {vid}: {e}");
@@ -744,7 +809,8 @@ pub fn preload_full(vid: &str) -> bool {
     }
 }
 static FETCHING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-fn fetch_full(vid: &str) -> Result<(), String> {
+/// `background`: a fetch ahead that nobody waits for; it steps aside for every 1 MB while a song starts.
+fn fetch_full(vid: &str, background: bool) -> Result<(), String> {
     if !valid_vid(vid) {
         return Err("bad id".into());
     }
@@ -760,7 +826,7 @@ fn fetch_full(vid: &str) -> Result<(), String> {
     let r = (|| {
         let mut s = stream_with(vid, false)?;
         for attempt in 0..2 {
-            match download_ranges(&s, &part, vid) {
+            match download_ranges(&s, &part, vid, background) {
                 Ok(ctype) => {
                     // the type file first: an .audio file is only published together with it
                     std::fs::write(dir.join(format!("{vid}.type")), &ctype).map_err(|e| e.to_string())?;
@@ -808,7 +874,7 @@ pub fn whole_song(vid: &str) -> Result<(PathBuf, String), String> {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         }
-        fetch_full(vid)?;
+        fetch_full(vid, false)?;
         if let Some((f, ctype, _)) = cached(vid) {
             return Ok((f, ctype));
         }
@@ -816,13 +882,17 @@ pub fn whole_song(vid: &str) -> Result<(PathBuf, String), String> {
     Err("timeout".into())
 }
 /// The whole stream in 1 MB ranges (one long request gets slowed down by YouTube); returns its content type.
-fn download_ranges(s: &Stream, to: &Path, vid: &str) -> Result<String, String> {
+fn download_ranges(s: &Stream, to: &Path, vid: &str, background: bool) -> Result<String, String> {
     let prog = DL_PROG.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
     use std::io::Write;
     let mut f = std::fs::File::create(to).map_err(|e| e.to_string())?;
     let (mut pos, mut total, mut ctype) = (0u64, u64::MAX, String::from("audio/mp4"));
     const STEP: u64 = 1024 * 1024;
     while pos < total {
+        // a song that starts meanwhile gets the line first (only fetches nobody is waiting for)
+        if background {
+            let_start_pass();
+        }
         let mut req = crate::yt::http().get(&s.url).timeout(Duration::from_secs(30));
         for (k, v) in &s.headers {
             req = req.set(k, v);
@@ -913,6 +983,21 @@ fn trim_cache(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    /// Whole songs of one batch are fetched in the order asked; a newer batch goes ahead.
+    #[test]
+    fn full_queue_keeps_batch_order() {
+        let mut q = std::collections::VecDeque::new();
+        // the lookups of one batch finish in any order
+        for (pos, v) in [(3, "d"), (0, "a"), (2, "c"), (1, "b")] {
+            super::queue_insert(&mut q, v.to_string(), super::Rank::new(1, pos));
+        }
+        super::queue_insert(&mut q, "y".into(), super::Rank::new(2, 1));
+        super::queue_insert(&mut q, "x".into(), super::Rank::new(2, 0));
+        // asked again: moves to its new place, never twice in line
+        super::queue_insert(&mut q, "c".into(), super::Rank::new(2, 2));
+        let order: Vec<&str> = q.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(order, vec!["x", "y", "c", "a", "b", "d"]);
+    }
     #[test]
     fn release_tag_from_redirect() {
         assert_eq!(super::tag_from_location("https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26").as_deref(), Some("2026.10.26"));

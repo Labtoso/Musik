@@ -70,6 +70,8 @@ pub fn event_weight(e: &Event) -> f64 {
     }
 }
 
+/// Reference form of `similarity_k`, kept for the test that both agree.
+#[cfg(test)]
 pub fn similarity(a: &Track, b: &Track) -> f64 {
     let mut s = 0.0;
     let aa = artist_key(a);
@@ -86,6 +88,62 @@ pub fn similarity(a: &Track, b: &Track) -> f64 {
         let inter = ga.intersection(&gb).count() as f64;
         let uni = ga.union(&gb).count() as f64;
         s += 0.25 * inter / uni;
+    }
+    if let (Some(ya), Some(yb)) = (a.year, b.year) {
+        s += 0.05 * (1.0 - (ya - yb).abs() as f64 / 10.0).max(0.0);
+    }
+    s
+}
+
+/// Lowercased keys of a track, worked out once per library snapshot instead of on every comparison.
+struct Keys {
+    artist: String,
+    album: String,
+    /// artist and album, as the album affinities are keyed
+    album_key: String,
+    /// as split_genres gives them (duplicates kept, they count twice in the profile)
+    genres: Vec<String>,
+    /// the same genres once each, for the overlap in `similarity`
+    genre_set: Vec<String>,
+    song: String,
+}
+
+impl Keys {
+    fn of(t: &Track) -> Keys {
+        let artist = artist_key(t);
+        let album = t.album.to_lowercase();
+        let genres = split_genres(&t.genre);
+        let mut genre_set: Vec<String> = Vec::with_capacity(genres.len());
+        for g in &genres {
+            if !genre_set.contains(g) {
+                genre_set.push(g.clone());
+            }
+        }
+        Keys {
+            album_key: format!("{artist}\u{0}{album}"),
+            song: format!("{}|{}", artist, crate::ext::norm(&t.title)),
+            artist,
+            album,
+            genres,
+            genre_set,
+        }
+    }
+}
+
+/// `similarity` with precomputed keys (same result).
+fn similarity_k(a: &Track, ka: &Keys, b: &Track, kb: &Keys) -> f64 {
+    let mut s = 0.0;
+    let same_artist = !ka.artist.is_empty() && ka.artist == kb.artist;
+    if same_artist {
+        s += 0.5;
+    }
+    if !a.album.is_empty() && ka.album == kb.album && ka.artist == kb.artist {
+        s += 0.2;
+    }
+    if !ka.genre_set.is_empty() && !kb.genre_set.is_empty() {
+        let inter = ka.genre_set.iter().filter(|g| kb.genre_set.contains(g)).count();
+        let uni = ka.genre_set.len() + kb.genre_set.len() - inter;
+        s += 0.25 * inter as f64 / uni as f64;
     }
     if let (Some(ya), Some(yb)) = (a.year, b.year) {
         s += 0.05 * (1.0 - (ya - yb).abs() as f64 / 10.0).max(0.0);
@@ -135,6 +193,16 @@ pub fn excluded(db: &Connection, user_id: i64) -> HashSet<i64> {
         .collect()
 }
 
+/// `*m.entry(k).or_insert(0.0) += v` without copying the key when it is already there.
+fn add_to(m: &mut HashMap<String, f64>, k: &str, v: f64) {
+    match m.get_mut(k) {
+        Some(x) => *x += v,
+        None => {
+            m.insert(k.to_string(), v);
+        }
+    }
+}
+
 fn norm<K: std::hash::Hash + Eq + Clone>(m: &HashMap<K, f64>) -> HashMap<K, f64> {
     let max = m.values().fold(0.0f64, |a, v| a.max(v.abs()));
     if max == 0.0 {
@@ -156,9 +224,14 @@ pub struct Profile {
 
 struct Ctx {
     at: i64,
+    /// (song index, plays/likes/settings/playlists) counters when this was built: no change to what
+    /// it reads means nothing to rebuild (None: counters unreadable, rebuilt after the minute)
+    changes: Option<(i64, i64)>,
     rows: Vec<Track>,
+    keys: Vec<Keys>,
     by_id: HashMap<i64, usize>,
-    co: HashMap<i64, HashMap<i64, f64>>,
+    /// co-listening by row index: (other row, weight)
+    co: Vec<Vec<(usize, f64)>>,
     popularity: HashMap<i64, f64>,
 }
 
@@ -196,8 +269,9 @@ impl Recommender {
 
     fn ctx(&self, db: &Connection) -> std::sync::Arc<Ctx> {
         let now = (self.now)();
+        let changes = crate::db::taste_key(db);
         if let Some(c) = self.cache.lock().unwrap().as_ref() {
-            if now - c.at < 60_000 {
+            if now - c.at < 60_000 || (changes.is_some() && changes == c.changes) {
                 return c.clone();
             }
         }
@@ -264,7 +338,12 @@ impl Recommender {
         ) {
             pop.insert(r.0, r.1 as f64);
         }
-        let ctx = std::sync::Arc::new(Ctx { at: now, rows, by_id, co, popularity: norm(&pop) });
+        let keys = rows.iter().map(Keys::of).collect();
+        let mut co_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); rows.len()];
+        for (a, m) in co {
+            co_rows[by_id[&a]] = m.into_iter().map(|(b, w)| (by_id[&b], w)).collect();
+        }
+        let ctx = std::sync::Arc::new(Ctx { at: now, changes, rows, keys, by_id, co: co_rows, popularity: norm(&pop) });
         *self.cache.lock().unwrap() = Some(ctx.clone());
         ctx
     }
@@ -319,24 +398,26 @@ impl Recommender {
             *artist_aff.entry(f.to_lowercase()).or_insert(0.0) += 3.0;
         }
         let picked = wizard_genres(db, user_id);
-        for t in &ctx.rows {
-            for g in split_genres(&t.genre) {
-                if picked.iter().any(|p| genre_matches(p, &g)) {
-                    genre_aff.entry(g).or_insert(1.0);
+        if !picked.is_empty() {
+            for k in &ctx.keys {
+                for g in &k.genres {
+                    if !genre_aff.contains_key(g) && picked.iter().any(|p| genre_matches(p, g)) {
+                        genre_aff.insert(g.clone(), 1.0);
+                    }
                 }
             }
         }
         for (id, a) in &track_aff {
-            let t = &ctx.rows[ctx.by_id[id]];
-            let ak = artist_key(t);
-            if !ak.is_empty() {
-                *artist_aff.entry(ak.clone()).or_insert(0.0) += a;
+            let i = ctx.by_id[id];
+            let (t, k) = (&ctx.rows[i], &ctx.keys[i]);
+            if !k.artist.is_empty() {
+                add_to(&mut artist_aff, &k.artist, *a);
             }
             if !t.album.is_empty() {
-                *album_aff.entry(format!("{ak}\u{0}{}", t.album.to_lowercase())).or_insert(0.0) += a;
+                add_to(&mut album_aff, &k.album_key, *a);
             }
-            for g in split_genres(&t.genre) {
-                *genre_aff.entry(g).or_insert(0.0) += a;
+            for g in &k.genres {
+                add_to(&mut genre_aff, g, *a);
             }
         }
         Profile {
@@ -351,31 +432,45 @@ impl Recommender {
         }
     }
 
-    fn collab(ctx: &Ctx, seeds: &HashMap<i64, f64>) -> HashMap<i64, f64> {
-        let mut out: HashMap<i64, f64> = HashMap::new();
+    /// Co-listening score of every library row (by row index), scaled to at most 1.
+    fn collab(ctx: &Ctx, seeds: &HashMap<i64, f64>) -> Vec<f64> {
+        let mut out = vec![0.0f64; ctx.rows.len()];
         for (id, w) in seeds {
             if *w <= 0.0 {
                 continue;
             }
-            if let Some(m) = ctx.co.get(id) {
-                for (o, c) in m {
-                    *out.entry(*o).or_insert(0.0) += c * w;
+            if let Some(&si) = ctx.by_id.get(id) {
+                for &(o, c) in &ctx.co[si] {
+                    out[o] += c * w;
                 }
             }
         }
-        norm(&out)
+        let max = out.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        if max > 0.0 {
+            out.iter_mut().for_each(|v| *v /= max);
+        }
+        out
     }
 
-    fn score(&self, t: &Track, p: &Profile, ctx: &Ctx, collab: &HashMap<i64, f64>) -> (f64, &'static str) {
-        let now = (self.now)();
-        let ak = artist_key(t);
+    /// How often each row was heard next to row `si`, scaled to at most 1 (dense, by row index).
+    fn co_seed(ctx: &Ctx, si: usize) -> Vec<f64> {
+        let mut out = vec![0.0f64; ctx.rows.len()];
+        let max = ctx.co[si].iter().fold(0.0f64, |a, (_, v)| a.max(v.abs()));
+        for &(o, c) in &ctx.co[si] {
+            out[o] = if max == 0.0 { c } else { c / max };
+        }
+        out
+    }
+
+    fn score(&self, now: i64, i: usize, p: &Profile, ctx: &Ctx, collab: &[f64]) -> (f64, &'static str) {
+        let (t, k) = (&ctx.rows[i], &ctx.keys[i]);
         // max over the genres the profile knows, so a disliked genre keeps its negative weight
-        let genre = split_genres(&t.genre).iter().filter_map(|g| p.genre_aff_n.get(g).copied()).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v)))).unwrap_or(0.0);
+        let genre = k.genres.iter().filter_map(|g| p.genre_aff_n.get(g).copied()).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v)))).unwrap_or(0.0);
         let parts: [(&'static str, f64); 5] = [
-            ("artist", 1.0 * p.artist_aff_n.get(&ak).copied().unwrap_or(0.0)),
+            ("artist", 1.0 * p.artist_aff_n.get(&k.artist).copied().unwrap_or(0.0)),
             ("genre", 0.6 * genre),
-            ("album", 0.3 * p.album_aff_n.get(&format!("{ak}\u{0}{}", t.album.to_lowercase())).copied().unwrap_or(0.0)),
-            ("collab", 0.9 * collab.get(&t.id).copied().unwrap_or(0.0)),
+            ("album", 0.3 * p.album_aff_n.get(&k.album_key).copied().unwrap_or(0.0)),
+            ("collab", 0.9 * collab[i]),
             ("favorite", 0.8 * p.track_aff_n.get(&t.id).copied().unwrap_or(0.0)),
         ];
         let mut s = 0.0;
@@ -413,21 +508,20 @@ impl Recommender {
     /// Greedy re-ranking: keeps the score order but spreads artists and similar songs.
     fn diversify(ctx: &Ctx, mut pool: Vec<Cand>, limit: usize) -> Vec<Pick> {
         let mut out: Vec<Cand> = Vec::new();
-        let mut artist_count: HashMap<String, f64> = HashMap::new();
+        let mut artist_count: HashMap<&str, f64> = HashMap::new();
         // the same song can be in the library more than once (album + best-of): only once in a list
-        let song = |t: &Track| format!("{}|{}", artist_key(t), crate::ext::norm(&t.title));
-        let mut songs: HashSet<String> = HashSet::new();
+        let mut songs: HashSet<&str> = HashSet::new();
         while out.len() < limit && !pool.is_empty() {
             let recent = &out[out.len().saturating_sub(5)..];
-            let last_artist = out.last().map(|c| artist_key(&ctx.rows[c.idx]));
+            let last_artist = out.last().map(|c| ctx.keys[c.idx].artist.as_str());
             let mut best_i = 0;
             let mut best_v = f64::NEG_INFINITY;
             for (i, c) in pool.iter().enumerate().take(400) {
-                let t = &ctx.rows[c.idx];
-                let ak = artist_key(t);
-                let max_sim = recent.iter().map(|r| similarity(t, &ctx.rows[r.idx])).fold(0.0f64, f64::max);
-                let mut v = c.score - 0.35 * max_sim - 0.25 * artist_count.get(&ak).copied().unwrap_or(0.0);
-                if !ak.is_empty() && Some(&ak) == last_artist.as_ref() {
+                let (t, k) = (&ctx.rows[c.idx], &ctx.keys[c.idx]);
+                let ak = k.artist.as_str();
+                let max_sim = recent.iter().map(|r| similarity_k(t, k, &ctx.rows[r.idx], &ctx.keys[r.idx])).fold(0.0f64, f64::max);
+                let mut v = c.score - 0.35 * max_sim - 0.25 * artist_count.get(ak).copied().unwrap_or(0.0);
+                if !ak.is_empty() && Some(ak) == last_artist {
                     v -= 10.0;
                 }
                 if v > best_v {
@@ -437,10 +531,10 @@ impl Recommender {
             }
             let pick = pool.remove(best_i);
             let t = &ctx.rows[pick.idx];
-            if !t.title.is_empty() && !songs.insert(song(t)) {
+            if !t.title.is_empty() && !songs.insert(ctx.keys[pick.idx].song.as_str()) {
                 continue;
             }
-            *artist_count.entry(artist_key(&ctx.rows[pick.idx])).or_insert(0.0) += 1.0;
+            *artist_count.entry(ctx.keys[pick.idx].artist.as_str()).or_insert(0.0) += 1.0;
             out.push(pick);
         }
         out.into_iter().map(|c| Pick { id: ctx.rows[c.idx].id, reason: c.reason }).collect()
@@ -457,38 +551,48 @@ impl Recommender {
     pub fn mix(&self, db: &Connection, user_id: i64, limit: usize, skip: &HashSet<i64>) -> Vec<Pick> {
         let ctx = self.ctx(db);
         let p = self.profile_with(db, user_id, &ctx);
-        let collab = Self::collab(&ctx, &p.track_aff);
-        let mut cands = Vec::new();
+        self.mix_with(&ctx, &p, limit, skip)
+    }
+
+    fn mix_with(&self, ctx: &Ctx, p: &Profile, limit: usize, skip: &HashSet<i64>) -> Vec<Pick> {
+        let collab = Self::collab(ctx, &p.track_aff);
+        let now = (self.now)();
+        let mut cands = Vec::with_capacity(ctx.rows.len());
+        let mut rng = self.rng.lock().unwrap();
         for (i, t) in ctx.rows.iter().enumerate() {
             let aff = p.track_aff.get(&t.id).copied().unwrap_or(0.0);
             if aff <= -1.5 || (aff <= 0.5 && skip.contains(&t.id)) {
                 continue;
             }
-            let (s, reason) = self.score(t, &p, &ctx, &collab);
-            cands.push(Cand { idx: i, score: s + self.rand() * 0.15, reason });
+            let (s, reason) = self.score(now, i, p, ctx, &collab);
+            cands.push(Cand { idx: i, score: s + rng.gen::<f64>() * 0.15, reason });
         }
-        Self::diversify(&ctx, Self::top(cands, limit), limit)
+        drop(rng);
+        Self::diversify(ctx, Self::top(cands, limit), limit)
     }
 
     /// Radio: songs that fit a seed song.
     pub fn radio(&self, db: &Connection, user_id: i64, seed_id: i64, limit: usize, exclude: &HashSet<i64>) -> Vec<Pick> {
         let ctx = self.ctx(db);
         let Some(&si) = ctx.by_id.get(&seed_id) else { return vec![] };
-        let seed = &ctx.rows[si];
+        let (seed, sk) = (&ctx.rows[si], &ctx.keys[si]);
         let p = self.profile_with(db, user_id, &ctx);
-        let co_seed = ctx.co.get(&seed_id).map(norm).unwrap_or_default();
+        let co_seed = Self::co_seed(&ctx, si);
         let collab = Self::collab(&ctx, &p.track_aff);
-        let mut cands = Vec::new();
+        let now = (self.now)();
+        let mut cands = Vec::with_capacity(ctx.rows.len());
+        let mut rng = self.rng.lock().unwrap();
         for (i, t) in ctx.rows.iter().enumerate() {
             if t.id == seed_id || exclude.contains(&t.id) || p.track_aff.get(&t.id).copied().unwrap_or(0.0) <= -1.5 {
                 continue;
             }
-            let sim = similarity(seed, t);
-            let co = co_seed.get(&t.id).copied().unwrap_or(0.0);
-            let base = self.score(t, &p, &ctx, &collab).0;
-            let score = 1.2 * sim + 1.0 * co + 0.4 * base + self.rand() * 0.1;
+            let sim = similarity_k(seed, sk, t, &ctx.keys[i]);
+            let co = co_seed[i];
+            let base = self.score(now, i, &p, &ctx, &collab).0;
+            let score = 1.2 * sim + 1.0 * co + 0.4 * base + rng.gen::<f64>() * 0.1;
             cands.push(Cand { idx: i, score, reason: if co > sim { "collab" } else { "similar" } });
         }
+        drop(rng);
         Self::diversify(&ctx, Self::top(cands, limit), limit)
     }
 
@@ -496,13 +600,15 @@ impl Recommender {
     pub fn similar(&self, db: &Connection, seed_id: i64, limit: usize) -> Vec<i64> {
         let ctx = self.ctx(db);
         let Some(&si) = ctx.by_id.get(&seed_id) else { return vec![] };
-        let seed = &ctx.rows[si];
-        let co_seed = ctx.co.get(&seed_id).map(norm).unwrap_or_default();
+        let (seed, sk) = (&ctx.rows[si], &ctx.keys[si]);
+        let co_seed = Self::co_seed(&ctx, si);
         let mut v: Vec<(i64, f64)> = ctx
             .rows
             .iter()
-            .filter(|t| t.id != seed_id)
-            .map(|t| (t.id, similarity(seed, t) + co_seed.get(&t.id).copied().unwrap_or(0.0)))
+            .zip(&ctx.keys)
+            .zip(&co_seed)
+            .filter(|((t, _), _)| t.id != seed_id)
+            .map(|((t, k), co)| (t.id, similarity_k(seed, sk, t, k) + co))
             .filter(|(_, s)| *s > 0.0)
             .collect();
         v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -518,7 +624,7 @@ impl Recommender {
             .filter(|id| ctx.by_id.contains_key(id))
             .map(|id| {
                 let a = p.track_aff_n.get(id).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
-                let art = p.artist_aff_n.get(&artist_key(&ctx.rows[ctx.by_id[id]])).copied().unwrap_or(0.0);
+                let art = p.artist_aff_n.get(&ctx.keys[ctx.by_id[id]].artist).copied().unwrap_or(0.0);
                 let w = (0.8 * a + 0.4 * art).exp();
                 let u = self.rand().max(1e-9);
                 (*id, u.powf(1.0 / w))
@@ -526,7 +632,7 @@ impl Recommender {
             .collect();
         keyed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let mut out: Vec<i64> = keyed.into_iter().map(|(id, _)| id).collect();
-        let art = |id: i64| artist_key(&ctx.rows[ctx.by_id[&id]]);
+        let art = |id: i64| ctx.keys[ctx.by_id[&id]].artist.as_str();
         for i in 1..out.len() {
             let prev = art(out[i - 1]);
             if prev.is_empty() || art(out[i]) != prev {
@@ -559,10 +665,9 @@ impl Recommender {
             }
         }
         let mut names: HashMap<String, String> = HashMap::new();
-        for t in &ctx.rows {
-            let k = artist_key(t);
-            if !k.is_empty() {
-                names.entry(k).or_insert_with(|| if t.artist.is_empty() { t.album_artist.clone() } else { t.artist.clone() });
+        for (t, k) in ctx.rows.iter().zip(&ctx.keys) {
+            if !k.artist.is_empty() && !names.contains_key(&k.artist) {
+                names.insert(k.artist.clone(), if t.artist.is_empty() { t.album_artist.clone() } else { t.artist.clone() });
             }
         }
         let mut arts: Vec<(&String, &f64)> = p.artist_aff.iter().filter(|(_, v)| **v > 0.0).collect();
@@ -576,9 +681,9 @@ impl Recommender {
             .collect();
         red.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let rediscover = red.into_iter().take(12).map(|(id, _)| id).collect();
-        drop(ctx);
         // like Spotify: a real list on the start page, the first ten shown, the rest behind "See more"
-        let mix = self.mix(db, user_id, 30, skip);
+        // (from the same profile, it does not have to be read twice)
+        let mix = self.mix_with(&ctx, &p, 30, skip);
         (p.cold, recent, mix, top_artists, rediscover)
     }
 }
@@ -641,6 +746,26 @@ mod tests {
 
     fn artist(db: &Connection, id: i64) -> String {
         db.query_row("SELECT artist FROM tracks WHERE id = ?", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn keyed_similarity_matches() {
+        let t = |artist: &str, aa: &str, album: &str, genre: &str, year: Option<i64>| Track {
+            id: 0, title: "x".into(), artist: artist.into(), album: album.into(), album_artist: aa.into(), genre: genre.into(), year, added: 0,
+        };
+        let all = [
+            t("Rocker", "", "Loud", "Rock; Metal", Some(1995)),
+            t("rocker", "", "LOUD", "metal, rock, Rock", Some(1999)),
+            t("", "Rocker", "Loud", "Rock", None),
+            t("", "", "", "", Some(2001)),
+            t("Jazzman", "", "", "Jazz/Blues|jazz", Some(1960)),
+        ];
+        for a in &all {
+            for b in &all {
+                let (ka, kb) = (Keys::of(a), Keys::of(b));
+                assert_eq!(similarity(a, b), similarity_k(a, &ka, b, &kb));
+            }
+        }
     }
 
     #[test]

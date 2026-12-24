@@ -171,16 +171,26 @@ pub fn verify(db: &Connection, token: &str) -> Option<User> {
     if token.len() != 64 {
         return None;
     }
-    let (uid, last): (i64, i64) = db
-        .query_row("SELECT user_id, last_used FROM tokens WHERE token = ?", [token], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()
+    // runs on every request: one cached statement for session and account
+    let (u, last): (User, i64) = db
+        .prepare_cached(
+            "SELECT u.id, u.name, u.admin, u.created, t.last_used FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?",
+        )
+        .and_then(|mut s| {
+            s.query_row([token], |r| {
+                Ok((User { id: r.get(0)?, name: r.get(1)?, admin: r.get::<_, i64>(2)? != 0, created: r.get(3)? }, r.get(4)?))
+            })
+            .optional()
+        })
         .ok()
         .flatten()?;
     let now = now_ms();
     if now - last > 60_000 {
-        db.execute("UPDATE tokens SET last_used = ? WHERE token = ?", params![now, token]).ok();
+        db.prepare_cached("UPDATE tokens SET last_used = ? WHERE token = ?")
+            .and_then(|mut s| s.execute(params![now, token]))
+            .ok();
     }
-    user(db, uid)
+    Some(u)
 }
 
 pub fn logout(db: &Connection, token: &str) -> Result<(), AuthError> {

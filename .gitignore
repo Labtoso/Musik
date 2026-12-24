@@ -20,6 +20,9 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 android/app/src/main/jniLibs/
 desktop/src-tauri/binaries/
+# copied from web/ by tools/site/room.sh
+site/js/room.js
+site/vendor/babylon/
 ios/Streyn.xcodeproj/
 ios/build/
 ios/Payload/
