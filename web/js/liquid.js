@@ -253,31 +253,45 @@ function parseRgb(s) {
   const a = m[4] == null ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
   return { l: lumOf(+m[1], +m[2], +m[3]), a };
 }
-function lumOfImg(img) {
+// a 16 x 16 thumbnail per picture, so the glass reads the part of the picture that lies under it, not its average
+const TH = 16;
+function thumbOf(img) {
   const key = img.currentSrc || img.src;
   if (!key || !img.complete || !img.naturalWidth) return null;
   if (imgLum.has(key)) return imgLum.get(key);
-  let l = null;
+  let t = null;
   try {
     // a fresh canvas per picture: one picture from another server taints its canvas for good
     const cv = document.createElement('canvas');
-    cv.width = cv.height = 4;
+    cv.width = cv.height = TH;
     const cx = cv.getContext('2d', { willReadFrequently: true });
-    cx.drawImage(img, 0, 0, 4, 4);
-    const d = cx.getImageData(0, 0, 4, 4).data;
-    let s = 0;
-    for (let i = 0; i < d.length; i += 4) s += lumOf(d[i], d[i + 1], d[i + 2]);
-    l = s / 16;
+    cx.drawImage(img, 0, 0, TH, TH);
+    const d = cx.getImageData(0, 0, TH, TH).data;
+    t = new Float32Array(TH * TH);
+    for (let i = 0; i < t.length; i++) t[i] = lumOf(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
   } catch {} // a picture from another server without permission cannot be read: it does not count
   if (imgLum.size > 400) imgLum.clear();
-  imgLum.set(key, l);
-  return l;
+  imgLum.set(key, t);
+  return t;
+}
+function lumOfImg(img, x, y) {
+  const t = thumbOf(img);
+  if (!t) return null;
+  // where the point falls in the picture, also for pictures cut to fill their box (object-fit: cover)
+  const r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  const cover = getComputedStyle(img).objectFit === 'cover';
+  const sc = cover ? Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight) : 0;
+  const dw = cover ? img.naturalWidth * sc : r.width, dh = cover ? img.naturalHeight * sc : r.height;
+  const u = (x - r.left - (r.width - dw) / 2) / dw, v = (y - r.top - (r.height - dh) / 2) / dh;
+  const ix = Math.max(0, Math.min(TH - 1, Math.floor(u * TH))), iy = Math.max(0, Math.min(TH - 1, Math.floor(v * TH)));
+  return t[iy * TH + ix];
 }
 function lumAt(x, y, skip) {
   for (const el of document.elementsFromPoint(x, y)) {
     if (skip.some((s) => s === el || s.contains(el))) continue;
     if (el.tagName === 'IMG') {
-      const l = lumOfImg(el);
+      const l = lumOfImg(el, x, y);
       if (l != null) return l;
       continue;
     }
@@ -306,6 +320,9 @@ function adapt() {
     const next = l > 0.6 ? 'light' : l < 0.45 ? 'dark' : was || (root.dataset.mode === 'light' ? 'light' : 'dark');
     if (next !== was) b.dataset.under = next;
   }
+  // the search button and the tab bar are one group of glass (like the original): they always turn together
+  const nav = document.querySelector('.bottomnav'), ns = document.querySelector('.navsearch');
+  if (nav?.dataset.under && ns && ns.dataset.under !== nav.dataset.under) ns.dataset.under = nav.dataset.under;
 }
 export function adaptSoon(ms = 120) {
   clearTimeout(adaptT);

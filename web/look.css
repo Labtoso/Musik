@@ -883,3 +883,44 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='glass'] .btn:not(.primary):not(.sm) { background: rgba(255, 255, 255, 0.1); -webkit-backdrop-filter: blur(8px) saturate(1.5); backdrop-filter: blur(8px) saturate(1.5); }
 [data-theme='glass'][data-mode='light'] .btn:not(.primary):not(.sm) { background: rgba(255, 255, 255, 0.55); }
 @media (prefers-reduced-motion: reduce) { [data-theme='glass'] .navblob::after, [data-theme='glass'] .navsearch { transition: none; } }
+
+/* ==========================================================================
+   2.1.1: the material measured against Apple's own references (HIG "Materials": regular glass over dark,
+   over light, clear glass over bricks), side by side in the same browser
+   - bars are Apple's regular glass: a deep frost (what lies under them turns to soft colour), a tint taken from
+     the light or dark underneath, colours only slightly lifted
+   - the rim is a crisp hairline with light gathered at the top and bottom edge and a dark hairline just outside,
+     not a glowing wire
+   - labels sit on the frost without shadows, unselected ones in the full text colour like the original
+   ========================================================================== */
+html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast) {
+  background: rgba(18, 19, 30, 0.38); border-color: transparent; text-shadow: none;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35);
+}
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast),
+html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast)[data-under='light'] {
+  background: rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22);
+}
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast)[data-under='dark'] {
+  background: rgba(18, 19, 30, 0.42);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35);
+}
+html[data-theme='glass']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.55), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 18px 44px -14px rgba(0, 0, 0, 0.5);
+}
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.5), inset 0 1.5px 1px -1px #fff, inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.8), 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 18px 44px -14px rgba(30, 36, 60, 0.3);
+}
+/* the moving light on the rim stays (pointer / tilt), only softer: it rides on the hairline instead of drawing its own */
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side)::after { opacity: 0.5; }
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) .ic { filter: none; }
+html[data-theme='glass']:not(#_) .bottomnav a:not(.on) { color: var(--text); }
+@media (max-width: 899px) {
+  html[data-theme='glass']:not(#_) .bottomnav:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); }
+  html[data-theme='glass'][data-mode='light']:not(#_) .bottomnav:not(.dragging):not(.moving) .navblob,
+  html[data-theme='glass']:not(#_) .bottomnav[data-under='light']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px -3px rgba(30, 36, 60, 0.2); }
+  html[data-theme='glass'][data-mode='light']:not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+}
+/* engines without the lens (WebKit: the Linux app, Safari) get the same frost, only without the bend at the rim */
+html[data-theme='glass']:not(.lg-lens):not(#_) :is(.bottomnav, .navsearch, .player, .toast) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }
