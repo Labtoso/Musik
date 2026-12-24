@@ -1108,15 +1108,20 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
         return Ok(vid);
     }
     // the same song asked for twice at once (touch warms it, the tap plays it): the second waits for
-    // the first and takes its remembered answer; when the first found nothing to remember, the
-    // second takes its turn under the same guard, so one key is never searched twice at once
-    let _searching = if skip.is_empty() {
+    // the first and takes its remembered answer (or, for a moment, its error or unremembered answer);
+    // only when the first left nothing at all does the second take its turn under the same guard, so
+    // one key is never searched twice at once. One deadline for all the waiting.
+    let until = std::time::Instant::now() + SEARCH_WAIT_MAX;
+    let searching = if skip.is_empty() {
         loop {
-            match Searching::wait(&ck, SEARCH_WAIT_MAX) {
+            match Searching::wait(&ck, until) {
                 Turn::Go(g) => break Some(g),
                 Turn::Done => {
                     if let Some(vid) = remembered() {
                         return Ok(vid);
+                    }
+                    if let Some(r) = Searching::recent(&ck) {
+                        return r;
                     }
                 }
                 // the first one is stuck far beyond every network timeout: search anyway
@@ -1126,6 +1131,17 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
     } else {
         None
     };
+    let r = search_video(st, uid, title, artist, duration, &term, &first, &ck, skip, embed);
+    if let Some(g) = &searching {
+        g.note(&r);
+    }
+    r
+}
+/// The search itself for find_video (outside the single-flight guard).
+#[allow(clippy::too_many_arguments)]
+fn search_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, term: &str, first: &str, ck: &str, skip: &[String], embed: bool) -> Result<String, ApiError> {
+    let term = term.to_string();
+    let first = first.to_string();
     let t2 = if title.is_empty() { term.clone() } else { title.to_string() };
     // only YouTube Music songs (the album tracks, the same recordings as on Spotify), no videos
     let mut reached = false;
@@ -1221,20 +1237,24 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
 /// A search for one song key that is running; dropping it lets the waiting lookups go on.
 struct Searching(String);
 static SEARCHING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-/// How long a lookup waits for another one searching the same song. Every search has its own
-/// network timeouts, so this is only reached when something hangs.
+/// How a search ended that is not in yt_find (an error, or the API answer that is not remembered):
+/// lookups that waited for it take it for this long instead of searching again one after the other.
+type Outcome = Result<String, (u16, &'static str)>;
+static SEARCH_RECENT: std::sync::Mutex<Vec<(String, std::time::Instant, Outcome)>> = std::sync::Mutex::new(Vec::new());
+const SEARCH_RECENT_FOR: Duration = Duration::from_secs(10);
+/// Longest wait for the same song searched by another lookup; a search that still runs then is
+/// stuck far beyond every network timeout.
 const SEARCH_WAIT_MAX: Duration = Duration::from_secs(120);
 enum Turn {
     /// this lookup may search now (the guard keeps others waiting)
     Go(Searching),
     /// another lookup searched the same key meanwhile and is done (its result may be remembered)
     Done,
-    /// the other lookup still runs after `max`
+    /// the other lookup still runs at `until`
     TimedOut,
 }
 impl Searching {
-    fn wait(key: &str, max: Duration) -> Turn {
-        let t = std::time::Instant::now();
+    fn wait(key: &str, until: std::time::Instant) -> Turn {
         let mut waited = false;
         loop {
             {
@@ -1247,12 +1267,29 @@ impl Searching {
                     return Turn::Go(Searching(key.to_string()));
                 }
             }
-            if t.elapsed() > max {
+            if std::time::Instant::now() >= until {
                 return Turn::TimedOut;
             }
             waited = true;
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+    /// Notes how this search ended, for the lookups waiting on it (before the guard drops).
+    fn note(&self, r: &Result<String, ApiError>) {
+        let o: Outcome = match r {
+            Ok(v) => Ok(v.clone()),
+            Err(e) => Err((e.0.as_u16(), e.1)),
+        };
+        let mut l = SEARCH_RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        l.retain(|(k, at, _)| *k != self.0 && at.elapsed() < SEARCH_RECENT_FOR);
+        l.push((self.0.clone(), std::time::Instant::now(), o));
+    }
+    /// The outcome of the last search of `key`, while it is fresh.
+    fn recent(key: &str) -> Option<Result<String, ApiError>> {
+        let l = SEARCH_RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        l.iter()
+            .find(|(k, at, _)| k == key && at.elapsed() < SEARCH_RECENT_FOR)
+            .map(|(_, _, o)| o.clone().map_err(|(c, m)| ApiError::new(c, m)))
     }
 }
 impl Drop for Searching {
@@ -2883,26 +2920,39 @@ mod tests {
     }
     #[test]
     fn same_song_is_searched_once_at_a_time() {
-        let Turn::Go(g) = Searching::wait("s:test|song", Duration::from_secs(30)) else { panic!("first may search") };
+        let Turn::Go(g) = Searching::wait("s:test|song", std::time::Instant::now() + Duration::from_secs(30)) else { panic!("first may search") };
         let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let r2 = released.clone();
         // the second one waits for the first and then reads its remembered result instead of searching
         let other = std::thread::spawn(move || {
-            let t = Searching::wait("s:test|song", Duration::from_secs(30));
+            let t = Searching::wait("s:test|song", std::time::Instant::now() + Duration::from_secs(30));
             (matches!(t, Turn::Done), r2.load(std::sync::atomic::Ordering::SeqCst))
         });
         // another song does not wait
-        assert!(matches!(Searching::wait("s:test|other", Duration::from_secs(30)), Turn::Go(_)));
+        assert!(matches!(Searching::wait("s:test|other", std::time::Instant::now() + Duration::from_secs(30)), Turn::Go(_)));
         std::thread::sleep(Duration::from_millis(150));
         released.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(g);
         let (done, after_release) = other.join().unwrap();
         assert!(done && after_release);
-        assert!(matches!(Searching::wait("s:test|song", Duration::from_secs(30)), Turn::Go(_)));
+        assert!(matches!(Searching::wait("s:test|song", std::time::Instant::now() + Duration::from_secs(30)), Turn::Go(_)));
         // a lookup that waits past its limit is told so, the key stays guarded meanwhile
-        let Turn::Go(g) = Searching::wait("s:test|stuck", Duration::from_secs(30)) else { panic!() };
-        assert!(matches!(Searching::wait("s:test|stuck", Duration::from_millis(100)), Turn::TimedOut));
+        let Turn::Go(g) = Searching::wait("s:test|stuck", std::time::Instant::now() + Duration::from_secs(30)) else { panic!() };
+        assert!(matches!(Searching::wait("s:test|stuck", std::time::Instant::now() + Duration::from_millis(100)), Turn::TimedOut));
         drop(g);
+    }
+    #[test]
+    fn waiters_take_a_failed_search() {
+        // the first search failed: who waited for it gets the same error instead of searching again
+        let Turn::Go(g) = Searching::wait("s:test|failed", std::time::Instant::now() + Duration::from_secs(30)) else { panic!() };
+        let other = std::thread::spawn(|| matches!(Searching::wait("s:test|failed", std::time::Instant::now() + Duration::from_secs(30)), Turn::Done));
+        std::thread::sleep(Duration::from_millis(120));
+        g.note(&Err(ApiError::new(502, "youtube_unreachable")));
+        drop(g);
+        assert!(other.join().unwrap());
+        let r = Searching::recent("s:test|failed").expect("noted");
+        assert!(matches!(r, Err(ApiError(c, "youtube_unreachable")) if c.as_u16() == 502));
+        assert!(Searching::recent("s:test|never").is_none());
     }
     #[test]
     fn slow_first_search_overlaps_the_second() {

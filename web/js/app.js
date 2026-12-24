@@ -6151,7 +6151,6 @@ function openFs(open, fromHistory = false, animate = true) {
   if (open) renderTime();
   if (open) fitFsCover();
   if (open) playerMarquees();
-  if (open) roomSoon();
   snowCover();
   vizSync();
   if (!open) $('#fs-queue').classList.remove('open', 'full');
@@ -6173,11 +6172,11 @@ function chillSync() {
   if (!on && chill) closeChill();
 }
 const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '';
-// once the room is likely to open (big player with the room button, pointer on the button): its modules (room.js →
-// Babylon.js → Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click
+// once the room is likely to open (pointer, focus or touch on the room button): its modules (room.js → Babylon.js →
+// Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click; not on data saver
 let roomPreloaded = false;
 function roomPreload() {
-  if (roomPreloaded) return;
+  if (roomPreloaded || navigator.connection?.saveData || !prefs.chill || gPure()) return;
   roomPreloaded = true;
   const add = (u) => { const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = new URL(u, import.meta.url).href; document.head.appendChild(l); };
   add('./room.js');
@@ -6185,9 +6184,10 @@ function roomPreload() {
   // the chunks Babylon imports right away (written next to the build; missing after a rebuild, then they load on the click)
   fetch(new URL('../vendor/babylon/preload.json', import.meta.url)).then((r) => (r.ok ? r.json() : [])).then((l) => l.forEach((c) => add('../vendor/babylon/' + c))).catch(() => {});
 }
-const roomSoon = () => { if (prefs.chill && !gPure() && !roomPreloaded) (window.requestIdleCallback || setTimeout)(roomPreload, { timeout: 2000 }); };
-document.addEventListener('pointerover', (e) => { if (e.target.closest?.('#fs-chill')) roomPreload(); }, { passive: true });
-document.addEventListener('focusin', (e) => { if (e.target.closest?.('#fs-chill')) roomPreload(); });
+const roomHint = (e) => { if (!roomPreloaded && e.target.closest?.('#fs-chill')) roomPreload(); };
+document.addEventListener('pointerover', roomHint, { passive: true });
+document.addEventListener('touchstart', roomHint, { passive: true });
+document.addEventListener('focusin', roomHint);
 function chillShow(m) {
   if (!chill || !m) return;
   chill.last = m;
@@ -6210,12 +6210,13 @@ function chillDecor() {
   const cur = player.current;
   chill?.room?.setDecor(urls.length ? urls : [chillCover()], urls.length ? names : cur ? [{ artist: artistName(cur), title: cur.title || '' }] : null);
 }
+const chillNow = (tr) => ({ id: tr.id, title: tr.title || '', artist: artistName(tr), links: artistLinks(tr), src: chillCover() });
 function chillMeta() {
   if (!chill) return;
   const tr = player.current;
   chill.el.querySelector('[data-chill="toggle"]').innerHTML = icon(player.playing || chill.hold != null ? 'pause' : 'play');
   if (!tr) return;
-  const m = { id: tr.id, title: tr.title || '', artist: artistName(tr), links: artistLinks(tr), src: chillCover() };
+  const m = chillNow(tr);
   if (!chill.room) { chill.first = m; chill.id = m.id; chillShow(m); return; }
   chillDecor();
   // a new song: the record change runs completely, the title switches once the new record spins
@@ -6291,7 +6292,7 @@ async function chillBuild(room) {
     const { createTurntable } = await import('./room.js');
     if (chill !== room || ac.signal.aborted) return;
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
-    const first = room.last || room.first;
+    let first = room.last || room.first;
     room.meta = [first];
     const r = await createTurntable(el.querySelector('canvas'), {
       accent, tracks: [{ cover: first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
@@ -6301,8 +6302,16 @@ async function chillBuild(room) {
     if (!r) return;
     if (chill !== room || ac.signal.aborted) return r.dispose();
     room.room = r;
-    if (room.last) r.setSong?.({ title: room.last.title, artist: room.last.artist, cover: room.last.src });
-    room.id = player.current?.id ?? room.id;
+    // the song changed while the room was built (it plays already): its record goes on before the first frame instead of
+    // the one the build started with, so the room never stays on the old song (the build waits for its shaders first)
+    const now = player.current;
+    if (now && now.id !== first?.id) {
+      const m = chillNow(now);
+      if (m.src) { r.setCover(m.src, 0); room.meta[0] = first = m; }
+    }
+    if (first) r.setSong?.({ title: first.title, artist: first.artist, cover: first.src });
+    // what the room shows; a song that differs (no cover yet above) goes through next() in chillMeta like any change
+    room.id = first?.id ?? room.id;
     chillMeta();
     chillDecor();
     el.classList.add('ready');
@@ -7436,6 +7445,8 @@ function setUnmark(box) {
   box.querySelectorAll('mark.set-hl').forEach((m) => m.replaceWith(m.textContent));
   box.normalize();
 }
+// a settings row that is not shown whatever the search: another theme's block, or one of Streyn's extras in plain Green
+const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')));
 /** Search: every word has to appear in the row, its hint, its keywords or its category title. */
 function filterSettings(q) {
   q = q.trim();
@@ -7446,17 +7457,21 @@ function filterSettings(q) {
   let any = false;
   box.querySelectorAll('.set-card').forEach((c) => {
     const title = setFold(c.dataset.k);
-    let n = 0;
-    c.querySelectorAll('.set-row').forEach((r) => {
-      // rows of another theme (std-only, green-only, mc-only, wall-only …) stay out even when they match
-      const off = r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)');
+    let n = 0, shown = 0;
+    const rows = c.querySelectorAll('.set-row');
+    rows.forEach((r) => {
+      // rows of another theme (std-only, green-only, mc-only, wall-only …) stay out even when they match,
+      // and so do Streyn's extras in plain Green (hidden there by .gpure .gx)
+      const off = rowOff(r);
+      if (!off) shown++;
       const hay = title + ' ' + setFold(r.dataset.k + ' ' + r.querySelector('.sr-text')?.textContent);
       const hit = !off && (!words.length || words.every((w) => hay.includes(w)));
       r.hidden = !!words.length && !hit;
       if (hit) n++;
     });
-    c.querySelectorAll('.set-group').forEach((g) => (g.hidden = !!words.length && ![...g.querySelectorAll('.set-row')].some((r) => !r.hidden && !r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)'))));
-    c.hidden = !!words.length && !n;
+    // a block or a card without a row to show goes too (search, or plain Green without the extras)
+    c.querySelectorAll('.set-group').forEach((g) => (g.hidden = ![...g.querySelectorAll('.set-row')].some((r) => !r.hidden && !rowOff(r))));
+    c.hidden = words.length ? !n : rows.length > 0 && !shown;
     if (n) any = true;
     if (words.length && n) setMark(c, words);
     // no divider above the first row of the card or of a block, counting only what is shown
@@ -8860,8 +8875,8 @@ async function renderSettings() {
         setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
         setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: 'dynamisch dynamic cover farbe color hintergrund background automatisch auto' })) +
       setGroup(t('sg_bg'),
-        setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true }) +
-        `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
+        setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' }) +
+        `<div class="wall-only gx" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
@@ -8870,26 +8885,26 @@ async function renderSettings() {
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
       setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
       setGroup(t('sg_chill'),
-        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
-        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
+        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
+        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
-      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), keys: 'visualizer bars ring wave' }) +
-      setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), keys: 'mini player visualizer klein', wide: true }) +
-      setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { keys: 'farbe color regenbogen rainbow akzent' }) +
-      `<div class="rainbow-only" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { keys: 'regenbogen rainbow speed tempo' })}</div>` +
-      setRow(t('vizDelay'), prng('vizDelay', 0, 500, 10, 0, (v) => (Number(v) ? v + ' ms' : t('q_auto'))), { hint: t('vizDelayHint'), keys: 'verzögerung delay sync synchron bluetooth latenz latency' }) +
+      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer bars ring wave' }) +
+      setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), cls: 'gx', keys: 'mini player visualizer klein', wide: true }) +
+      setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { cls: 'gx', keys: 'farbe color regenbogen rainbow akzent' }) +
+      `<div class="rainbow-only gx" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { cls: 'gx', keys: 'regenbogen rainbow speed tempo' })}</div>` +
+      setRow(t('vizDelay'), prng('vizDelay', 0, 500, 10, 0, (v) => (Number(v) ? v + ' ms' : t('q_auto'))), { hint: t('vizDelayHint'), cls: 'gx', keys: 'verzögerung delay sync synchron bluetooth latenz latency' }) +
       setGroup(t('sg_tune'),
-        setRow(t('vizSens'), prng('vizSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('vizSensHint'), keys: 'empfindlichkeit sensitivity' }) +
-        setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { keys: 'bass tiefen lows' }) +
-        setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { keys: 'mitten mids' }) +
-        setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { keys: 'höhen highs treble' }))),
+        setRow(t('vizSens'), prng('vizSens', 0.3, 2.5, 0.05, 1, pct), { hint: t('vizSensHint'), cls: 'gx', keys: 'empfindlichkeit sensitivity' }) +
+        setRow(t('vizBass'), prng('vizBass', 0, 2, 0.05, 1, pct), { cls: 'gx', keys: 'bass tiefen lows' }) +
+        setRow(t('vizMid'), prng('vizMid', 0, 2, 0.05, 1, pct), { cls: 'gx', keys: 'mitten mids' }) +
+        setRow(t('vizHigh'), prng('vizHigh', 0, 2, 0.05, 1, pct), { cls: 'gx', keys: 'höhen highs treble' }))),
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()),
     setCard('general', 'gear', t('set_general'),
       setRow(t('language'), `<div class="seg">${['de', 'en'].map((l) => `<button data-lang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`, { keys: 'deutsch english sprache language' }) +
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
-      setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
+      setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',

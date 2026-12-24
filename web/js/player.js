@@ -497,6 +497,8 @@ class HtmlEngine extends EventTarget {
           this.#applyVol();
           fallback.defaultPlaybackRate = fallback.playbackRate = rate;
           seekTo();
+          // paused while the first try was refused: the song waits in the player, it does not start against the wish
+          if (this.want === false) return void this.#emit('playing', { playing: false });
           fallback.play().catch(failed);
           return;
         }

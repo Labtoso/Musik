@@ -1270,8 +1270,11 @@ try {
   };
   let progTimer = 0;
   // built in steps (the page stays responsive meanwhile); resolves to the room
-  window.__tt = await createTurntable(document.getElementById('tt'), { tracks: TRACKS, onTrack, accent, labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
-  document.body.classList.add('has3d');
+  // a lost graphics context (the room has freed itself): the CSS turntable takes over again
+  const to2d = () => { clearInterval(progTimer); window.__tt = null; document.body.classList.remove('has3d'); document.body.classList.add('no3d'); };
+  window.__tt = await createTurntable(document.getElementById('tt'), { tracks: TRACKS, onTrack, accent, labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, onLost: to2d });
+  if (window.__tt) document.body.classList.add('has3d');
+  else if (!document.body.classList.contains('no3d')) to2d();
 } catch (e) { console.warn('3D off', e); document.body.classList.add('no3d'); }
 })();
 </script>

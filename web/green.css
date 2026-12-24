@@ -111,6 +111,8 @@
   height: 32px; padding: 0 12px; border-radius: 32px; background: var(--g-tint-hi); color: #fff; font-size: 14px; font-weight: var(--g-reg);
   display: inline-flex; align-items: center; gap: 6px; transition: background-color 0.1s, transform 33ms;
 }
+/* a hidden category chip (search without hits there, a card plain Green leaves out) stays hidden despite the display above */
+[data-theme='green'] .setnav button[hidden] { display: none; }
 [data-theme='green'] .chip:hover, [data-theme='green'] .tab:hover, [data-theme='green'] .sf:hover, [data-theme='green'] .smode button:hover, [data-theme='green'] .setnav button:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
 [data-theme='green'] .chip.on, [data-theme='green'] .tab.on, [data-theme='green'] .sf.on, [data-theme='green'] .smode button.on, [data-theme='green'] .setnav button.on { background: #fff; color: #000; }
 [data-theme='green'] .chip.on:hover, [data-theme='green'] .tab.on:hover, [data-theme='green'] .sf.on:hover, [data-theme='green'] .smode button.on:hover { background: #f0f0f0; color: #000; }
@@ -415,8 +417,9 @@
 /* the title's margin above is the gap: no padding of the header on top of it */
 [data-theme='green'] .set-ch { padding: 0; }
 /* plain Green: settings like the original, plain headings without the icon tile, the line under the title or the
-   small caps group labels; the snow row is an extra (see "Streyn extras in Green") */
-.gpure .set-card h3 .ic, .gpure .set-desc, .gpure .set-row.gx { display: none !important; }
+   small caps group labels; rows of Streyn's extras (snow, wallpaper, chill room, visualizer, source logos) are marked gx
+   and stay out (see "Streyn extras in Green"); filterSettings drops blocks and cards left empty */
+.gpure .set-card h3 .ic, .gpure .set-desc, .gpure .set-card .gx { display: none !important; }
 .gpure .set-gh { padding: 16px 0 4px; border-top: 0; font-size: 14px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--text); }
 [data-theme='green'] .set-row { border-top: 0; padding: 12px 0; }
 [data-theme='green'] .set-row b, [data-theme='green'] .set-row .sr-t { font-weight: var(--g-reg); color: #fff; }

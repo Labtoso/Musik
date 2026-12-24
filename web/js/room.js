@@ -416,6 +416,32 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const fontsLoad = Promise.race([document.fonts?.load(`800 62px ${SANS}`).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   const engine = new Engine(canvas, false, { alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance', stencil: true, preserveDrawingBuffer: false, antialias: false, doNotHandleContextLost: true, audioEngine: false }, false);
   engine.enableOfflineSupport = false;
+  const scene = new Scene(engine);
+  // set early: image and font callbacks that arrive between the build steps look at them
+  let disposed = false, cur = 0, dirty = true;
+  // what the parts of the room register to undo on dispose (listeners, frame loop, textures), run before the scene goes
+  const offs = [];
+  function teardown() {
+    if (disposed) return;
+    disposed = true;
+    for (const f of offs.splice(0)) try { f(); } catch {}
+    try { scene.dispose(); } catch {}
+    try { engine.dispose(); } catch {}
+    // a lost context is left alone: it is gone already, and taking it again would stop the restore
+    if (!ctxLost) try { engine._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+  }
+  // lost WebGL context (driver reset, GPU process restart, too many contexts), also while the room is still built:
+  // everything is freed at once, while the context is still lost (GL calls are no-ops then; after a restore they would
+  // hit objects of the old context). Back within 4 s → onLost(true) lets the caller build it again; otherwise onLost(false).
+  // A build cut short this way resolves to null like an aborted one; onLost follows.
+  let ctxLost = false, lostT = 0, lostWait = false;
+  const unCtx = () => { canvas.removeEventListener('webglcontextlost', onCtxLost); canvas.removeEventListener('webglcontextrestored', onCtxBack); };
+  const lostEnd = (restored) => { clearTimeout(lostT); if (!lostWait) return; lostWait = false; unCtx(); onLost?.(restored); };
+  const onCtxLost = (e) => { e.preventDefault(); if (disposed || ctxLost) return; ctxLost = true; lostWait = true; teardown(); lostT = setTimeout(() => lostEnd(false), 4000); };
+  const onCtxBack = () => lostEnd(true);
+  canvas.addEventListener('webglcontextlost', onCtxLost);
+  canvas.addEventListener('webglcontextrestored', onCtxBack);
+  try {
   const touch = matchMedia('(pointer: coarse)').matches;
   const gpu = (() => { try { return engine.getGlInfo().renderer || ''; } catch { return ''; } })();
   const tier = qualityTier(gpu, touch);
@@ -428,19 +454,11 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const det = tier ? 1 : 0.5; // resolution of the generated detail maps
   const maxLights = tier ? 8 : 6;
 
-  const scene = new Scene(engine);
-  // set early: image and font callbacks that arrive between the build steps look at them
-  let disposed = false, cur = 0, dirty = true;
-  // between the build steps: a closed room (aborted) frees what was built so far and stops
-  const aborted = () => signal?.aborted || disposed;
+  // between the build steps: a closed room (aborted) or a lost context frees what was built so far and stops
   async function step() {
     await yieldNow();
-    if (!aborted()) return false;
-    disposed = true;
-    try { scene.dispose(); } catch {}
-    try { engine.dispose(); } catch {}
-    try { engine._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
-    return true;
+    if (signal?.aborted && !disposed) teardown();
+    return disposed;
   }
   scene.useRightHandedSystem = true;
   scene.skipPointerMovePicking = true;
@@ -1296,7 +1314,6 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const NPW = tier ? 1024 : 640, NPH = Math.round(NPW * 0.5625);
   const npTex = new DynamicTexture('np', { width: NPW, height: NPH }, scene, true, Texture.TRILINEAR_SAMPLINGMODE); npTex.anisotropicFilteringLevel = 8;
   const np = { title: '', artist: '', img: null, url: '', pos: 0, dur: 0, sec: -1 };
-  let npDrawn = 0;
   const npLabel = (labels && labels.nowPlaying) || 'Now playing';
   const mmss = (v) => { v = Math.max(0, Math.floor(v || 0)); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; };
   function fitText(g, txt, maxW, lines) {
@@ -1674,6 +1691,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   resize();
   addEventListener('pointermove', onMove, { passive: true });
   if (follow) addEventListener('scroll', onScroll, { passive: true });
+  offs.push(() => { removeEventListener('resize', resize); removeEventListener('pointermove', onMove); removeEventListener('scroll', onScroll); });
 
   // ── camera moves. Each move travels from pose a to pose b while it is on screen.
   // pose: [azimuth, elevation, distance, target, roll, fov]
@@ -1957,52 +1975,72 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   }
 
   // ── frame pacing and quality
-  // The screen's refresh interval is the median of the last rAF gaps. Only clearly faster screens (> ~83 Hz) skip
-  // refreshes, by a whole number, so 120/144/240 Hz draw at 60-72 fps; 60/75/90/100 Hz and WebKitGTK's 16 ms ticks
-  // draw every refresh. Load is measured by the main-thread time of a frame and by the share of refreshes missed.
+  // The screen's refresh interval is taken from the shortest steady rAF gaps (10th percentile of a long window, the
+  // smallest such value kept), so a GPU-bound room that only manages every second refresh still counts as slow instead
+  // of looking like a 30 Hz screen. Gaps of frames that draw nothing (shader wait, skipped refreshes) count too.
+  // Only clearly faster screens (> ~83 Hz) skip refreshes, by a whole number, so 120/144/240 Hz draw at 60-72 fps;
+  // 60/75/90/100 Hz and WebKitGTK's 16 ms ticks draw every refresh. Load is measured by the main-thread time of a frame,
+  // the share of drawn frames that came later than the screen allows, and the real interval between drawn frames.
   const gaps = [];
-  let lastTick = 0, dispInt = 16.7, every = 1, tickN = 0, lastFrame = 0;
-  let cpuT = 4, miss = 0, paceHold = performance.now() + 3500, shadowTick = 0;
-  // what is given up when the room stays slow at the lowest resolution, in this order; null once it is gone for good
-  const cuts = [
-    ssao && [() => { ssao?.dispose(); ssao = null; }, null],
-    tier === 2 && [() => { fx.depthOfFieldEnabled = false; }, () => { fx.depthOfFieldEnabled = true; }],
-    tier > 0 && [() => { fx.bloomEnabled = false; }, () => { fx.bloomEnabled = true; fx.bloomWeight = mood.bloom; }],
-  ].filter(Boolean);
-  let cutN = 0;
-  function pace(now) {
+  let lastTick = 0, dispInt = 16.7, dispBest = Infinity, every = 1, tickN = 0, lastFrame = 0;
+  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowTick = 0, compileT = 0;
+  // a frame that compiled shaders (a pipeline change, a new material) says nothing about the steady load
+  const onCompile = engine.onBeforeShaderCompilationObservable?.add(() => { compileT = performance.now(); });
+  offs.push(() => engine.onBeforeShaderCompilationObservable?.remove(onCompile));
+  function tickGap(now) {
     if (lastTick) {
       const g = now - lastTick;
       if (g > 3 && g < 60) {
-        gaps.push(g); if (gaps.length > 24) gaps.shift();
-        if (gaps.length >= 8) { const o = gaps.slice().sort((a, b) => a - b); dispInt = o[o.length >> 1]; every = dispInt < 12 ? Math.max(1, Math.floor(16.7 / dispInt + 0.15)) : 1; }
+        gaps.push(g); if (gaps.length > 120) gaps.shift();
+        if (gaps.length >= 8) {
+          const o = gaps.slice().sort((x, y) => x - y), p10 = o[Math.floor(o.length * 0.1)];
+          // a short window only gives a first guess; a long one is steady enough to remember
+          if (gaps.length >= 40) dispBest = Math.min(dispBest, p10);
+          dispInt = Math.min(dispBest, p10);
+          every = dispInt < 12 ? Math.max(1, Math.floor(16.7 / dispInt + 0.15)) : 1;
+        }
       }
     }
     lastTick = now;
+  }
+  function pace(now) {
+    tickGap(now);
     // reduced motion: about 6 frames a second, or right away when something changed
     if (reduced && !dirty && lastFrame && now - lastFrame < 160) return false;
     if (++tickN < every) return false;
     tickN = 0;
-    if (lastFrame && !reduced) { const d = now - lastFrame; if (d < 250) miss += ((d > dispInt * every * 1.6 ? 1 : 0) - miss) * 0.04; }
+    // (not across a frame that compiled shaders: that hitch is not the steady load)
+    if (lastFrame && !reduced && performance.now() - compileT > 400) {
+      const d = now - lastFrame;
+      if (d < 250) { miss += ((d > dispInt * every * 1.6 ? 1 : 0) - miss) * 0.04; frameInt += (d - frameInt) * 0.05; }
+    }
     lastFrame = now; dirty = false;
     return true;
   }
-  // after a drawn frame: steadily slow → a bit less resolution, then the expensive extras; smooth for a while → back up
+  // what is given up when the room stays slow at the lowest resolution, in this order. Gone for the session: each one
+  // rebuilds the post-process pipeline (shaders, a visible hitch), so bringing it back and cutting it again would stutter.
+  const cuts = [
+    ssao && (() => { ssao?.dispose(); ssao = null; }),
+    tier === 2 && (() => { fx.depthOfFieldEnabled = false; }),
+    tier > 0 && (() => { fx.bloomEnabled = false; }),
+  ].filter(Boolean);
+  let cutN = 0;
+  // after a drawn frame: steadily slow → a bit less resolution, then the expensive extras; smooth for a while → the
+  // resolution back up (only when frames really come as often as the screen refreshes, not just a light main thread)
   function load(now, spent) {
+    if (now - compileT < 400) return;
     cpuT += (spent - cpuT) * 0.05;
     if (reduced || now < paceHold) return;
     const budget = dispInt * every;
-    const relax = () => { miss = 0; cpuT = budget * 0.4; };
-    if (cpuT > budget * 0.7 || miss > 0.25) {
+    const relax = () => { miss = 0; cpuT = budget * 0.4; frameInt = budget; };
+    if (cpuT > budget * 0.7 || miss > 0.25 || frameInt > budget * 1.45) {
       if (dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); resize(); }
-      else if (cutN < cuts.length) { cuts[cutN++][0](); fixOrder(); }
+      else if (cutN < cuts.length) { cuts[cutN++](); fixOrder(); }
       else return;
       paceHold = now + 2500; relax();
-    } else if (cpuT < budget * 0.35 && miss < 0.04) {
-      // back up after 8 s without trouble: the extras first (the ones that can come back), then the resolution
-      if (cutN > 0 && cuts[cutN - 1][1]) { cuts[--cutN][1](); fixOrder(); }
-      else if (dpr < maxDpr) { dpr = Math.min(maxDpr, dpr + 0.15); resize(); }
-      else return;
+    } else if (cpuT < budget * 0.35 && miss < 0.04 && frameInt < budget * 1.12 && dpr < maxDpr) {
+      // back up after 8 s without trouble
+      dpr = Math.min(maxDpr, dpr + 0.15); resize();
       paceHold = now + 8000; relax();
     }
   }
@@ -2011,7 +2049,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (disposed) return;
     dropHeld();
     // nothing is drawn until the shaders are compiled (no half built room, at most 4 s); the intro starts then
-    if (!sceneReady) { sceneReady = performance.now() - tStart > 4000 || scene.isReady(false); if (!sceneReady) { schedule(); return; } tStart = performance.now(); shadowsNow(); }
+    if (!sceneReady) { tickGap(ts || performance.now()); sceneReady = performance.now() - tStart > 4000 || scene.isReady(false); if (!sceneReady) { schedule(); return; } tStart = performance.now(); shadowsNow(); }
     if (fixed === null && !pace(ts || performance.now())) { schedule(); return; }
     const c0 = performance.now();
     const t = fixed !== null ? +fixed : (performance.now() - tStart) / 1000 - start;
@@ -2149,26 +2187,21 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     schedule();
   }
   // frames run only while the room is on screen and the page is visible
-  let ctxLost = false;
-  const running = () => visible && !document.hidden && !disposed && !ctxLost;
+  const running = () => visible && !document.hidden && !disposed;
   function schedule() { if (!raf) raf = running() ? requestAnimationFrame(frame) : 0; }
   const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) raf = requestAnimationFrame(frame); });
   io.observe(canvas);
-  const onVis = () => { if (running() && !raf) { lastFrame = lastTick = 0; dirty = true; raf = requestAnimationFrame(frame); } };
+  // back on screen: a fresh look at the refresh rate (the window may be on another screen now)
+  const onVis = () => { if (running() && !raf) { lastFrame = lastTick = 0; gaps.length = 0; dispBest = Infinity; dirty = true; raf = requestAnimationFrame(frame); } };
   document.addEventListener('visibilitychange', onVis);
+  offs.push(() => { cancelAnimationFrame(raf); raf = 0; visible = false; io.disconnect(); document.removeEventListener('visibilitychange', onVis); });
   raf = requestAnimationFrame(frame);
-  // lost WebGL context (driver reset, GPU process restart, too many contexts): drawing stops instead of a black room.
-  // Back within 4 s → the room frees itself and onLost(true) lets the caller build it again; otherwise onLost(false).
-  let lostT = 0;
-  const lostEnd = (restored) => { clearTimeout(lostT); if (disposed) return; api.dispose(); onLost?.(restored); };
-  const onCtxLost = (e) => { e.preventDefault(); if (disposed || ctxLost) return; ctxLost = true; cancelAnimationFrame(raf); raf = 0; lostT = setTimeout(() => lostEnd(false), 4000); };
-  const onCtxBack = () => { if (ctxLost) lostEnd(true); };
-  canvas.addEventListener('webglcontextlost', onCtxLost);
-  canvas.addEventListener('webglcontextrestored', onCtxBack);
 
   // ── GPU memory: textures only kept by the record or sleeve material are freed once the material has moved on
   const heldTex = new Set();
   let heldV = null, heldS = null;
+  // textures shared between materials or kept outside the scene's list: freed by hand before the scene goes
+  offs.push(() => [...heldTex, ...coverTex, ...texs, ...decoTex].forEach((t) => t?.dispose?.()));
   function dropTex(t) {
     if (!t || t === whiteTex || t === plainVinyl || coverTex.includes(t) || texs.includes(t) || decoTex.includes(t)) return;
     if (t === vinylMat.albedoTexture || t === sleeveMat.albedoTexture) { heldTex.add(t); heldV = vinylMat.albedoTexture; heldS = sleeveMat.albedoTexture; return; }
@@ -2252,31 +2285,31 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // the display is drawn again at most once a second (every 2 s on weak devices) and not while the page is hidden;
     // a seek or another length shows at once
     setProgress(pos, dur) {
-      const p = +pos || 0, d = +dur || 0, now = performance.now();
+      const p = +pos || 0, d = +dur || 0;
       const jump = Math.abs(p - np.pos) > 2.5 || d !== np.dur;
       np.pos = p; np.dur = d;
       if (document.hidden || disposed) return;
       const sec = Math.floor(p);
-      if (sec === np.sec && !jump) return;
-      if (!jump && now - npDrawn < (tier ? 1000 : 2000)) return;
-      np.sec = sec; npDrawn = now; drawNp();
+      if (!jump && Math.abs(sec - np.sec) < (tier ? 1 : 2)) return;
+      np.sec = sec; drawNp();
     },
+    // frees every mesh, material, texture, shadow map and post process, then the WebGL context; also stops waiting for a
+    // lost context to come back (no onLost after this)
     dispose() {
-      if (disposed) return;
-      disposed = true;
-      cancelAnimationFrame(raf); raf = 0; visible = false; io.disconnect();
-      clearTimeout(lostT);
-      canvas.removeEventListener('webglcontextlost', onCtxLost); canvas.removeEventListener('webglcontextrestored', onCtxBack);
-      removeEventListener('resize', resize); removeEventListener('pointermove', onMove); removeEventListener('scroll', onScroll);
-      document.removeEventListener('visibilitychange', onVis);
+      if (lostWait) { lostWait = false; clearTimeout(lostT); }
+      unCtx();
       if (window.__roomInfo) delete window.__roomInfo;
-      // frees every mesh, material, texture, shadow map and post process, then the WebGL context
-      [...heldTex, ...coverTex, ...texs, ...decoTex].forEach((t) => t?.dispose?.());
-      try { scene.dispose(); } catch {}
-      try { engine.dispose(); } catch {}
-      if (!ctxLost) try { engine._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+      teardown();
     },
   };
   if (decor) api.setDecor(decor);
+  // lost right at the end (its event still on the way): the handler frees the room and reports through onLost
+  if (disposed || engine._gl?.isContextLost?.()) return null;
   return api;
+  } catch (err) {
+    // a failed build leaves nothing behind
+    unCtx();
+    teardown();
+    throw err;
+  }
 }
