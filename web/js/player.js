@@ -68,6 +68,14 @@ class HtmlEngine extends EventTarget {
       this.#skipAfterError(800);
     });
     on('playing', () => (this.fails = 0));
+    // how long a start took (tap or skip until sound), in the console at the "verbose" level
+    on('playing', () => {
+      if (!this.startT) return;
+      console.debug(`[start] ${Math.round(performance.now() - this.startT)} ms${this.startHow ? ' (' + this.startHow + ')' : ''}`);
+      this.startT = 0;
+    });
+    a.addEventListener('playing', () => (a.blessed = true));
+    on('timeupdate', () => this.#preloadNext());
     // the next song failed to load ahead: it gets its normal start (with its own error handling) instead
     a.addEventListener('error', () => {
       if (a === this.audio || !this.spareUrl || !a.getAttribute('src')) return;
@@ -428,8 +436,11 @@ class HtmlEngine extends EventTarget {
     showStage('');
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
     const spare = this.#spareEl();
+    this.startT = autoplay ? performance.now() : 0;
+    this.startHow = '';
     if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error) {
       // the other player already loaded this song: it starts there at once, the old one fades out or stops
+      this.startHow = 'preloaded';
       const old = this.audio;
       this.audio = spare;
       if (overlap) this.tail = { el: old, from: tailFrom, at: performance.now(), len: this.overlapLen || 1 };
@@ -458,7 +469,11 @@ class HtmlEngine extends EventTarget {
     }
     if (autoplay) {
       const load = this.loadId;
-      this.audio.play().catch(() => {
+      const el = this.audio;
+      const how = this.startHow;
+      this.audio.play().catch((e) => {
+        // a player that never played before was refused by the browser: no more loading ahead into it
+        if (e?.name === 'NotAllowedError' && !el.blessed && how === 'preloaded') this.noPreload = true;
         if (load !== this.loadId) return;
         // the new song did not start: the old one must not go on fading out alone
         this.#killTail();
@@ -466,6 +481,25 @@ class HtmlEngine extends EventTarget {
       });
     }
     this.#emit('index', { index: i, reason });
+  }
+  /**
+   * The next song already loads in the other player once this one has played a few seconds, so a skip
+   * or the end starts it at once (the crossfade uses the same player). Only where that player may start
+   * by itself: a computer with a mouse, or a player that has played before (phones and TVs want a tap).
+   */
+  #preloadNext() {
+    const a = this.audio;
+    if (this.noPreload || this.active || this.tail || a.paused || !(a.currentTime >= 8)) return;
+    const ni = this.#nextIndex();
+    const nx = this.items[ni];
+    if (!nx?.url || nx.pod || ni === this.index || this.spareUrl === nx.url || this.spareBad === nx.url) return;
+    const sp = this.#spareEl();
+    if (!sp.blessed && !matchMedia('(pointer: fine)').matches) return;
+    this.spareUrl = nx.url;
+    sp.volume = 0;
+    sp.defaultPlaybackRate = sp.playbackRate = 1;
+    sp.src = nx.url;
+    sp.load();
   }
   /** Forget the start position of a song that is being replaced. */
   #dropSeek() {
@@ -703,6 +737,11 @@ class HtmlEngine extends EventTarget {
   stop() {
     this.loadId = (this.loadId || 0) + 1;
     this.resumeAt = null;
+    // the next song loaded ahead is not needed here any more
+    if (this.spareUrl && !this.tail) {
+      this.#clear(this.#spareEl());
+      this.spareUrl = '';
+    }
   }
 }
 
@@ -887,7 +926,9 @@ export function warmSongs(tracks) {
   if (!fresh.length) return;
   fresh.forEach((t) => warmed.add(String(t.id)));
   if (warmed.size > 600) warmed.clear();
+  // only their beginning: whole songs are fetched for the queue, not for everything on screen
   post('/api/ytprefetch', {
+    warm: 'head',
     ids: fresh.filter((t) => viaVideo(t.ext)).map((t) => t.ext.id),
     songs: fresh.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
   }).catch(() => fresh.forEach((t) => warmed.delete(String(t.id))));
@@ -1307,7 +1348,31 @@ export class Player extends EventTarget {
   }
 
   #emit(type) {
+    if (type === 'change') this.#warmNext();
     this.dispatchEvent(new Event(type));
+  }
+
+  /**
+   * Like the Msik bot: the next songs are looked up on YouTube while this one plays, also after the
+   * queue changed (added, moved, shuffled), so a skip or the end of a song starts the next one at once.
+   * A restored queue that waits for play warms the song it would start with (only its beginning).
+   */
+  #warmNext() {
+    clearTimeout(this.warmTimer);
+    // after a short pause: the song that is starting gets the line first, fast skipping sends only once
+    this.warmTimer = setTimeout(() => {
+      const waiting = !!this.dormant && this.engine === this.dormant;
+      const from = Math.max(0, waiting ? this.index : this.index + 1);
+      const next = this.queue.slice(from, from + 3).filter(streams);
+      const key = next.map((t) => String(t.id)).join('|');
+      if (!next.length || key === this.warmKey) return;
+      this.warmKey = key;
+      post('/api/ytprefetch', {
+        warm: waiting ? 'head' : undefined,
+        ids: next.filter((t) => viaVideo(t.ext)).map((t) => t.ext.id),
+        songs: next.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
+      }).catch(() => (this.warmKey = ''));
+    }, 900);
   }
 
   get current() {
@@ -1430,13 +1495,7 @@ export class Player extends EventTarget {
     this.index = index;
     // the queue ran out: songs autoplay finds now start playing at once
     this.queueEnded = reason === 'end';
-    // like the Msik bot: the next songs are looked up on YouTube while this one plays
-    const next = this.queue.slice(index + 1, index + 4).filter(streams);
-    if (next.length)
-      post('/api/ytprefetch', {
-        ids: next.filter((t) => viaVideo(t.ext)).map((t) => t.ext.id),
-        songs: next.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
-      }).catch(() => {});
+    // the next songs are looked up on YouTube while this one plays (#warmNext, with the 'change' below)
     this.position = cont ? cont.pos : 0;
     const cur = this.current;
     this.duration = cur?.duration || 0;

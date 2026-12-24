@@ -638,9 +638,18 @@ fn warm_head(vid: &str, s: &Stream) {
     m.insert(vid.to_string(), std::sync::Arc::new(Head { total, ctype, bytes, at: Instant::now() }));
 }
 
-/// Looks up the stream ahead of time (next songs) and fetches its beginning, errors are ignored.
-/// The whole song is then put into the song cache too, so it plays from disk without loading.
-pub fn prefetch(vid: String) {
+/// How much of a song is fetched ahead.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Warm {
+    /// on screen or under the finger: stream link and beginning only (a few hundred kB)
+    Head,
+    /// next in the queue: beginning, then the whole song, ahead of songs that were only on screen
+    Next,
+}
+
+/// Looks up the stream ahead of time and fetches its beginning (with Warm::Next the whole song
+/// too, so it plays from disk without loading); errors are ignored.
+pub fn prefetch_with(vid: String, how: Warm) {
     if !valid_vid(&vid) {
         return;
     }
@@ -648,11 +657,42 @@ pub fn prefetch(vid: String) {
         if cached(&vid).is_some() {
             return;
         }
+        // a song that is starting right now gets the line first
+        let_start_pass();
         // the light way first, yt-dlp when YouTube refuses it
         let Ok(s) = stream_with(&vid, false) else { return };
         warm_head(&vid, &s);
-        queue_full(vid);
+        if how == Warm::Next {
+            queue_full(vid);
+        }
     });
+}
+
+/// Songs whose first bytes are on their way to a player right now.
+static STARTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Held while a song starts (lookup until the first bytes); background fetches wait for it.
+pub struct Starting(());
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+pub fn starting() -> Starting {
+    STARTING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Starting(())
+}
+/// Waits (at most 2 s) while a song is starting, so fetching ahead never slows its first bytes.
+pub fn let_start_pass() {
+    let t = Instant::now();
+    while STARTING.load(std::sync::atomic::Ordering::Relaxed) > 0 && t.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// STREYN_DEBUG=1: one line per song start with where the sound came from and how long it took.
+pub fn debug() -> bool {
+    static D: OnceLock<bool> = OnceLock::new();
+    *D.get_or_init(|| crate::brand_env("DEBUG").map(|v| !matches!(v.trim(), "" | "0" | "false")).unwrap_or(false))
 }
 
 /// A YouTube video id: exactly 11 of [A-Za-z0-9_-]. Checked before an id names a cache file
@@ -682,16 +722,17 @@ pub fn cached(vid: &str) -> Option<(PathBuf, String, u64)> {
 /// The waiting songs and how many workers run; both change under one lock, so a song queued
 /// while the last worker stops always gets a worker.
 static FULL_Q: OnceLock<Mutex<(std::collections::VecDeque<String>, usize)>> = OnceLock::new();
+/// The newest song asked for goes first: it is the one that comes next in a queue.
 fn queue_full(vid: String) {
     let q = FULL_Q.get_or_init(|| Mutex::new((std::collections::VecDeque::new(), 0)));
     {
         let mut l = q.lock().unwrap();
-        if l.0.contains(&vid) {
-            return;
+        if let Some(i) = l.0.iter().position(|v| *v == vid) {
+            l.0.remove(i);
         }
-        l.0.push_back(vid);
+        l.0.push_front(vid);
         if l.0.len() > 400 {
-            l.0.pop_front();
+            l.0.pop_back();
         }
         if l.1 >= 2 {
             return;
@@ -823,6 +864,8 @@ fn download_ranges(s: &Stream, to: &Path, vid: &str) -> Result<String, String> {
     let (mut pos, mut total, mut ctype) = (0u64, u64::MAX, String::from("audio/mp4"));
     const STEP: u64 = 1024 * 1024;
     while pos < total {
+        // a song that starts meanwhile gets the line first
+        let_start_pass();
         let mut req = crate::yt::http().get(&s.url).timeout(Duration::from_secs(30));
         for (k, v) in &s.headers {
             req = req.set(k, v);

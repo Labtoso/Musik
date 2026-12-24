@@ -1093,18 +1093,34 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
     }
     // the whole "artist - title" (ext::norm would cut at " - " and give every song of an artist one key)
     let ck = format!("{}:{}|{}", if embed { "e" } else { "s" }, crate::yt::plain(&first), crate::yt::plain(if title.is_empty() { q } else { title }));
-    let cached: Option<(String, i64)> = {
-        let db = st.db.lock().unwrap();
-        db.query_row("SELECT vid, found FROM yt_find WHERE q = ?", [&ck], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()
-            .unwrap_or(None)
+    let remembered = || -> Option<String> {
+        let cached: Option<(String, i64)> = {
+            let db = st.db.lock().unwrap();
+            db.query_row("SELECT vid, found FROM yt_find WHERE q = ?", [&ck], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .unwrap_or(None)
+        };
+        // misses are tried again after a quarter of an hour (YouTube sometimes answers with nothing for a moment)
+        let (vid, found) = cached?;
+        ((!vid.is_empty() && !skip.contains(&vid)) || (vid.is_empty() && skip.is_empty() && now_ms() / 1000 - found < 900)).then_some(vid)
     };
-    // misses are tried again after a quarter of an hour (YouTube sometimes answers with nothing for a moment)
-    if let Some((vid, found)) = cached {
-        if (!vid.is_empty() && !skip.contains(&vid)) || (vid.is_empty() && skip.is_empty() && now_ms() / 1000 - found < 900) {
-            return Ok(vid);
-        }
+    if let Some(vid) = remembered() {
+        return Ok(vid);
     }
+    // the same song asked for twice at once (touch warms it, the tap plays it): the second waits for the first
+    let _searching = if skip.is_empty() {
+        match Searching::wait(&ck) {
+            Some(g) => Some(g),
+            None => {
+                if let Some(vid) = remembered() {
+                    return Ok(vid);
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
     let t2 = if title.is_empty() { term.clone() } else { title.to_string() };
     // only YouTube Music songs (the album tracks, the same recordings as on Spotify), no videos
     let mut reached = false;
@@ -1113,17 +1129,19 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
     let bare = norm(&t2);
     let mut asked = std::collections::HashSet::new();
     let mut heard: Vec<Value> = Vec::new();
-    for q in [format!("{first} {t2}"), format!("{t2} {artist}"), format!("{first} {bare}")] {
-        if !asked.insert(crate::yt::plain(&q)) {
-            continue;
-        }
-        if let Ok(sg) = crate::yt::music_search(&q) {
-            reached = true;
-            cands = crate::yt::pick_song(&sg, &t2, artist, duration);
-            heard.extend(sg);
-            if !cands.is_empty() {
-                break;
-            }
+    let queries: Vec<String> = [format!("{first} {t2}"), format!("{t2} {artist}"), format!("{first} {bare}")]
+        .into_iter()
+        .filter(|q| asked.insert(crate::yt::plain(q)))
+        .collect();
+    // the answers in the order of the queries (the first one with a song wins, as before);
+    // the second query already runs while the first is slow, so a miss costs no extra round trip
+    for sg in hedged_searches(&queries, |sg| !crate::yt::pick_song(sg, &t2, artist, duration).is_empty()) {
+        let Ok(sg) = sg else { continue };
+        reached = true;
+        cands = crate::yt::pick_song(&sg, &t2, artist, duration);
+        heard.extend(sg);
+        if !cands.is_empty() {
+            break;
         }
     }
     // a remaster or another edition can be a little longer or shorter than the catalog says:
@@ -1195,6 +1213,113 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
     Ok(vid)
 }
 
+/// A search for one song key that is running; dropping it lets the waiting lookups go on.
+struct Searching(String);
+static SEARCHING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+impl Searching {
+    /// Some(guard) when this lookup may search now; None after another one searched the same key
+    /// meanwhile (its result is remembered then) or after waiting 15 s.
+    fn wait(key: &str) -> Option<Searching> {
+        let t = std::time::Instant::now();
+        let mut waited = false;
+        loop {
+            {
+                let mut l = SEARCHING.lock().unwrap_or_else(|e| e.into_inner());
+                if !l.iter().any(|k| k == key) {
+                    if waited {
+                        return None;
+                    }
+                    l.push(key.to_string());
+                    return Some(Searching(key.to_string()));
+                }
+            }
+            if t.elapsed() > Duration::from_secs(15) {
+                return None;
+            }
+            waited = true;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+impl Drop for Searching {
+    fn drop(&mut self) {
+        let mut l = SEARCHING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = l.iter().position(|k| *k == self.0) {
+            l.swap_remove(i);
+        }
+    }
+}
+
+/// How long the first YouTube Music search may take before the second one is sent as well.
+const SEARCH_HEDGE: Duration = Duration::from_millis(700);
+
+/// Runs the searches for one song and returns their answers in query order, stopping after the
+/// first answer that `enough` accepts. The second query starts when the first fails, is not enough
+/// or takes longer than SEARCH_HEDGE; later ones only after all before them were not enough.
+fn hedged_searches(queries: &[String], enough: impl Fn(&[Value]) -> bool) -> Vec<Result<Vec<Value>, String>> {
+    hedged(queries, SEARCH_HEDGE, crate::yt::music_search, move |v: &Vec<Value>| enough(v))
+}
+
+fn hedged<T: Send + 'static>(
+    queries: &[String],
+    hedge: Duration,
+    ask: fn(&str) -> Result<T, String>,
+    enough: impl Fn(&T) -> bool,
+) -> Vec<Result<T, String>> {
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<T, String>)>();
+    let start = |i: usize| {
+        let (tx, q) = (tx.clone(), queries[i].clone());
+        std::thread::spawn(move || {
+            tx.send((i, ask(&q))).ok();
+        });
+    };
+    let mut got: Vec<Option<Result<T, String>>> = (0..queries.len()).map(|_| None).collect();
+    let mut out = Vec::new();
+    let mut started = 0;
+    if queries.is_empty() {
+        return out;
+    }
+    start(0);
+    started += 1;
+    while out.len() < queries.len() {
+        let i = out.len();
+        // the answer that comes next in order is here: hand it on
+        if let Some(r) = got[i].take() {
+            let done = r.as_ref().map(&enough).unwrap_or(false);
+            out.push(r);
+            if done {
+                break;
+            }
+            if started < queries.len() && started <= out.len() {
+                start(started);
+                started += 1;
+            }
+            continue;
+        }
+        // only the second query is sent early; the third waits for the two before it
+        let early = started == 1 && queries.len() > 1;
+        let r = if early { rx.recv_timeout(hedge) } else { rx.recv_timeout(Duration::from_secs(30)) };
+        match r {
+            Ok((j, r)) => {
+                // the first answer came without a song: the second query goes out at once
+                if early && (j > 0 || r.as_ref().map(|v| !enough(v)).unwrap_or(true)) {
+                    start(1);
+                    started += 1;
+                }
+                got[j] = Some(r);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if early => {
+                start(1);
+                started += 1;
+            }
+            Err(_) => {
+                got[i] = Some(Err("timeout".into()));
+            }
+        }
+    }
+    out
+}
+
 fn song_query(q: &HashMap<String, String>) -> (String, String, f64, String, Vec<String>) {
     let g = |k: &str| q.get(k).map(|s| s.trim().chars().take(200).collect::<String>()).unwrap_or_default();
     let skip = g("skip").split(',').map(|x| x.trim().to_string()).filter(|x| crate::ytdl::valid_vid(x)).collect();
@@ -1212,16 +1337,23 @@ async fn yt_find(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<HashMap
 
 /// The sound of a song, streamed like the Msik bot: ?title=&artist=&duration=&t=
 async fn yt_song(State(st): State<St>, AuthQ(u): AuthQ, Query(q): Query<HashMap<String, String>>, headers: axum::http::HeaderMap) -> Response {
+    let t0 = std::time::Instant::now();
     let (title, artist, duration, qq, skip) = song_query(&q);
     let st2 = st.clone();
+    let looking = crate::ytdl::starting();
     let vid = match tokio::task::spawn_blocking(move || find_video(&st2, u.id, &title, &artist, duration, &qq, &skip, false)).await {
         Ok(Ok(v)) if !v.is_empty() => v,
         Ok(Ok(_)) => return ApiError::new(404, "notfound").into_response(),
         Ok(Err(e)) => return e.into_response(),
         Err(_) => return ApiError::new(500, "internal").into_response(),
     };
-    // the bot looks up the next songs ahead; here the app asks with ?next= (title|artist per line)
-    proxy_audio(vid, headers, q.get("q").cloned().unwrap_or_default()).await
+    let find_ms = t0.elapsed().as_millis();
+    let r = proxy_audio(vid, headers, q.get("q").cloned().unwrap_or_default()).await;
+    drop(looking);
+    if crate::ytdl::debug() {
+        eprintln!("[start] ytsong find={find_ms}ms total={}ms status={}", t0.elapsed().as_millis(), r.status().as_u16());
+    }
+    r
 }
 
 /// The sound of one YouTube video: /api/ytaudio/{id}?t=
@@ -1235,6 +1367,18 @@ async fn yt_audio(AuthQ(_): AuthQ, Path(vid): Path<String>, Query(q): Query<Hash
 /// Passes the audio stream on, with Range so seeking works. The googlevideo link only works from
 /// this server's address, so the app can't fetch it itself.
 async fn proxy_audio(vid: String, headers: axum::http::HeaderMap, q: String) -> Response {
+    let t0 = std::time::Instant::now();
+    let range = headers.get(axum::http::header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    // until the first bytes are on their way, fetching ahead waits (see ytdl::let_start_pass)
+    let _starting = crate::ytdl::starting();
+    let (path, r) = proxy_audio_inner(vid, headers, q).await;
+    if crate::ytdl::debug() {
+        eprintln!("[start] audio via={path} range={} open={}ms status={}", if range.is_empty() { "none" } else { &range }, t0.elapsed().as_millis(), r.status().as_u16());
+    }
+    r
+}
+
+async fn proxy_audio_inner(vid: String, headers: axum::http::HeaderMap, q: String) -> (String, Response) {
     use axum::body::Body;
     crate::ytdl::mark_play();
     let vid2 = vid.clone();
@@ -1249,29 +1393,31 @@ async fn proxy_audio(vid: String, headers: axum::http::HeaderMap, q: String) -> 
         let (v, r) = (vid.clone(), range.clone());
         let hit = tokio::task::spawn_blocking(move || crate::ytdl::cached(&v).map(|(file, ctype, size)| serve_cached(file, ctype, size, r.as_deref())));
         if let Ok(Some(resp)) = hit.await {
-            return resp;
+            return ("disk".into(), resp);
         }
     }
     if from_start && crate::ytdl::is_default_q(&q) {
         if let Some(h) = crate::ytdl::head(&vid) {
-            return head_then_rest(vid, h, range.is_some());
+            return ("head".into(), head_then_rest(vid, h, range.is_some()));
         }
     }
     let res = tokio::task::spawn_blocking(move || {
+        let t = std::time::Instant::now();
         for attempt in 0..2 {
             // a link from the light way that does not play: ask yt-dlp the second time
             let s = crate::ytdl::stream_with(&vid, attempt > 0).map_err(|e| {
                 eprintln!("yt-dlp {vid}: {e}");
                 ApiError::new(502, "youtube_unreachable")
             })?;
+            let link_ms = t.elapsed().as_millis();
             let mut req = crate::yt::http().get(s.url_for(&q));
             for (k, v) in &s.headers {
                 req = req.set(k, v);
             }
             req = req.set("range", range.as_deref().unwrap_or("bytes=0-"));
             match req.call() {
-                Ok(r) => return Ok(r),
-                Err(ureq::Error::Status(416, r)) => return Ok(r),
+                Ok(r) => return Ok((r, format!("youtube link={link_ms}ms try={attempt}"))),
+                Err(ureq::Error::Status(416, r)) => return Ok((r, "youtube 416".into())),
                 // an old link: look it up again once
                 Err(_) if attempt == 0 => crate::ytdl::forget(&vid),
                 Err(e) => {
@@ -1283,10 +1429,10 @@ async fn proxy_audio(vid: String, headers: axum::http::HeaderMap, q: String) -> 
         Err(ApiError::new(502, "youtube_unreachable"))
     })
     .await;
-    let r = match res {
+    let (r, path) = match res {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return e.into_response(),
-        Err(_) => return ApiError::new(500, "internal").into_response(),
+        Ok(Err(e)) => return ("error".into(), e.into_response()),
+        Err(_) => return ("error".into(), ApiError::new(500, "internal").into_response()),
     };
     let status = StatusCode::from_u16(r.status()).unwrap_or(StatusCode::OK);
     let mut out = axum::http::HeaderMap::new();
@@ -1307,7 +1453,7 @@ async fn proxy_audio(vid: String, headers: axum::http::HeaderMap, q: String) -> 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
     std::thread::spawn(move || pump(&vid2, &q2, Some(r), pos, end, &tx));
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|x| (x, rx)) });
-    (status, out, Body::from_stream(stream)).into_response()
+    (path, (status, out, Body::from_stream(stream)).into_response())
 }
 
 /// A song from the song cache, with Range so seeking works.
@@ -1529,18 +1675,23 @@ async fn yt_check(State(st): State<St>, Auth(u, _): Auth) -> R {
 
 /// POST {ids:[...]} or ?songs= : the next songs' streams are looked up ahead (like the bot does)
 async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value>) -> R {
-    let songs: Vec<(String, String, f64)> = b["songs"]
+    let mut songs: Vec<(String, String, f64)> = b["songs"]
         .as_array()
         .map(|a| a.iter().take(8).map(|x| (x["title"].as_str().unwrap_or("").to_string(), x["artist"].as_str().unwrap_or("").to_string(), x["duration"].as_f64().unwrap_or(0.0))).collect())
         .unwrap_or_default();
     let ids: Vec<String> = b["ids"].as_array().map(|a| a.iter().take(8).filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let wait = b["wait"].as_bool().unwrap_or(false);
+    // "head": songs on screen or under the finger, only their beginning; otherwise the next songs
+    // of the queue, which are also fetched whole
+    let how = if b["warm"].as_str() == Some("head") { crate::ytdl::Warm::Head } else { crate::ytdl::Warm::Next };
     let ids: Vec<String> = ids.into_iter().filter(|i| crate::ytdl::valid_vid(i)).collect();
     if !wait {
         for id in ids.iter().cloned() {
-            crate::ytdl::prefetch(id);
+            crate::ytdl::prefetch_with(id, how);
         }
     }
+    // taken from the end: the first song in the list is looked up first
+    songs.reverse();
     // videos given directly: the preload button waits for them too
     let direct_ids = ids.clone();
     // three at a time, each one finds its video and then its stream
@@ -1553,6 +1704,9 @@ async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value
         workers.push(std::thread::spawn(move || loop {
             if wait {
                 crate::ytdl::yield_to_play();
+            } else {
+                // a song that is starting right now searches first
+                crate::ytdl::let_start_pass();
             }
             let Some((t, a, d)) = todo.lock().unwrap().pop() else { break };
             if let Ok(v) = find_video(&st, u.id, &t, &a, d, "", &[], false) {
@@ -1562,7 +1716,7 @@ async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value
                     if wait {
                         crate::ytdl::preload_full(&v);
                     } else {
-                        crate::ytdl::prefetch(v);
+                        crate::ytdl::prefetch_with(v, how);
                     }
                 }
             }
@@ -2639,6 +2793,52 @@ async fn public_cover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// "<ms>:<ok|bad|fail>": answers after <ms>, with a song (ok), without one (bad) or with an error
+    fn fake(q: &str) -> Result<String, String> {
+        let (ms, what) = q.split_once(':').unwrap();
+        std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+        if what == "fail" { Err("down".into()) } else { Ok(what.to_string()) }
+    }
+    fn run(qs: &[&str]) -> (Vec<String>, u128) {
+        let qs: Vec<String> = qs.iter().map(|q| q.to_string()).collect();
+        let t = std::time::Instant::now();
+        let out = hedged(&qs, Duration::from_millis(100), fake, |v: &String| v == "ok");
+        (out.into_iter().map(|r| r.unwrap_or_else(|e| e)).collect(), t.elapsed().as_millis())
+    }
+    #[test]
+    fn searches_keep_their_order() {
+        // the first query with a song wins, also when a later one answers sooner
+        assert_eq!(run(&["300:ok", "10:ok", "10:ok"]).0, vec!["ok"]);
+        assert_eq!(run(&["10:bad", "10:ok", "10:ok"]).0, vec!["bad", "ok"]);
+        assert_eq!(run(&["10:fail", "10:bad", "10:ok"]).0, vec!["down", "bad", "ok"]);
+        assert_eq!(run(&["10:bad", "10:bad", "10:bad"]).0, vec!["bad", "bad", "bad"]);
+        assert_eq!(run(&["10:bad"]).0, vec!["bad"]);
+        assert!(run(&[]).0.is_empty());
+    }
+    #[test]
+    fn same_song_is_searched_once_at_a_time() {
+        let g = Searching::wait("s:test|song").expect("first may search");
+        let t = std::time::Instant::now();
+        let other = std::thread::spawn(|| Searching::wait("s:test|song").is_none());
+        // another song does not wait
+        assert!(Searching::wait("s:test|other").is_some());
+        std::thread::sleep(Duration::from_millis(150));
+        drop(g);
+        // the second one waited for the first and then reads its remembered result instead of searching
+        assert!(other.join().unwrap());
+        assert!(t.elapsed() >= Duration::from_millis(150));
+        assert!(Searching::wait("s:test|song").is_some());
+    }
+    #[test]
+    fn slow_first_search_overlaps_the_second() {
+        // one after the other this would take 800 ms; the second starts after 100 ms
+        let (out, ms) = run(&["400:bad", "400:ok", "10:ok"]);
+        assert_eq!(out, vec!["bad", "ok"]);
+        assert!(ms < 700, "{ms} ms");
+        // a quick first answer with a song never waits for the hedge
+        let (_, ms) = run(&["20:ok", "400:ok"]);
+        assert!(ms < 100, "{ms} ms");
+    }
     #[test]
     fn stream_sizes() {
         assert_eq!(range_total("bytes 0-99/4000"), Some(4000));
