@@ -9185,11 +9185,61 @@ async function renderUpdates(force) {
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
 /** Server update with the server's own output mirrored in a small terminal. */
+/** Full screen while the app or the server updates: round logo in a ring that fills with the progress, three steps below. */
+const US_FULL = 534.07;
+let appUpd = null;
+const US_NOTE = 'M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z';
+function updScreen(title, steps) {
+  let el = $('#updscr');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'updscr';
+    document.body.append(el);
+  }
+  el.className = 'updscr wait';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', title);
+  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st" aria-live="polite"></p><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol></div>`;
+  const ring = el.querySelector('.pr');
+  const st = el.querySelector('.us-st');
+  const ctl = {
+    el,
+    step(n) { el.querySelectorAll('.us-steps li').forEach((li, i) => (li.className = i < n ? 'ok' : i === n ? 'on' : '')); return ctl; },
+    pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
+    wait() { el.classList.add('wait'); ring.style.strokeDashoffset = ''; return ctl; },
+    status(html) { st.innerHTML = html; return ctl; },
+    fail(msg) {
+      el.className = 'updscr fail';
+      ring.style.strokeDashoffset = '0';
+      el.querySelector('h2').textContent = t('usFail');
+      st.textContent = msg;
+      ctl.closable();
+      return ctl;
+    },
+    closable() {
+      if (el.querySelector('.us-close')) return ctl;
+      const b = document.createElement('button');
+      b.className = 'btn primary us-close';
+      b.textContent = t('usBack');
+      b.onclick = () => ctl.close();
+      el.firstElementChild.append(b);
+      b.focus();
+      return ctl;
+    },
+    close() {
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 300);
+    },
+  };
+  return ctl.step(0);
+}
 async function updateServer() {
   const prog = $('#updprog');
   const before = (await api('GET', '/api/info', undefined, { token: null }).catch(() => ({}))).version;
   document.querySelectorAll('[data-updserver],[data-updall]').forEach((b) => (b.disabled = true));
   if (prog) prog.innerHTML = `<span>${t('updServerRunning')}</span><pre class="updlog" aria-live="polite"></pre>`;
+  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')]).status(esc(t('updServerRunning')));
   const term = () => $('#updprog .updlog');
   let lines = [];
   const show = (extra = []) => {
@@ -9198,29 +9248,35 @@ async function updateServer() {
     el.textContent = [...lines, ...extra].join('\n');
     el.scrollTop = el.scrollHeight;
   };
+  const lastLine = () => esc(String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140));
   let polling = true;
   (async () => {
     while (polling) {
       const r = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
-      if (r?.lines?.length) { lines = r.lines; show(); }
+      if (r?.lines?.length) { lines = r.lines; show(); if (polling) scr.status(lastLine()); }
       await new Promise((res) => setTimeout(res, 600));
     }
   })();
   let r;
   try {
     r = await post('/api/update');
+  } catch (e) {
+    scr.fail(errorText(e));
+    throw e;
   } finally {
     polling = false;
   }
   const r2 = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
   if (r2?.lines?.length) lines = r2.lines;
   show([t('updWaitStart')]);
+  scr.step(1).status(esc(t('updWaitStart')));
   // the server restarts; wait until it answers with the new version
   for (let i = 0; i < 60; i++) {
     await new Promise((res) => setTimeout(res, 2000));
     const v = (await api('GET', '/api/info', undefined, { token: null, timeout: 3000 }).catch(() => ({}))).version;
     if (v && v !== before) {
       show([t('updWaitStart'), t('updRunning', { v })]);
+      scr.step(2).pct(100).status(esc(t('updDone', { v })));
       toast(t('updDone', { v }));
       setTimeout(() => location.reload(), 1800);
       return;
@@ -9228,6 +9284,7 @@ async function updateServer() {
     show([t('updWaitStart') + ' ' + '.'.repeat((i % 20) + 1)]);
   }
   if (prog) prog.insertAdjacentHTML('beforeend', `<span>${t('updSlow', { v: r?.to || '' })}</span>`);
+  scr.fail(t('updSlow', { v: r?.to || '' }));
 }
 function updateApp(thenServer = false) {
   const app = appVersion();
@@ -9237,8 +9294,10 @@ function updateApp(thenServer = false) {
   } catch {}
   const prog = $('#updprog');
   if (prog) prog.textContent = t('updDownloading', { p: 0 });
-  if (app.kind === 'android') window.MusikAndroid.updateApp();
-  else window.musikDesktop.update();
+  if (app.kind === 'android') {
+    if (!appUpd?.el.isConnected) appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(esc(t('usWait')));
+    window.MusikAndroid.updateApp();
+  } else window.musikDesktop.update();
 }
 // progress from the Android app while it downloads and installs
 window.musikAppUpdate = (stateName, pct) => {
@@ -9246,6 +9305,20 @@ window.musikAppUpdate = (stateName, pct) => {
   const msg = stateName === 'download' ? t('updDownloading', { p: pct || 0 }) : t('updApp_' + stateName);
   if (prog) prog.textContent = msg;
   else if (stateName !== 'download') toast(msg);
+  const scr = appUpd?.el.isConnected ? appUpd : null;
+  if (!scr) return;
+  if (stateName === 'download') {
+    scr.step(0);
+    if (pct > 0) scr.pct(pct).status(esc(t('updDownloading', { p: '\u0000' })).replace('\u0000', `<b>${pct | 0}</b>`));
+  } else if (stateName === 'install') {
+    // the system installer can be cancelled: the way back stays on screen
+    scr.pct(100).step(1).status(esc(t('usInst'))).closable();
+  } else if (stateName === 'none') {
+    scr.pct(100).step(3).status(esc(msg)).closable();
+  } else {
+    // permission, error, signature, ios: said on the screen with the way back
+    scr.fail(msg);
+  }
 };
 /** Once a day after start: a short hint when something is out of date. */
 /** After the app updated itself as step one, the server follows on its own. An app older than its server is pointed to the update. */
