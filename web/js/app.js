@@ -485,6 +485,7 @@ function gPureSync() {
   chillSync();
   vizSync();
   miniVizSync();
+  snowSync();
   // the default song columns depend on plain Green: when that flips, refresh the column chips, the kept start page and the page shown
   const pure = gPure();
   if (pure !== lastPure && !Array.isArray(prefs.cols)) {
@@ -494,6 +495,8 @@ function gPureSync() {
     render();
   }
   lastPure = pure;
+  // rows of the theme switched to (or away from) join or leave an open settings search
+  if ($('#settings-body')) filterSettings($('#setq')?.value || '');
 }
 
 // ---------- Liquid Glass: light bends at the rim of a pane ----------
@@ -808,14 +811,20 @@ function applyDyn(tr, force = false) {
   });
 }
 applyPrefs();
-// Settings → Snow: the overlay module is fetched only once it is switched on
+// Settings → Snow: the overlay module is fetched only once it is switched on; not in plain Green (an extra there)
 let snowMod = null;
 function snowSync() {
-  if (!prefs.snow) return snowMod?.stop();
+  if (!prefs.snow || gPure()) return snowMod?.stop();
   import('./snow.js').then((m) => {
     snowMod = m;
-    if (prefs.snow) m.start();
+    if (!prefs.snow || gPure()) return;
+    snowCover();
+    m.start();
   }).catch(() => {});
+}
+/** The snow pauses while the chill room or the big player covers the screen. Called after either opens or closes. */
+function snowCover() {
+  snowMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
 }
 snowSync();
 
@@ -1367,7 +1376,7 @@ function trackMenu(anchor, tr, ctx = {}) {
     rm,
     !tr.ext && { label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
     { label: t('share'), icon: 'share', run: () => shareTrack(tr) },
-    tr.ext?.url && { label: t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
+    tr.ext?.url && { label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
     '-',
     ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
     tr.album && !tr.ext && {
@@ -2818,7 +2827,7 @@ views.search = async (params) => {
   state.sfilter = 'all';
   const mode = searchMode();
   return `${pageHead(t('search'))}<div class="searchbar">${icon('search')}<input id="q" type="search" placeholder="${t('searchPlaceholder_' + mode)}" value="${esc(q)}" autocomplete="off"></div>
-    <div class="smode" role="tablist">${SMODES.map((m) => `<button class="${m === mode ? 'on' : ''}" data-smode="${m}">${m === 'all' ? '' : srcBadge(m === 'spotify' ? 'spotify' : 'ytmusic')}${t('smode_' + m)}</button>`).join('')}</div><div id="results"></div>`;
+    <div class="smode" role="tablist">${SMODES.map((m) => `<button class="${m === mode ? 'on' : ''}" data-smode="${m}">${t('smode_' + m)}</button>`).join('')}</div><div id="results"></div>`;
 };
 /** Where search looks: everything, only Spotify, or only YouTube Music. */
 const SMODES = ['all', 'spotify', 'ytmusic'];
@@ -5687,6 +5696,7 @@ async function render() {
   }
   const fresh = state.route !== state.prevRoute;
   if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
+  const placeholderAt = performance.now();
   state.prevRoute = state.route;
   if (state.route !== 'wrapped') closeWrapped();
   try {
@@ -5707,8 +5717,9 @@ async function render() {
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
     main.innerHTML = html;
-    // a new page fades in (look.css), a page drawn again in place does not
-    main.classList.toggle('pg-in', fresh);
+    // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
+    // loader that was on screen (from it to an empty page and back would flash)
+    main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
     warmSoon(200);
@@ -6140,6 +6151,8 @@ function openFs(open, fromHistory = false, animate = true) {
   if (open) renderTime();
   if (open) fitFsCover();
   if (open) playerMarquees();
+  if (open) roomSoon();
+  snowCover();
   vizSync();
   if (!open) $('#fs-queue').classList.remove('open', 'full');
   if (!open) $('#fs-lyrics').classList.remove('open', 'full');
@@ -6160,6 +6173,21 @@ function chillSync() {
   if (!on && chill) closeChill();
 }
 const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '';
+// once the room is likely to open (big player with the room button, pointer on the button): its modules (room.js →
+// Babylon.js → Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click
+let roomPreloaded = false;
+function roomPreload() {
+  if (roomPreloaded) return;
+  roomPreloaded = true;
+  const add = (u) => { const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = new URL(u, import.meta.url).href; document.head.appendChild(l); };
+  add('./room.js');
+  add('../vendor/babylon/babylon.js');
+  // the chunks Babylon imports right away (written next to the build; missing after a rebuild, then they load on the click)
+  fetch(new URL('../vendor/babylon/preload.json', import.meta.url)).then((r) => (r.ok ? r.json() : [])).then((l) => l.forEach((c) => add('../vendor/babylon/' + c))).catch(() => {});
+}
+const roomSoon = () => { if (prefs.chill && !gPure() && !roomPreloaded) (window.requestIdleCallback || setTimeout)(roomPreload, { timeout: 2000 }); };
+document.addEventListener('pointerover', (e) => { if (e.target.closest?.('#fs-chill')) roomPreload(); }, { passive: true });
+document.addEventListener('focusin', (e) => { if (e.target.closest?.('#fs-chill')) roomPreload(); });
 function chillShow(m) {
   if (!chill || !m) return;
   chill.last = m;
@@ -6216,6 +6244,7 @@ async function openChill() {
     <div class="ch-ctl"><button class="icon-btn" data-chill="prev">${icon('prev')}</button><button class="icon-btn ch-play" data-chill="toggle"></button><button class="icon-btn" data-chill="next">${icon('next')}</button></div></div></div>`;
   document.body.appendChild(el);
   chill = { el, room: null, hide: 0, lock: null, meta: [], id: player.current.id };
+  snowCover();
   const room = chill; // this room, taken before any await
   const pinSync = () => { const on = !!prefs.chillPin; el.classList.toggle('pinned', on); const b = el.querySelector('.ch-pin'); b.innerHTML = icon('pin'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
   pinSync();
@@ -6241,29 +6270,58 @@ async function openChill() {
   history.pushState({ chill: 1 }, '');
   try { await el.requestFullscreen?.({ navigationUI: 'hide' }); } catch {}
   if (chill === room) chillAwake(true);
+  // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
+  if (chill === room) player.startViz();
+  if (chill === room) room.tick = setInterval(() => {
+    const r = chill?.room;
+    if (!r || document.hidden) return;
+    r.setAccent(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff');
+    r.setPlaying?.(player.playing || player.buffering || chill.hold != null);
+    r.setProgress?.(player.position, player.duration || player.current?.duration || 0);
+  }, 100);
+  await chillBuild(room);
+}
+/** Builds the 3D room into the open chill screen `room` (again after a lost graphics context). The build runs in steps
+ *  and keeps the loader until it is done; closing meanwhile aborts it and frees what was built. */
+async function chillBuild(room) {
+  const el = room.el;
+  room.ac?.abort();
+  const ac = (room.ac = new AbortController());
   try {
     const { createTurntable } = await import('./room.js');
-    if (!chill || chill.el !== el) return;
+    if (chill !== room || ac.signal.aborted) return;
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
-    chill.meta = [chill.first];
-    chill.room = createTurntable(el.querySelector('canvas'), { accent, tracks: [{ cover: chill.first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') }, bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
-    if (chill.last) chill.room.setSong?.({ title: chill.last.title, artist: chill.last.artist, cover: chill.last.src });
+    const first = room.last || room.first;
+    room.meta = [first];
+    const r = await createTurntable(el.querySelector('canvas'), {
+      accent, tracks: [{ cover: first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
+      bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      signal: ac.signal, onLost: (restored) => chillLost(room, restored),
+    });
+    if (!r) return;
+    if (chill !== room || ac.signal.aborted) return r.dispose();
+    room.room = r;
+    if (room.last) r.setSong?.({ title: room.last.title, artist: room.last.artist, cover: room.last.src });
+    room.id = player.current?.id ?? room.id;
     chillMeta();
+    chillDecor();
     el.classList.add('ready');
-    // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
-    player.startViz();
-    chill.tick = setInterval(() => {
-      const r = chill?.room;
-      if (!r) return;
-      r.setAccent(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || accent);
-      r.setPlaying?.(player.playing || player.buffering || chill.hold != null);
-      r.setProgress?.(player.position, player.duration || player.current?.duration || 0);
-    }, 100);
   } catch (err) {
     console.warn('chill', err);
+    if (chill !== room) return;
     toast(t('error'));
     closeChill();
   }
+}
+/** The graphics context of the room was lost (the room has freed itself): back → build it again on a new canvas, else close. */
+function chillLost(room, restored) {
+  if (chill !== room) return;
+  room.room = null;
+  chillRelease(); // a song waiting for its record plays now
+  if (!restored) { toast(t('chillLost')); closeChill(); return; }
+  room.el.classList.remove('ready');
+  room.el.querySelector('canvas').replaceWith(document.createElement('canvas'));
+  chillBuild(room);
 }
 function closeChill(fromHistory) {
   const c = chill;
@@ -6271,6 +6329,8 @@ function closeChill(fromHistory) {
   chillRelease();
   if (!viz?.running && !miniViz?.running) player.stopViz();
   chill = null;
+  c.ac?.abort();
+  snowCover();
   clearInterval(c.tick); clearTimeout(c.hide);
   chillAwake(false, c);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -7324,26 +7384,51 @@ document.addEventListener('contextmenu', (e) => {
 // ---------- settings panel ----------
 /** Words typed in the search, lower case and without accents, so "schnee" and "Schnée" match the same. */
 const setFold = (x) => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-/** Mark every typed word in the visible text of a row (label, hint, group and card titles). */
+/** Folded text (setFold) with, for every folded character, where it came from in the original, so a match found in
+ *  the folded text ("uber") can be marked in the original ("über"). */
+function setFoldMap(s) {
+  let f = '';
+  const at = [];
+  for (let i = 0; i < s.length; ) {
+    const ch = String.fromCodePoint(s.codePointAt(i));
+    const x = setFold(ch);
+    for (let k = 0; k < x.length; k++) at.push(i);
+    f += x;
+    i += ch.length;
+  }
+  return { f, at };
+}
+/** Mark every typed word (folded, see setFold) in the visible text of a row (label, hint, group and card titles). */
 function setMark(el, words) {
   if (!el || !words.length) return;
-  const alt = words.map((w) => w.replace(/[.*+?^$|()[\]{}\\]/g, '\\$&')).join('|');
-  const re = new RegExp('(' + alt + ')', 'gi');
-  const has = new RegExp(alt, 'i');
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('button, a, select, input, mark, .sr-ctl') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
   const hits = [];
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (has.test(n.nodeValue)) hits.push(n);
-  for (const n of hits) {
-    const f = document.createDocumentFragment();
-    n.nodeValue.split(re).forEach((part, i) => {
-      if (!part) return;
-      if (i % 2) {
-        const m = document.createElement('mark');
-        m.className = 'set-hl';
-        m.textContent = part;
-        f.appendChild(m);
-      } else f.appendChild(document.createTextNode(part));
-    });
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const s = n.nodeValue, { f, at } = setFoldMap(s);
+    // every match of every word, as ranges of the original text, overlapping ones merged
+    const rs = [];
+    for (const w of words) for (let i = f.indexOf(w); i >= 0; i = f.indexOf(w, i + 1)) {
+      const last = at[i + w.length - 1];
+      rs.push([at[i], last + String.fromCodePoint(s.codePointAt(last)).length]);
+    }
+    if (!rs.length) continue;
+    rs.sort((x, y) => x[0] - y[0]);
+    const merged = [rs[0]];
+    for (const r of rs.slice(1)) { const m = merged[merged.length - 1]; if (r[0] <= m[1]) m[1] = Math.max(m[1], r[1]); else merged.push(r); }
+    hits.push([n, merged]);
+  }
+  for (const [n, rs] of hits) {
+    const s = n.nodeValue, f = document.createDocumentFragment();
+    let pos = 0;
+    for (const [a, b] of rs) {
+      if (a > pos) f.appendChild(document.createTextNode(s.slice(pos, a)));
+      const m = document.createElement('mark');
+      m.className = 'set-hl';
+      m.textContent = s.slice(a, b);
+      f.appendChild(m);
+      pos = b;
+    }
+    if (pos < s.length) f.appendChild(document.createTextNode(s.slice(pos)));
     n.replaceWith(f);
   }
 }
@@ -7358,7 +7443,6 @@ function filterSettings(q) {
   if (!box) return;
   setUnmark(box);
   const words = setFold(q).split(/\s+/).filter(Boolean);
-  const raw = q.toLowerCase().split(/\s+/).filter(Boolean);
   let any = false;
   box.querySelectorAll('.set-card').forEach((c) => {
     const title = setFold(c.dataset.k);
@@ -7374,7 +7458,7 @@ function filterSettings(q) {
     c.querySelectorAll('.set-group').forEach((g) => (g.hidden = !!words.length && ![...g.querySelectorAll('.set-row')].some((r) => !r.hidden && !r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)'))));
     c.hidden = !!words.length && !n;
     if (n) any = true;
-    if (words.length && n) setMark(c, raw);
+    if (words.length && n) setMark(c, words);
     // no divider above the first row of the card or of a block, counting only what is shown
     let prev = null;
     c.querySelectorAll('.set-gh, .set-row').forEach((el) => {
@@ -7424,12 +7508,17 @@ function setNavOn(id) {
     const x = on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2;
     nav.scrollTo({ left: Math.max(0, x), behavior: setSmooth() });
   }
-  if (id && prefs.setCat !== id) {
-    prefs.setCat = id;
-    savePrefs();
-  }
+  if (id) setCatKeep(id);
 }
-// while scrolling: the chip of the category at the top lights up and is remembered for the next visit
+/** The category shown last is remembered for this session only (a new start opens Settings at the top). */
+const SET_CAT_KEY = 'musik.setCat';
+function setCatKeep(id) {
+  try { sessionStorage.setItem(SET_CAT_KEY, id); } catch {}
+}
+function setCatLast() {
+  try { return sessionStorage.getItem(SET_CAT_KEY) || ''; } catch { return ''; }
+}
+// while scrolling: the chip of the category at the top lights up and is remembered for this session
 let setSpyHold = 0, setSpyRaf = 0;
 function setSpy() {
   setSpyRaf = 0;
@@ -7463,7 +7552,9 @@ function openSettings(section = '') {
   $('#settings').inert = false;
   $('#scrim').classList.add('show');
   // a named section wins; otherwise the category from last time
-  const id = section ? 'set-' + section : prefs.setCat;
+  const id = section ? 'set-' + section : setCatLast();
+  // older versions kept it in the prefs for good
+  if ('setCat' in prefs) { delete prefs.setCat; savePrefs(); }
   Promise.resolve(done).then(() => requestAnimationFrame(() => {
     if (id && document.getElementById(id)) setJump(id, 'auto');
     else setNavOn($('#settings-body .set-card')?.id);
@@ -8761,7 +8852,7 @@ async function renderSettings() {
       setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
       `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'minecraft schrift font pixel bold fett 10 ten schriftart' })}</div>` +
-      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos' })}</div>` +
+      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
         setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
@@ -8771,7 +8862,7 @@ async function renderSettings() {
       setGroup(t('sg_bg'),
         setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true }) +
         `<div class="wall-only" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
-        setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
+        setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
       setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, (v) => (Number(v) ? v + ' s' : t('off'))), { hint: t('crossfadeHint'), keys: 'crossfade überblendung übergang fade gapless' }) +
@@ -8796,7 +8887,7 @@ async function renderSettings() {
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()),
     setCard('general', 'gear', t('set_general'),
       setRow(t('language'), `<div class="seg">${['de', 'en'].map((l) => `<button data-lang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`, { keys: 'deutsch english sprache language' }) +
-      setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${m === 'spotify' ? t('srcCatalog') : t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
+      setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
@@ -8814,7 +8905,7 @@ async function renderSettings() {
       setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' })) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('sources', 'link', t('sources'),
-      setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => (x === 'spotify' ? t('srcCatalog') : t('src_' + x))).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
+      setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => t('src_' + x)).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
       setRow(t('importAdd'), `<a class="btn" href="#/add" data-closesettings>${icon('download')}${t('importAdd')}</a>`, { hint: t('importHint'), keys: 'import playlist csv m3u' })),
     setCard('library', 'library', t('library'),
       setRow(t('libraryNow'), user.admin ? `<button class="btn" data-scan>${icon('refresh')}${t('scan')}</button>` : '', { hint: (lib ? t('stats', { tracks: lib.tracks, artists: lib.artists, albums: lib.albums }) : '') + '<span id="scaninfo"></span>', keys: 'scan einlesen' }) +

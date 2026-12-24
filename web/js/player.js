@@ -438,10 +438,12 @@ class HtmlEngine extends EventTarget {
     const spare = this.#spareEl();
     this.startT = autoplay ? performance.now() : 0;
     this.startHow = '';
+    let fallback = null; // the player that played before, when the song starts in the one that loaded it ahead
     if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error) {
       // the other player already loaded this song: it starts there at once, the old one fades out or stops
       this.startHow = 'preloaded';
       const old = this.audio;
+      fallback = old;
       this.audio = spare;
       if (overlap) this.tail = { el: old, from: tailFrom, at: performance.now(), len: this.overlapLen || 1 };
       else this.#clear(old);
@@ -457,27 +459,48 @@ class HtmlEngine extends EventTarget {
     const rate = it.pod ? this.rate || 1 : 1;
     this.audio.defaultPlaybackRate = rate;
     this.audio.playbackRate = rate;
-    if (pos && this.audio.readyState >= 1) this.audio.currentTime = pos;
-    else if (pos) {
-      const seek = () => {
-        this.#dropSeek();
-        this.audio.currentTime = pos;
-      };
-      this.pendingSeek = seek;
-      this.pendingAt = pos;
-      this.audio.addEventListener('loadedmetadata', seek);
-    }
+    const seekTo = () => {
+      if (pos && this.audio.readyState >= 1) this.audio.currentTime = pos;
+      else if (pos) {
+        const seek = () => {
+          this.#dropSeek();
+          this.audio.currentTime = pos;
+        };
+        this.pendingSeek = seek;
+        this.pendingAt = pos;
+        this.audio.addEventListener('loadedmetadata', seek);
+      }
+    };
+    seekTo();
     if (autoplay) {
       const load = this.loadId;
       const el = this.audio;
       const how = this.startHow;
-      this.audio.play().catch((e) => {
-        // a player that never played before was refused by the browser: no more loading ahead into it
-        if (e?.name === 'NotAllowedError' && !el.blessed && how === 'preloaded') this.noPreload = true;
+      const failed = (e) => {
         if (load !== this.loadId) return;
         // the new song did not start: the old one must not go on fading out alone
         this.#killTail();
         this.#emit('playing', { playing: false });
+      };
+      this.audio.play().catch((e) => {
+        // a player that never played before was refused by the browser: no more loading ahead into it
+        const refused = e?.name === 'NotAllowedError' && !el.blessed && how === 'preloaded';
+        if (refused) this.noPreload = true;
+        // ...and this song starts the normal way in the player that has played before, so the music goes on by itself
+        if (refused && load === this.loadId && el === this.audio && fallback?.blessed) {
+          this.#killTail();
+          this.#dropSeek();
+          this.#clear(el);
+          this.audio = fallback;
+          this.startHow = 'fallback';
+          fallback.src = it.url;
+          this.#applyVol();
+          fallback.defaultPlaybackRate = fallback.playbackRate = rate;
+          seekTo();
+          fallback.play().catch(failed);
+          return;
+        }
+        failed(e);
       });
     }
     this.#emit('index', { index: i, reason });

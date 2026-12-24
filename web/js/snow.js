@@ -1,17 +1,22 @@
 // Snow: one canvas over the app, loaded only while Settings → Snow is on.
 // Calm on purpose: few soft flakes, capped frame rate, nothing while the page is hidden.
-const FPS = 34;
-const STEP = 1000 / FPS;
+// The desktop app without GPU compositing (Settings → Hardware acceleration off, or no GPU) paints every frame on the
+// CPU: there the snow runs at 14 fps with fewer flakes.
+const noGpu = () => window.musikDesktop?.gpu === false;
+const FPS = 34, FPS_CPU = 14;
+const step_ms = () => 1000 / (noGpu() ? FPS_CPU : FPS);
 const DPR_MAX = 1.5;
 const AREA_PER_FLAKE = 17000; // css px² per flake: about 75 on 1440×900, 20 on a phone
 const MIN_FLAKES = 16;
-const MAX_FLAKES = 90;
+const MAX_FLAKES = 90, MAX_FLAKES_CPU = 36;
 
 let cv = null, ctx = null, sprite = null;
 let flakes = [];
 let w = 0, h = 0, dpr = 1;
 let raf = 0, last = 0, acc = 0, clock = 0;
 let reducedMq = null, modeObs = null, resizeT = 0;
+// paused while something covers the whole screen (the chill room, the big player): see cover()
+let covered = false;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -49,7 +54,8 @@ function makeSprite() {
 }
 
 function wanted() {
-  return Math.max(MIN_FLAKES, Math.min(MAX_FLAKES, Math.round((w * h) / AREA_PER_FLAKE)));
+  const cpu = noGpu();
+  return Math.max(MIN_FLAKES, Math.min(cpu ? MAX_FLAKES_CPU : MAX_FLAKES, Math.round((w * h) / (AREA_PER_FLAKE * (cpu ? 2 : 1)))));
 }
 
 function size() {
@@ -106,7 +112,7 @@ function frame(now) {
   const el = now - last;
   last = now;
   acc += Math.min(el, 100);
-  if (acc < STEP) return;
+  if (acc < step_ms()) return;
   const dt = acc / 1000;
   acc = 0;
   step(dt);
@@ -116,7 +122,7 @@ function frame(now) {
 function loop() {
   cancelAnimationFrame(raf);
   raf = 0;
-  if (!cv || document.hidden || reduced()) return;
+  if (!cv || document.hidden || reduced() || covered) return;
   last = performance.now();
   acc = 0;
   raf = requestAnimationFrame(frame);
@@ -137,6 +143,7 @@ export function start() {
   if (cv) return;
   cv = document.createElement('canvas');
   cv.id = 'snow';
+  if (covered) cv.style.visibility = 'hidden';
   cv.setAttribute('aria-hidden', 'true');
   ctx = cv.getContext('2d');
   document.body.appendChild(cv);
@@ -151,6 +158,17 @@ export function start() {
   window.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', loop);
   size();
+  loop();
+}
+
+/** Something covers the whole screen (on) or not any more: the flakes stop and hide meanwhile, nothing is drawn. */
+export function cover(on) {
+  on = !!on;
+  if (on === covered) return;
+  covered = on;
+  if (!cv) return;
+  cv.style.visibility = on ? 'hidden' : '';
+  if (!on && reduced()) still();
   loop();
 }
 

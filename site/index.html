@@ -1269,7 +1269,8 @@ try {
     progTimer = setInterval(() => { if (!document.hidden) tt.setProgress(Math.min(dur, (performance.now() - t0) / 1000), dur); }, 1000);
   };
   let progTimer = 0;
-  window.__tt = createTurntable(document.getElementById('tt'), { tracks: TRACKS, onTrack, accent, labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+  // built in steps (the page stays responsive meanwhile); resolves to the room
+  window.__tt = await createTurntable(document.getElementById('tt'), { tracks: TRACKS, onTrack, accent, labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
   document.body.classList.add('has3d');
 } catch (e) { console.warn('3D off', e); document.body.classList.add('no3d'); }
 })();
