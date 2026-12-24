@@ -131,9 +131,15 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
         }
         None => Connection::open_in_memory()?,
     };
+    // NORMAL is crash safe in WAL mode (a power cut can only lose the last commits, never corrupt);
+    // a 16 MB page cache and temp tables in memory keep the one shared connection fast. No mmap:
+    // a database on a network share would crash the process on a read error instead of failing a query.
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY;",
     )?;
+    // hot queries are prepared once and kept (prepare_cached)
+    conn.set_prepared_statement_cache_capacity(128);
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(crate::ext::SCHEMA)?;
     conn.execute_batch(crate::offline::SCHEMA)?;
@@ -180,9 +186,38 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     if seen.as_deref() != Some(rules) && (seen.is_some() || !recent()) {
         conn.execute("DELETE FROM yt_find", [])?;
     }
+    // lookups that had no index: deleting a song (scan, delete) cascades into likes, playlists and
+    // imports, the artist page asks by album artist, shared playlists by member
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS likes_track ON likes(track_id);
+         CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(track_id);
+         CREATE INDEX IF NOT EXISTS import_items_track ON import_items(track_id) WHERE track_id IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS playlist_members_user ON playlist_members(user_id);
+         CREATE INDEX IF NOT EXISTS playlists_user ON playlists(user_id);
+         CREATE INDEX IF NOT EXISTS tokens_user ON tokens(user_id);
+         CREATE INDEX IF NOT EXISTS tracks_album_artist ON tracks(album_artist COLLATE NOCASE);",
+    )?;
+    // a counter that moves with every change of the song index: lists built from the whole
+    // library (albums, artists, counts) are kept until it moves
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS lib_gen (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
+         INSERT OR IGNORE INTO lib_gen (id, n) VALUES (1, 0);
+         CREATE TRIGGER IF NOT EXISTS lib_gen_ins AFTER INSERT ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END;
+         CREATE TRIGGER IF NOT EXISTS lib_gen_upd AFTER UPDATE ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END;
+         CREATE TRIGGER IF NOT EXISTS lib_gen_del AFTER DELETE ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END;",
+    )?;
     conn.execute("INSERT INTO kv (k, v) VALUES ('match', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [rules])?;
     conn.execute("INSERT INTO kv (k, v) VALUES ('version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [crate::api::VERSION])?;
+    // query planner statistics, refreshed only for tables that changed a lot (cheap when nothing did)
+    conn.execute_batch("PRAGMA analysis_limit = 400; PRAGMA optimize = 0x10002;")?;
     Ok(conn)
+}
+
+/// Moves whenever a song is added, changed or removed (see lib_gen).
+pub fn lib_gen(conn: &Connection) -> i64 {
+    conn.prepare_cached("SELECT n FROM lib_gen WHERE id = 1")
+        .and_then(|mut s| s.query_row([], |r| r.get(0)))
+        .unwrap_or(-1)
 }
 
 /// Runs the fixed `alter` statement once, when `table` has no column `col` yet.

@@ -342,29 +342,31 @@ impl Library {
 }
 
 fn upsert(db: &Connection, p: &Path, size: i64, mtime: i64, t: &Tags) {
-    db.execute(
+    let Ok(mut st) = db.prepare_cached(
         "INSERT INTO tracks (path, title, artist, album, album_artist, genre, year, track_no, disc_no, duration, size, mtime, has_cover, added)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(path) DO UPDATE SET title=excluded.title, artist=excluded.artist, album=excluded.album,
            album_artist=excluded.album_artist, genre=excluded.genre, year=excluded.year, track_no=excluded.track_no,
            disc_no=excluded.disc_no, duration=excluded.duration, size=excluded.size, mtime=excluded.mtime, has_cover=excluded.has_cover",
-        params![
-            path_str(p),
-            t.title,
-            t.artist,
-            t.album,
-            t.album_artist,
-            t.genre,
-            t.year,
-            t.track_no,
-            t.disc_no,
-            t.duration,
-            size,
-            mtime,
-            t.has_cover as i64,
-            now_ms()
-        ],
-    )
+    ) else {
+        return;
+    };
+    st.execute(params![
+        path_str(p),
+        t.title,
+        t.artist,
+        t.album,
+        t.album_artist,
+        t.genre,
+        t.year,
+        t.track_no,
+        t.disc_no,
+        t.duration,
+        size,
+        mtime,
+        t.has_cover as i64,
+        now_ms()
+    ])
     .ok();
 }
 

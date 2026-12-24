@@ -187,7 +187,7 @@ pub fn track_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 pub fn query_tracks(db: &Connection, sql: &str, args: &[rusqlite::types::Value]) -> Vec<Value> {
     // A panic here would poison the shared DB mutex, so errors are logged and give no rows.
-    let rows = db.prepare(sql).and_then(|mut st| {
+    let rows = db.prepare_cached(sql).and_then(|mut st| {
         Ok(st.query_map(params_from_iter(args.iter()), track_json)?.filter_map(Result::ok).collect::<Vec<_>>())
     });
     match rows {
@@ -199,32 +199,51 @@ pub fn query_tracks(db: &Connection, sql: &str, args: &[rusqlite::types::Value])
     }
 }
 
-pub fn tracks_by_ids(db: &Connection, ids: &[i64]) -> Vec<Value> {
-    let mut out: HashMap<i64, Value> = HashMap::new();
-    for chunk in ids.chunks(500) {
-        let q = format!(
-            "SELECT {TRACK_COLS} FROM tracks WHERE id IN ({})",
-            vec!["?"; chunk.len()].join(",")
-        );
-        let args: Vec<rusqlite::types::Value> = chunk.iter().map(|i| (*i).into()).collect();
-        for t in query_tracks(db, &q, &args) {
-            if let Some(id) = t["id"].as_i64() {
-                out.insert(id, t);
-            }
+/// Ids as one JSON array parameter for `IN (SELECT value FROM json_each(?))`: one cached
+/// statement for any number of ids instead of a new one per list length.
+pub fn id_list(ids: &[i64]) -> String {
+    let mut s = String::with_capacity(ids.len() * 7 + 2);
+    s.push('[');
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
         }
+        s.push_str(&id.to_string());
+    }
+    s.push(']');
+    s
+}
+
+pub fn tracks_by_ids(db: &Connection, ids: &[i64]) -> Vec<Value> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let q = format!("SELECT {TRACK_COLS} FROM tracks WHERE id IN (SELECT value FROM json_each(?))");
+    let mut out: HashMap<i64, Value> = HashMap::with_capacity(ids.len());
+    for t in query_tracks(db, &q, &[id_list(ids).into()]) {
+        if let Some(id) = t["id"].as_i64() {
+            out.insert(id, t);
+        }
+    }
+    if ids.len() == out.len() {
+        // every id once: move the rows out instead of copying them
+        return ids.iter().filter_map(|id| out.remove(id)).collect();
     }
     ids.iter().filter_map(|id| out.get(id).cloned()).collect()
 }
 
 pub fn with_likes(db: &Connection, user: &User, mut tracks: Vec<Value>) -> Vec<Value> {
-    let mut st = db
-        .prepare("SELECT track_id FROM likes WHERE user_id = ?")
-        .unwrap();
-    let liked: HashSet<i64> = st
-        .query_map([user.id], |r| r.get(0))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect();
+    if tracks.is_empty() {
+        return tracks;
+    }
+    let ids: Vec<i64> = tracks.iter().filter_map(|t| t["id"].as_i64()).collect();
+    let liked: HashSet<i64> = db
+        .prepare_cached("SELECT track_id FROM likes WHERE user_id = ? AND track_id IN (SELECT value FROM json_each(?))")
+        .and_then(|mut st| Ok(st.query_map(params![user.id, id_list(&ids)], |r| r.get(0))?.filter_map(Result::ok).collect()))
+        .unwrap_or_else(|e| {
+            eprintln!("likes query failed: {e}");
+            HashSet::new()
+        });
     for t in tracks.iter_mut() {
         let id = t["id"].as_i64().unwrap_or(0);
         t["liked"] = json!(liked.contains(&id));
@@ -566,7 +585,14 @@ pub fn start_scan(st: &St) {
     let st = st.clone();
     tokio::task::spawn_blocking(move || {
         if let Some(r) = st.library.scan(&st.db) {
-            st.rec.invalidate();
+            // an unchanged library keeps the recommendation data that is already built
+            if r.added + r.updated + r.removed > 0 {
+                st.rec.invalidate();
+            }
+            // keeps the planner statistics current on a server that runs for weeks
+            if let Err(e) = st.db.lock().unwrap().execute_batch("PRAGMA optimize;") {
+                eprintln!("optimize: {e}");
+            }
             println!(
                 "Scan: {} tracks (+{} ~{} -{}) in {} ms",
                 r.total, r.added, r.updated, r.removed, r.ms
@@ -583,14 +609,28 @@ async fn scan(State(st): State<St>, Auth(u, _): Auth) -> R {
 
 async fn library_info(State(st): State<St>, Auth(_, _): Auth) -> R {
     use std::sync::atomic::Ordering;
-    let db = st.db.lock().unwrap();
-    let (tracks, artists, albums, duration): (i64, i64, i64, f64) = db
-        .query_row(
-            "SELECT COUNT(*), COUNT(DISTINCT NULLIF(artist,'')), COUNT(DISTINCT NULLIF(album,'')), COALESCE(SUM(duration),0) FROM tracks",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .unwrap();
+    type Counts = (i64, i64, i64, f64);
+    // the counts read the whole index: kept until a song changes (the app asks every second while scanning)
+    static COUNTS: Mutex<Option<(i64, Counts)>> = Mutex::new(None);
+    let (tracks, artists, albums, duration) = {
+        let db = st.db.lock().unwrap();
+        let gen = crate::db::lib_gen(&db);
+        let hit = COUNTS.lock().unwrap().filter(|(g, _)| *g == gen && gen >= 0).map(|(_, c)| c);
+        match hit {
+            Some(c) => c,
+            None => {
+                let c: Counts = db
+                    .query_row(
+                        "SELECT COUNT(*), COUNT(DISTINCT NULLIF(artist,'')), COUNT(DISTINCT NULLIF(album,'')), COALESCE(SUM(duration),0) FROM tracks",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .map_err(db_err)?;
+                *COUNTS.lock().unwrap() = Some((gen, c));
+                c
+            }
+        }
+    };
     let l = &st.library;
     Ok(Json(json!({
         "tracks": tracks, "artists": artists, "albums": albums, "duration": duration,
@@ -727,25 +767,53 @@ async fn tracks_batch(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R
     Ok(Json(json!(with_likes(&db, &u, tracks_by_ids(&db, &ids)))))
 }
 
-async fn albums(State(st): State<St>, Auth(_, _): Auth) -> R {
+/// Lists built from the whole library, as finished JSON: kept until the song index changes (lib_gen).
+/// The gzip form is kept next to it, so a repeated request costs neither the query nor the packing.
+fn lib_json(db: &Connection, headers: &HeaderMap, key: &'static str, build: impl FnOnce(&Connection) -> rusqlite::Result<Value>) -> Result<Response, ApiError> {
+    use axum::body::Bytes;
+    type Entry = (&'static str, i64, Bytes, Bytes);
+    static CACHE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+    let gen = crate::db::lib_gen(db);
+    let hit = CACHE.lock().unwrap().iter().find(|e| e.0 == key && e.1 == gen && gen >= 0).map(|e| (e.2.clone(), e.3.clone()));
+    let (plain, packed) = match hit {
+        Some(b) => b,
+        None => {
+            let plain = Bytes::from(serde_json::to_vec(&build(db).map_err(db_err)?).unwrap_or_default());
+            let packed = Bytes::from(gzip(&plain));
+            let mut c = CACHE.lock().unwrap();
+            c.retain(|e| e.0 != key);
+            c.push((key, gen, plain.clone(), packed.clone()));
+            (plain, packed)
+        }
+    };
+    if !packed.is_empty() && headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip) {
+        return Ok((
+            [(header::CONTENT_TYPE, "application/json"), (header::CONTENT_ENCODING, "gzip"), (header::VARY, "Accept-Encoding")],
+            packed,
+        )
+            .into_response());
+    }
+    Ok(([(header::CONTENT_TYPE, "application/json")], plain).into_response())
+}
+
+async fn albums(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
     let db = st.db.lock().unwrap();
-    let mut s = db
-        .prepare(
+    lib_json(&db, &headers, "albums", |db| {
+        let mut s = db.prepare(
             "SELECT album, COALESCE(NULLIF(album_artist,''), artist) AS artist, COUNT(*), MIN(year),
                     COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id)), MAX(added)
              FROM tracks WHERE album <> '' GROUP BY album COLLATE NOCASE, COALESCE(NULLIF(album_artist,''), artist) COLLATE NOCASE
              ORDER BY artist COLLATE NOCASE, MIN(year), album COLLATE NOCASE",
-        )
-        .unwrap();
-    let rows: Vec<Value> = s
-        .query_map([], |r| {
-            Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?,
-                "year": r.get::<_, Option<i64>>(3)?, "cover_id": r.get::<_, i64>(4)?, "added": r.get::<_, i64>(5)? }))
-        })
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect();
-    Ok(Json(json!(rows)))
+        )?;
+        let rows: Vec<Value> = s
+            .query_map([], |r| {
+                Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?,
+                    "year": r.get::<_, Option<i64>>(3)?, "cover_id": r.get::<_, i64>(4)?, "added": r.get::<_, i64>(5)? }))
+            })?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(json!(rows))
+    })
 }
 
 async fn album(
@@ -769,22 +837,21 @@ async fn album(
     ))
 }
 
-async fn artists(State(st): State<St>, Auth(_, _): Auth) -> R {
+async fn artists(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
     let db = st.db.lock().unwrap();
-    let mut s = db
-        .prepare(
+    lib_json(&db, &headers, "artists", |db| {
+        let mut s = db.prepare(
             "SELECT artist, COUNT(*), COUNT(DISTINCT NULLIF(album,'')), COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id))
              FROM tracks WHERE artist <> '' GROUP BY artist COLLATE NOCASE ORDER BY artist COLLATE NOCASE",
-        )
-        .unwrap();
-    let rows: Vec<Value> = s
-        .query_map([], |r| {
-            Ok(json!({ "name": r.get::<_, String>(0)?, "tracks": r.get::<_, i64>(1)?, "albums": r.get::<_, i64>(2)?, "cover_id": r.get::<_, i64>(3)? }))
-        })
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect();
-    Ok(Json(json!(rows)))
+        )?;
+        let rows: Vec<Value> = s
+            .query_map([], |r| {
+                Ok(json!({ "name": r.get::<_, String>(0)?, "tracks": r.get::<_, i64>(1)?, "albums": r.get::<_, i64>(2)?, "cover_id": r.get::<_, i64>(3)? }))
+            })?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(json!(rows))
+    })
 }
 
 async fn artist(
@@ -802,14 +869,12 @@ async fn artist(
         ),
         &[name.clone().into(), name.clone().into()],
     );
-    let mut s = db
-        .prepare("SELECT track_id, COUNT(*) FROM plays WHERE user_id = ? GROUP BY track_id")
-        .unwrap();
-    let plays: HashMap<i64, i64> = s
-        .query_map([u.id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect();
+    // play counts of this artist's songs only, not of the whole history
+    let ids: Vec<i64> = rows.iter().filter_map(|t| t["id"].as_i64()).collect();
+    let plays: HashMap<i64, i64> = db
+        .prepare_cached("SELECT track_id, COUNT(*) FROM plays WHERE user_id = ? AND track_id IN (SELECT value FROM json_each(?)) GROUP BY track_id")
+        .and_then(|mut s| Ok(s.query_map(params![u.id, id_list(&ids)], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(Result::ok).collect()))
+        .map_err(db_err)?;
     let mut top = rows.clone();
     top.sort_by_key(|t| {
         std::cmp::Reverse(plays.get(&t["id"].as_i64().unwrap()).copied().unwrap_or(0))
@@ -1440,17 +1505,15 @@ async fn events(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
             continue;
         }
         let exists: Option<i64> = tx
-            .query_row("SELECT 1 FROM tracks WHERE id = ?", [id], |r| r.get(0))
-            .optional()
+            .prepare_cached("SELECT 1 FROM tracks WHERE id = ?")
+            .and_then(|mut s| s.query_row([id], |r| r.get(0)).optional())
             .unwrap_or(None);
         if exists.is_none() {
             continue;
         }
-        tx.execute(
-            "INSERT INTO plays (user_id, track_id, ts, played, duration, kind) VALUES (?,?,?,?,?,?)",
-            params![u.id, id, ts, f(&e.played), f(&e.duration), e.kind],
-        )
-        .map_err(db_err)?;
+        tx.prepare_cached("INSERT INTO plays (user_id, track_id, ts, played, duration, kind) VALUES (?,?,?,?,?,?)")
+            .and_then(|mut s| s.execute(params![u.id, id, ts, f(&e.played), f(&e.duration), e.kind]))
+            .map_err(db_err)?;
         n += 1;
     }
     tx.commit().map_err(db_err)?;
@@ -1501,10 +1564,19 @@ async fn rec_mix(
     Query(q): Query<HashMap<String, String>>,
 ) -> R {
     let limit = int(q.get("limit"), 50, 1, 300) as usize;
-    let db = st.db.lock().unwrap();
-    let skip = crate::taste::party_library(&db, &st.rec, u.id, now_ms()).unwrap_or_default();
-    let picks = st.rec.mix(&db, u.id, limit, &skip);
-    Ok(Json(json!(rec_tracks(&db, &u, &picks))))
+    // scoring the whole library is CPU work: off the async workers
+    blocking(move || {
+        let db = st.db.lock().unwrap();
+        let skip = crate::taste::party_library(&db, &st.rec, u.id, now_ms()).unwrap_or_default();
+        let picks = st.rec.mix(&db, u.id, limit, &skip);
+        Ok(Json(json!(rec_tracks(&db, &u, &picks))))
+    })
+    .await
+}
+
+/// Runs a handler body on the blocking pool (whole-library work that would stall other requests).
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, ApiError> + Send + 'static) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f).await.map_err(|_| ApiError::new(500, "error"))?
 }
 async fn rec_radio(
     State(st): State<St>,
@@ -1517,47 +1589,75 @@ async fn rec_radio(
         .get("exclude")
         .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
         .unwrap_or_default();
-    let db = st.db.lock().unwrap();
-    let picks = st.rec.radio(&db, u.id, id, limit, &exclude);
-    Ok(Json(json!(rec_tracks(&db, &u, &picks))))
+    blocking(move || {
+        let db = st.db.lock().unwrap();
+        let picks = st.rec.radio(&db, u.id, id, limit, &exclude);
+        Ok(Json(json!(rec_tracks(&db, &u, &picks))))
+    })
+    .await
 }
 async fn rec_similar(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
-    let db = st.db.lock().unwrap();
-    let ids = st.rec.similar(&db, id, 20);
-    Ok(Json(json!(with_likes(&db, &u, tracks_by_ids(&db, &ids)))))
+    blocking(move || {
+        let db = st.db.lock().unwrap();
+        let ids = st.rec.similar(&db, id, 20);
+        Ok(Json(json!(with_likes(&db, &u, tracks_by_ids(&db, &ids)))))
+    })
+    .await
 }
 async fn rec_shuffle(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     let b: Ids = body_json(req).await?;
     let ids: Vec<i64> = to_ids(&b.ids).into_iter().take(5000).collect();
-    let db = st.db.lock().unwrap();
-    Ok(Json(json!({ "ids": st.rec.shuffle(&db, u.id, &ids) })))
+    blocking(move || {
+        let db = st.db.lock().unwrap();
+        Ok(Json(json!({ "ids": st.rec.shuffle(&db, u.id, &ids) })))
+    })
+    .await
 }
 async fn home(State(st): State<St>, Auth(u, _): Auth) -> R {
+    blocking(move || home_now(&st, &u)).await
+}
+fn home_now(st: &St, u: &User) -> R {
     let db = st.db.lock().unwrap();
     // party songs nobody here listens to stay off the start page (mix and new albums)
     let skip = crate::taste::party_library(&db, &st.rec, u.id, now_ms()).unwrap_or_default();
     let (cold, recent, mix, top_artists, rediscover) = st.rec.home(&db, u.id, &skip);
-    let mut s = db
-        .prepare(
-            "SELECT album, COALESCE(NULLIF(album_artist,''), artist), MIN(id), MAX(added) AS a
-             FROM tracks WHERE album <> '' GROUP BY album, COALESCE(NULLIF(album_artist,''), artist)
-             ORDER BY a DESC LIMIT 60",
-        )
-        .unwrap();
-    let new_albums: Vec<Value> = s
-        .query_map([], |r| {
-            Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "cover_id": r.get::<_, i64>(2)?, "added": r.get::<_, i64>(3)? }))
-        })
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|a: &Value| !a["cover_id"].as_i64().is_some_and(|id| skip.contains(&id)))
+    // the newest albums of the whole library: kept until the song index changes
+    static NEWEST: Mutex<Option<(i64, Arc<Vec<Value>>)>> = Mutex::new(None);
+    let gen = crate::db::lib_gen(&db);
+    let hit = NEWEST.lock().unwrap().as_ref().filter(|(g, _)| *g == gen && gen >= 0).map(|(_, v)| v.clone());
+    let newest = match hit {
+        Some(v) => v,
+        None => {
+            let v: Vec<Value> = db
+                .prepare_cached(
+                    "SELECT album, COALESCE(NULLIF(album_artist,''), artist), MIN(id), MAX(added) AS a
+                     FROM tracks WHERE album <> '' GROUP BY album, COALESCE(NULLIF(album_artist,''), artist)
+                     ORDER BY a DESC LIMIT 60",
+                )
+                .and_then(|mut s| {
+                    Ok(s.query_map([], |r| {
+                        Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "cover_id": r.get::<_, i64>(2)?, "added": r.get::<_, i64>(3)? }))
+                    })?
+                    .filter_map(Result::ok)
+                    .collect())
+                })
+                .map_err(db_err)?;
+            let v = Arc::new(v);
+            *NEWEST.lock().unwrap() = Some((gen, v.clone()));
+            v
+        }
+    };
+    let new_albums: Vec<Value> = newest
+        .iter()
+        .filter(|a: &&Value| !a["cover_id"].as_i64().is_some_and(|id| skip.contains(&id)))
         .take(12)
+        .cloned()
         .collect();
     Ok(Json(json!({
         "cold": cold,
-        "recent": with_likes(&db, &u, tracks_by_ids(&db, &recent)),
-        "mix": rec_tracks(&db, &u, &mix),
-        "rediscover": with_likes(&db, &u, tracks_by_ids(&db, &rediscover)),
+        "recent": with_likes(&db, u, tracks_by_ids(&db, &recent)),
+        "mix": rec_tracks(&db, u, &mix),
+        "rediscover": with_likes(&db, u, tracks_by_ids(&db, &rediscover)),
         "topArtists": top_artists,
         "newAlbums": new_albums,
     })))
@@ -1565,7 +1665,7 @@ async fn home(State(st): State<St>, Auth(u, _): Auth) -> R {
 
 // ---------- static web app ----------
 /// Packed copies of the web app's text files, by content tag, so a start of the app moves a fraction of the bytes.
-static WEB_GZ: std::sync::OnceLock<std::sync::Mutex<HashMap<String, std::sync::Arc<Vec<u8>>>>> = std::sync::OnceLock::new();
+static WEB_GZ: std::sync::OnceLock<std::sync::Mutex<HashMap<String, axum::body::Bytes>>> = std::sync::OnceLock::new();
 fn gzip(data: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
@@ -1589,7 +1689,9 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
         return ApiError::new(404, "not_found").into_response();
     }
     let has_ext = std::path::Path::new(rel).extension().is_some();
-    let loaded = if let Some(dir) = st.web_dir.clone() {
+    use axum::body::Bytes;
+    // (served name, bytes, content hash when already known)
+    let loaded: Option<(String, Bytes, Option<String>)> = if let Some(dir) = st.web_dir.clone() {
         // files from WEB_DIR are read off the async workers
         let rel = rel.to_string();
         tokio::task::spawn_blocking(move || {
@@ -1604,8 +1706,8 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
                 None
             };
             match load(&rel) {
-                Some(d) => Some((rel, d)),
-                None if !has_ext => load("index.html").map(|d| ("index.html".to_string(), d)),
+                Some(d) => Some((rel, Bytes::from(d), None)),
+                None if !has_ext => load("index.html").map(|d| ("index.html".to_string(), Bytes::from(d), None)),
                 None => None,
             }
         })
@@ -1613,21 +1715,31 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
         .ok()
         .flatten()
     } else {
-        let load = |name: &str| WebAssets::get(name).map(|f| f.data.into_owned());
+        // built into the program: served straight from the binary, hashed at build time
+        let load = |name: &str| {
+            WebAssets::get(name).map(|f| {
+                let hash = f.metadata.sha256_hash()[..10].iter().map(|b| format!("{b:02x}")).collect::<String>();
+                let data = match f.data {
+                    std::borrow::Cow::Borrowed(b) => Bytes::from_static(b),
+                    std::borrow::Cow::Owned(v) => Bytes::from(v),
+                };
+                (data, Some(hash))
+            })
+        };
         match load(rel) {
-            Some(d) => Some((rel.to_string(), d)),
-            None if !has_ext => load("index.html").map(|d| ("index.html".to_string(), d)),
+            Some((d, h)) => Some((rel.to_string(), d, h)),
+            None if !has_ext => load("index.html").map(|(d, h)| ("index.html".to_string(), d, h)),
             None => None,
         }
     };
-    let Some((name, data)) = loaded else {
+    let Some((name, data, known_hash)) = loaded else {
         return ApiError::new(404, "not_found").into_response();
     };
     // a shared link: name, picture and description for the preview in Discord, WhatsApp & co.
-    let data = if name == "share.html" && uri.path().starts_with("/s/") {
-        share_preview(&st, uri.path().trim_start_matches("/s/").trim_matches('/'), data)
+    let (data, known_hash) = if name == "share.html" && uri.path().starts_with("/s/") {
+        (Bytes::from(share_preview(&st, uri.path().trim_start_matches("/s/").trim_matches('/'), data.to_vec())), None)
     } else {
-        data
+        (data, known_hash)
     };
     let mime = mime_guess::from_path(&name).first_or_octet_stream();
     let mut headers = HeaderMap::new();
@@ -1643,24 +1755,24 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
     let use_gz = packable && wants_gz && data.len() > 1024;
     // a content tag: the app asks "still the same?" and gets an empty answer when nothing changed;
     // the gzip form gets its own tag, it is a different set of bytes
-    let hash = {
+    let hash = known_hash.unwrap_or_else(|| {
         use sha2::Digest;
         let h = sha2::Sha256::digest(&data);
         h[..10].iter().map(|b| format!("{b:02x}")).collect::<String>()
-    };
+    });
     let tag = if use_gz { format!("\"{hash}-gz\"") } else { format!("\"{hash}\"") };
     headers.insert(header::ETAG, tag.parse().unwrap());
     headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     if req_headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|x| x.trim() == tag)) {
         return (axum::http::StatusCode::NOT_MODIFIED, headers).into_response();
     }
-    let data: Vec<u8> = if use_gz {
+    let data: Bytes = if use_gz {
         let cache = WEB_GZ.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
         let hit = cache.lock().unwrap().get(&tag).cloned();
         let gz = match hit {
             Some(g) => g,
             None => {
-                let g = std::sync::Arc::new(gzip(&data));
+                let g = Bytes::from(gzip(&data));
                 let mut c = cache.lock().unwrap();
                 if c.len() > 200 {
                     c.clear();
@@ -1670,7 +1782,7 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
             }
         };
         headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-        gz.as_ref().clone()
+        gz
     } else {
         data
     };
@@ -1679,6 +1791,53 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
         return (headers, Body::empty()).into_response();
     }
     (headers, data).into_response()
+}
+
+/// Packs JSON answers for clients that accept gzip (song lists and libraries shrink about tenfold,
+/// which matters on the way over the internet). Small answers and anything already packed stay as they are.
+pub async fn gzip_json(req: Request, next: axum::middleware::Next) -> Response {
+    // on this same device (desktop app, offline mode) packing only costs time
+    let local = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(|h| {
+        let h = h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(h, |(h, _)| h);
+        h.eq_ignore_ascii_case("localhost") || h == "[::1]" || h.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    });
+    let wants = !local
+        && req.method() != Method::HEAD
+        && req.headers().get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
+    let res = next.run(req).await;
+    if !wants || !res.status().is_success() || res.headers().contains_key(header::CONTENT_ENCODING) {
+        return res;
+    }
+    let json = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|c| c.starts_with("application/json"));
+    // only answers that are complete in memory; streams pass through
+    let size = axum::body::HttpBody::size_hint(res.body()).exact();
+    if !json || !size.is_some_and(|n| n >= 1400) {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return ApiError::new(500, "error").into_response();
+    };
+    let pack = |b: &[u8]| {
+        use std::io::Write;
+        let mut e = flate2::write::GzEncoder::new(Vec::with_capacity(b.len() / 6), flate2::Compression::new(3));
+        let _ = e.write_all(b);
+        e.finish().ok()
+    };
+    // big lists are packed off the async workers
+    let packed = if bytes.len() > 256 << 10 {
+        let b = bytes.clone();
+        tokio::task::spawn_blocking(move || pack(&b)).await.ok().flatten()
+    } else {
+        pack(&bytes)
+    };
+    let Some(packed) = packed else {
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    parts.headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    Response::from_parts(parts, Body::from(packed))
 }
 
 /// Accept-Encoding allows gzip (a "gzip" or "*" entry whose q value is not 0).
@@ -1799,7 +1958,7 @@ pub fn router(st: St) -> Router {
         ])
         .max_age(std::time::Duration::from_secs(86400));
     Router::new()
-        .nest("/api", api)
+        .nest("/api", api.layer(axum::middleware::from_fn(gzip_json)))
         .fallback(web)
         .layer(cors)
         .layer(axum::middleware::map_response(
