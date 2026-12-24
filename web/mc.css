@@ -350,3 +350,5 @@
 
 /* settings search: typed text readable on the dark field */
 [data-theme='mc']:not([data-mode='light']) .set-search input { color: #fff; }
+/* the update screen keeps its round logo so it sits inside the ring */
+[data-theme='mc'] .us-logo, [data-theme='mc'] .us-ring::before { border-radius: 50% !important; }
