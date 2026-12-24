@@ -3,6 +3,8 @@
 
 mod dirs;
 mod discord;
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(windows)]
 mod win;
 
@@ -286,7 +288,17 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
         }
         cmd.spawn().map_err(|_| "write".to_string())?;
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        // the whole Streyn.app as tar.gz from the release page, swapped in place of this one
+        let target = mac::bundle().ok_or_else(|| "unsupported".to_string())?;
+        let dir = dirs::get().data.join("updates");
+        std::fs::create_dir_all(&dir).map_err(|_| "write".to_string())?;
+        let archive = dir.join("Streyn-macOS.app.tar.gz");
+        download("https://github.com/Labtoso/Musik/releases/latest/download/Streyn-macOS.app.tar.gz", &archive, win)?;
+        mac::install(&archive, &target)?;
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = win;
         return Err("unsupported".into());
@@ -592,6 +604,8 @@ fn main() {
         }
         win::clean_leftovers();
     }
+    #[cfg(target_os = "macos")]
+    mac::clean_leftovers();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![connect, saved_server, self_update, open_saved, use_offline, can_offline])
         .setup(|app| {
@@ -606,9 +620,10 @@ fn main() {
             // Available on every page, also on the server's web app: switch back to the connect page.
             // The key for the app's functions only goes to the top page (Windows runs this script in frames too).
             let init = format!(
-                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; }})();",
+                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, mac: {}, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; }})();",
                 nav_key(),
                 app.package_info().version.to_string(),
+                cfg!(target_os = "macos"),
                 home_url(),
                 home_url(),
                 if server_bin().is_file() {
@@ -624,6 +639,14 @@ fn main() {
                 // %LOCALAPPDATA%\Streyn\Browser, like Spotify's Browser folder
                 builder = builder.data_directory(b);
             }
+            // macOS: the web app's bar reaches up to the top edge, the real window buttons (traffic lights) sit in it
+            #[cfg(target_os = "macos")]
+            {
+                builder = builder
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .traffic_light_position(tauri::LogicalPosition::new(20.0, 25.0));
+            }
             let win = builder
                 .title("Streyn")
                 .inner_size(1280.0, 820.0)
@@ -632,7 +655,7 @@ fn main() {
                 .theme(Some(tauri::Theme::Dark))
                 .background_color(tauri::window::Color(17, 18, 20, 255))
                 // own dark title bar like Spotify, drawn by the web app (window.musikDesktop.win)
-                .decorations(false)
+                .decorations(cfg!(target_os = "macos"))
                 // the Spotify sign-in belongs in the real browser, Streyn waits for it
                 .on_navigation(move |url| {
                     // window buttons of the web app's own title bar
@@ -675,6 +698,8 @@ fn main() {
                                     let _on = query_param(url, "on") == "1";
                                     #[cfg(windows)]
                                     let _ = wh.run_on_main_thread(move || win::keep_display_on(_on));
+                                    #[cfg(target_os = "macos")]
+                                    mac::keep_display_on(_on);
                                 }
                                 // Settings > Hardware acceleration (Linux): remembered, then the app starts again with it
                                 #[cfg(target_os = "linux")]
@@ -747,6 +772,10 @@ fn main() {
                         #[cfg(windows)]
                         if matches!(p.event(), tauri::webview::PageLoadEvent::Started) {
                             let _ = ph.run_on_main_thread(|| win::keep_display_on(false));
+                        }
+                        #[cfg(target_os = "macos")]
+                        if matches!(p.event(), tauri::webview::PageLoadEvent::Started) {
+                            mac::keep_display_on(false);
                         }
                         if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !is_app_page(&ph, p.url()) {
                             let _ = w.eval(BACK_BUTTON);

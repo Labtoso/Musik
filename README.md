@@ -42,6 +42,8 @@ Open `http://<server>:8484` and create the first account. It is the admin and ca
 | Android | `Streyn.apk` | Background playback, notification and lock screen controls |
 | Windows | `Streyn.exe` | Setup, media keys work |
 | Linux | `Streyn.AppImage` | Runs without install |
+| macOS (Apple silicon) | `Streyn-macOS.dmg` | Drag into Applications, first start via System Settings → Privacy & Security → Open Anyway |
+| iPhone / iPad | `Streyn.ipa` | Sideload with AltStore, SideStore or Sideloadly; AltStore source: `https://musik.labtoso.de/altstore.json` |
 
 Each app asks for the server address once (for example `http://192.168.1.50:8484`).
 

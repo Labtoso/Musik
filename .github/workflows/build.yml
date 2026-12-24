@@ -16,6 +16,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
+      fill: ${{ steps.v.outputs.fill }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: v
@@ -28,6 +29,11 @@ jobs:
             echo "release=true" >> "$GITHUB_OUTPUT"
           else
             echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+          # started by hand on main for a version that is already out: files missing there are added
+          # (e.g. the Mac app, when GitHub had no Mac runner free during the release)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] && gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "fill=true" >> "$GITHUB_OUTPUT"
           fi
 
   test:
@@ -53,6 +59,7 @@ jobs:
     name: Server ${{ matrix.name }}
     needs: test
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl, file: streyn-server-linux-x64 }
@@ -157,6 +164,7 @@ jobs:
     name: Desktop ${{ matrix.name }}
     needs: [version, server]
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { name: windows, os: windows-latest, bundle: none, out: Streyn.exe, srv: server-windows-x64, bin: streyn-server-windows-x64.exe, triple: x86_64-pc-windows-msvc, ext: .exe }
@@ -200,7 +208,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           DV=$(tr -d ' \n\r' < ../VERSION)
-          H=$(cd .. && git ls-files -s desktop/src-tauri desktop/ui desktop/package.json desktop/package-lock.json tools/protect | git hash-object --stdin | cut -c1-10)
+          H=$(cd .. && git ls-files -s desktop/src-tauri desktop/ui desktop/package.json desktop/package-lock.json tools/protect ':!desktop/src-tauri/src/mac.rs' ':!desktop/src-tauri/Info.plist' | git hash-object --stdin | cut -c1-10)
           RAW="streyn-desktop-$DV-$H-windows-x64.exe"
           # the offline-mode server inside the installer: reused only by a re-run of the same release
           SRV="streyn-desktop-server-$DV-windows-x64.exe"
@@ -305,10 +313,146 @@ jobs:
             streyn-setup-*-windows-x64.exe
           if-no-files-found: error
 
+  # Apple silicon (M1 and newer): the server for macOS and the desktop app with it as offline server.
+  # Its own job, so Windows, Linux and Android never wait for it or fail with it.
+  macos:
+    name: macOS (Apple silicon)
+    needs: [version, test]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            server
+            desktop/src-tauri
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Protect web app and connect page
+        run: npm ci --prefix tools/protect --no-audit --no-fund && node tools/protect/protect.mjs web && node tools/protect/protect.mjs desktop/ui
+      - name: Server
+        working-directory: server
+        run: |
+          cargo build --release
+          B=target/release/streyn-server
+          [ "$(lipo -archs "$B")" = arm64 ]
+          codesign --verify --strict "$B"
+          cp "$B" ../streyn-server-macos-arm64
+          mkdir -p ../desktop/src-tauri/binaries
+          cp "$B" ../desktop/src-tauri/binaries/streyn-server-aarch64-apple-darwin
+      - name: Desktop app
+        working-directory: desktop
+        run: |
+          DV=$(tr -d ' \n\r' < ../VERSION)
+          npm ci
+          # Streyn.app, signed ad hoc (no Apple developer account): Apple silicon runs no unsigned code at all
+          npx tauri build --bundles app --config "{\"version\":\"$DV\"}"
+          APP=src-tauri/target/release/bundle/macos/Streyn.app
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" | grep -qx "$DV"
+          # the bundle for the in-app update, without macOS metadata files
+          COPYFILE_DISABLE=1 tar -czf ../Streyn-macOS.app.tar.gz -C "$(dirname "$APP")" Streyn.app
+          # the disk image to install: drag Streyn into Applications (hdiutil is sometimes busy on CI runners)
+          mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+          for i in 1 2 3; do
+            hdiutil create -volname Streyn -srcfolder dmg -fs HFS+ -format UDZO -ov ../Streyn-macOS.dmg && break
+            [ "$i" = 3 ] && exit 1
+            sleep 10
+          done
+      # The app starts, the offline server sits next to it, both are arm64, and it keeps running
+      - name: Test app start
+        run: |
+          APP=desktop/src-tauri/target/release/bundle/macos/Streyn.app
+          for f in streyn streyn-server; do [ "$(lipo -archs "$APP/Contents/MacOS/$f")" = arm64 ]; done
+          "$APP/Contents/MacOS/streyn" & pid=$!
+          sleep 12
+          kill -0 "$pid" || { echo "::error::Streyn ended right after start"; exit 1; }
+          kill "$pid"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: |
+            Streyn-macOS.dmg
+            Streyn-macOS.app.tar.gz
+            streyn-server-macos-arm64
+          if-no-files-found: error
+
+  # iPhone and iPad: an unsigned .ipa to sideload (AltStore, SideStore, Sideloadly sign it with the user's Apple ID)
+  ios:
+    name: iPhone IPA
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Project
+        working-directory: ios
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        working-directory: ios
+        env:
+          V: ${{ needs.version.outputs.version }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          xcodebuild -project Streyn.xcodeproj -scheme Streyn -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION="$V" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > xcodebuild.log || { grep -E ': error:' xcodebuild.log; tail -n 60 xcodebuild.log; exit 1; }
+          grep -E ': warning:.*/ios/Streyn/' xcodebuild.log | sort -u || true
+          APP=build/Build/Products/Release-iphoneos/Streyn.app
+          test -f "$APP/connect.html" && test -f "$APP/loading.html"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx "$V"
+          mkdir -p Payload && cp -R "$APP" Payload/
+          COPYFILE_DISABLE=1 zip -qry ../Streyn.ipa Payload
+          ls -l ../Streyn.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios
+          path: Streyn.ipa
+          if-no-files-found: error
+
+  fill:
+    name: Add missing files to the release
+    if: always() && needs.version.outputs.fill == 'true'
+    needs: [version, server, android, desktop, macos, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: out
+          merge-multiple: true
+      - name: Upload what the release lacks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          have="$(gh release view "v$V" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
+          n=0
+          for f in out/*; do
+            b="$(basename "$f")"
+            case "$b" in Musik.*|musik-server-*) continue ;; esac
+            # files already published stay exactly as they are
+            if ! grep -qx "$b" <<< "$have"; then
+              gh release upload "v$V" "$f" -R "$GITHUB_REPOSITORY" && echo "added $b" && n=$((n + 1))
+            fi
+          done
+          echo "$n file(s) added to v$V"
+
   release:
     name: Release
-    if: needs.version.outputs.release == 'true'
-    needs: [version, server, android, desktop]
+    # the Apple files come along when their jobs worked; Windows, Linux and Android never wait on them
+    if: always() && needs.version.outputs.release == 'true' && needs.server.result == 'success' && needs.android.result == 'success' && needs.desktop.result == 'success'
+    needs: [version, server, android, desktop, macos, ios]
     runs-on: ubuntu-latest
     # creates the release, pushes site/version.json and starts the Pages workflow
     permissions:
@@ -390,8 +534,26 @@ jobs:
               echo "site/version.json already shows $CURV (newer than $V), left as it is"
               ok=1; break
             fi
-            printf '{"tag_name":"v%s","published_at":"%s"}\n' "$V" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > site/version.json
+            NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            printf '{"tag_name":"v%s","published_at":"%s"}\n' "$V" "$NOW" > site/version.json
+            # the source for AltStore and SideStore: they see the new iPhone app and install it themselves
+            [ -f out/Streyn.ipa ] && jq -n --arg v "$V" --arg b "$GITHUB_RUN_NUMBER" --arg d "$NOW" --argjson size "$(stat -c%s out/Streyn.ipa)" \
+              --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/Streyn.ipa" '{
+                name: "Streyn", identifier: "de.labtoso.streyn.source", website: "https://musik.labtoso.de",
+                iconURL: "https://musik.labtoso.de/icon-512.png", subtitle: "Your own music server, on your iPhone.",
+                apps: [{
+                  name: "Streyn", bundleIdentifier: "de.labtoso.streyn", developerName: "LabtosoStudios",
+                  subtitle: "Your music, your server.", category: "entertainment", tintColor: "8C6CFF",
+                  iconURL: "https://musik.labtoso.de/icon-512.png",
+                  localizedDescription: "Streyn plays the music of your own Streyn server: your library, playlists, podcasts and more, in the background and on the lock screen.",
+                  versions: [{ version: $v, buildVersion: $b, date: $d, downloadURL: $url, size: $size, minOSVersion: "16.0",
+                    localizedDescription: ("Streyn " + $v + ": https://github.com/Labtoso/Musik/releases/tag/v" + $v) }],
+                  appPermissions: { entitlements: [], privacy: { NSLocalNetworkUsageDescription: "Streyn connects to your own Streyn server in your home network." } }
+                }],
+                news: []
+              }' > site/altstore.json
             git add site/version.json
+            if [ -f site/altstore.json ]; then git add site/altstore.json; fi
             if git diff --cached --quiet; then ok=1; break; fi
             if git commit -qm "Download page: version $V" && git push -q origin main; then ok=1; break; fi
             sleep 5

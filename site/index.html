@@ -588,8 +588,11 @@ footer .word .disc { width: 26px; height: 26px; background: var(--dim); }
       <a class="dl" data-os="android" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.apk"><div class="n">Android</div><div class="d"><p data-t="android"></p><small>Streyn.apk · Android 8+</small></div><span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span data-t="get"></span></span></a>
       <a class="dl" data-os="windows" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.exe"><div class="n">Windows</div><div class="d"><p data-t="windows"></p><small>Streyn.exe · Windows 10 / 11</small></div><span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span data-t="get"></span></span></a>
       <a class="dl" data-os="linux" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.AppImage"><div class="n">Linux</div><div class="d"><p data-t="linux"></p><small>Streyn.AppImage · x64</small></div><span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span data-t="get"></span></span></a>
+      <a class="dl" data-os="macos" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn-macOS.dmg"><div class="n">macOS</div><div class="d"><p data-t="macos"></p><small>Streyn-macOS.dmg · Apple silicon (M1+) · macOS 11+</small></div><span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span data-t="get"></span></span></a>
+      <a class="dl" data-os="ios" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.ipa"><div class="n">iPhone</div><div class="d"><p data-t="ios"></p><small>Streyn.ipa · iOS 16+ · Sideload</small></div><span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span data-t="get"></span></span></a>
     </div>
-    <div class="binr rv"><span data-t="bins"></span><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-x64">linux-x64</a><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-arm64">linux-arm64</a><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-windows-x64.exe">windows-x64.exe</a><a href="https://github.com/Labtoso/Musik/releases" data-t="all"></a></div>
+    <div class="binr rv"><span data-t="bins"></span><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-x64">linux-x64</a><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-arm64">linux-arm64</a><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-windows-x64.exe">windows-x64.exe</a><a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-macos-arm64">macos-arm64</a><a href="https://github.com/Labtoso/Musik/releases" data-t="all"></a></div>
+    <div class="binr rv"><span data-t="altsrc"></span><a href="altstore://source?url=https://musik.labtoso.de/altstore.json">AltStore</a><a href="sidestore://source?url=https://musik.labtoso.de/altstore.json">SideStore</a><a href="https://musik.labtoso.de/altstore.json">altstore.json</a><a href="docs/#/apps" data-t="howApple"></a></div>
   </div>
 </section>
 
@@ -695,6 +698,9 @@ const T = {
     android: 'Keeps playing in the background, with controls on the lock screen and in the notification.',
     windows: 'Installs without admin rights. The media keys on your keyboard work.',
     linux: 'AppImage. Make it executable and run it.',
+    macos: 'For Macs with M chips. Drag it into Applications. The first start needs one click in System Settings, as the app is not from the App Store.',
+    ios: 'For iPhone and iPad. Install it with AltStore, SideStore or Sideloadly. Plays in the background and on the lock screen.',
+    altsrc: 'iPhone updates by themselves:', howApple: 'How to install on Mac and iPhone',
     yours: 'Your device', bins: 'Server only:', get: 'Download', all: 'All versions',
     b2h: 'Set up the server.', b2p: 'One command sets everything up. Running the same command again later updates the server to the newest version (Docker has its own update step).',
     copy: 'Select', aLike: 'Like', aPlayed: 'Played to the end', aSkip: 'Skip', aPrev: 'Previous', aNext: 'Next', aShot: 'Picture {n}', marked: 'Selected · Ctrl+C', markedTouch: 'Selected · tap Copy',
@@ -759,6 +765,9 @@ const T = {
     android: 'Spielt im Hintergrund weiter, mit Steuerung im Sperrbildschirm und in der Benachrichtigung.',
     windows: 'Installation ohne Admin-Rechte. Die Medientasten der Tastatur funktionieren.',
     linux: 'AppImage. Ausführbar machen und starten.',
+    macos: 'Für Macs mit M-Chip. In den Programme-Ordner ziehen. Der erste Start braucht einen Klick in den Systemeinstellungen, weil die App nicht aus dem App Store kommt.',
+    ios: 'Für iPhone und iPad. Mit AltStore, SideStore oder Sideloadly installieren. Spielt im Hintergrund und im Sperrbildschirm.',
+    altsrc: 'iPhone-Updates kommen von selbst:', howApple: 'So installierst du auf Mac und iPhone',
     yours: 'Dein Gerät', bins: 'Nur der Server:', get: 'Herunterladen', all: 'Alle Versionen',
     b2h: 'Server einrichten.', b2p: 'Ein Befehl richtet alles ein. Denselben Befehl später noch einmal ausführen bringt den Server auf die neueste Version (Docker hat einen eigenen Update-Schritt).',
     copy: 'Markieren', aLike: 'Gefällt mir', aPlayed: 'Bis zum Ende gehört', aSkip: 'Überspringen', aPrev: 'Zurück', aNext: 'Weiter', aShot: 'Bild {n}', marked: 'Markiert · Strg+C', markedTouch: 'Markiert · Kopieren tippen',
@@ -799,9 +808,9 @@ let accent = store('musik.site.accent') || 'blue';
 let dyn = store('musik.site.dyn') !== '0';
 window.siteDyn = () => dyn;
 const ua = navigator.userAgent;
-const os = /Android/i.test(ua) ? 'android' : /Windows/i.test(ua) ? 'windows' : (/Linux/i.test(ua) && !/CrOS/i.test(ua)) ? 'linux' : null;
-const names = { android: 'Android', windows: 'Windows', linux: 'Linux' };
-const files = { android: 'Streyn.apk', windows: 'Streyn.exe', linux: 'Streyn.AppImage' };
+const os = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) ? 'ios' : /Macintosh|Mac OS X/i.test(ua) ? 'macos' : /Windows/i.test(ua) ? 'windows' : (/Linux/i.test(ua) && !/CrOS/i.test(ua)) ? 'linux' : null;
+const names = { android: 'Android', windows: 'Windows', linux: 'Linux', macos: 'macOS', ios: 'iPhone' };
+const files = { android: 'Streyn.apk', windows: 'Streyn.exe', linux: 'Streyn.AppImage', macos: 'Streyn-macOS.dmg', ios: 'Streyn.ipa' };
 let release = null;
 
 /* ── sound: a short generated loop that also drives the room ── */

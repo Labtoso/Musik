@@ -1,0 +1,33 @@
+name: Streyn
+options:
+  bundleIdPrefix: de.labtoso
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Streyn:
+    type: application
+    platform: iOS
+    sources:
+      - path: Streyn
+      # the connect and loading pages are the same as in the Android app
+      - path: ../android/app/src/main/assets/connect.html
+        buildPhase: resources
+      - path: ../android/app/src/main/assets/loading.html
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.labtoso.streyn
+        PRODUCT_NAME: Streyn
+        INFOPLIST_FILE: Streyn/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+        ENABLE_BITCODE: NO
+        DEAD_CODE_STRIPPING: YES
