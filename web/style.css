@@ -299,16 +299,35 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .set-search { margin: 0; max-width: none; }
 .setnav { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 0 12px; margin-top: -4px; transition: opacity 0.15s; }
 .setnav::-webkit-scrollbar { display: none; }
-.setnav.dim { opacity: 0.35; pointer-events: none; }
+.setnav button[hidden], .set-row[hidden], .set-card[hidden], .set-group[hidden] { display: none; }
 .setnav button { flex: none; height: 32px; padding: 0 14px; border-radius: calc(16px * var(--rk, 1)); background: var(--surface); font-weight: 600; font-size: 13.5px; color: var(--muted); }
 .setnav button:hover, .setnav button.on { background: var(--surface2); color: var(--text); }
-#settings-body { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+#settings-body { position: relative; flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .set-cards { max-width: 860px; margin: 0 auto; padding: 18px 24px 120px; display: grid; gap: 16px; }
 .set-card { background: var(--bg2); border: 1px solid var(--line); border-radius: calc(14px * var(--rk, 1)); padding: 6px 18px; scroll-margin-top: 12px; }
-.set-card h3 { display: flex; align-items: center; gap: 10px; padding: 12px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.set-card h3 .ic { width: 16px; height: 16px; }
+.set-ch { padding: 14px 0 8px; }
+.set-card h3 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+.set-card h3 .ic { width: 28px; height: 28px; padding: 6px; flex: none; border-radius: calc(8px * var(--rk, 1)); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.set-desc { margin: 4px 0 0 38px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 0; border-top: 1px solid var(--line); }
-.set-card h3 + .set-row { border-top: 0; }
+.set-row > .sr-text { flex: 1 1 auto; }
+/* a row without its own label (the category title says it): no empty line on top */
+.sr-label:empty { display: none; }
+.sr-text:has(> .sr-label:empty:only-child) { display: none; }
+.sr-label:empty + .sr-hint { margin-top: 0; }
+.set-ch + .set-row, .set-ch + .set-group > .set-gh { border-top: 0; }
+/* a titled block inside a category: small caps label, the first row under it without a divider */
+.set-gh { margin: 0; padding: 18px 0 2px; border-top: 1px solid var(--line); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.set-gh + .set-row, .set-gh + div > .set-row:first-child { border-top: 0; }
+.set-row.sr-first, .set-gh.sr-first { border-top: 0; }
+mark.set-hl { color: inherit; background: color-mix(in srgb, var(--accent) 34%, transparent); border-radius: calc(3px * var(--rk, 1)); padding: 0 1px; }
+/* a slider's way back to its default, only there while the value differs */
+.prst { display: grid; margin-left: -6px; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--pill, 999px); color: var(--muted); background: transparent; transition: background 0.15s, color 0.15s; }
+.prst[hidden] { display: grid; visibility: hidden; }
+.prst .ic { width: 15px; height: 15px; }
+.prst:hover, .prst:focus-visible { background: var(--surface2); color: var(--text); }
+/* Settings → Snow: above the app and the settings page, below menus, dialogs and toasts */
+#snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 56; pointer-events: none; }
 .set-row.wide { flex-direction: column; align-items: stretch; }
 .sr-text { min-width: 0; }
 .sr-label { font-weight: 600; }
@@ -344,6 +363,8 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
   .set-head h2 { font-size: 22px; }
   .set-cards { padding: 14px 16px 140px; gap: 12px; }
   .set-card { padding: 4px 14px; }
+  .set-card h3 { font-size: 16px; }
+  .set-desc { margin-left: 0; margin-top: 6px; }
   .set-row:not(.wide):not(:has(.switch, .swatches, .seg)) { flex-wrap: wrap; }
 }
 .seg { display: inline-flex; background: var(--surface); border-radius: var(--r-ctl); padding: 3px; }
@@ -927,6 +948,10 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .themeprev.glass b::after { left: 4px; top: 4px; height: 12px; width: 30px; border-radius: var(--pill, 999px); background: rgba(255, 255, 255, 0.55); }
 .wizhead { margin: 22px 0 6px; }
 @media (max-width: 520px) { .themes { grid-template-columns: 1fr 1fr; } .themes:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .themes:has(> :nth-child(3)) .themeprev { height: 76px; } .themes:has(> :nth-child(3)) .themename { font-size: 13px; } }
+/* four themes: one row of four in the settings, two by two on a phone (never three and one) */
+.set-row .themes { flex: 1 1 100%; }
+.set-row .themes:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 620px) { .set-row .themes:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .set-row .themes:has(> :nth-child(4)) .themeprev { height: 84px; } }
 
 /* ---------- Liquid Glass theme ---------- */
 :root[data-theme='glass'] {
