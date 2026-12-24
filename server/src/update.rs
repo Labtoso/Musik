@@ -45,6 +45,8 @@ fn asset() -> Option<&'static str> {
         Some("streyn-server-linux-arm64")
     } else if cfg!(all(windows, target_arch = "x86_64")) {
         Some("streyn-server-windows-x64.exe")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("streyn-server-macos-arm64")
     } else {
         None
     }

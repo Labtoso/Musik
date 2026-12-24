@@ -20,3 +20,6 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 android/app/src/main/jniLibs/
 desktop/src-tauri/binaries/
+ios/Streyn.xcodeproj/
+ios/build/
+ios/Payload/

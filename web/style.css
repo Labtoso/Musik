@@ -766,6 +766,9 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .tb-win.close:hover { background: #e81123; color: #fff; }
 .frameless .side-top .icon-btn[data-settings] { display: none; }
 @media (max-width: 899px) { .frameless { --tb: 40px; } .tb-mid, .tb-avatar { display: none; } .titlebar { grid-template-columns: 1fr auto; } }
+/* macOS: room for the traffic lights on the left; the bar keeps its height so they stay centred in it */
+html.macwin .titlebar .tb-left { padding-left: 84px; }
+@media (max-width: 899px) { .frameless.macwin { --tb: 64px; } }
 
 /* sidebar: playlists and imports with covers */
 .side-pl { display: flex; align-items: center; gap: 10px; padding: 5px 8px; white-space: normal; }

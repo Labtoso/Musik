@@ -28,6 +28,8 @@
   .tb button:hover { background: rgba(255,255,255,.1); color: #fff; }
   .tb button.x:hover { background: #e81123; }
   .tb svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+  /* macOS: the system's traffic lights sit in the bar, the bar is as tall as the app's */
+  .mac .tb { height: 64px; } .mac .tb button { display: none; } .mac .lang { top: 78px; }
   .lang { position: fixed; top: 54px; right: 16px; width: auto; height: auto; margin: 0; padding: 6px 10px; border-radius: 16px; background: transparent; border: 1px solid #2c2f35; color: #9a9ca3; font-size: 12.5px; font-weight: 600; }
 </style>
 </head>
@@ -46,6 +48,7 @@
 </form>
 <script>
   // own title bar: the window has no system frame
+  if (window.musikDesktop && window.musikDesktop.mac) document.documentElement.classList.add('mac');
   document.getElementById('tb').addEventListener('mousedown', (e) => {
     const b = e.target.closest('button');
     if (b) return;
