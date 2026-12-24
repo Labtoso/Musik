@@ -18,7 +18,7 @@
   --safe-t: env(safe-area-inset-top, 0px);
   color-scheme: dark;
 }
-/* corner rounding: a setting of the Standard theme only (Settings > General). --round is set from app.js, every
+/* corner rounding (Settings > Look, Standard and Minecraft only; Minecraft turns it into pixel corners via --mk in mc.css). --round is set from app.js, every
    radius in style.css/look.css is multiplied by --rk, pills use --pill (full pill from 100 %, about half a chip's height
    times the setting below); circles (50 %) stay round. Liquid Glass and Green keep 1. */
 :root[data-theme='default'] { --rk: var(--round, 1); --pill: var(--round-pill, 999px); }

@@ -17,6 +17,19 @@ const hexStr = (h) => (typeof h === 'string' ? h : '#' + h.toString(16).padStart
 // sRGB colour (hex) → linear Color3, what the PBR shaders expect
 const lin = (h) => Color3.FromHexString(hexStr(h).slice(0, 7)).toLinearSpace();
 const srgb = (c) => c.toGammaSpace().toHexString();
+// gives the main thread back between the build steps, so the page stays responsive while the room is put together
+const yieldNow = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
+// canvas text: the app's Inter (registered as "Streyn Inter" in look.css), plain "Inter" where that exists (website)
+const SANS = '"Streyn Inter", "Inter", sans-serif';
+// rounded rectangle path; CanvasRenderingContext2D.roundRect is missing in older WebViews (WebKitGTK < 2.40, Chrome < 99)
+function rrect(g, x, y, w, h, r) {
+  if (g.roundRect) return g.roundRect(x, y, w, h, r);
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+// test switches in the address, namespaced so they never collide with the app's own (?q= is the app's search):
+// ?room-q=0|1|2 quality tier, ?room-mood=day|evening|night, ?room-tt=<s> fixed time, ?room-shot=<move>, ?room-tr=<n> (&room-trp=, &room-from=) a transition
+const roomParam = (k) => new URLSearchParams(location.search).get('room-' + k);
 
 // three.js style Euler angles (default order XYZ) → quaternion, so every rotation reads like before
 function E(x = 0, y = 0, z = 0, order = 'XYZ') {
@@ -324,9 +337,9 @@ function anisoCanvas(radial, S = 256) {
   g.putImageData(d, 0, 0); return c;
 }
 
-// quality tier: 0 phones / weak or software GPUs, 1 mid, 2 strong desktops. ?q=0|1|2 forces one.
+// quality tier: 0 phones / weak or software GPUs, 1 mid, 2 strong desktops. ?room-q=0|1|2 forces one.
 function qualityTier(gpu, touch) {
-  const forced = new URLSearchParams(location.search).get('q');
+  const forced = roomParam('q');
   if (forced !== null && /^[012]$/.test(forced)) return +forced;
   if (/swiftshader|llvmpipe|software|mali-4|adreno \(tm\) [1-5]\d\d\b/i.test(gpu)) return 0;
   const mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
@@ -396,8 +409,11 @@ Effect.ShadersStore.roomMixFragmentShader = `precision highp float; varying vec2
     gl_FragColor = mix(a, b, q);
   }`;
 
-export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null } = {}) {
-  const params = new URLSearchParams(location.search);
+// Built in steps that give the main thread back in between (a few hundred ms of work on a fast CPU, seconds on a phone);
+// resolves to the room's API, or to null when `signal` was aborted while it was built (nothing is left behind then).
+// onLost(restored): the WebGL context was lost; the room has disposed itself, restored says whether it can be built again.
+export async function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null, signal = null, onLost = null } = {}) {
+  const fontsLoad = Promise.race([document.fonts?.load(`800 62px ${SANS}`).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   const engine = new Engine(canvas, false, { alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance', stencil: true, preserveDrawingBuffer: false, antialias: false, doNotHandleContextLost: true, audioEngine: false }, false);
   engine.enableOfflineSupport = false;
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -413,11 +429,24 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const maxLights = tier ? 8 : 6;
 
   const scene = new Scene(engine);
+  // set early: image and font callbacks that arrive between the build steps look at them
+  let disposed = false, cur = 0, dirty = true;
+  // between the build steps: a closed room (aborted) frees what was built so far and stops
+  const aborted = () => signal?.aborted || disposed;
+  async function step() {
+    await yieldNow();
+    if (!aborted()) return false;
+    disposed = true;
+    try { scene.dispose(); } catch {}
+    try { engine.dispose(); } catch {}
+    try { engine._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+    return true;
+  }
   scene.useRightHandedSystem = true;
   scene.skipPointerMovePicking = true;
   scene.skipFrustumClipping = false;
   scene.blockMaterialDirtyMechanism = true;
-  const moodName = () => { const f = params.get('mood'); return MOODS[f] ? f : moodFor(new Date().getHours()); };
+  const moodName = () => { const f = roomParam('mood'); return MOODS[f] ? f : moodFor(new Date().getHours()); };
   let moodKey = moodName();
   // live mood values (colours linear), eased towards the target mood when the hour changes
   const mood = {}; const moodTo = MOODS[moodKey];
@@ -522,6 +551,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   camera.rotationQuaternion = new Quaternion(); camera.updateUpVectorFromRotation = true;
   const accentCol = lin(accent); let accentHex = hexStr(accent);
 
+  if (await step()) return null;
   // ── lights: sun or moon through a window off to the left, sky fill, a warm pool of light on the deck
   // Babylon's PBR lights are not scaled like three.js physical lights; these factors keep the old balance.
   const KD = 1, KP = 1, KH = 1;
@@ -535,6 +565,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const rim = new PointLight('rim', V(-3.2, 3.4, -1.8), scene); rim.diffuse = accentCol.clone(); rim.range = 18; rim.specular = Color3.Black();
   const root = grp(null, { name: 'root' });
 
+  if (await step()) return null;
   // ── environment for reflections: a small room with a window and warm lamps, worked out per mood (procedural, HDR)
   let envTex = null;
   const envHalf = webgl2 && engine.getCaps().textureHalfFloatLinearFiltering && engine.getCaps().textureHalfFloatRender;
@@ -581,6 +612,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const chrome = pbr({ color: 0xe4e6ec, rough: 0.14, metal: 1 });
   const satinBlack = pbr({ color: 0x101115, rough: 0.45, metal: 0.4 });
 
+  if (await step()) return null;
   // ── plinth: walnut veneer under a satin lacquer
   const brushedT = canvasTex(anisoCanvas(false, 64), 0, null, null, { linear: true, mips: false });
   const plinthG = grp(root, { name: 'plinth' });
@@ -607,6 +639,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(cyl(1.72, 1.72, 0.03, 160), [vinylSide, vinylMat, vinylMat], vinyl, { cast: true, dyn: true });
   document.fonts?.ready.then(() => { if (disposed || vinylMat.albedoTexture !== plainVinyl) return; const c = vinylCanvas(accentHex, true, null, VS); plainVinyl.getContext().drawImage(c, 0, 0); plainVinyl.update(true); });
 
+  if (await step()) return null;
   // ── the room around the turntable
   const TOP = -0.64, FLOOR = -6.6, WALL = -4.4;
   const coverTex = tracks.map((tr) => loadTex(tr.cover));
@@ -637,6 +670,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     } return c; })();
   const plankD = detailCanvases(plankC, { strength: 5, rough: [0.48, 0.85], size: det * 0.5 });
   mk(plane(80, 80), pbr({ map: canvasTex(plankC, 0, null, [5, 5]), normal: canvasTex(plankD.normal, 0, null, [5, 5], { linear: true }), nl: 0.6, roughMap: canvasTex(plankD.rough, 0, null, [5, 5], { linear: true }) }), root, { p: [0, FLOOR, 0], r: [-Math.PI / 2, 0, 0], name: 'floor' });
+  if (await step()) return null;
   // lime plaster: warm, slightly cloudy, with a soft trowel texture
   const wallC = (() => { const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), w = 512, h = 512;
     g.fillStyle = '#7d6a5c'; g.fillRect(0, 0, w, h);
@@ -645,6 +679,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     return c; })();
   mk(plane(80, 30), pbr({ map: canvasTex(wallC, 0, null, [6, 2.4]), rough: 0.92, normal: canvasTex(detailCanvases(wallC, { strength: 3, size: det }).normal, 0, null, [6, 2.4], { linear: true }), nl: 0.5 }), root, { p: [0, FLOOR + 15, WALL], name: 'wall' });
 
+  if (await step()) return null;
   // sideboard
   const oakC = (() => { const c = document.createElement('canvas'); c.width = 1024; c.height = 256; const g = c.getContext('2d'), w = 1024, h = 256;
     g.fillStyle = '#5e4030'; g.fillRect(0, 0, w, h);
@@ -682,6 +717,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     mk(box(3.6, 3.6, 0.045), [sleeveSide, sleeveSide, sleeveSide, sleeveSide, face, sleeveSide], crate, { p: [px, 1.85, 1.2 - i * 0.15], r: [-0.28 + i * 0.012, 0, rz], cast: true });
   }
 
+  if (await step()) return null;
   // speaker: walnut cabinet on short feet, recessed baffle, drivers built from turned profiles
   const spk = grp(root, { p: [-6.4, TOP, -1.2], r: [0, 0.22, 0], name: 'spk' });
   const LIFT = 0.14, FRONT = 1.2 + 0.05;
@@ -721,6 +757,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(rbox(1.58, 0.28, 0.04, 3, 0.04), pbr({ color: 0x0f1014, rough: 0.5 }), spk, { p: [0, LIFT + 0.42, FRONT - 0.045] });
   mk(rbox(0.42, 0.07, 0.015, 2, 0.006), satin, spk, { p: [0, LIFT + 2.78, FRONT + 0.005] });
 
+  if (await step()) return null;
   // CDs: jewel cases, a stack and a few standing. Clear shell, black tray, booklet and a printed spine with the artist.
   const cds = grp(root, { p: [-9.7, TOP, 1.3], r: [0, 0.35, 0], name: 'cds' });
   const shellMat = pbr({ color: 0xf2f6ff, rough: 0.04, alpha: 0.22, cc: 1, noDepth: true });
@@ -733,11 +770,11 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.fillStyle = d.bg; c.fillRect(0, 0, w, h);
     const artist = (nm?.artist || 'Streyn').toUpperCase(), title = nm?.title || '';
     c.fillStyle = d.ink; c.textBaseline = 'middle';
-    let fs = 24; c.font = `800 ${fs}px "Inter", sans-serif`;
+    let fs = 24; c.font = `800 ${fs}px ${SANS}`;
     const maxW = w - 110; let aw = c.measureText(artist).width;
-    while (aw > maxW * 0.7 && fs > 14) { fs--; c.font = `800 ${fs}px "Inter", sans-serif`; aw = c.measureText(artist).width; }
+    while (aw > maxW * 0.7 && fs > 14) { fs--; c.font = `800 ${fs}px ${SANS}`; aw = c.measureText(artist).width; }
     c.fillText(artist, 26, h / 2 + 1, maxW * 0.7);
-    if (title) { c.globalAlpha = 0.72; c.font = `500 ${Math.round(fs * 0.85)}px "Inter", sans-serif`; c.fillText(title, 26 + Math.min(aw, maxW * 0.7) + 16, h / 2 + 1, Math.max(0, maxW - Math.min(aw, maxW * 0.7) - 16)); }
+    if (title) { c.globalAlpha = 0.72; c.font = `500 ${Math.round(fs * 0.85)}px ${SANS}`; c.fillText(title, 26 + Math.min(aw, maxW * 0.7) + 16, h / 2 + 1, Math.max(0, maxW - Math.min(aw, maxW * 0.7) - 16)); }
     c.globalAlpha = 0.55; c.fillRect(w - 66, 12, 40, 16); c.globalAlpha = 1;
     d.tex.update(true);
   }
@@ -760,6 +797,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(cyl(0.22, 0.22, 0.014, 48), decoMat(0, { rough: 0.5 }), root, { p: [-10.75, TOP + 0.008, -0.1] });
   mk(cyl(0.05, 0.05, 0.016, 24), pbr({ color: 0x2a2018, rough: 0.7 }), root, { p: [-10.75, TOP + 0.009, -0.1] });
 
+  if (await step()) return null;
   // floor shelf full of records, with an amplifier on top
   const SHX = 17.6, SHZ = -1.4;
   const shelf = grp(root, { p: [SHX, FLOOR, SHZ], r: [0, -0.25, 0], name: 'shelf' });
@@ -778,7 +816,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     g.fillStyle = 'rgba(0,0,0,.18)'; flat ? (g.fillRect(0, 0, w, 2), g.fillRect(0, h - 2, w, 2)) : (g.fillRect(0, 0, 2, h), g.fillRect(w - 2, 0, 2, h));
     if (!flat) { g.translate(w / 2, h / 2); g.rotate(Math.PI / 2); g.translate(-h / 2, -w / 2); }
     const L = flat ? w : h, S = flat ? h : w;
-    g.fillStyle = ink; g.font = `700 ${Math.round(S * 0.5)}px "Inter", sans-serif`; g.textBaseline = 'middle';
+    g.fillStyle = ink; g.font = `700 ${Math.round(S * 0.5)}px ${SANS}`; g.textBaseline = 'middle';
     g.fillText(words[i % words.length], L * 0.08, S / 2 + 1);
     g.globalAlpha = 0.7; g.font = `500 ${Math.round(S * 0.38)}px "JetBrains Mono", monospace`; g.textAlign = 'right'; g.fillText('LP-' + (1000 + i * 37), L * 0.94, S / 2 + 1);
   });
@@ -809,6 +847,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       mk(box(RS, RS, 0.05), [sleeveSide, sleeveSide, sleeveSide, sleeveSide, decoMat(3, { rough: 0.7 }), sleeveSide], shelf, { p: [x0 + CW / 2, y0 + 0.24 + RS / 2 * Math.cos(0.12), -0.2], r: [-0.12, 0, 0], cast: true });
     }
   }
+  if (await step()) return null;
   // amplifier with glowing VU meters
   mk(rbox(6.2, 1.35, 3.2, 3, 0.06), pbr({ color: 0xb9bcc6, rough: 0.32, metal: 1 }), shelf, { p: [0, SH_H + 0.68, 0], cast: true });
   const vuTex = canvasTex(256, 128, (g, w, h) => {
@@ -846,6 +885,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     mk(torus(0.44, 0.018, 8, 48), rm, phones, { p: [x * 1.255, BY - 0.92, 0], r: [0, Math.PI / 2, 0], name: 'glow' });
   }
 
+  if (await step()) return null;
   // coffee mug and cassettes next to the deck
   const mug = grp(root, { p: [-3.7, TOP, 1.6], name: 'mug' });
   const ceramic = pbr({ color: 0xece6dc, rough: 0.35, cc: 0.4, ccRough: 0.1 });
@@ -901,6 +941,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   rod(V(LX, FLOOR, LZ), V(LX, 4.0, LZ), 0.05, metal, root);
   mk(cyl(0.7, 0.8, 0.12, 40), black, root, { p: [LX, FLOOR + 0.06, LZ], cast: true });
 
+  if (await step()) return null;
   // ════ the cozy part: window, candles, lights, plants, chair, books, the queue on a line ════
   const glowTex = canvasTex(64, 64, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
   const glowSprite = (col, s, op, parent, p) => bill(decal(glowTex, col, { alpha: op, add: true, fog: false }), s, s, parent, p);
@@ -922,6 +963,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const beamMat = decal(beamTex, 0x6f86c8, { alpha: 0.06, add: true });
   mk(move(plane(WW * 0.9, 9), 0, -4.5, 0), beamMat, root, { p: [WX, WY + WH / 2 - 0.2, WALL + 0.2], r: [-0.62, 0, 0], dyn: true }).receiveShadows = false;
 
+  if (await step()) return null;
   // candles: a tray on the sideboard, two on the window sill; flames flicker, one warm light
   const wax = pbr({ color: 0xf1e3c8, rough: 0.55, emissive: 0xff9a40, ei: 0.05, sheen: 0.3, sheenColor: 0xffd9a0 });
   const flameTex = canvasTex(64, 128, (g, w, h) => { const r = g.createRadialGradient(w / 2, h * 0.68, 2, w / 2, h * 0.6, h * 0.5); r.addColorStop(0, 'rgba(255,250,230,1)'); r.addColorStop(0.25, 'rgba(255,190,90,.95)'); r.addColorStop(0.6, 'rgba(255,110,30,.35)'); r.addColorStop(1, 'rgba(255,80,0,0)'); g.fillStyle = r; g.beginPath(); g.ellipse(w / 2, h * 0.62, w * 0.3, h * 0.42, 0, 0, TAU); g.fill(); });
@@ -961,6 +1003,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     const cover = pbr({ color: bookCols[i % bookCols.length], rough: 0.75 });
     mk(rbox(bw, bh, bd, 2, 0.02), [cover, cover, cover, cover, pagesMat, cover], books, { p: [(rnd() - 0.5) * 0.12, by + bh / 2, 0], r: [0, (rnd() - 0.5) * 0.2, 0], cast: true }); by += bh;
   }
+  if (await step()) return null;
   // leaves painted in detail; `split` cuts monstera slits
   function leafTexture(c0, c1, rib, { split = false, blade = false } = {}) {
     return canvasTex(256, 512, (g, w, h) => {
@@ -982,9 +1025,10 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     });
   }
   const leafSkin = (map) => pbr({ map, emissive: 0x2a3a22, emissiveMap: map, alphaTest: true, double: true, rough: 0.4, sheen: 0.25, sheenColor: 0xc8e8a0 });
-  const leafMats = [leafSkin(leafTexture('#4f8a3c', '#2a5a28', 'rgba(200,230,150,.75)')), leafSkin(leafTexture('#5e9a45', '#30612b', 'rgba(210,235,160,.7)')), pbr({ color: 0x3f6b2e, rough: 0.6 })];
-  const monsteraMat = leafSkin(leafTexture('#4a9a50', '#2a6a34', 'rgba(190,230,160,.75)', { split: true }));
-  const bladeMat = leafSkin(leafTexture('#3d6b3a', '#203f22', '', { blade: true }));
+  // plants are the heaviest decor (painted leaves, hundreds of meshes): weak devices (tier 0) go without
+  const leafMats = !tier ? [] : [leafSkin(leafTexture('#4f8a3c', '#2a5a28', 'rgba(200,230,150,.75)')), leafSkin(leafTexture('#5e9a45', '#30612b', 'rgba(210,235,160,.7)')), pbr({ color: 0x3f6b2e, rough: 0.6 })];
+  const monsteraMat = tier && leafSkin(leafTexture('#4a9a50', '#2a6a34', 'rgba(190,230,160,.75)', { split: true }));
+  const bladeMat = tier && leafSkin(leafTexture('#3d6b3a', '#203f22', '', { blade: true }));
   // a leaf: folded along the midrib and bent backwards
   const leafGeometry = (w, h, fold = 0.22, bend = 0.4) => plane(w, h, 6, 14, (x, y) => { const yy = y + h / 2, k = yy / h; return [x, yy, Math.abs(x) * fold - k * k * bend * h]; });
   const leafGeo = leafGeometry(0.46, 0.95), bigLeaf = leafGeometry(1.0, 1.25, 0.12, 0.3), bladeGeo = leafGeometry(0.26, 2.2, 0.05, 0.06);
@@ -1030,13 +1074,16 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     swaying.push({ g: hang, s: rnd() * 6 });
     return g;
   }
-  plant(books, 0.2, by, 0, 0.75, 9, 0xd8cfc0);
-  plant(sillC, 2.3, 0, 0, 0.55, 7, 0x5b6f86);
-  const mon = plant(root, -24.8, FLOOR, -0.9, 2.0, 13, 0xc4683f, 'monstera'); mon.name = 'monstera';
-  mon.getChildren().find((c) => c.metadata?.dyn).scaling.z = 0.6;
-  plant(root, 25.4, FLOOR, -1.6, 2.0, 16, 0x2c2c30, 'blade').name = 'bladeR';
-  plant(root, -13.4, FLOOR, 9.0, 1.7, 14, 0xd6cbb8, 'blade').name = 'bladeL';
+  if (tier) {
+    plant(books, 0.2, by, 0, 0.75, 9, 0xd8cfc0);
+    plant(sillC, 2.3, 0, 0, 0.55, 7, 0x5b6f86);
+    const mon = plant(root, -24.8, FLOOR, -0.9, 2.0, 13, 0xc4683f, 'monstera'); mon.name = 'monstera';
+    mon.getChildren().find((c) => c.metadata?.dyn).scaling.z = 0.6;
+    plant(root, 25.4, FLOOR, -1.6, 2.0, 16, 0x2c2c30, 'blade').name = 'bladeR';
+    plant(root, -13.4, FLOOR, 9.0, 1.7, 14, 0xd6cbb8, 'blade').name = 'bladeL';
+  }
 
+  if (await step()) return null;
   // an armchair with a blanket and a cushion, turned towards the music
   const chair = grp(root, { p: [-15.6, FLOOR, 4.2], r: [0, 0.75, 0], name: 'chair' });
   const velvet = pbr({ color: 0x5c2f25, rough: 0.9, sheen: 1, sheenRough: 0.45, sheenColor: 0xd8907a, normal: weaveN, nl: 0.25 });
@@ -1059,6 +1106,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(box(1.0, 0.08, 0.7), pbr({ color: 0xece2cc, rough: 0.9 }), side2, { p: [-0.15, 2.3, 0.1], r: [0, 0.4, 0], cast: true });
   candle(side2, 0.45, -0.3, 0.45, 0.15);
 
+  if (await step()) return null;
   // the queue on a line along the wall: polaroids of the next songs, fairy lights between them
   const LINE_A = V(-9.6, 10.6, WALL + 0.25), LINE_B = V(16.6, 10.6, WALL + 0.25);
   const linePt = (k) => V(lerp(LINE_A.x, LINE_B.x, k), LINE_A.y - Math.sin(k * Math.PI) * 0.7, LINE_A.z);
@@ -1090,17 +1138,21 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     m.material = sm; m.parent = root; m.isPickable = false; m.alwaysSelectAsActiveMesh = true;
     return m;
   }
-  const bulbGlow = pointsMesh(bulbs.flatMap((b) => [b.x, b.y, b.z]), bulbs.flatMap(() => [rnd() * 6, 0.6 + rnd() * 1.6, 0, 0]), { size: 0.55, mode: 1, color: fairyCol, alpha: 1 });
+  // fairy lights (glowing bulbs and their halos) only from tier 1
+  const bulbGlow = tier && pointsMesh(bulbs.flatMap((b) => [b.x, b.y, b.z]), bulbs.flatMap(() => [rnd() * 6, 0.6 + rnd() * 1.6, 0, 0]), { size: 0.55, mode: 1, color: fairyCol, alpha: 1 });
   const bulbMat = led(0xffd9a0, 1.6);
-  const bulbCore = mk(sphere(0.045, 8, 6), bulbMat, root, { dyn: true, name: 'glow' });
-  bulbCore.receiveShadows = false;
-  { const arr = new Float32Array(NB * 16); bulbs.forEach((b, i) => Matrix.Translation(b.x, b.y, b.z).copyToArray(arr, i * 16)); bulbCore.thinInstanceSetBuffer('matrix', arr, 16, true); }
+  if (tier) {
+    const bulbCore = mk(sphere(0.045, 8, 6), bulbMat, root, { dyn: true, name: 'glow' });
+    bulbCore.receiveShadows = false;
+    const arr = new Float32Array(NB * 16); bulbs.forEach((b, i) => Matrix.Translation(b.x, b.y, b.z).copyToArray(arr, i * 16)); bulbCore.thinInstanceSetBuffer('matrix', arr, 16, true);
+  }
 
   // a pouf on the rug and a second, darker rug under the chair
   mk(cyl(1.15, 1.2, 1.1, 40), pbr({ color: 0x2f3a33, rough: 0.95, sheen: 0.5, sheenColor: 0x9ab0a0, normal: weaveN, nl: 0.3 }), root, { p: [-5.5, FLOOR + 0.55, 7.6], cast: true, name: 'pouf' });
   const rug2Tex = canvasTex(256, 256, (g, w) => { g.fillStyle = '#3a2620'; g.fillRect(0, 0, w, w); for (let i = 0; i < 6; i++) { g.strokeStyle = `rgba(230,190,140,${0.05 + (i % 2) * 0.05})`; g.lineWidth = 6; g.strokeRect(14 + i * 14, 14 + i * 14, w - 28 - i * 28, w - 28 - i * 28); } for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(0,0,0,${rnd() * 0.2})`; g.fillRect(rnd() * w, rnd() * w, 1, 1); } });
   mk(plane(8, 6), pbr({ map: rug2Tex, rough: 1, normal: weaveN, nl: 0.3 }), root, { p: [-15.2, FLOOR + 0.015, 4.6], r: [-Math.PI / 2, 0, 0.75] });
 
+  if (await step()) return null;
   // ════ more cozy, modern things ════
   const fabricM = new Map();
   const fabric = (c, r = 0.95) => { const k = hexStr(c) + r; if (!fabricM.has(k)) fabricM.set(k, pbr({ color: c, rough: r, sheen: 0.7, sheenRough: 0.6, sheenColor: srgb(Color3.Lerp(lin(c), Color3.White(), 0.35)), normal: weaveN, nl: 0.3 })); return fabricM.get(k); };
@@ -1132,6 +1184,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(bagGeo, fabric(0xc9b48f), root, { p: [12.4, FLOOR + 0.66, 8.6], r: [0, -0.6, 0], s: [2.5, 1.7, 2.3], cast: true, name: 'bean' });
   const cush = (c, x, z, r, y = 0) => mk(rbox(2.2, 0.55, 2.2, 4, 0.25), fabric(c), root, { p: [x, FLOOR + 0.28 + y, z], r: [0, r, 0], cast: true });
   cush(0x6b3a2a, -8.6, 9.6, 0.3); cush(0xb88a3e, -8.3, 9.4, 0.9, 0.55);
+  if (await step()) return null;
   // guitar on a stand
   const guitar = grp(root, { p: [-16.9, FLOOR, -2.3], r: [0, 0.25, 0], name: 'guitar' });
   const gs = shape(); gs.moveTo(0, 0); gs.bezierCurveTo(1.75, 0, 1.95, 1.4, 1.35, 2.3); gs.bezierCurveTo(1.05, 2.75, 1.4, 3.4, 1.05, 4.0); gs.bezierCurveTo(0.7, 4.55, -0.7, 4.55, -1.05, 4.0); gs.bezierCurveTo(-1.4, 3.4, -1.05, 2.75, -1.35, 2.3); gs.bezierCurveTo(-1.95, 1.4, -1.75, 0, 0, 0);
@@ -1160,7 +1213,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   });
   // a floating shelf on the right with a trailing plant, a small speaker and books, a wall clock above
   mk(rbox(5.2, 0.22, 1.2, 2, 0.04), oakMat, root, { p: [21.4, 4.8, WALL + 0.6], cast: true });
-  trailing(root, 19.6, 4.91, WALL + 0.55, 6, 4.2);
+  if (tier) trailing(root, 19.6, 4.91, WALL + 0.55, 6, 4.2);
   mk(rbox(0.9, 1.3, 0.8, 3, 0.08), fabric(0x3a3d44, 0.8), root, { p: [21.6, 5.56, WALL + 0.6], cast: true });
   {
     const fz = WALL + 1.005, sx = 21.6;
@@ -1175,6 +1228,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     turnZ(Array.from({ length: 8 }, (_, i) => { const k = i / 7; return [0.075 * Math.cos(k * Math.PI / 2) + 0.0001, 0.035 * Math.sin(k * Math.PI / 2)]; }), pbr({ color: 0xc9ccd4, rough: 0.25, metal: 0.8 }), tw2, 32, { cast: false });
   }
   for (let i = 0; i < 5; i++) mk(rbox(0.2 + rnd() * 0.08, 1.0 + rnd() * 0.35, 0.85, 1, 0.02), fabric(bookCols[(i + 2) % bookCols.length], 0.7), root, { p: [22.6 + i * 0.27, 4.91 + 0.55, WALL + 0.6], r: [0, 0, i === 4 ? -0.2 : 0], cast: true });
+  if (await step()) return null;
   // wall clock: a turned case, a printed dial, real 3D hands with a sweeping second hand, glass on top
   const wclock = grp(root, { p: [21.4, 8.6, WALL], name: 'wclock' });
   const clkCase = pbr({ color: 0x1c1d22, rough: 0.32, metal: 0.85, double: true });
@@ -1191,12 +1245,12 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       g.save(); g.rotate((k / 60) * TAU);
       const big = k % 5 === 0, q = k % 15 === 0;
       g.fillStyle = q ? '#c4683f' : '#26231f';
-      if (big) { g.beginPath(); g.roundRect(-(q ? 7 : 5.5), -c * 0.93, q ? 14 : 11, q ? 74 : 56, 3); g.fill(); } else g.fillRect(-1.6, -c * 0.93, 3.2, 22);
+      if (big) { g.beginPath(); rrect(g, -(q ? 7 : 5.5), -c * 0.93, q ? 14 : 11, q ? 74 : 56, 3); g.fill(); } else g.fillRect(-1.6, -c * 0.93, 3.2, 22);
       g.restore();
     }
-    g.fillStyle = '#26231f'; g.font = '600 64px "Inter", "Helvetica Neue", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#26231f'; g.font = '600 64px "Streyn Inter", "Inter", "Helvetica Neue", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     [[12, 0], [3, 1], [6, 2], [9, 3]].forEach(([n, k]) => { const a = (k / 4) * TAU; g.fillText(String(n), Math.sin(a) * c * 0.62, -Math.cos(a) * c * 0.62 + 2); });
-    g.font = '700 26px "Inter", sans-serif'; g.fillText('S T R E Y N', 0, -c * 0.3);
+    g.font = `700 26px ${SANS}`; g.fillText('S T R E Y N', 0, -c * 0.3);
     g.font = '500 18px "JetBrains Mono", monospace'; g.fillStyle = 'rgba(38,35,31,.55)'; g.fillText('QUARTZ · SILENT SWEEP', 0, c * 0.32);
   });
   mk(circle(R0 - 0.12, 96), pbr({ map: clkTex, rough: 0.7 }), wclock, { p: [0, 0, 0.081] });
@@ -1230,16 +1284,19 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(cyl(1.15, 0.95, 1.9, 40, true), pbr({ map: weave, rough: 0.9, double: true }), root, { p: [-12.9, FLOOR + 0.95, -0.2], cast: true, name: 'basket' });
   mk(cyl(0.55, 0.55, 2.6, 24), pbr({ map: plaid, rough: 0.95, sheen: 0.5, sheenColor: 0xe8d8b8 }), root, { p: [-12.9, FLOOR + 2.2, -0.3], r: [0.25, 0, 0.35] });
 
+  if (await step()) return null;
   // dust floating in the light
   const DUST = [110, 200, 260][tier];
   const dustSeeds = [], dustPos = [];
   for (let i = 0; i < DUST; i++) { dustPos.push(-14 + rnd() * 30, FLOOR + rnd() * 16, -3 + rnd() * 10); dustSeeds.push(0, 0, 0, rnd() * 6); }
   const dust = pointsMesh(dustPos, dustSeeds, { size: 0.08, mode: 0, color: lin(0xffe6c4), alpha: 0.5 });
 
+  if (await step()) return null;
   // ── now playing: a small walnut-framed display on the sideboard, next to the deck
   const NPW = tier ? 1024 : 640, NPH = Math.round(NPW * 0.5625);
   const npTex = new DynamicTexture('np', { width: NPW, height: NPH }, scene, true, Texture.TRILINEAR_SAMPLINGMODE); npTex.anisotropicFilteringLevel = 8;
   const np = { title: '', artist: '', img: null, url: '', pos: 0, dur: 0, sec: -1 };
+  let npDrawn = 0;
   const npLabel = (labels && labels.nowPlaying) || 'Now playing';
   const mmss = (v) => { v = Math.max(0, Math.floor(v || 0)); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; };
   function fitText(g, txt, maxW, lines) {
@@ -1256,27 +1313,28 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     const bg = g.createLinearGradient(0, 0, w, h); bg.addColorStop(0, '#1d1713'); bg.addColorStop(1, '#0c0a08');
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
     const cs = h - 96 * u, cx = 48 * u, cy = 48 * u;
-    g.save(); g.beginPath(); g.roundRect(cx, cy, cs, cs, 20 * u); g.clip();
+    g.save(); g.beginPath(); rrect(g, cx, cy, cs, cs, 20 * u); g.clip();
     if (np.img) g.drawImage(np.img, cx, cy, cs, cs);
     else { const ag = g.createLinearGradient(cx, cy, cx + cs, cy + cs); ag.addColorStop(0, accentHex); ag.addColorStop(1, '#14110e'); g.fillStyle = ag; g.fillRect(cx, cy, cs, cs); }
     g.restore();
     const x0 = cx + cs + 48 * u, tw = w - x0 - 52 * u;
     g.textBaseline = 'alphabetic'; g.textAlign = 'left';
-    g.fillStyle = accentHex; g.font = `700 ${Math.round(26 * u)}px "Inter", sans-serif`;
+    g.fillStyle = accentHex; g.font = `700 ${Math.round(26 * u)}px ${SANS}`;
     if ('letterSpacing' in g) g.letterSpacing = `${Math.round(4 * u)}px`;
     g.fillText(npLabel.toUpperCase(), x0, cy + 30 * u);
     if ('letterSpacing' in g) g.letterSpacing = '0px';
-    g.fillStyle = '#fbf3ea'; g.font = `800 ${Math.round(62 * u)}px "Inter", sans-serif`;
+    g.fillStyle = '#fbf3ea'; g.font = `800 ${Math.round(62 * u)}px ${SANS}`;
     const tl2 = fitText(g, np.title, tw, 2);
     tl2.forEach((l, i) => g.fillText(l, x0, cy + 112 * u + i * 72 * u));
-    g.fillStyle = 'rgba(251,243,234,.66)'; g.font = `500 ${Math.round(38 * u)}px "Inter", sans-serif`;
+    g.fillStyle = 'rgba(251,243,234,.66)'; g.font = `500 ${Math.round(38 * u)}px ${SANS}`;
     g.fillText(fitText(g, np.artist, tw, 1)[0] || '', x0, cy + 112 * u + tl2.length * 72 * u + 8 * u);
     const by2 = h - 110 * u, k = np.dur > 0 ? Math.min(1, np.pos / np.dur) : 0;
-    g.fillStyle = 'rgba(255,255,255,.13)'; g.beginPath(); g.roundRect(x0, by2, tw, 8 * u, 4 * u); g.fill();
-    g.fillStyle = accentHex; g.beginPath(); g.roundRect(x0, by2, Math.max(8 * u, tw * k), 8 * u, 4 * u); g.fill();
-    g.fillStyle = 'rgba(251,243,234,.55)'; g.font = `500 ${Math.round(24 * u)}px "Inter", sans-serif`;
+    g.fillStyle = 'rgba(255,255,255,.13)'; g.beginPath(); rrect(g, x0, by2, tw, 8 * u, 4 * u); g.fill();
+    g.fillStyle = accentHex; g.beginPath(); rrect(g, x0, by2, Math.max(8 * u, tw * k), 8 * u, 4 * u); g.fill();
+    g.fillStyle = 'rgba(251,243,234,.55)'; g.font = `500 ${Math.round(24 * u)}px ${SANS}`;
     if (np.dur > 0) { g.fillText(mmss(np.pos), x0, by2 + 46 * u); g.textAlign = 'right'; g.fillText(mmss(np.dur), x0 + tw, by2 + 46 * u); }
     npTex.update(true);
+    dirty = true;
   }
   const npG = grp(root, { p: [4.78, TOP, 1.62], r: [0, -0.38, 0], name: 'nowPlaying' });
   mk(rbox(1.74, 0.1, 0.5, 2, 0.03), oakMat, npG, { p: [0, 0.05, 0], cast: true });
@@ -1284,6 +1342,9 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(rbox(1.76, 1.04, 0.08, 3, 0.03), pbr({ map: oak, color: 0x9a6a4a, rough: 0.5, normal: oakN, nl: 0.3, cc: 0.5, ccRough: 0.25 }), npTilt, { p: [0, 0.52, 0], cast: true });
   const npMat = pbr({ map: npTex, emissive: 0xffffff, emissiveMap: npTex, ei: 0.6, rough: 0.22, cc: 0.8, ccRough: 0.05 });
   const npScreen = mk(plane(1.62, 0.912), npMat, npTilt, { p: [0, 0.52, 0.042], name: 'screen' });
+  // the display's text needs Inter: wait for it (at most 1.5 s, it loads while the room is built)
+  await fontsLoad;
+  if (await step()) return null;
   drawNp();
   function setNpImage(url) {
     if (!url || url === np.url) return;
@@ -1293,6 +1354,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     im.src = url;
   }
 
+  if (await step()) return null;
   // ── tonearm: S-shaped chrome arm on a gimbal, height ring, anti-skate dial, cue lever, rest with clip
   const PIVOT = V(2.25, 0, -1.55);
   const NEEDLE_R = 1.58, NEEDLE_A = 0.42;
@@ -1354,6 +1416,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   mk(cyl(0, 0.008, 0.02, 6), pbr({ color: 0xffffff, rough: 0.05, metal: 0.2 }), shell, { p: [0, -0.135, 0.2], r: [Math.PI, 0, 0] });
   rod(V(PIVOT.x, -0.05, PIVOT.z - 0.4), V(PIVOT.x + 0.2, -0.08, -2.48), 0.02, satinBlack, root);
 
+  if (await step()) return null;
   // ── controls: power, start/stop, 33/45, strobe, target light, pitch fader, BPM display
   const ctl = grp(root);
   const btnMat = pbr({ color: 0x24262e, rough: 0.35, metal: 0.7 });
@@ -1410,6 +1473,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   for (const [x, z] of [[-2.4, 2.0], [3.4, 2.0], [-2.4, -2.1], [3.4, -2.1]]) turn([[0, 0], [0.32, 0], [0.34, 0.1], [0.28, 0.2], [0, 0.2]], darkMetal, root, 32, { p: [x, TOP, z] });
   mk(plane(0.9, 0.16), decal(labelTex('STREYN', 256, 46, 34), 0xffffff, { alpha: 0.6 }), root, { p: [-2.2, -0.36, 2.426] });
 
+  if (await step()) return null;
   // ── the dot visualizer: a ring of dots around the platter that moves with the music (thin instances, one draw)
   const RING_N = 72, RING_R = 3;
   const dotsMat = new PBRMaterial('dots', scene); dotsMat.unlit = true; dotsMat.albedoColor = Color3.White();
@@ -1434,6 +1498,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     ringDots.thinInstanceBufferUpdated('color');
   }
 
+  if (await step()) return null;
   // ── records
   const covers = tracks.map(() => null);
   const texs = [];
@@ -1461,6 +1526,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const qFlat = (a) => Quaternion.RotationAxis(V(0, 1, 0), a);
   function recordPath(k, a) { const e = sine(k); return [bez(REC_P, REC_P.add(V(0, 2.6, 0)), SIDE_P.add(V(-0.6, 0.8, 0.3)), SIDE_P, e), Quaternion.Slerp(qFlat(a), UP_Q, sine((k - 0.15) / 0.7))]; }
 
+  if (await step()) return null;
   // ── merge everything that never moves on its own into one mesh per material (far fewer draw calls)
   const isDyn = (n) => { for (let p = n; p; p = p.parent) if (p.metadata?.dyn || dynMeshes.has(p)) return true; return false; };
   // the nearest moving group a mesh rides on (null: the room itself)
@@ -1512,6 +1578,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   bake();
   scene.meshes.forEach((m) => { m.isPickable = false; });
 
+  if (await step()) return null;
   // ── shadows: the key light (soft, contact hardening on strong GPUs) and the deck spot (sharper, deck only)
   const keySG = new ShadowGenerator([1024, 2048, 2048][tier], key);
   keySG.bias = 0.0008; keySG.normalBias = 0.03;
@@ -1536,11 +1603,13 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   keySG.addShadowCaster(sleeve, false);
   const shadowsNow = () => { keySG.getShadowMap().resetRefreshCounter(); deckSG?.getShadowMap().resetRefreshCounter(); };
 
+  if (await step()) return null;
   // ── glow on lamps, LEDs, flames, the neon and the fairy lights
   const glow = new GlowLayer('glow', scene, { mainTextureRatio: tier ? 0.5 : 0.25, blurKernelSize: tier ? 48 : 32 });
   glow.intensity = 0.75;
   glow.addExcludedMesh(npScreen);
 
+  if (await step()) return null;
   // ── post: (SSAO) → bloom, depth of field, ACES tone mapping, vignette, grain → the shot mix
   let ssao = null;
   if (tier === 2 && webgl2) {
@@ -1558,7 +1627,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   ip.contrast = 1.08; ip.vignetteEnabled = true; ip.vignetteWeight = 1.6; ip.vignetteStretch = 0.15; ip.vignetteColor = new Color4(0, 0, 0, 0); ip.vignetteCameraFov = 0.6;
   // bloom only on what is really bright: lamp shades, flames, fairy lights, the neon, the screen
   fx.bloomEnabled = tier > 0; fx.bloomThreshold = 0.95; fx.bloomKernel = 64; fx.bloomScale = 0.5; fx.bloomWeight = mood.bloom;
-  fx.grainEnabled = tier > 0; if (tier > 0) { fx.grain.intensity = 5; fx.grain.animated = true; }
+  fx.grainEnabled = tier > 0; if (tier > 0) { fx.grain.intensity = 5; fx.grain.animated = !reduced; }
   fx.chromaticAberrationEnabled = tier === 2; if (tier === 2) { fx.chromaticAberration.aberrationAmount = 12; fx.chromaticAberration.radialIntensity = 1.4; }
   fx.sharpenEnabled = tier === 2; if (tier === 2) { fx.sharpen.edgeAmount = 0.12; fx.sharpen.colorAmount = 1; }
   // depth of field: only the close shots get a shallow focus (strong GPUs)
@@ -1584,6 +1653,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   fixOrder();
   scene.blockMaterialDirtyMechanism = false;
 
+  if (await step()) return null;
   // ── layout / camera
   let W = 1, H = 1, mx = 0, my = 0, tx = 0, ty = 0, scrollT = 0;
   function resize() {
@@ -1595,6 +1665,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     engine.setHardwareScalingLevel(1 / eff);
     engine.resize(true);
     pxScale = engine.getRenderHeight() / 2;
+    dirty = true;
   }
   let pxScale = 400;
   const onMove = (e) => { tx = (e.clientX / innerWidth) * 2 - 1; ty = (e.clientY / innerHeight) * 2 - 1; };
@@ -1738,7 +1809,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   // [name, seconds, fits a beat, mode]: 0 glide, 1 cut, 2 fade, 3 dip to black, 13 drift
   const TRN = [['glide', 3.2, false, 0], ['cut', 0, true, 1], ['fade', 1.3, true, 2], ['black', 1.4, false, 3], ['drift', 1.6, false, 13], ['glide', 3.2, false, 0], ['fade', 1.3, true, 2]];
   let trn = null, lastTrn = -1;
-  const testTr = params.get('tr'); let testFrames = 0;
+  const testTr = roomParam('tr'); let testFrames = 0;
   function pickTransition(onBeat) {
     if (reduced) return snap ? 2 : 1;
     if (onBeat) return Math.random() < 0.7 || !snap ? 1 : 2;
@@ -1781,8 +1852,8 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   let tStart = performance.now(), sceneReady = false;
   let eS = 0, lastNow = performance.now();
   const accentTo = accentCol.clone();
-  let angle = 0, energy = 0, raf = 0, visible = true, lastT = 0, cur = 0, shown = -1;
-  const fixed = params.get('tt'), testShot = params.get('shot');
+  let angle = 0, energy = 0, raf = 0, visible = true, lastT = 0, shown = -1;
+  const fixed = roomParam('tt'), testShot = roomParam('shot');
   const start = reduced ? -10 : 0;
   if (reduced) lastT = 10;
 
@@ -1845,7 +1916,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     hemi.diffuse.copyFrom(mood.hemiSky); hemi.groundColor.copyFrom(mood.hemiGround); hemi.intensity = mood.hemiI * KH;
     scene.environmentIntensity = mood.env;
     scene.fogColor.copyFrom(mood.fog); scene.clearColor = Color4.FromColor3(mood.fog, 1);
-    winMat.setColor3('sky0', mood.sky0); winMat.setColor3('sky1', mood.sky1); winMat.setFloat('moonK', mood.moon); winMat.setFloat('cityK', mood.city); winMat.setFloat('rainK', mood.rain);
+    winMat.setColor3('sky0', mood.sky0); winMat.setColor3('sky1', mood.sky1); winMat.setFloat('moonK', mood.moon); winMat.setFloat('cityK', mood.city); winMat.setFloat('rainK', tier ? mood.rain : 0);
     lampBase.forEach(([o, k, b]) => { o[k] = b * lampF; });
     lampShadeMat.emissiveColor = lin(0xffb36b).scale(0.8 * lampF * 1.6); tlShadeMat.emissiveColor = lin(0xffa458).scale(0.75 * lampF * 1.6); tlGlow.material.alpha = 0.25 * lampF;
     globeMats.forEach((m) => { m.emissiveColor = lin(0xffb46a).scale(1.1 * lampF * 1.8); });
@@ -1871,35 +1942,69 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
 
   function cozyFrame(t, eS2) {
     drawClock();
+    // reduced motion: rain, clouds, dust and the fairy lights' twinkle stand still
+    const st = reduced ? 0 : t;
     pendants.forEach((p, i) => { p.material.alpha = (0.32 + Math.sin(t * 0.7 + i) * 0.03) * lampF; });
-    winMat.setFloat('time', t);
+    winMat.setFloat('time', st);
     let fl = 0;
     flames.forEach((f, i) => { const k = 0.85 + Math.sin(t * 9 + f.s) * 0.06 + Math.sin(t * 23 + f.s * 2) * 0.04 + Math.sin(t * 2.3 + f.s) * 0.05; f.fl.scaling.set(0.16 * (2 - k), 0.34 * k, 1); f.halo.material.alpha = 0.28 + k * 0.1; if (i < 3) fl += k; });
     candleLight.intensity = (6.2 * (fl / 3) + Math.sin(t * 17) * 0.25) * (0.5 + 0.5 * lampF) * KP * 2.4;
-    bulbGlow.material.setFloat('time', t); bulbGlow.material.setFloat('energy', eS2); bulbGlow.material.setFloat('pxScale', pxScale);
-    dust.material.setFloat('time', t); dust.material.setFloat('pxScale', pxScale);
+    if (bulbGlow) { bulbGlow.material.setFloat('time', st); bulbGlow.material.setFloat('energy', eS2); bulbGlow.material.setFloat('pxScale', pxScale); }
+    dust.material.setFloat('time', st); dust.material.setFloat('pxScale', pxScale);
     bulbMat.emissiveColor = fairyCol.scale(1.4 + eS2 * 0.6);
     polaroids.forEach((p) => setRot(p.g, 0, 0, p.z + Math.sin(t * 0.6 + p.s) * 0.025));
     swaying.forEach((p) => { const q = E(Math.sin(t * 0.31 + p.s) * 0.015, 0, Math.sin(t * 0.4 + p.s) * 0.02); p.g.rotationQuaternion = p.base ? p.base.multiply(q) : q; });
   }
 
-  let lastFrame = 0, ft = 16.7, paceHold = performance.now() + 3500, shadowTick = 0;
+  // ── frame pacing and quality
+  // The screen's refresh interval is the median of the last rAF gaps. Only clearly faster screens (> ~83 Hz) skip
+  // refreshes, by a whole number, so 120/144/240 Hz draw at 60-72 fps; 60/75/90/100 Hz and WebKitGTK's 16 ms ticks
+  // draw every refresh. Load is measured by the main-thread time of a frame and by the share of refreshes missed.
+  const gaps = [];
+  let lastTick = 0, dispInt = 16.7, every = 1, tickN = 0, lastFrame = 0;
+  let cpuT = 4, miss = 0, paceHold = performance.now() + 3500, shadowTick = 0;
+  // what is given up when the room stays slow at the lowest resolution, in this order; null once it is gone for good
+  const cuts = [
+    ssao && [() => { ssao?.dispose(); ssao = null; }, null],
+    tier === 2 && [() => { fx.depthOfFieldEnabled = false; }, () => { fx.depthOfFieldEnabled = true; }],
+    tier > 0 && [() => { fx.bloomEnabled = false; }, () => { fx.bloomEnabled = true; fx.bloomWeight = mood.bloom; }],
+  ].filter(Boolean);
+  let cutN = 0;
   function pace(now) {
-    const d = now - lastFrame;
-    if (lastFrame && d < 1000 / 62) return false; // high refresh screens: 60 fps is plenty
-    if (lastFrame && d < 250) {
-      // steadily slow → a bit less resolution; still slow at the lowest → the expensive extras go; smooth → back up
-      ft += (d - ft) * 0.03;
-      if (now > paceHold) {
-        if (ft > 27 && dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); resize(); paceHold = now + 2500; ft = 16.7; }
-        else if (ft > 30 && ssao) { ssao.dispose(); ssao = null; paceHold = now + 2500; ft = 16.7; fixOrder(); }
-        else if (ft > 30 && fx.depthOfFieldEnabled) { fx.depthOfFieldEnabled = false; paceHold = now + 2500; ft = 16.7; fixOrder(); }
-        else if (ft > 30 && fx.bloomEnabled) { fx.bloomEnabled = false; paceHold = now + 2500; ft = 16.7; fixOrder(); }
-        else if (ft < 18.5 && dpr < maxDpr) { dpr = Math.min(maxDpr, dpr + 0.15); resize(); paceHold = now + 2500; }
+    if (lastTick) {
+      const g = now - lastTick;
+      if (g > 3 && g < 60) {
+        gaps.push(g); if (gaps.length > 24) gaps.shift();
+        if (gaps.length >= 8) { const o = gaps.slice().sort((a, b) => a - b); dispInt = o[o.length >> 1]; every = dispInt < 12 ? Math.max(1, Math.floor(16.7 / dispInt + 0.15)) : 1; }
       }
     }
-    lastFrame = now;
+    lastTick = now;
+    // reduced motion: about 6 frames a second, or right away when something changed
+    if (reduced && !dirty && lastFrame && now - lastFrame < 160) return false;
+    if (++tickN < every) return false;
+    tickN = 0;
+    if (lastFrame && !reduced) { const d = now - lastFrame; if (d < 250) miss += ((d > dispInt * every * 1.6 ? 1 : 0) - miss) * 0.04; }
+    lastFrame = now; dirty = false;
     return true;
+  }
+  // after a drawn frame: steadily slow → a bit less resolution, then the expensive extras; smooth for a while → back up
+  function load(now, spent) {
+    cpuT += (spent - cpuT) * 0.05;
+    if (reduced || now < paceHold) return;
+    const budget = dispInt * every;
+    const relax = () => { miss = 0; cpuT = budget * 0.4; };
+    if (cpuT > budget * 0.7 || miss > 0.25) {
+      if (dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); resize(); }
+      else if (cutN < cuts.length) { cuts[cutN++][0](); fixOrder(); }
+      else return;
+      paceHold = now + 2500; relax();
+    } else if (cpuT < budget * 0.35 && miss < 0.04) {
+      // back up after 8 s without trouble: the extras first (the ones that can come back), then the resolution
+      if (cutN > 0 && cuts[cutN - 1][1]) { cuts[--cutN][1](); fixOrder(); }
+      else if (dpr < maxDpr) { dpr = Math.min(maxDpr, dpr + 0.15); resize(); }
+      else return;
+      paceHold = now + 8000; relax();
+    }
   }
   function frame(ts) {
     raf = 0;
@@ -1908,6 +2013,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     // nothing is drawn until the shaders are compiled (no half built room, at most 4 s); the intro starts then
     if (!sceneReady) { sceneReady = performance.now() - tStart > 4000 || scene.isReady(false); if (!sceneReady) { schedule(); return; } tStart = performance.now(); shadowsNow(); }
     if (fixed === null && !pace(ts || performance.now())) { schedule(); return; }
+    const c0 = performance.now();
     const t = fixed !== null ? +fixed : (performance.now() - tStart) / 1000 - start;
     if (pending !== null && t >= T0) {
       const c = chg.length ? t - chg[chg.length - 1].s : Infinity;
@@ -2025,7 +2131,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     stripMat.emissiveColor = accentCol.scale((0.3 + eS * 0.9) * lampF * 1.6);
     if (fx.bloomEnabled) fx.bloomWeight = mood.bloom + eS * 0.12;
     moodTick(t);
-    if (testTr !== null && testShot && ++testFrames > 30) { const m = +testTr; trn = { m: TRN[m][3], t0: t - (+params.get('trp') || 0.5) * TRN[m][1], d: TRN[m][1], name: params.get('from') || 'roomL', s: 0, e: 1 }; }
+    if (testTr !== null && testShot && ++testFrames > 30) { const m = +testTr; trn = { m: TRN[m][3], t0: t - (+roomParam('trp') || 0.5) * TRN[m][1], d: TRN[m][1], name: roomParam('from') || 'roomL', s: 0, e: 1 }; }
     // shadows: every frame while something big moves (record change, arm), otherwise every fourth
     if (changing || up > 0.005 || ++shadowTick % 4 === 0) shadowsNow();
     // transitions: a dip to black keeps the old shot moving into the dark; fades mix in the kept last frame
@@ -2039,17 +2145,26 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     ip.exposure = mood.exposure * EXP * Math.max(0.001, expK);
     aim(P);
     engine.beginFrame(); scene.render(); engine.endFrame();
+    if (fixed === null) load(performance.now(), performance.now() - c0);
     schedule();
   }
   // frames run only while the room is on screen and the page is visible
-  let disposed = false;
-  const running = () => visible && !document.hidden && !disposed;
+  let ctxLost = false;
+  const running = () => visible && !document.hidden && !disposed && !ctxLost;
   function schedule() { if (!raf) raf = running() ? requestAnimationFrame(frame) : 0; }
   const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) raf = requestAnimationFrame(frame); });
   io.observe(canvas);
-  const onVis = () => { if (running() && !raf) { lastFrame = 0; raf = requestAnimationFrame(frame); } };
+  const onVis = () => { if (running() && !raf) { lastFrame = lastTick = 0; dirty = true; raf = requestAnimationFrame(frame); } };
   document.addEventListener('visibilitychange', onVis);
   raf = requestAnimationFrame(frame);
+  // lost WebGL context (driver reset, GPU process restart, too many contexts): drawing stops instead of a black room.
+  // Back within 4 s → the room frees itself and onLost(true) lets the caller build it again; otherwise onLost(false).
+  let lostT = 0;
+  const lostEnd = (restored) => { clearTimeout(lostT); if (disposed) return; api.dispose(); onLost?.(restored); };
+  const onCtxLost = (e) => { e.preventDefault(); if (disposed || ctxLost) return; ctxLost = true; cancelAnimationFrame(raf); raf = 0; lostT = setTimeout(() => lostEnd(false), 4000); };
+  const onCtxBack = () => { if (ctxLost) lostEnd(true); };
+  canvas.addEventListener('webglcontextlost', onCtxLost);
+  canvas.addEventListener('webglcontextrestored', onCtxBack);
 
   // ── GPU memory: textures only kept by the record or sleeve material are freed once the material has moved on
   const heldTex = new Set();
@@ -2079,15 +2194,15 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     }
   }
 
-  // test hook for the URL switches (?shot= / ?tt=): what the room is doing
-  if (params.has('shot') || params.has('tt')) window.__roomInfo = () => ({ tier, gpu, webgl2, meshes: scene.meshes.length, active: scene.getActiveMeshes().length, materials: scene.materials.length, textures: scene.textures.length, drawCalls: engine._drawCalls?.lastSecAverage, fps: Math.round(engine.getFps()), w: engine.getRenderWidth(), h: engine.getRenderHeight(), pps: camera._postProcesses.filter(Boolean).map((p) => p.name) });
+  // test hook for the URL switches (?room-shot= / ?room-tt=): what the room is doing
+  if (testShot !== null || fixed !== null) window.__roomInfo = () => ({ tier, gpu, webgl2, meshes: scene.meshes.length, active: scene.getActiveMeshes().length, materials: scene.materials.length, textures: scene.textures.length, drawCalls: engine._drawCalls?.lastSecAverage, fps: Math.round(engine.getFps()), w: engine.getRenderWidth(), h: engine.getRenderHeight(), pps: camera._postProcesses.filter(Boolean).map((p) => p.name) });
 
   const api = {
     scene,
-    setAccent(hex) { const c = lin(hex); if (c.equals(accentTo)) return; accentTo.copyFrom(c); accentHex = hexStr(hex); },
+    setAccent(hex) { const c = lin(hex); if (c.equals(accentTo)) return; accentTo.copyFrom(c); accentHex = hexStr(hex); dirty = true; },
     setEnergy(v) { if (!bands) energy = v; },
     // paused music: the record slows down and stands still, like a real one
-    setPlaying(on) { playOn = !!on; },
+    setPlaying(on) { if (playOn !== !!on) dirty = true; playOn = !!on; },
     // shot changes wait for the beat of the music
     setBeatSync(v) { beatMode = syncMode(v); },
     // swap the record (label and sleeve) for another cover
@@ -2134,15 +2249,24 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       drawNp();
     },
     // playback position in seconds: the display's progress bar and the tonearm follow it
+    // the display is drawn again at most once a second (every 2 s on weak devices) and not while the page is hidden;
+    // a seek or another length shows at once
     setProgress(pos, dur) {
-      np.pos = +pos || 0; np.dur = +dur || 0;
-      const sec = Math.floor(np.pos / (tier ? 1 : 2));
-      if (sec !== np.sec) { np.sec = sec; drawNp(); }
+      const p = +pos || 0, d = +dur || 0, now = performance.now();
+      const jump = Math.abs(p - np.pos) > 2.5 || d !== np.dur;
+      np.pos = p; np.dur = d;
+      if (document.hidden || disposed) return;
+      const sec = Math.floor(p);
+      if (sec === np.sec && !jump) return;
+      if (!jump && now - npDrawn < (tier ? 1000 : 2000)) return;
+      np.sec = sec; npDrawn = now; drawNp();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(raf); raf = 0; visible = false; io.disconnect();
+      clearTimeout(lostT);
+      canvas.removeEventListener('webglcontextlost', onCtxLost); canvas.removeEventListener('webglcontextrestored', onCtxBack);
       removeEventListener('resize', resize); removeEventListener('pointermove', onMove); removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVis);
       if (window.__roomInfo) delete window.__roomInfo;
@@ -2150,7 +2274,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       [...heldTex, ...coverTex, ...texs, ...decoTex].forEach((t) => t?.dispose?.());
       try { scene.dispose(); } catch {}
       try { engine.dispose(); } catch {}
-      try { engine._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+      if (!ctxLost) try { engine._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
     },
   };
   if (decor) api.setDecor(decor);

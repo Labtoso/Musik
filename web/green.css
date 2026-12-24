@@ -412,6 +412,12 @@
 [data-theme='green'] .settings { background: var(--g-base); }
 [data-theme='green'] .set-card { background: transparent; border: 0; border-radius: 0; padding: 0; }
 [data-theme='green'] .set-card h3 { color: #fff; font-size: 16px; font-weight: 700; margin: 24px 0 8px; }
+/* the title's margin above is the gap: no padding of the header on top of it */
+[data-theme='green'] .set-ch { padding: 0; }
+/* plain Green: settings like the original, plain headings without the icon tile, the line under the title or the
+   small caps group labels; the snow row is an extra (see "Streyn extras in Green") */
+.gpure .set-card h3 .ic, .gpure .set-desc, .gpure .set-row.gx { display: none !important; }
+.gpure .set-gh { padding: 16px 0 4px; border-top: 0; font-size: 14px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--text); }
 [data-theme='green'] .set-row { border-top: 0; padding: 12px 0; }
 [data-theme='green'] .set-row b, [data-theme='green'] .set-row .sr-t { font-weight: var(--g-reg); color: #fff; }
 [data-theme='green'] .set-row small, [data-theme='green'] .set-row .muted { color: var(--g-sub); }
