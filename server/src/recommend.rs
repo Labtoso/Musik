@@ -224,8 +224,9 @@ pub struct Profile {
 
 struct Ctx {
     at: i64,
-    /// the connection's write counter when this was built: nothing written since means nothing to rebuild
-    changes: u64,
+    /// (song index, plays/likes/settings/playlists) counters when this was built: no change to what
+    /// it reads means nothing to rebuild (None: counters unreadable, rebuilt after the minute)
+    changes: Option<(i64, i64)>,
     rows: Vec<Track>,
     keys: Vec<Keys>,
     by_id: HashMap<i64, usize>,
@@ -268,9 +269,9 @@ impl Recommender {
 
     fn ctx(&self, db: &Connection) -> std::sync::Arc<Ctx> {
         let now = (self.now)();
-        let changes = db.total_changes();
+        let changes = crate::db::taste_key(db);
         if let Some(c) = self.cache.lock().unwrap().as_ref() {
-            if now - c.at < 60_000 || changes == c.changes {
+            if now - c.at < 60_000 || (changes.is_some() && changes == c.changes) {
                 return c.clone();
             }
         }

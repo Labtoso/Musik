@@ -187,7 +187,8 @@ pub fn track_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 pub fn query_tracks(db: &Connection, sql: &str, args: &[rusqlite::types::Value]) -> Vec<Value> {
     // A panic here would poison the shared DB mutex, so errors are logged and give no rows.
-    let rows = db.prepare_cached(sql).and_then(|mut st| {
+    // The SQL is built per request (word count, sort): a plain prepare keeps it out of the statement cache.
+    let rows = db.prepare(sql).and_then(|mut st| {
         Ok(st.query_map(params_from_iter(args.iter()), track_json)?.filter_map(Result::ok).collect::<Vec<_>>())
     });
     match rows {
@@ -611,11 +612,11 @@ async fn library_info(State(st): State<St>, Auth(_, _): Auth) -> R {
     use std::sync::atomic::Ordering;
     type Counts = (i64, i64, i64, f64);
     // the counts read the whole index: kept until a song changes (the app asks every second while scanning)
-    static COUNTS: Mutex<Option<(i64, Counts)>> = Mutex::new(None);
+    static COUNTS: Mutex<Option<((i64, i64), Counts)>> = Mutex::new(None);
     let (tracks, artists, albums, duration) = {
         let db = st.db.lock().unwrap();
-        let gen = crate::db::lib_gen(&db);
-        let hit = COUNTS.lock().unwrap().filter(|(g, _)| *g == gen && gen >= 0).map(|(_, c)| c);
+        let gen = crate::db::lib_key(&db);
+        let hit = COUNTS.lock().unwrap().filter(|(g, _)| Some(*g) == gen).map(|(_, c)| c);
         match hit {
             Some(c) => c,
             None => {
@@ -626,7 +627,7 @@ async fn library_info(State(st): State<St>, Auth(_, _): Auth) -> R {
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                     )
                     .map_err(db_err)?;
-                *COUNTS.lock().unwrap() = Some((gen, c));
+                *COUNTS.lock().unwrap() = gen.map(|g| (g, c));
                 c
             }
         }
@@ -767,38 +768,46 @@ async fn tracks_batch(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R
     Ok(Json(json!(with_likes(&db, &u, tracks_by_ids(&db, &ids)))))
 }
 
-/// Lists built from the whole library, as finished JSON: kept until the song index changes (lib_gen).
+/// Lists built from the whole library, as finished JSON: kept until the song index changes (lib_key).
 /// The gzip form is kept next to it, so a repeated request costs neither the query nor the packing.
-fn lib_json(db: &Connection, headers: &HeaderMap, key: &'static str, build: impl FnOnce(&Connection) -> rusqlite::Result<Value>) -> Result<Response, ApiError> {
+/// Only the query runs under the database lock; turning it into bytes and packing happen after.
+async fn lib_json(st: &St, headers: &HeaderMap, key: &'static str, build: impl FnOnce(&Connection) -> rusqlite::Result<Value>) -> Result<Response, ApiError> {
     use axum::body::Bytes;
-    type Entry = (&'static str, i64, Bytes, Bytes);
+    type Entry = ((i64, i64), &'static str, Bytes, Option<Bytes>);
     static CACHE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
-    let gen = crate::db::lib_gen(db);
-    let hit = CACHE.lock().unwrap().iter().find(|e| e.0 == key && e.1 == gen && gen >= 0).map(|e| (e.2.clone(), e.3.clone()));
-    let (plain, packed) = match hit {
-        Some(b) => b,
-        None => {
-            let plain = Bytes::from(serde_json::to_vec(&build(db).map_err(db_err)?).unwrap_or_default());
-            let packed = Bytes::from(gzip(&plain));
-            let mut c = CACHE.lock().unwrap();
-            c.retain(|e| e.0 != key);
-            c.push((key, gen, plain.clone(), packed.clone()));
-            (plain, packed)
+    let wants = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
+    let respond = |plain: Bytes, packed: Option<Bytes>| match packed {
+        Some(p) if wants => {
+            ([(header::CONTENT_TYPE, "application/json"), (header::CONTENT_ENCODING, "gzip"), (header::VARY, "Accept-Encoding")], p).into_response()
         }
+        _ => ([(header::CONTENT_TYPE, "application/json"), (header::VARY, "Accept-Encoding")], plain).into_response(),
     };
-    if !packed.is_empty() && headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip) {
-        return Ok((
-            [(header::CONTENT_TYPE, "application/json"), (header::CONTENT_ENCODING, "gzip"), (header::VARY, "Accept-Encoding")],
-            packed,
-        )
-            .into_response());
+    let (gen, value) = {
+        let db = st.db.lock().unwrap();
+        let gen = crate::db::lib_key(&db);
+        let hit = gen.and_then(|g| CACHE.lock().unwrap().iter().find(|e| e.1 == key && e.0 == g).map(|e| (e.2.clone(), e.3.clone())));
+        if let Some((plain, packed)) = hit {
+            return Ok(respond(plain, packed));
+        }
+        (gen, build(&db).map_err(db_err)?)
+    };
+    let (plain, packed) = tokio::task::spawn_blocking(move || {
+        let plain = Bytes::from(serde_json::to_vec(&value).unwrap_or_default());
+        let packed = (plain.len() >= GZIP_MIN).then(|| gzip_level(&plain, 6)).flatten().map(Bytes::from);
+        (plain, packed)
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "error"))?;
+    if let Some(g) = gen {
+        let mut c = CACHE.lock().unwrap();
+        c.retain(|e| e.1 != key);
+        c.push((g, key, plain.clone(), packed.clone()));
     }
-    Ok(([(header::CONTENT_TYPE, "application/json")], plain).into_response())
+    Ok(respond(plain, packed))
 }
 
 async fn albums(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
-    let db = st.db.lock().unwrap();
-    lib_json(&db, &headers, "albums", |db| {
+    lib_json(&st, &headers, "albums", |db| {
         let mut s = db.prepare(
             "SELECT album, COALESCE(NULLIF(album_artist,''), artist) AS artist, COUNT(*), MIN(year),
                     COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id)), MAX(added)
@@ -814,6 +823,7 @@ async fn albums(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> R
             .collect();
         Ok(json!(rows))
     })
+    .await
 }
 
 async fn album(
@@ -838,8 +848,7 @@ async fn album(
 }
 
 async fn artists(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
-    let db = st.db.lock().unwrap();
-    lib_json(&db, &headers, "artists", |db| {
+    lib_json(&st, &headers, "artists", |db| {
         let mut s = db.prepare(
             "SELECT artist, COUNT(*), COUNT(DISTINCT NULLIF(album,'')), COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id))
              FROM tracks WHERE artist <> '' GROUP BY artist COLLATE NOCASE ORDER BY artist COLLATE NOCASE",
@@ -852,6 +861,7 @@ async fn artists(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> 
             .collect();
         Ok(json!(rows))
     })
+    .await
 }
 
 async fn artist(
@@ -1622,9 +1632,10 @@ fn home_now(st: &St, u: &User) -> R {
     let skip = crate::taste::party_library(&db, &st.rec, u.id, now_ms()).unwrap_or_default();
     let (cold, recent, mix, top_artists, rediscover) = st.rec.home(&db, u.id, &skip);
     // the newest albums of the whole library: kept until the song index changes
-    static NEWEST: Mutex<Option<(i64, Arc<Vec<Value>>)>> = Mutex::new(None);
-    let gen = crate::db::lib_gen(&db);
-    let hit = NEWEST.lock().unwrap().as_ref().filter(|(g, _)| *g == gen && gen >= 0).map(|(_, v)| v.clone());
+    type Newest = ((i64, i64), Arc<Vec<Value>>);
+    static NEWEST: Mutex<Option<Newest>> = Mutex::new(None);
+    let gen = crate::db::lib_key(&db);
+    let hit = NEWEST.lock().unwrap().as_ref().filter(|(g, _)| Some(*g) == gen).map(|(_, v)| v.clone());
     let newest = match hit {
         Some(v) => v,
         None => {
@@ -1643,7 +1654,7 @@ fn home_now(st: &St, u: &User) -> R {
                 })
                 .map_err(db_err)?;
             let v = Arc::new(v);
-            *NEWEST.lock().unwrap() = Some((gen, v.clone()));
+            *NEWEST.lock().unwrap() = gen.map(|g| (g, v.clone()));
             v
         }
     };
@@ -1667,11 +1678,16 @@ fn home_now(st: &St, u: &User) -> R {
 /// Packed copies of the web app's text files, by content tag, so a start of the app moves a fraction of the bytes.
 static WEB_GZ: std::sync::OnceLock<std::sync::Mutex<HashMap<String, axum::body::Bytes>>> = std::sync::OnceLock::new();
 fn gzip(data: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
-    let _ = e.write_all(data);
-    e.finish().unwrap_or_default()
+    gzip_level(data, 6).unwrap_or_default()
 }
+fn gzip_level(data: &[u8], level: u32) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut e = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), flate2::Compression::new(level));
+    e.write_all(data).ok()?;
+    e.finish().ok()
+}
+/// Answers smaller than this are sent as they are: packing would not save a network round.
+const GZIP_MIN: usize = 1400;
 async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: axum::http::Uri) -> Response {
     let rel = uri.path().trim_start_matches('/');
     let rel = if rel.is_empty() {
@@ -1749,7 +1765,11 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
         mime.to_string()
     };
     headers.insert(header::CONTENT_TYPE, ct.parse().unwrap());
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    // Babylon's split chunks are named by their content hash (tools/babylon/build.mjs: chunkNames 'c/[hash]'):
+    // a new build gives new names, so they never need asking again. babylon.js itself keeps its name
+    // over updates and is asked again (ETag) like every other file.
+    let immutable = name.starts_with("vendor/babylon/c/") && name.ends_with(".js");
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(if immutable { "public, max-age=31536000, immutable" } else { "no-cache" }));
     let packable = mime.type_() == "text" || matches!(mime.subtype().as_str(), "javascript" | "json" | "svg" | "xml" | "manifest+json");
     let wants_gz = req_headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
     let use_gz = packable && wants_gz && data.len() > 1024;
@@ -1796,14 +1816,8 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
 /// Packs JSON answers for clients that accept gzip (song lists and libraries shrink about tenfold,
 /// which matters on the way over the internet). Small answers and anything already packed stay as they are.
 pub async fn gzip_json(req: Request, next: axum::middleware::Next) -> Response {
-    // on this same device (desktop app, offline mode) packing only costs time
-    let local = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(|h| {
-        let h = h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(h, |(h, _)| h);
-        h.eq_ignore_ascii_case("localhost") || h == "[::1]" || h.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
-    });
-    let wants = !local
-        && req.method() != Method::HEAD
-        && req.headers().get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
+    // HEAD is answered like GET (same encoding and length), only without the body
+    let wants = req.headers().get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
     let res = next.run(req).await;
     if !wants || !res.status().is_success() || res.headers().contains_key(header::CONTENT_ENCODING) {
         return res;
@@ -1811,19 +1825,14 @@ pub async fn gzip_json(req: Request, next: axum::middleware::Next) -> Response {
     let json = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|c| c.starts_with("application/json"));
     // only answers that are complete in memory; streams pass through
     let size = axum::body::HttpBody::size_hint(res.body()).exact();
-    if !json || !size.is_some_and(|n| n >= 1400) {
+    if !json || !size.is_some_and(|n| n >= GZIP_MIN as u64) {
         return res;
     }
     let (mut parts, body) = res.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return ApiError::new(500, "error").into_response();
     };
-    let pack = |b: &[u8]| {
-        use std::io::Write;
-        let mut e = flate2::write::GzEncoder::new(Vec::with_capacity(b.len() / 6), flate2::Compression::new(3));
-        let _ = e.write_all(b);
-        e.finish().ok()
-    };
+    let pack = |b: &[u8]| gzip_level(b, 3);
     // big lists are packed off the async workers
     let packed = if bytes.len() > 256 << 10 {
         let b = bytes.clone();

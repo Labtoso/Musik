@@ -1107,15 +1107,20 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
     if let Some(vid) = remembered() {
         return Ok(vid);
     }
-    // the same song asked for twice at once (touch warms it, the tap plays it): the second waits for the first
+    // the same song asked for twice at once (touch warms it, the tap plays it): the second waits for
+    // the first and takes its remembered answer; when the first found nothing to remember, the
+    // second takes its turn under the same guard, so one key is never searched twice at once
     let _searching = if skip.is_empty() {
-        match Searching::wait(&ck) {
-            Some(g) => Some(g),
-            None => {
-                if let Some(vid) = remembered() {
-                    return Ok(vid);
+        loop {
+            match Searching::wait(&ck, SEARCH_WAIT_MAX) {
+                Turn::Go(g) => break Some(g),
+                Turn::Done => {
+                    if let Some(vid) = remembered() {
+                        return Ok(vid);
+                    }
                 }
-                None
+                // the first one is stuck far beyond every network timeout: search anyway
+                Turn::TimedOut => break None,
             }
         }
     } else {
@@ -1216,10 +1221,19 @@ fn find_video(st: &St, uid: i64, title: &str, artist: &str, duration: f64, q: &s
 /// A search for one song key that is running; dropping it lets the waiting lookups go on.
 struct Searching(String);
 static SEARCHING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// How long a lookup waits for another one searching the same song. Every search has its own
+/// network timeouts, so this is only reached when something hangs.
+const SEARCH_WAIT_MAX: Duration = Duration::from_secs(120);
+enum Turn {
+    /// this lookup may search now (the guard keeps others waiting)
+    Go(Searching),
+    /// another lookup searched the same key meanwhile and is done (its result may be remembered)
+    Done,
+    /// the other lookup still runs after `max`
+    TimedOut,
+}
 impl Searching {
-    /// Some(guard) when this lookup may search now; None after another one searched the same key
-    /// meanwhile (its result is remembered then) or after waiting 15 s.
-    fn wait(key: &str) -> Option<Searching> {
+    fn wait(key: &str, max: Duration) -> Turn {
         let t = std::time::Instant::now();
         let mut waited = false;
         loop {
@@ -1227,14 +1241,14 @@ impl Searching {
                 let mut l = SEARCHING.lock().unwrap_or_else(|e| e.into_inner());
                 if !l.iter().any(|k| k == key) {
                     if waited {
-                        return None;
+                        return Turn::Done;
                     }
                     l.push(key.to_string());
-                    return Some(Searching(key.to_string()));
+                    return Turn::Go(Searching(key.to_string()));
                 }
             }
-            if t.elapsed() > Duration::from_secs(15) {
-                return None;
+            if t.elapsed() > max {
+                return Turn::TimedOut;
             }
             waited = true;
             std::thread::sleep(Duration::from_millis(50));
@@ -1252,20 +1266,46 @@ impl Drop for Searching {
 
 /// How long the first YouTube Music search may take before the second one is sent as well.
 const SEARCH_HEDGE: Duration = Duration::from_millis(700);
+/// After an error from the search (429, network), searches go one at a time for this long,
+/// so a rate limit is not made worse by doubled queries.
+const SEARCH_CALM_MS: i64 = 60_000;
+/// How long an earlier query may still take once a later one has a song: past it the later one wins.
+const SEARCH_GRACE: Duration = Duration::from_millis(1500);
+/// When the search last failed (ms), 0 = never.
+static SEARCH_TROUBLE_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// How the searches for one song overlap.
+#[derive(Clone, Copy)]
+struct Hedge {
+    /// the second query goes out when the first takes longer than this (None: one after the other)
+    early: Option<Duration>,
+    /// see SEARCH_GRACE
+    grace: Duration,
+    /// the longest wait for any one answer
+    limit: Duration,
+}
+fn hedge_after(trouble_at: i64, now: i64) -> Option<Duration> {
+    (trouble_at == 0 || now - trouble_at >= SEARCH_CALM_MS).then_some(SEARCH_HEDGE)
+}
+fn music_search_noted(q: &str) -> Result<Vec<Value>, String> {
+    let r = crate::yt::music_search(q);
+    if r.is_err() {
+        SEARCH_TROUBLE_AT.store(now_ms().max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+    r
+}
 
 /// Runs the searches for one song and returns their answers in query order, stopping after the
 /// first answer that `enough` accepts. The second query starts when the first fails, is not enough
-/// or takes longer than SEARCH_HEDGE; later ones only after all before them were not enough.
+/// or takes longer than SEARCH_HEDGE (not shortly after a search error); later ones only after
+/// all before them were not enough.
 fn hedged_searches(queries: &[String], enough: impl Fn(&[Value]) -> bool) -> Vec<Result<Vec<Value>, String>> {
-    hedged(queries, SEARCH_HEDGE, crate::yt::music_search, move |v: &Vec<Value>| enough(v))
+    let early = hedge_after(SEARCH_TROUBLE_AT.load(std::sync::atomic::Ordering::Relaxed), now_ms());
+    let h = Hedge { early, grace: SEARCH_GRACE, limit: Duration::from_secs(30) };
+    hedged(queries, h, music_search_noted, move |v: &Vec<Value>| enough(v))
 }
 
-fn hedged<T: Send + 'static>(
-    queries: &[String],
-    hedge: Duration,
-    ask: fn(&str) -> Result<T, String>,
-    enough: impl Fn(&T) -> bool,
-) -> Vec<Result<T, String>> {
+fn hedged<T: Send + 'static>(queries: &[String], h: Hedge, ask: fn(&str) -> Result<T, String>, enough: impl Fn(&T) -> bool) -> Vec<Result<T, String>> {
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<T, String>)>();
     let start = |i: usize| {
         let (tx, q) = (tx.clone(), queries[i].clone());
@@ -1281,6 +1321,8 @@ fn hedged<T: Send + 'static>(
     }
     start(0);
     started += 1;
+    // when a later query already had a song while an earlier one is still out
+    let mut later_ready: Option<std::time::Instant> = None;
     while out.len() < queries.len() {
         let i = out.len();
         // the answer that comes next in order is here: hand it on
@@ -1297,23 +1339,31 @@ fn hedged<T: Send + 'static>(
             continue;
         }
         // only the second query is sent early; the third waits for the two before it
-        let early = started == 1 && queries.len() > 1;
-        let r = if early { rx.recv_timeout(hedge) } else { rx.recv_timeout(Duration::from_secs(30)) };
-        match r {
+        let early = h.early.filter(|_| started == 1 && queries.len() > 1);
+        let wait = match (early, later_ready) {
+            (Some(e), _) => e,
+            // the earlier query still gets its chance to win, but not for ever
+            (None, Some(at)) => h.grace.saturating_sub(at.elapsed()),
+            (None, None) => h.limit,
+        };
+        match rx.recv_timeout(wait) {
             Ok((j, r)) => {
                 // the first answer came without a song: the second query goes out at once
-                if early && (j > 0 || r.as_ref().map(|v| !enough(v)).unwrap_or(true)) {
+                if early.is_some() && (j > 0 || r.as_ref().map(|v| !enough(v)).unwrap_or(true)) {
                     start(1);
                     started += 1;
                 }
+                if j > i && later_ready.is_none() && r.as_ref().is_ok_and(&enough) {
+                    later_ready = Some(std::time::Instant::now());
+                }
                 got[j] = Some(r);
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if early => {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if early.is_some() => {
                 start(1);
                 started += 1;
             }
             Err(_) => {
-                got[i] = Some(Err("timeout".into()));
+                got[i] = Some(Err(if later_ready.is_some() { "slow" } else { "timeout" }.into()));
             }
         }
     }
@@ -1675,7 +1725,7 @@ async fn yt_check(State(st): State<St>, Auth(u, _): Auth) -> R {
 
 /// POST {ids:[...]} or ?songs= : the next songs' streams are looked up ahead (like the bot does)
 async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value>) -> R {
-    let mut songs: Vec<(String, String, f64)> = b["songs"]
+    let songs: Vec<(String, String, f64)> = b["songs"]
         .as_array()
         .map(|a| a.iter().take(8).map(|x| (x["title"].as_str().unwrap_or("").to_string(), x["artist"].as_str().unwrap_or("").to_string(), x["duration"].as_f64().unwrap_or(0.0))).collect())
         .unwrap_or_default();
@@ -1685,11 +1735,15 @@ async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value
     // of the queue, which are also fetched whole
     let how = if b["warm"].as_str() == Some("head") { crate::ytdl::Warm::Head } else { crate::ytdl::Warm::Next };
     let ids: Vec<String> = ids.into_iter().filter(|i| crate::ytdl::valid_vid(i)).collect();
+    // one batch: its songs are fetched whole in the order asked, ahead of earlier batches
+    let batch = crate::ytdl::new_batch();
     if !wait {
-        for id in ids.iter().cloned() {
-            crate::ytdl::prefetch_with(id, how);
+        for (i, id) in ids.iter().cloned().enumerate() {
+            crate::ytdl::prefetch_with(id, how, crate::ytdl::Rank::new(batch, i));
         }
     }
+    let first = ids.len();
+    let mut songs: Vec<(String, String, f64, usize)> = songs.into_iter().enumerate().map(|(i, (t, a, d))| (t, a, d, first + i)).collect();
     // taken from the end: the first song in the list is looked up first
     songs.reverse();
     // videos given directly: the preload button waits for them too
@@ -1708,7 +1762,7 @@ async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value
                 // a song that is starting right now searches first
                 crate::ytdl::let_start_pass();
             }
-            let Some((t, a, d)) = todo.lock().unwrap().pop() else { break };
+            let Some((t, a, d, pos)) = todo.lock().unwrap().pop() else { break };
             if let Ok(v) = find_video(&st, u.id, &t, &a, d, "", &[], false) {
                 if !v.is_empty() {
                     found.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1716,7 +1770,7 @@ async fn yt_prefetch(State(st): State<St>, Auth(u, _): Auth, Json(b): Json<Value
                     if wait {
                         crate::ytdl::preload_full(&v);
                     } else {
-                        crate::ytdl::prefetch_with(v, how);
+                        crate::ytdl::prefetch_with(v, how, crate::ytdl::Rank::new(batch, pos));
                     }
                 }
             }
@@ -2793,51 +2847,94 @@ async fn public_cover(
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// "<ms>:<ok|bad|fail>": answers after <ms>, with a song (ok), without one (bad) or with an error
+    /// Queries the fake was asked, with when it started and when it answered.
+    static ASKED: std::sync::Mutex<Vec<(String, std::time::Instant, Option<std::time::Instant>)>> = std::sync::Mutex::new(Vec::new());
+    /// "<ms>:<ok|bad|fail>[#tag]": answers after <ms>, with a song (ok), without one (bad) or with an
+    /// error; the tag keeps the queries of tests running at the same time apart in ASKED
     fn fake(q: &str) -> Result<String, String> {
-        let (ms, what) = q.split_once(':').unwrap();
+        let at = std::time::Instant::now();
+        ASKED.lock().unwrap().push((q.to_string(), at, None));
+        let (ms, what) = q.split('#').next().unwrap().split_once(':').unwrap();
         std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+        if let Some(e) = ASKED.lock().unwrap().iter_mut().rev().find(|e| e.0 == q && e.1 == at) {
+            e.2 = Some(std::time::Instant::now());
+        }
         if what == "fail" { Err("down".into()) } else { Ok(what.to_string()) }
     }
-    fn run(qs: &[&str]) -> (Vec<String>, u128) {
+    fn asked(q: &str) -> Vec<(std::time::Instant, Option<std::time::Instant>)> {
+        ASKED.lock().unwrap().iter().filter(|e| e.0 == q).map(|e| (e.1, e.2)).collect()
+    }
+    fn run_with(qs: &[&str], h: Hedge) -> Vec<String> {
         let qs: Vec<String> = qs.iter().map(|q| q.to_string()).collect();
-        let t = std::time::Instant::now();
-        let out = hedged(&qs, Duration::from_millis(100), fake, |v: &String| v == "ok");
-        (out.into_iter().map(|r| r.unwrap_or_else(|e| e)).collect(), t.elapsed().as_millis())
+        hedged(&qs, h, fake, |v: &String| v == "ok").into_iter().map(|r| r.unwrap_or_else(|e| e)).collect()
+    }
+    fn run(qs: &[&str]) -> Vec<String> {
+        run_with(qs, Hedge { early: Some(Duration::from_millis(100)), grace: Duration::from_secs(3), limit: Duration::from_secs(30) })
     }
     #[test]
     fn searches_keep_their_order() {
         // the first query with a song wins, also when a later one answers sooner
-        assert_eq!(run(&["300:ok", "10:ok", "10:ok"]).0, vec!["ok"]);
-        assert_eq!(run(&["10:bad", "10:ok", "10:ok"]).0, vec!["bad", "ok"]);
-        assert_eq!(run(&["10:fail", "10:bad", "10:ok"]).0, vec!["down", "bad", "ok"]);
-        assert_eq!(run(&["10:bad", "10:bad", "10:bad"]).0, vec!["bad", "bad", "bad"]);
-        assert_eq!(run(&["10:bad"]).0, vec!["bad"]);
-        assert!(run(&[]).0.is_empty());
+        assert_eq!(run(&["300:ok", "10:ok", "10:ok"]), vec!["ok"]);
+        assert_eq!(run(&["10:bad", "10:ok", "10:ok"]), vec!["bad", "ok"]);
+        assert_eq!(run(&["10:fail", "10:bad", "10:ok"]), vec!["down", "bad", "ok"]);
+        assert_eq!(run(&["10:bad", "10:bad", "10:bad"]), vec!["bad", "bad", "bad"]);
+        assert_eq!(run(&["10:bad"]), vec!["bad"]);
+        assert!(run(&[]).is_empty());
     }
     #[test]
     fn same_song_is_searched_once_at_a_time() {
-        let g = Searching::wait("s:test|song").expect("first may search");
-        let t = std::time::Instant::now();
-        let other = std::thread::spawn(|| Searching::wait("s:test|song").is_none());
+        let Turn::Go(g) = Searching::wait("s:test|song", Duration::from_secs(30)) else { panic!("first may search") };
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r2 = released.clone();
+        // the second one waits for the first and then reads its remembered result instead of searching
+        let other = std::thread::spawn(move || {
+            let t = Searching::wait("s:test|song", Duration::from_secs(30));
+            (matches!(t, Turn::Done), r2.load(std::sync::atomic::Ordering::SeqCst))
+        });
         // another song does not wait
-        assert!(Searching::wait("s:test|other").is_some());
+        assert!(matches!(Searching::wait("s:test|other", Duration::from_secs(30)), Turn::Go(_)));
         std::thread::sleep(Duration::from_millis(150));
+        released.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(g);
-        // the second one waited for the first and then reads its remembered result instead of searching
-        assert!(other.join().unwrap());
-        assert!(t.elapsed() >= Duration::from_millis(150));
-        assert!(Searching::wait("s:test|song").is_some());
+        let (done, after_release) = other.join().unwrap();
+        assert!(done && after_release);
+        assert!(matches!(Searching::wait("s:test|song", Duration::from_secs(30)), Turn::Go(_)));
+        // a lookup that waits past its limit is told so, the key stays guarded meanwhile
+        let Turn::Go(g) = Searching::wait("s:test|stuck", Duration::from_secs(30)) else { panic!() };
+        assert!(matches!(Searching::wait("s:test|stuck", Duration::from_millis(100)), Turn::TimedOut));
+        drop(g);
     }
     #[test]
     fn slow_first_search_overlaps_the_second() {
-        // one after the other this would take 800 ms; the second starts after 100 ms
-        let (out, ms) = run(&["400:bad", "400:ok", "10:ok"]);
+        // the second query starts while the first is still out
+        let out = run(&["1500:bad#ov", "300:ok#ov", "10:ok#ov"]);
         assert_eq!(out, vec!["bad", "ok"]);
-        assert!(ms < 700, "{ms} ms");
-        // a quick first answer with a song never waits for the hedge
-        let (_, ms) = run(&["20:ok", "400:ok"]);
-        assert!(ms < 100, "{ms} ms");
+        let (a, b) = (asked("1500:bad#ov"), asked("300:ok#ov"));
+        assert_eq!((a.len(), b.len()), (1, 1));
+        assert!(b[0].0 < a[0].1.expect("first answered"), "second query started only after the first answered");
+        assert!(asked("10:ok#ov").is_empty());
+        // a quick first answer with a song never sends the second query
+        assert_eq!(run(&["0:ok#quick", "400:ok#quick2"]), vec!["ok"]);
+        assert!(asked("400:ok#quick2").is_empty());
+    }
+    #[test]
+    fn no_overlap_after_trouble_and_no_endless_wait() {
+        // shortly after a search error: one query after the other
+        assert!(hedge_after(1_000, 1_000 + SEARCH_CALM_MS - 1).is_none());
+        assert!(hedge_after(1_000, 1_000 + SEARCH_CALM_MS).is_some());
+        assert!(hedge_after(0, 5).is_some());
+        let calm = Hedge { early: None, grace: Duration::from_secs(3), limit: Duration::from_secs(30) };
+        assert_eq!(run_with(&["200:ok#calm", "0:ok#calm2"], calm), vec!["ok"]);
+        assert!(asked("0:ok#calm2").is_empty());
+        assert_eq!(run_with(&["0:fail#calm3", "0:ok#calm4"], calm), vec!["down", "ok"]);
+        // a first query that hangs while the second has a song: the second wins after the grace time
+        let h = Hedge { early: Some(Duration::from_millis(50)), grace: Duration::from_millis(200), limit: Duration::from_secs(30) };
+        let t = std::time::Instant::now();
+        assert_eq!(run_with(&["20000:ok#hang", "0:ok#hang2"], h), vec!["slow", "ok"]);
+        assert!(t.elapsed() < Duration::from_secs(10));
+        // ... but one that answers within the grace time still wins
+        let h = Hedge { early: Some(Duration::from_millis(50)), grace: Duration::from_secs(5), limit: Duration::from_secs(30) };
+        assert_eq!(run_with(&["300:ok#intime", "0:ok#intime2"], h), vec!["ok"]);
     }
     #[test]
     fn stream_sizes() {

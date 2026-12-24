@@ -143,17 +143,6 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(crate::ext::SCHEMA)?;
     conn.execute_batch(crate::offline::SCHEMA)?;
-    // SQLite can give a deleted row's id to the next new row: links and offline copies that
-    // point at a deleted song or playlist go with it, so they never show the new one.
-    conn.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS track_gone AFTER DELETE ON tracks BEGIN
-           DELETE FROM shares WHERE kind = 'track' AND CAST(ref AS INTEGER) = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS playlist_gone AFTER DELETE ON playlists BEGIN
-           DELETE FROM shares WHERE kind IN ('playlist','collab','listener') AND CAST(ref AS INTEGER) = OLD.id;
-           UPDATE offline_sets SET local_id = NULL WHERE local_id = OLD.id;
-         END;",
-    )?;
     // copies that were running when the process ended will not finish any more
     conn.execute("UPDATE offline_sets SET state = 'error' WHERE state = 'loading'", [])?;
     conn.execute_batch(crate::taste::SCHEMA)?;
@@ -197,15 +186,19 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
          CREATE INDEX IF NOT EXISTS tokens_user ON tokens(user_id);
          CREATE INDEX IF NOT EXISTS tracks_album_artist ON tracks(album_artist COLLATE NOCASE);",
     )?;
-    // a counter that moves with every change of the song index: lists built from the whole
-    // library (albums, artists, counts) are kept until it moves
+    // counters that move with every change of the song index (lib_gen) and of what the taste
+    // snapshot reads (taste_gen): lists built from them are kept until they move
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS lib_gen (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
          INSERT OR IGNORE INTO lib_gen (id, n) VALUES (1, 0);
-         CREATE TRIGGER IF NOT EXISTS lib_gen_ins AFTER INSERT ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END;
-         CREATE TRIGGER IF NOT EXISTS lib_gen_upd AFTER UPDATE ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END;
-         CREATE TRIGGER IF NOT EXISTS lib_gen_del AFTER DELETE ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END;",
+         CREATE TABLE IF NOT EXISTS taste_gen (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
+         INSERT OR IGNORE INTO taste_gen (id, n) VALUES (1, 0);",
     )?;
+    install_triggers(&conn)?;
+    // which open database this is, for caches kept for the whole process (never stored in the file)
+    static NEXT_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS conn_id (v INTEGER NOT NULL); DELETE FROM temp.conn_id;")?;
+    conn.execute("INSERT INTO temp.conn_id (v) VALUES (?)", [NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)])?;
     conn.execute("INSERT INTO kv (k, v) VALUES ('match', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [rules])?;
     conn.execute("INSERT INTO kv (k, v) VALUES ('version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [crate::api::VERSION])?;
     // query planner statistics, refreshed only for tables that changed a lot (cheap when nothing did)
@@ -213,11 +206,71 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Moves whenever a song is added, changed or removed (see lib_gen).
-pub fn lib_gen(conn: &Connection) -> i64 {
-    conn.prepare_cached("SELECT n FROM lib_gen WHERE id = 1")
-        .and_then(|mut s| s.query_row([], |r| r.get(0)))
-        .unwrap_or(-1)
+/// Bump this whenever a trigger below changes: the triggers are then dropped and made again.
+/// (Older versions only ever add missing ones with IF NOT EXISTS, so going back is harmless.)
+const TRIGGERS_VERSION: &str = "2";
+/// Tables the taste snapshot (recommend::ctx) reads besides `tracks`.
+const TASTE_TABLES: [&str; 9] = ["plays", "likes", "ext_likes", "user_settings", "playlists", "playlist_tracks", "playlist_members", "imports", "import_items"];
+
+fn triggers() -> Vec<(String, String)> {
+    let mut t = vec![
+        // SQLite can give a deleted row's id to the next new row: links and offline copies that
+        // point at a deleted song or playlist go with it, so they never show the new one.
+        (
+            "track_gone".to_string(),
+            "AFTER DELETE ON tracks BEGIN
+               DELETE FROM shares WHERE kind = 'track' AND CAST(ref AS INTEGER) = OLD.id;
+             END"
+            .to_string(),
+        ),
+        (
+            "playlist_gone".to_string(),
+            "AFTER DELETE ON playlists BEGIN
+               DELETE FROM shares WHERE kind IN ('playlist','collab','listener') AND CAST(ref AS INTEGER) = OLD.id;
+               UPDATE offline_sets SET local_id = NULL WHERE local_id = OLD.id;
+             END"
+            .to_string(),
+        ),
+    ];
+    for (op, name) in [("INSERT", "ins"), ("UPDATE", "upd"), ("DELETE", "del")] {
+        t.push((format!("lib_gen_{name}"), format!("AFTER {op} ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END")));
+        for table in TASTE_TABLES {
+            t.push((format!("taste_gen_{table}_{name}"), format!("AFTER {op} ON {table} BEGIN UPDATE taste_gen SET n = n + 1 WHERE id = 1; END")));
+        }
+    }
+    t
+}
+
+/// Makes the triggers; when they were made by another version of the list, drops and makes them again.
+fn install_triggers(conn: &Connection) -> rusqlite::Result<()> {
+    let seen: Option<String> = conn.query_row("SELECT v FROM kv WHERE k = 'triggers'", [], |r| r.get(0)).ok();
+    let tx = conn.unchecked_transaction()?;
+    let list = triggers();
+    if seen.as_deref() != Some(TRIGGERS_VERSION) {
+        for (name, _) in &list {
+            tx.execute_batch(&format!("DROP TRIGGER IF EXISTS {name};"))?;
+        }
+    }
+    for (name, body) in &list {
+        tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS {name} {body};"))?;
+    }
+    tx.execute("INSERT INTO kv (k, v) VALUES ('triggers', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [TRIGGERS_VERSION])?;
+    tx.commit()
+}
+
+/// (which open database, song index counter): moves whenever a song is added, changed or removed.
+/// Caches kept for the whole process key on it, so two databases never share an entry.
+pub fn lib_key(conn: &Connection) -> Option<(i64, i64)> {
+    conn.prepare_cached("SELECT (SELECT v FROM temp.conn_id), n FROM lib_gen WHERE id = 1")
+        .and_then(|mut s| s.query_row([], |r| Ok((r.get(0)?, r.get(1)?))))
+        .ok()
+}
+
+/// (song index counter, counter of the other tables the taste snapshot reads).
+pub fn taste_key(conn: &Connection) -> Option<(i64, i64)> {
+    conn.prepare_cached("SELECT (SELECT n FROM lib_gen WHERE id = 1), n FROM taste_gen WHERE id = 1")
+        .and_then(|mut s| s.query_row([], |r| Ok((r.get(0)?, r.get(1)?))))
+        .ok()
 }
 
 /// Runs the fixed `alter` statement once, when `table` has no column `col` yet.
@@ -242,6 +295,38 @@ pub fn now_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// Changed triggers replace the old ones once; caches see which database they came from;
+    /// the taste counter moves with plays but not with sign-in bookkeeping.
+    #[test]
+    fn triggers_follow_their_version() {
+        let dir = std::env::temp_dir().join(format!("streyn-db-trig-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let c = super::open(Some(&dir)).unwrap();
+        // a trigger made by an older list (as an older binary would have left it)
+        c.execute_batch("DROP TRIGGER lib_gen_ins; CREATE TRIGGER lib_gen_ins AFTER INSERT ON tracks BEGIN SELECT 1; END; UPDATE kv SET v = '1' WHERE k = 'triggers';").unwrap();
+        drop(c);
+        let c = super::open(Some(&dir)).unwrap();
+        let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'lib_gen_ins'", [], |r| r.get(0)).unwrap();
+        assert!(sql.contains("lib_gen"), "{sql}");
+        let before = super::lib_key(&c).unwrap();
+        c.execute("INSERT INTO tracks (path, title, added) VALUES ('/x', 'x', 0)", []).unwrap();
+        assert_eq!(super::lib_key(&c).unwrap().1, before.1 + 1);
+        // opening again with the same version keeps them (and works as often as it likes)
+        drop(c);
+        let c = super::open(Some(&dir)).unwrap();
+        let other = super::open(None).unwrap();
+        assert_ne!(super::lib_key(&c).unwrap().0, super::lib_key(&other).unwrap().0);
+        let t0 = super::taste_key(&c).unwrap();
+        c.execute("INSERT INTO users (name, pass_hash, created) VALUES ('a', 'x', 0)", []).unwrap();
+        c.execute("INSERT INTO tokens (token, user_id, created, last_used) VALUES ('t', 1, 0, 0)", []).unwrap();
+        c.execute("UPDATE tokens SET last_used = 5", []).unwrap();
+        assert_eq!(super::taste_key(&c).unwrap(), t0);
+        c.execute("INSERT INTO plays (user_id, track_id, ts, kind) VALUES (1, 1, 0, 'complete')", []).unwrap();
+        assert_ne!(super::taste_key(&c).unwrap(), t0);
+        drop(c);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Songs found on YouTube stay found over an update; only new matching rules look them up again.
     #[test]
     fn matches_survive_updates() {
