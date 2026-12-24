@@ -1,0 +1,37 @@
+{
+  "name": "Streyn",
+  "identifier": "de.labtoso.streyn.source",
+  "website": "https://musik.labtoso.de",
+  "iconURL": "https://musik.labtoso.de/icon-512.png",
+  "subtitle": "Your own music server, on your iPhone.",
+  "apps": [
+    {
+      "name": "Streyn",
+      "bundleIdentifier": "de.labtoso.streyn",
+      "developerName": "LabtosoStudios",
+      "subtitle": "Your music, your server.",
+      "category": "entertainment",
+      "tintColor": "8C6CFF",
+      "iconURL": "https://musik.labtoso.de/icon-512.png",
+      "localizedDescription": "Streyn plays the music of your own Streyn server: your library, playlists, podcasts and more, in the background and on the lock screen.",
+      "versions": [
+        {
+          "version": "1.48.0",
+          "buildVersion": "251",
+          "date": "2026-12-24T16:17:26Z",
+          "downloadURL": "https://github.com/Labtoso/Musik/releases/download/v1.48.0/Streyn.ipa",
+          "size": 145668,
+          "minOSVersion": "16.0",
+          "localizedDescription": "Streyn 1.48.0: https://github.com/Labtoso/Musik/releases/tag/v1.48.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Streyn connects to your own Streyn server in your home network."
+        }
+      }
+    }
+  ],
+  "news": []
+}
