@@ -16,6 +16,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
+      fill: ${{ steps.v.outputs.fill }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: v
@@ -28,6 +29,11 @@ jobs:
             echo "release=true" >> "$GITHUB_OUTPUT"
           else
             echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+          # started by hand on main for a version that is already out: files missing there are added
+          # (e.g. the Mac app, when GitHub had no Mac runner free during the release)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] && gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "fill=true" >> "$GITHUB_OUTPUT"
           fi
 
   test:
@@ -409,6 +415,38 @@ jobs:
           name: ios
           path: Streyn.ipa
           if-no-files-found: error
+
+  fill:
+    name: Add missing files to the release
+    if: always() && needs.version.outputs.fill == 'true'
+    needs: [version, server, android, desktop, macos, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: out
+          merge-multiple: true
+      - name: Upload what the release lacks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          have="$(gh release view "v$V" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
+          n=0
+          for f in out/*; do
+            b="$(basename "$f")"
+            case "$b" in Musik.*|musik-server-*) continue ;; esac
+            # files already published stay exactly as they are
+            if ! grep -qx "$b" <<< "$have"; then
+              gh release upload "v$V" "$f" -R "$GITHUB_REPOSITORY" && echo "added $b" && n=$((n + 1))
+            fi
+          done
+          echo "$n file(s) added to v$V"
 
   release:
     name: Release
