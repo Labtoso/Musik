@@ -10,7 +10,6 @@
 <link rel="icon" href="favicon-32.png?v=1352" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?v=1352">
 <link rel="stylesheet" href="fonts/fonts.css">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 <script>document.documentElement.classList.add('js');</script>
 <style>
 :root {
@@ -1181,10 +1180,10 @@ fetch('version.json?' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r
 fetch('https://api.github.com/repos/Labtoso/Musik/releases/latest', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then(useRelease).catch(() => {});
 </script>
 <script type="module">
-// loaded inside try: if turntable.js (or three.js) cannot load, the CSS turntable stays
+// the app's chill room (js/room.js, Babylon.js), loaded inside try: if it cannot load, the CSS turntable stays
 (async () => {
 try {
-  const { createTurntable } = await import('./turntable.js');
+  const { createTurntable } = await import('./js/room.js');
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
   const TRACKS = [
     ['Nightdrive', 'Neon Coast', 'nightdrive'], ['Velvet Hours', 'Mira Vale', 'velvet_hours'], ['Glass City', 'Oktav', 'glass_city'],
@@ -1261,8 +1260,16 @@ try {
       np.classList.remove('swap');
     }, i === 0 ? 0 : 450);
     colorFor(tr.cover).then((c) => { lastCol = c; window.__dynApply(); });
+    // the display in the room shows the same demo song and its progress
+    const tt = window.__tt, dur = i === 0 ? 48 : 46, t0 = performance.now();
+    if (!tt) return;
+    tt.setSong({ title: tr.title, artist: tr.artist, cover: tr.cover });
+    clearInterval(progTimer);
+    tt.setProgress(0, dur);
+    progTimer = setInterval(() => { if (!document.hidden) tt.setProgress(Math.min(dur, (performance.now() - t0) / 1000), dur); }, 1000);
   };
-  window.__tt = createTurntable(document.getElementById('tt'), { tracks: TRACKS, onTrack, accent, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+  let progTimer = 0;
+  window.__tt = createTurntable(document.getElementById('tt'), { tracks: TRACKS, onTrack, accent, labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
   document.body.classList.add('has3d');
 } catch (e) { console.warn('3D off', e); document.body.classList.add('no3d'); }
 })();
