@@ -81,6 +81,24 @@ const WALLS = [
   { id: 'streynpattern', de: 'Streyn Muster', en: 'Streyn pattern', css: `${logoUri('rgba(255,255,255,0.05)', false)} 0 0 / 74px 74px, radial-gradient(70% 60% at 20% 10%, color-mix(in srgb, var(--accent) 40%, transparent) 0%, transparent 70%), radial-gradient(70% 60% at 90% 100%, #ff5ca855 0%, transparent 70%), #0b0b10` },
   { id: 'streyncorner', de: 'Streyn Ecke', en: 'Streyn corner', css: `${logoUri('rgba(255,255,255,0.08)')} right -12vmin bottom -14vmin / 70vmin no-repeat, linear-gradient(135deg, color-mix(in srgb, var(--accent) 34%, #0a0a0f) 0%, #0a0a0f 65%)` }
 ];
+// animated backgrounds (Standard and Liquid Glass): the scenes live in live.js; `fb` is a still stand-in for the picker
+// and for devices without WebGL
+const LIVE = [
+  { id: 'drift', de: 'Treiben', en: 'Drift', fb: 'radial-gradient(60% 70% at 25% 35%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%), radial-gradient(55% 65% at 78% 65%, color-mix(in srgb, var(--accent) 30%, #7b5cff), transparent 70%), #08080c' },
+  { id: 'borealis', de: 'Nordlicht', en: 'Borealis', fb: 'radial-gradient(80% 35% at 45% 62%, #1fe39a55, transparent 70%), radial-gradient(70% 30% at 65% 48%, #7b52ff44, transparent 70%), linear-gradient(0deg, #02040a, #050b16)' },
+  { id: 'tide', de: 'Gezeiten', en: 'Tide', fb: 'linear-gradient(175deg, #02040a 0%, #04101f 45%, #0a2a45 70%, #0d4a55 100%)' },
+  { id: 'bloom', de: 'Blüte', en: 'Bloom', fb: 'radial-gradient(30% 40% at 50% 50%, #ff8aa055, transparent 70%), radial-gradient(45% 60% at 50% 50%, #a86bff33, transparent 72%), #0a060a' },
+  { id: 'silk', de: 'Seide', en: 'Silk', fb: 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, #050507), color-mix(in srgb, var(--accent) 36%, #050507) 50%, color-mix(in srgb, var(--accent) 10%, #050507))' },
+  { id: 'lagoon', de: 'Lagune', en: 'Lagoon', fb: 'radial-gradient(70% 60% at 50% 40%, #0f5a6044, transparent 70%), linear-gradient(0deg, #021012, #04181c)' },
+  { id: 'dusk', de: 'Dämmerung', en: 'Dusk', fb: 'radial-gradient(40% 35% at 50% 85%, #c0603399, transparent 70%), linear-gradient(0deg, #3a1610, #1d0812 45%, #07060f)' },
+  { id: 'orbit', de: 'Umlauf', en: 'Orbit', fb: 'radial-gradient(22% 30% at 30% 55%, color-mix(in srgb, var(--accent) 50%, transparent), transparent 70%), radial-gradient(18% 26% at 70% 42%, color-mix(in srgb, var(--accent) 30%, #ff5ca8), transparent 70%), #07070b' },
+  { id: 'prism', de: 'Prisma', en: 'Prism', fb: 'linear-gradient(120deg, #060608 20%, #ff5c7a22 35%, #ffd25c22 45%, #5cffb022 55%, #5c8dff22 65%, #060608 80%)' },
+  { id: 'nebula', de: 'Sternennebel', en: 'Nebula', fb: 'radial-gradient(55% 50% at 40% 45%, #5a249655, transparent 70%), radial-gradient(45% 45% at 68% 60%, #1a52aa44, transparent 70%), #030308' }
+];
+const LIVE_THEMES = ['default', 'glass'];
+/** The animated background shown now, or '' (only Standard and Liquid Glass have them). */
+const liveNow = () => (LIVE_THEMES.includes(curTheme()) && LIVE.some((x) => x.id === prefs.wallLive) ? prefs.wallLive : '');
+let liveMod = null, liveFail = false;
 function wallBg(id = prefs.wall) {
   if (id === 'custom') {
     let d = '';
@@ -93,7 +111,23 @@ function wallBg(id = prefs.wall) {
 }
 function applyWall() {
   const root = document.documentElement;
-  const bg = gPure() ? '' : wallBg();
+  const live = liveNow();
+  if (live && !liveFail) {
+    root.classList.add('has-wall');
+    document.getElementById('wall')?.remove();
+    root.style.setProperty('--wall-op', String(prefs.wallOp ?? 0.7));
+    import('./live.js').then((m) => {
+      liveMod = m;
+      if (liveNow() !== live) return;
+      if (m.start(live, { speed: prefs.liveSpeed ?? 1 })) return liveCover();
+      // no WebGL here: the still stand-in of the scene instead
+      liveFail = true;
+      applyWall();
+    });
+    return;
+  }
+  liveMod?.stop();
+  const bg = gPure() ? '' : live ? LIVE.find((x) => x.id === live).fb : wallBg();
   root.classList.toggle('has-wall', !!bg);
   let el = document.getElementById('wall');
   if (!bg) return el?.remove();
@@ -104,7 +138,7 @@ function applyWall() {
     el.appendChild(document.createElement('i'));
     document.body.prepend(el);
   }
-  const key = prefs.wall + ':' + bg.length;
+  const key = (live || prefs.wall) + ':' + bg.length;
   if (el.dataset.k !== key) {
     el.dataset.k = key;
     el.firstChild.style.background = bg;
@@ -483,6 +517,7 @@ function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   document.querySelectorAll('.std-only').forEach((x) => (x.hidden = !roundTheme()));
   document.querySelectorAll('.mc-only').forEach((x) => (x.hidden = curTheme() !== 'mc'));
+  wallRefresh();
   chillSync();
   vizSync();
   miniVizSync();
@@ -835,6 +870,11 @@ function snowSync() {
 /** The snow pauses while the chill room or the big player covers the screen. Called after either opens or closes. */
 function snowCover() {
   snowMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
+  liveCover();
+}
+/** The animated background rests while the chill room or the big player covers the screen. */
+function liveCover() {
+  liveMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
 }
 snowSync();
 
@@ -8888,7 +8928,7 @@ function prngShow(inp) {
   const r = inp.parentElement.querySelector('[data-prefreset]');
   if (r) r.hidden = Number(inp.value) === Number(inp.dataset.d);
 }
-const PREF_FMT = { round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { liveSpeed: (v) => Number(v).toFixed(2).replace(/0$/, '') + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -8913,6 +8953,7 @@ function prefChanged(k) {
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
+  if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
@@ -8968,10 +9009,37 @@ function wallPicker() {
     `<button type="button" class="wall-t ${cur === id ? 'on' : ''}" data-wall="${id}" title="${esc(label)}"><i style="${esc(style)}">${inner}</i><span>${esc(label)}</span></button>`;
   return `<div class="wall-grid">${tile('', t('wallNone'), '', icon('close'))}${tile('custom', t('wallOwn'), own ? `background:center/cover no-repeat url("${own}")` : '', own ? `<em class="wall-edit" data-wallpick title="${t('wallPick')}">${icon('upload')}</em>` : icon('upload'))}${WALLS.map((w) => tile(w.id, w[getLang()] || w.en, `background:${w.css.replace(/min\(46vmin, 420px\)|70vmin/g, '62%').replace(/-12vmin|-14vmin/g, '-14%')}`)).join('')}</div>`;
 }
+/** Picture or animated (Standard and Liquid Glass only). */
+const wallKind = () => `<div class="seg">${['still', 'live'].map((k) => `<button type="button" data-wallkind="${k}" class="${(liveNow() ? 'live' : 'still') === k ? 'on' : ''}">${t('wallKind_' + k)}</button>`).join('')}</div>`;
+function livePicker() {
+  const cur = liveNow();
+  const tile = (w) =>
+    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${esc(w[getLang()] || w.en)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}"></i><span>${esc(w[getLang()] || w.en)}</span></button>`;
+  return `<div class="wall-grid live-grid">${LIVE.map(tile).join('')}</div>`;
+}
+/** The pickers' tiles get real still frames of the scenes, in the current colours, once live.js is here. */
+function liveThumbs() {
+  if (!document.querySelector('[data-live-thumb]')) return;
+  import('./live.js').then((m) => {
+    liveMod = m;
+    const th = m.thumbs();
+    document.querySelectorAll('[data-live-thumb]').forEach((el) => {
+      const u = th[el.dataset.liveThumb];
+      if (u) el.style.background = `center / cover no-repeat url("${u}")`;
+    });
+  });
+}
 function wallRefresh() {
-  document.querySelectorAll('.wall-grid').forEach((g) => (g.outerHTML = wallPicker()));
-  const o = $('.wall-only');
-  if (o) o.hidden = !prefs.wall;
+  const live = !!liveNow();
+  document.querySelectorAll('.wall-grid:not(.live-grid)').forEach((g) => (g.outerHTML = wallPicker()));
+  document.querySelectorAll('.live-grid').forEach((g) => (g.outerHTML = livePicker()));
+  document.querySelectorAll('[data-wallkind]').forEach((b) => b.classList.toggle('on', (b.dataset.wallkind === 'live') === live));
+  document.querySelectorAll('.wall-kind').forEach((x) => (x.hidden = !LIVE_THEMES.includes(curTheme())));
+  document.querySelectorAll('.wall-still').forEach((x) => (x.hidden = live));
+  document.querySelectorAll('.wall-anim').forEach((x) => (x.hidden = !live));
+  document.querySelectorAll('.wall-only').forEach((x) => (x.hidden = !prefs.wall && !live));
+  document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = live));
+  liveThumbs();
 }
 /** A picture of one's own: made smaller (at most 2560 px) and kept on this device. */
 function wallChoose() {
@@ -9017,6 +9085,23 @@ document.addEventListener('click', (e) => {
     e.stopPropagation();
     return wallChoose();
   }
+  const k = e.target.closest('[data-wallkind]');
+  if (k) {
+    const on = k.dataset.wallkind === 'live';
+    if (on === !!liveNow()) return;
+    if (on) prefs.wallLive = LIVE.some((x) => x.id === prefs.wallLiveLast) ? prefs.wallLiveLast : LIVE[0].id;
+    else (prefs.wallLiveLast = prefs.wallLive), (prefs.wallLive = '');
+    savePrefs();
+    applyWall();
+    return wallRefresh();
+  }
+  const lv = e.target.closest('[data-wall-live]');
+  if (lv) {
+    prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
+    savePrefs();
+    applyWall();
+    return wallRefresh();
+  }
   const b = e.target.closest('[data-wall]');
   if (!b) return;
   const id = b.dataset.wall;
@@ -9047,8 +9132,10 @@ async function renderSettings() {
         setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
         setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: 'dynamisch dynamic cover farbe color hintergrund background automatisch auto' })) +
       setGroup(t('sg_bg'),
-        setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' }) +
-        `<div class="wall-only gx" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
+        `<div class="wall-kind" ${LIVE_THEMES.includes(curTheme()) ? '' : 'hidden'}>${setRow(t('wallKind'), wallKind(), { hint: t('wallKindHint'), keys: 'hintergrund background animiert animated bewegt live bewegung motion wallpaper' })}</div>` +
+        `<div class="wall-still" ${liveNow() ? 'hidden' : ''}>${setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' })}</div>` +
+        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt drift borealis nordlicht tide gezeiten bloom blüte silk seide lagoon lagune dusk dämmerung orbit umlauf prism prisma nebula sternennebel', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
+        `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
@@ -9121,6 +9208,7 @@ async function renderSettings() {
   ].join('');
   const q = $('#setq')?.value || '';
   s.innerHTML = `<div class="set-cards">${cards}<p class="muted empty set-none" hidden>${t('noSettings')}</p><p class="set-legal"><a href="${IMPRESSUM_URL}" target="_blank" rel="noopener" data-ext>Impressum</a></p></div>`;
+  liveThumbs();
   if (offline.ok()) redrawOffline();
   $('#setnav').innerHTML = [...s.querySelectorAll('.set-card')].map((c) => `<button data-setjump="${c.id}">${esc(c.querySelector('h3 span').textContent)}</button>`).join('');
   filterSettings(q);
