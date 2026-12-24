@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
+import { EffectComposer } from '../vendor/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/postprocessing/RenderPass.js';
+import { ShaderPass } from '../vendor/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from '../vendor/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../vendor/postprocessing/OutputPass.js';
 
 const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
 const easeOut = (t) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
@@ -73,62 +77,184 @@ function tube(a, b, r, mat) {
   return m;
 }
 
-export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  // pixel ratio adapts while running (see frame): starts sensible for the device, drops when frames get slow
+// surface detail from a painted canvas: its brightness is read as height → normal map, and as roughness
+function detailMaps(src, { strength = 2, rough = null, size = 1, repeat = null } = {}) {
+  const w = Math.max(16, Math.round(src.width * size)), h = Math.max(16, Math.round(src.height * size));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, hgt = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) hgt[i] = (px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11) / 255;
+  const nd = g.createImageData(w, h), n = nd.data, s = strength * size;
+  for (let y = 0; y < h; y++) {
+    const yu = ((y - 1 + h) % h) * w, yd = ((y + 1) % h) * w, yr = y * w;
+    for (let x = 0; x < w; x++) {
+      const xl = (x - 1 + w) % w, xr = (x + 1) % w;
+      const dx = (hgt[yr + xr] - hgt[yr + xl]) * s, dy = (hgt[yd + x] - hgt[yu + x]) * s, l = 1 / Math.hypot(dx, dy, 1), o = (yr + x) * 4;
+      n[o] = (-dx * l * 0.5 + 0.5) * 255; n[o + 1] = (dy * l * 0.5 + 0.5) * 255; n[o + 2] = (l * 0.5 + 0.5) * 255; n[o + 3] = 255;
+    }
+  }
+  const mk = (data) => {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(data, 0, 0);
+    const t = new THREE.CanvasTexture(cv); t.anisotropy = 4;
+    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); }
+    return t;
+  };
+  const out = { normalMap: mk(nd) };
+  if (rough) {
+    // [r0, r1]: dark (low) parts get r1, bright parts r0
+    const rd = g.createImageData(w, h), r = rd.data;
+    for (let i = 0; i < w * h; i++) { const v = (rough[1] + (rough[0] - rough[1]) * hgt[i]) * 255; r[i * 4] = r[i * 4 + 1] = r[i * 4 + 2] = v; r[i * 4 + 3] = 255; }
+    out.roughnessMap = mk(rd);
+  }
+  return out;
+}
+
+// direction map for anisotropic highlights: radial (record grooves) or straight (brushed metal)
+function anisoMap(radial, S = 256) {
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d'), d = g.createImageData(S, S), p = d.data;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let dx = 1, dy = 0;
+    if (radial) { dx = x - S / 2 + 0.5; dy = S / 2 - y - 0.5; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; }
+    // the paper label of a record has no grooves: no streak there
+    const lab = radial && Math.hypot(x - S / 2, y - S / 2) < S * 0.168;
+    const o = (y * S + x) * 4; p[o] = (dx * 0.5 + 0.5) * 255; p[o + 1] = (dy * 0.5 + 0.5) * 255; p[o + 2] = lab ? 0 : 255; p[o + 3] = 255;
+  }
+  g.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;
+  return t;
+}
+
+// record surface: R = clearcoat, G = roughness. Glossy grooves, a matte paper label.
+function vinylSurface(S = 256) {
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgb(255,82,0)'; g.fillRect(0, 0, S, S);
+  g.fillStyle = 'rgb(0,200,0)'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.167, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;
+  return t;
+}
+
+// quality tier: 0 phones / weak or software GPUs, 1 mid, 2 strong desktops. ?q=0|1|2 forces one.
+function qualityTier(renderer, touch) {
+  const forced = new URLSearchParams(location.search).get('q');
+  if (forced !== null && /^[012]$/.test(forced)) return +forced;
+  let gpu = '';
+  try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; } catch {}
+  if (/swiftshader|llvmpipe|software|mali-4|adreno \(tm\) [1-5]\d\d\b/i.test(gpu)) return 0;
+  const mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
+  if (touch) return mem <= 4 || cores <= 4 ? 0 : 1;
+  return mem <= 4 || cores <= 4 || /intel.*(hd|uhd) graphics [2-6]\d\d\b/i.test(gpu) ? 1 : 2;
+}
+
+// light moods by local time. Colours are linear-ish multipliers; lamps: how bright the room's own lights are.
+const MOODS = {
+  day: { exposure: 0.95, key: 0xfff0dc, keyI: 3.4, keyPos: [-7, 13, 10], hemiSky: 0xbfd4f2, hemiGround: 0x6b4c33, hemiI: 1.15, env: 0.75, lamps: 0.12, fog: 0x2a231d, sky0: 0x6f9fd8, sky1: 0xbfd8f2, moon: 0, city: 0.05, rain: 0.25, bloom: 0.22 },
+  evening: { exposure: 1.05, key: 0xff9a52, keyI: 2.6, keyPos: [-15, 6, 9], hemiSky: 0x8a6a8a, hemiGround: 0x3a2418, hemiI: 0.6, env: 0.5, lamps: 0.85, fog: 0x1c120e, sky0: 0x3a2350, sky1: 0xf09050, moon: 0.25, city: 0.6, rain: 0.5, bloom: 0.38 },
+  night: { exposure: 1.1, key: 0x9fb2ff, keyI: 0.55, keyPos: [-5, 10, 6], hemiSky: 0x283250, hemiGround: 0x1e140d, hemiI: 0.45, env: 0.4, lamps: 1, fog: 0x0c0a0d, sky0: 0x02030a, sky1: 0x0b1028, moon: 1, city: 1, rain: 1, bloom: 0.45 }
+};
+const moodFor = (h) => (h >= 7 && h < 17 ? 'day' : h >= 17 && h < 21 ? 'evening' : 'night');
+
+export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
   const touch = matchMedia('(pointer: coarse)').matches;
-  // sharp on phones too: up to 2x on high-density screens, never below 1.25x there (or 1x on plain screens)
-  const maxDpr = Math.min(devicePixelRatio || 1, 2), minDpr = Math.min(maxDpr, (devicePixelRatio || 1) >= 2 ? 1.25 : 1);
+  const tier = qualityTier(renderer, touch);
+  const webgl2 = renderer.capabilities.isWebGL2;
+  // pixel ratio adapts while running (see pace): starts at the tier's cap, drops when frames get slow
+  const dprCap = [1.25, 1.6, 2][tier];
+  const maxDpr = Math.min(devicePixelRatio || 1, dprCap), minDpr = Math.min(maxDpr, (devicePixelRatio || 1) >= 2 ? 1 : 0.85);
+  // pixel budget per tier: big screens never render more than this many pixels
+  const pixCap = [1.3e6, 2.4e6, 3.8e6][tier];
   let dpr = maxDpr;
   renderer.setPixelRatio(dpr);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.92;
+  renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = tier ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  const det = tier ? 1 : 0.5; // resolution of the generated detail maps
 
   const scene = new THREE.Scene();
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.26;
+  const moodName = () => { const f = new URLSearchParams(location.search).get('mood'); return MOODS[f] ? f : moodFor(new Date().getHours()); };
+  let moodKey = moodName();
+  // live mood values, eased towards the target mood when the hour changes
+  const mood = {}; const moodTo = MOODS[moodKey];
+  const COLS = ['key', 'hemiSky', 'hemiGround', 'fog', 'sky0', 'sky1'];
+  for (const k in moodTo) mood[k] = COLS.includes(k) ? new THREE.Color(moodTo[k]) : Array.isArray(moodTo[k]) ? moodTo[k].slice() : moodTo[k];
+  scene.fog = new THREE.FogExp2(mood.fog.getHex(), 0.0065);
+  scene.background = mood.fog.clone();
+
+  // environment light for reflections: a small room with a window and warm lamps, baked once per mood
+  let envTex = null;
+  function bakeEnv() {
+    const s = new THREE.Scene(), geos = [], mats = [];
+    const add = (geo, col, k, pos, rot) => { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(k), side: THREE.BackSide }); const o = new THREE.Mesh(geo, m); o.position.set(...pos); if (rot) o.rotation.set(...rot); s.add(o); geos.push(geo); mats.push(m); };
+    add(new THREE.BoxGeometry(30, 14, 26), 0x3a2c22, 0.35 + mood.hemiI * 0.25, [0, 5, 0]);
+    const pane = (w, h) => new THREE.PlaneGeometry(w, h);
+    add(pane(9, 6), mood.sky1.getHex(), 1.2 + (1 - mood.lamps) * 5, [1, 6, -12.9], [0, 0, 0]);
+    add(pane(6, 4), mood.key.getHex(), mood.keyI * 1.4, [-14.9, 6, 4], [0, Math.PI / 2, 0]);
+    add(pane(2.2, 2.2), 0xffb070, 6 * mood.lamps + 0.4, [-12, 6, -6], [0, Math.PI / 3, 0]);
+    add(pane(2.2, 2.2), 0xffb070, 5 * mood.lamps + 0.4, [12, 4, -6], [0, -Math.PI / 3, 0]);
+    add(pane(10, 6), 0xfff1e0, 0.5 + mood.hemiI * 0.4, [0, 11.9, 0], [Math.PI / 2, 0, 0]);
+    add(pane(30, 26), 0x4a3020, 0.25, [0, -1.9, 0], [-Math.PI / 2, 0, 0]);
+    const rt = pmrem.fromScene(s, 0.035);
+    geos.forEach((g) => g.dispose()); mats.forEach((m) => m.dispose());
+    envTex?.dispose(); envTex = rt.texture;
+    scene.environment = envTex;
+  }
+  bakeEnv();
+  scene.environmentIntensity = mood.env;
 
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xe4e6ec, roughness: 0.12, metalness: 1 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xe4e6ec, roughness: 0.14, metalness: 1 });
   const satinBlack = new THREE.MeshStandardMaterial({ color: 0x101115, roughness: 0.45, metalness: 0.4 });
   const V2 = (x, y) => new THREE.Vector2(x, y);
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
   const accentCol = new THREE.Color(accent);
 
-  // ── lights
-  // soft cool moonlight; the warm light comes from lamps and candles in the room
-  const key = new THREE.DirectionalLight(0xb9c6ff, 1.05);
-  key.position.set(-4, 9, 5);
+  // ── lights: sun or moon through a window off to the left, sky fill, a warm pool of light on the deck
+  const key = new THREE.DirectionalLight(mood.key, mood.keyI);
+  key.position.set(...mood.keyPos).multiplyScalar(2.4);
   key.castShadow = true;
-  key.shadow.mapSize.set(touch ? 1024 : 1536, touch ? 1024 : 1536);
-  key.shadow.camera.left = -18; key.shadow.camera.right = 18; key.shadow.camera.top = 14; key.shadow.camera.bottom = -14; key.shadow.camera.far = 60;
-  key.shadow.radius = 6; key.shadow.bias = -0.0004;
+  const ks = [1024, 2048, 2048][tier];
+  key.shadow.mapSize.set(ks, ks);
+  key.shadow.camera.left = -26; key.shadow.camera.right = 28; key.shadow.camera.top = 18; key.shadow.camera.bottom = -16; key.shadow.camera.far = 90;
+  key.shadow.bias = -0.0003; key.shadow.normalBias = 0.03;
   scene.add(key);
-  const rim = new THREE.PointLight(accentCol, 30, 20, 1.6);
-  rim.position.set(-3.5, 2.2, -4);
+  const hemi = new THREE.HemisphereLight(mood.hemiSky, mood.hemiGround, mood.hemiI);
+  scene.add(hemi);
+  // the record player's own light: a warm spot from above, soft edged, with its own sharper shadow
+  const deckSpot = new THREE.SpotLight(0xffc48a, 170, 30, 0.36, 0.8, 2);
+  deckSpot.position.set(1.8, 11, 4.2); deckSpot.target.position.set(0.6, -0.2, 0);
+  deckSpot.castShadow = tier > 0;
+  deckSpot.shadow.mapSize.set(1024, 1024); deckSpot.shadow.bias = -0.0002; deckSpot.shadow.normalBias = 0.02; deckSpot.shadow.camera.near = 4; deckSpot.shadow.camera.far = 18;
+  scene.add(deckSpot, deckSpot.target);
+  // accent glow on the wall behind the deck: follows the lows of the music
+  const rim = new THREE.PointLight(accentCol, 10, 18, 2);
+  rim.position.set(-3.2, 3.4, -1.8);
   scene.add(rim);
 
   const root = new THREE.Group();
   scene.add(root);
 
   // ── plinth
-  const wood = new THREE.MeshPhysicalMaterial({ color: 0x14151b, roughness: 0.38, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.25 });
+  // walnut veneer under a satin lacquer (grain maps are set once the wood textures exist, below)
+  const wood = new THREE.MeshPhysicalMaterial({ color: 0x8a5a3c, roughness: 0.5, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.18 });
   const plinth = new THREE.Mesh(new RoundedBoxGeometry(6.6, 0.55, 4.9, 6, 0.16), wood);
   plinth.position.set(0.5, -0.36, -0.05);
   plinth.receiveShadow = true; plinth.castShadow = true;
   root.add(plinth);
-  const plate = new THREE.Mesh(new RoundedBoxGeometry(6.3, 0.04, 4.6, 4, 0.1), new THREE.MeshStandardMaterial({ color: 0x1c1e26, roughness: 0.55, metalness: 0.6 }));
+  // top plate: black anodised aluminium, brushed (anisotropic highlight)
+  const brushed = anisoMap(false, 64);
+  const plate = new THREE.Mesh(new RoundedBoxGeometry(6.3, 0.04, 4.6, 4, 0.1), new THREE.MeshPhysicalMaterial({ color: 0x1d1f25, roughness: 0.36, metalness: 0.9, anisotropy: 0.75, anisotropyMap: brushed }));
   plate.position.set(0.5, -0.07, -0.05);
   plate.receiveShadow = true;
   root.add(plate);
 
   // ── platter + vinyl
-  const metal = new THREE.MeshStandardMaterial({ color: 0xb9bcc6, roughness: 0.28, metalness: 1 });
+  const metal = new THREE.MeshPhysicalMaterial({ color: 0xc4c7cf, roughness: 0.26, metalness: 1, anisotropy: 0.6, anisotropyMap: brushed });
   const platter = new THREE.Group();
   root.add(platter);
   const platterBody = new THREE.Mesh(new THREE.CylinderGeometry(1.84, 1.84, 0.13, 128), metal);
@@ -146,7 +272,9 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const mat = new THREE.Mesh(new THREE.CylinderGeometry(1.74, 1.74, 0.012, 128), new THREE.MeshStandardMaterial({ color: 0x15161d, roughness: 0.95, metalness: 0 }));
   mat.position.y = 0.071; mat.receiveShadow = true;
   platter.add(mat);
-  const vinylMat = new THREE.MeshPhysicalMaterial({ map: vinylTexture(accentCol, false), roughness: 0.42, metalness: 0.05, clearcoat: 0.55, clearcoatRoughness: 0.22 });
+  // the grooves catch the light as a radial streak: anisotropy along the radius, a glossy coat on top
+  const vSurf = vinylSurface();
+  const vinylMat = new THREE.MeshPhysicalMaterial({ map: vinylTexture(accentCol, false), roughness: 1, roughnessMap: vSurf, metalness: 0, clearcoat: 0.6, clearcoatMap: vSurf, clearcoatRoughness: 0.12, anisotropy: 0.9, anisotropyMap: anisoMap(true, tier ? 256 : 128) });
   const vinylSide = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.3 });
   const vinylMatB = vinylMat.clone();
   const vinyl = new THREE.Mesh(new THREE.CylinderGeometry(1.72, 1.72, 0.03, 160), [vinylSide, vinylMat, vinylMatB]);
@@ -183,12 +311,14 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     return t;
   }
   const rnd = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+  // woven fabric texture, used as a normal map for cushions, chair, rugs
+  const weaveN = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, 64, 64); for (let y = 0; y < 64; y += 4) for (let x = 0; x < 64; x += 4) { g.fillStyle = ((x + y) / 4) % 2 ? '#b0b0b0' : '#505050'; g.fillRect(x, y, 4, 2); g.fillStyle = ((x + y) / 4) % 2 ? '#606060' : '#a0a0a0'; g.fillRect(x, y + 2, 4, 2); } return detailMaps(c, { strength: 3, repeat: [10, 10] }).normalMap; })();
   const planks = canvasTex(1024, 1024, (g, w, h) => {
     for (let y = 0; y < h; y += 128) {
       let x = -rnd() * 400;
       while (x < w) {
         const len = 300 + rnd() * 400, l = 16 + rnd() * 8;
-        g.fillStyle = `hsl(22, 30%, ${l * 0.78}%)`; g.fillRect(x, y, len, 126);
+        g.fillStyle = `hsl(${24 + rnd() * 6}, ${34 + rnd() * 8}%, ${l * 1.25}%)`; g.fillRect(x, y, len, 126);
         for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(0,0,0,${0.05 + rnd() * 0.08})`; g.beginPath(); const yy = y + rnd() * 126; g.moveTo(x, yy); g.bezierCurveTo(x + len * 0.3, yy + rnd() * 8 - 4, x + len * 0.7, yy + rnd() * 8 - 4, x + len, yy); g.stroke(); }
         g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(x + len - 2, y, 2, 126);
         x += len;
@@ -196,33 +326,36 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, y + 126, w, 2);
     }
   }, [5, 5]);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ map: planks, roughness: 0.62, metalness: 0 }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ map: planks, roughness: 1, metalness: 0, ...detailMaps(planks.image, { strength: 5, rough: [0.48, 0.85], size: det * 0.5, repeat: [5, 5] }), normalScale: V2(0.6, 0.6) }));
   floor.rotation.x = -Math.PI / 2; floor.position.y = FLOOR; floor.receiveShadow = true;
   root.add(floor);
+  // lime plaster: warm, slightly cloudy, with a soft trowel texture
   const wallTex = canvasTex(512, 512, (g, w, h) => {
-    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#08090f'); gr.addColorStop(1, '#100f17');
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    for (let x = 0; x < w; x += 8) { g.fillStyle = 'rgba(255,236,210,.014)'; g.fillRect(x, 0, 1, h); }
-    for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * 0.02})`; g.fillRect(rnd() * w, rnd() * h, 1, 1); }
-  });
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(80, 30), new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95 }));
+    g.fillStyle = '#7d6a5c'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) { const r = 20 + rnd() * 90, x = rnd() * w, y = rnd() * h, gr = g.createRadialGradient(x, y, 0, x, y, r); const c = rnd() < 0.5 ? '255,240,220' : '40,28,20'; gr.addColorStop(0, `rgba(${c},${0.03 + rnd() * 0.04})`); gr.addColorStop(1, `rgba(${c},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+    for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${rnd() * 0.05})`; g.fillRect(rnd() * w, rnd() * h, 1.5, 1.5); }
+  }, [6, 2.4]);
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(80, 30), new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.92, ...detailMaps(wallTex.image, { strength: 3, size: det, repeat: [6, 2.4] }), normalScale: V2(0.5, 0.5) }));
   wall.position.set(0, FLOOR + 15, WALL); wall.receiveShadow = true;
   root.add(wall);
 
   // sideboard
   const oak = canvasTex(1024, 256, (g, w, h) => {
-    g.fillStyle = '#3a2a1e'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#5e4030'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 160; i++) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '20,12,6' : '90,64,40'},${0.1 + rnd() * 0.2})`; g.lineWidth = 1 + rnd() * 2; g.beginPath(); const y = rnd() * h; g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y + rnd() * 20 - 10, w * 0.7, y + rnd() * 20 - 10, w, y + rnd() * 10 - 5); g.stroke(); }
   });
-  const oakMat = new THREE.MeshStandardMaterial({ map: oak, roughness: 0.55 });
+  const oakN = detailMaps(oak.image, { strength: 4, rough: [0.42, 0.7], size: det });
+  const oakMat = new THREE.MeshStandardMaterial({ map: oak, roughness: 1, ...oakN, normalScale: V2(0.5, 0.5) });
+  Object.assign(wood, { map: oak, normalMap: oakN.normalMap, normalScale: V2(0.35, 0.35) });
   const board = new THREE.Mesh(new RoundedBoxGeometry(24, 0.35, 6.2, 4, 0.08), oakMat);
   board.position.set(0.5, TOP - 0.175, -0.9); board.castShadow = board.receiveShadow = true;
   root.add(board);
-  const body = new THREE.Mesh(new THREE.BoxGeometry(23.4, 4.6, 5.8), new THREE.MeshStandardMaterial({ color: 0x14151c, roughness: 0.7 }));
+  const body = new THREE.Mesh(new THREE.BoxGeometry(23.4, 4.6, 5.8), new THREE.MeshStandardMaterial({ color: 0x24180f, roughness: 0.7 }));
   body.position.set(0.5, TOP - 0.35 - 2.3, -0.95); body.castShadow = body.receiveShadow = true;
   root.add(body);
+  const doorMat = new THREE.MeshPhysicalMaterial({ map: oak, color: 0x9a6a4a, roughness: 1, roughnessMap: oakN.roughnessMap, normalMap: oakN.normalMap, normalScale: V2(0.4, 0.4), clearcoat: 0.35, clearcoatRoughness: 0.3 });
   for (const x of [-7.3, 0.5, 8.3]) {
-    const door = new THREE.Mesh(new RoundedBoxGeometry(7.6, 4.3, 0.08, 2, 0.03), new THREE.MeshStandardMaterial({ color: 0x1a1c25, roughness: 0.55, metalness: 0.1 }));
+    const door = new THREE.Mesh(new RoundedBoxGeometry(7.6, 4.3, 0.08, 2, 0.03), doorMat);
     door.position.set(x, TOP - 0.35 - 2.3, 1.97); root.add(door);
     const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0xc9a46a, roughness: 0.3, metalness: 1 }));
     knob.position.set(x + 3.2, TOP - 1.6, 2.06); root.add(knob);
@@ -460,7 +593,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   // closed lathe profile: thick rim, inner wall and a real bottom, so it reads as a mug from every angle
   const prof = [[0, 0], [0.34, 0], [0.37, 0.02], [0.385, 0.06], [0.42, 0.9], [0.423, 0.935], [0.412, 0.955], [0.395, 0.95], [0.38, 0.92], [0.355, 0.14], [0.33, 0.11], [0, 0.11]].map(([x, y]) => new THREE.Vector2(x, y));
   const cupM = new THREE.Mesh(new THREE.LatheGeometry(prof, 56), ceramic); cupM.castShadow = true; cupM.receiveShadow = true; mug.add(cupM);
-  const coffee = new THREE.Mesh(new THREE.CircleGeometry(0.372, 40), new THREE.MeshStandardMaterial({ color: 0x2a1609, roughness: 0.1 })); coffee.rotation.x = -Math.PI / 2; coffee.position.y = 0.8; mug.add(coffee);
+  const coffee = new THREE.Mesh(new THREE.CircleGeometry(0.372, 40), new THREE.MeshStandardMaterial({ color: 0x2a1609, roughness: 0.3 })); coffee.rotation.x = -Math.PI / 2; coffee.position.y = 0.8; mug.add(coffee);
   // the handle: a vertical C on the side, both ends sitting in the wall
   const handle = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.055, 14, 32, Math.PI), ceramic); handle.position.set(0.4, 0.5, 0); handle.rotation.z = -Math.PI / 2; handle.castShadow = true; mug.add(handle);
   // steam: soft round wisps that rise and fade (no flat panels)
@@ -506,7 +639,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   rug.rotation.x = -Math.PI / 2; rug.position.set(2, FLOOR + 0.02, 8); rug.receiveShadow = true; root.add(rug);
 
   // dust floating in the light
-  const DUST = 260, dustPos = new Float32Array(DUST * 3), dustSeed = [];
+  const DUST = [110, 200, 260][tier], dustPos = new Float32Array(DUST * 3), dustSeed = [];
   for (let i = 0; i < DUST; i++) { dustSeed.push([-14 + rnd() * 30, FLOOR + rnd() * 16, -3 + rnd() * 10, rnd() * 6]); }
   const dustGeo = new THREE.BufferGeometry(); dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
   // soft round flecks instead of square pixels
@@ -541,9 +674,9 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   // window with a rainy night outside: city lights, a moon, drops running down the glass
   const WX = 1.2, WY = 5.6, WW = 6.4, WH = 4.6;
   const winMat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 } },
+    uniforms: { time: { value: 0 }, sky0: { value: mood.sky0.clone() }, sky1: { value: mood.sky1.clone() }, moonK: { value: mood.moon }, cityK: { value: mood.city }, rainK: { value: mood.rain } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec2 vUv; uniform float time;
+    fragmentShader: `varying vec2 vUv; uniform float time; uniform vec3 sky0; uniform vec3 sky1; uniform float moonK; uniform float cityK; uniform float rainK;
       float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       void main(){
         vec2 uv = vUv; vec2 a = vec2(${(WW / WH).toFixed(3)}, 1.0);
@@ -551,26 +684,30 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
         vec2 g = uv * vec2(26.0, 9.0); vec2 id = floor(g); float sp = 0.25 + h(id) * 0.5;
         vec2 f = fract(g) - 0.5; float drop = (1.0 - smoothstep(0.0, 0.09, length(vec2(f.x * 1.6, (fract(uv.y * 9.0 + time * sp * 0.6 + h(id)) - 0.5)))));
         float trail = 0.0;
+        drop *= rainK;
         vec2 bend = vec2(f.x, 0.0) * (drop * 0.06 + trail * 0.01);
         vec2 p = uv + bend;
         // sky
-        vec3 c = mix(vec3(0.006, 0.008, 0.022), vec3(0.022, 0.028, 0.065), p.y);
+        vec3 c = mix(sky1, sky0, smoothstep(0.1, 1.0, p.y));
+        // soft clouds drifting by
+        float cl = h(floor(p * vec2(5.0, 9.0) + vec2(time * 0.02, 0.0))) * smoothstep(0.35, 0.9, p.y);
+        c = mix(c, mix(sky1, vec3(1.0), 0.5) * (0.4 + 0.6 * (1.0 - moonK)), cl * 0.12);
         // moon behind thin clouds
         vec2 mp = (p - vec2(0.76, 0.78)) * a; float md = length(mp);
-        c += vec3(0.85, 0.88, 1.0) * (1.0 - smoothstep(0.068, 0.075, md)) * 0.9 + vec3(0.25, 0.3, 0.5) * exp(-md * 9.0) * 0.5;
+        c += (vec3(0.85, 0.88, 1.0) * (1.0 - smoothstep(0.068, 0.075, md)) * 0.9 + vec3(0.25, 0.3, 0.5) * exp(-md * 9.0) * 0.5) * moonK;
         // far city: blurred lights
         for (int i = 0; i < 26; i++) { float fi = float(i); vec2 lp = vec2(h(vec2(fi, 1.0)), 0.08 + h(vec2(fi, 2.0)) * 0.28);
           float r = 0.012 + h(vec2(fi, 3.0)) * 0.03; vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(0.55, 0.7, 1.0), step(0.7, h(vec2(fi, 4.0))));
-          c += lc * (1.0 - smoothstep(r * 0.2, r, length((p - lp) * a))) * (0.35 + 0.25 * sin(time * (0.3 + h(vec2(fi, 5.0))) + fi)); }
+          c += cityK * lc * (1.0 - smoothstep(r * 0.2, r, length((p - lp) * a))) * (0.35 + 0.25 * sin(time * (0.3 + h(vec2(fi, 5.0))) + fi)); }
         // near rooftops with a few lit windows
         float roof = 0.1 + 0.12 * step(0.5, h(vec2(floor(p.x * 7.0), 9.0))) + 0.05 * h(vec2(floor(p.x * 13.0), 4.0));
-        if (p.y < roof) { c = vec3(0.008, 0.009, 0.016); vec2 wq = floor(p * vec2(60.0, 40.0)); c += vec3(1.0, 0.7, 0.35) * step(0.93, h(wq)) * 0.35; }
+        if (p.y < roof) { c = mix(vec3(0.008, 0.009, 0.016), sky1 * 0.45, 1.0 - cityK); vec2 wq = floor(p * vec2(60.0, 40.0)); c += vec3(1.0, 0.7, 0.35) * step(0.93, h(wq)) * 0.35 * cityK; }
         // rain streaks outside
         float st = step(0.985, h(vec2(floor(p.x * 140.0), 1.0))) * smoothstep(0.0, 0.3, fract(p.y * 2.0 + time * 1.8 + h(vec2(floor(p.x * 140.0), 2.0))));
-        c += vec3(0.25, 0.3, 0.42) * st * 0.08;
+        c += vec3(0.25, 0.3, 0.42) * st * 0.08 * rainK;
         c += vec3(0.6, 0.7, 0.9) * (drop * 0.12 + trail * 0.03);
         // a bit of fog on the glass towards the bottom
-        c = mix(c, vec3(0.05, 0.06, 0.1), (1.0 - smoothstep(0.0, 0.35, uv.y)) * 0.5);
+        c = mix(c, sky1 * 0.4 + vec3(0.03, 0.035, 0.05), (1.0 - smoothstep(0.0, 0.35, uv.y)) * 0.5);
         gl_FragColor = vec4(c * 1.25, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -711,7 +848,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
 
   // an armchair with a blanket and a cushion, turned towards the music
   const chair = new THREE.Group(); chair.position.set(-15.6, FLOOR, 4.2); chair.rotation.y = 0.75; root.add(chair);
-  const velvet = new THREE.MeshStandardMaterial({ color: 0x5c2f25, roughness: 0.92 });
+  const velvet = new THREE.MeshPhysicalMaterial({ color: 0x5c2f25, roughness: 0.9, sheen: 1, sheenRoughness: 0.45, sheenColor: new THREE.Color(0xd8907a), normalMap: weaveN, normalScale: V2(0.25, 0.25) });
   const cpart = (w, h, d, x, y, z, r = 0.18, rx = 0) => { const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 4, r), velvet); m.position.set(x, y, z); m.rotation.x = rx; m.castShadow = m.receiveShadow = true; chair.add(m); return m; };
   cpart(3.4, 1.1, 3.1, 0, 1.15, 0); cpart(2.7, 0.5, 2.6, 0, 1.92, 0.2, 0.2); cpart(3.4, 2.6, 0.7, 0, 2.6, -1.2, 0.25, -0.12);
   cpart(0.62, 1.7, 3.1, -1.55, 2.0, 0, 0.22); cpart(0.62, 1.7, 3.1, 1.55, 2.0, 0, 0.22);
@@ -764,7 +901,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const rug2 = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), new THREE.MeshStandardMaterial({ map: rug2Tex, roughness: 1 })); rug2.rotation.set(-Math.PI / 2, 0, 0.75); rug2.position.set(-15.2, FLOOR + 0.015, 4.6); rug2.receiveShadow = true; root.add(rug2);
 
   // ════ more cozy, modern things for the big room ════
-  const fabric = (c, r = 0.95) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const fabric = (c, r = 0.95) => tier ? new THREE.MeshPhysicalMaterial({ color: c, roughness: r, sheen: 0.7, sheenRoughness: 0.6, sheenColor: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.35), normalMap: weaveN, normalScale: V2(0.3, 0.3) }) : new THREE.MeshStandardMaterial({ color: c, roughness: r, normalMap: weaveN, normalScale: V2(0.3, 0.3) });
   // low oval coffee table on the rug: dried pampas in a vase, magazines, a candle and a record from the queue
   const ctable = new THREE.Group(); ctable.position.set(2.6, FLOOR, 9.8); ctable.rotation.y = 0.08; root.add(ctable); ctable.name = 'coffee';
   const topGeo = new THREE.CylinderGeometry(1, 1, 0.22, 64); topGeo.scale(2.7, 1, 1.55);
@@ -905,15 +1042,113 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
 
   function cozyFrame(t, eS) {
     drawClock();
-    pendants.forEach((p, i) => { p.material.opacity = 0.32 + Math.sin(t * 0.7 + i) * 0.03; });
+    pendants.forEach((p, i) => { p.material.opacity = (0.32 + Math.sin(t * 0.7 + i) * 0.03) * lampF; });
     winMat.uniforms.time.value = t;
     let fl = 0;
     flames.forEach((f, i) => { const k = 0.85 + Math.sin(t * 9 + f.s) * 0.06 + Math.sin(t * 23 + f.s * 2) * 0.04 + Math.sin(t * 2.3 + f.s) * 0.05; f.fl.scale.set(0.16 * (2 - k), 0.34 * k, 1); f.fl.material.rotation = Math.sin(t * 3 + f.s) * 0.08; f.halo.material.opacity = 0.28 + k * 0.1; if (i < 3) fl += k; });
-    candleLight.intensity = 6.2 * (fl / 3) + Math.sin(t * 17) * 0.25;
+    candleLight.intensity = (6.2 * (fl / 3) + Math.sin(t * 17) * 0.25) * (0.5 + 0.5 * lampF);
     for (let i = 0; i < NB; i++) { const [s, sp] = bulbSeed[i]; const b = 0.55 + 0.45 * Math.pow(0.5 + 0.5 * Math.sin(t * sp + s), 2) + eS * 0.25; bulbCol[i * 3] = fairyCol.r * b; bulbCol[i * 3 + 1] = fairyCol.g * b; bulbCol[i * 3 + 2] = fairyCol.b * b; }
     bulbGeo.attributes.color.needsUpdate = true;
     polaroids.forEach((p) => { p.g.rotation.z = p.z + Math.sin(t * 0.6 + p.s) * 0.025; });
     swaying.forEach((p) => { p.g.rotation.z = Math.sin(t * 0.4 + p.s) * 0.02; p.g.rotation.x = Math.sin(t * 0.31 + p.s) * 0.015; });
+  }
+
+  // ── mood: sun, sky, lamps and the window follow the local time
+  let lampF = 1;
+  const lampBase = [[lamp, 'intensity'], [tableLight, 'intensity'], [neonGlow, 'intensity'], [lampShade.material, 'emissiveIntensity'], [tlShade.material, 'emissiveIntensity'], [tlGlow.material, 'opacity']].map(([o, k]) => [o, k, o[k]]);
+  const globes = []; root.traverse((o) => { if (o.isMesh && o.geometry.type === 'SphereGeometry' && o.material.emissiveIntensity > 1) globes.push(o.material); });
+  function applyMood() {
+    lampF = 0.15 + 0.85 * mood.lamps;
+    renderer.toneMappingExposure = mood.exposure;
+    key.color.copy(mood.key); key.intensity = mood.keyI; key.position.set(...mood.keyPos).multiplyScalar(2.4);
+    hemi.color.copy(mood.hemiSky); hemi.groundColor.copy(mood.hemiGround); hemi.intensity = mood.hemiI;
+    scene.environmentIntensity = mood.env;
+    scene.fog.color.copy(mood.fog); scene.background.copy(mood.fog);
+    const u = winMat.uniforms; u.sky0.value.copy(mood.sky0); u.sky1.value.copy(mood.sky1); u.moonK.value = mood.moon; u.cityK.value = mood.city; u.rainK.value = mood.rain;
+    lampBase.forEach(([o, k, b]) => { o[k] = b * lampF; });
+    globes.forEach((m) => { m.emissiveIntensity = 1.1 * lampF; });
+    // the light shaft from the window is strongest by day
+    beam.material.color.copy(mood.sky1).lerp(mood.key, 0.5); beam.material.opacity = 0.035 + (1 - mood.lamps) * 0.07;
+    deckSpot.intensity = 170 * (0.5 + 0.5 * mood.lamps);
+  }
+  applyMood();
+  let moodCheck = 0, moodFrom = null, moodT0 = 0;
+  const snap = () => { const o = {}; for (const k in mood) o[k] = mood[k].isColor ? mood[k].clone() : Array.isArray(mood[k]) ? mood[k].slice() : mood[k]; return o; };
+  function moodTick(t) {
+    if (t - moodCheck > 30) { moodCheck = t; const k = moodName(); if (k !== moodKey) { moodKey = k; moodFrom = snap(); moodT0 = t; } }
+    if (!moodFrom) return;
+    const e = sine((t - moodT0) / 10), to = MOODS[moodKey];
+    for (const k in to) {
+      if (mood[k].isColor) mood[k].copy(moodFrom[k]).lerp(_mc.set(to[k]), e);
+      else if (Array.isArray(to[k])) to[k].forEach((v, i) => { mood[k][i] = lerp(moodFrom[k][i], v, e); });
+      else mood[k] = lerp(moodFrom[k], to[k], e);
+    }
+    applyMood();
+    // reflections are baked again once the new light has settled
+    if (e >= 1) { moodFrom = null; bakeEnv(); }
+  }
+  const _mc = new THREE.Color();
+
+  // ── now playing: a small walnut-framed display on the sideboard, next to the deck
+  const NPW = tier ? 1024 : 640, NPH = Math.round(NPW * 0.5625);
+  const npC = document.createElement('canvas'); npC.width = NPW; npC.height = NPH;
+  const npTex = new THREE.CanvasTexture(npC); npTex.colorSpace = THREE.SRGBColorSpace; npTex.anisotropy = 8;
+  const np = { title: '', artist: '', img: null, url: '', pos: 0, dur: 0, sec: -1 };
+  const npLabel = (labels && labels.nowPlaying) || 'Now playing';
+  const mmss = (v) => { v = Math.max(0, Math.floor(v || 0)); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; };
+  function fitText(g, txt, maxW, lines) {
+    const words = String(txt || '').split(/\s+/).filter(Boolean), out = [];
+    let line = '';
+    for (const w of words) {
+      const tryL = line ? line + ' ' + w : w;
+      if (g.measureText(tryL).width <= maxW || !line) line = tryL; else { out.push(line); line = w; }
+    }
+    if (line) out.push(line);
+    if (out.length > lines) { out.length = lines; out[lines - 1] += '…'; }
+    return out.map((l) => { if (g.measureText(l).width <= maxW) return l; while (l.length > 1 && g.measureText(l + '…').width > maxW) l = l.slice(0, -1); return l.replace(/…?$/, '…'); });
+  }
+  function drawNp() {
+    const g = npC.getContext('2d'), w = NPW, h = NPH, u = w / 1024;
+    const bg = g.createLinearGradient(0, 0, w, h); bg.addColorStop(0, '#1d1713'); bg.addColorStop(1, '#0c0a08');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    const cs = h - 96 * u, cx = 48 * u, cy = 48 * u;
+    g.save(); g.beginPath(); g.roundRect(cx, cy, cs, cs, 20 * u); g.clip();
+    if (np.img) g.drawImage(np.img, cx, cy, cs, cs);
+    else { const ag = g.createLinearGradient(cx, cy, cx + cs, cy + cs); ag.addColorStop(0, accentCol.getStyle()); ag.addColorStop(1, '#14110e'); g.fillStyle = ag; g.fillRect(cx, cy, cs, cs); }
+    g.restore();
+    const x0 = cx + cs + 48 * u, tw = w - x0 - 52 * u;
+    g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    g.fillStyle = accentCol.getStyle(); g.font = `700 ${Math.round(26 * u)}px "Inter", sans-serif`;
+    if ('letterSpacing' in g) g.letterSpacing = `${Math.round(4 * u)}px`;
+    g.fillText(npLabel.toUpperCase(), x0, cy + 30 * u);
+    if ('letterSpacing' in g) g.letterSpacing = '0px';
+    g.fillStyle = '#fbf3ea'; g.font = `800 ${Math.round(62 * u)}px "Inter", sans-serif`;
+    const tl = fitText(g, np.title, tw, 2);
+    tl.forEach((l, i) => g.fillText(l, x0, cy + 112 * u + i * 72 * u));
+    g.fillStyle = 'rgba(251,243,234,.66)'; g.font = `500 ${Math.round(38 * u)}px "Inter", sans-serif`;
+    g.fillText(fitText(g, np.artist, tw, 1)[0] || '', x0, cy + 112 * u + tl.length * 72 * u + 8 * u);
+    // progress of the song
+    const by = h - 110 * u, k = np.dur > 0 ? Math.min(1, np.pos / np.dur) : 0;
+    g.fillStyle = 'rgba(255,255,255,.13)'; g.beginPath(); g.roundRect(x0, by, tw, 8 * u, 4 * u); g.fill();
+    g.fillStyle = accentCol.getStyle(); g.beginPath(); g.roundRect(x0, by, Math.max(8 * u, tw * k), 8 * u, 4 * u); g.fill();
+    g.fillStyle = 'rgba(251,243,234,.55)'; g.font = `500 ${Math.round(24 * u)}px "Inter", sans-serif`;
+    if (np.dur > 0) { g.fillText(mmss(np.pos), x0, by + 46 * u); g.textAlign = 'right'; g.fillText(mmss(np.dur), x0 + tw, by + 46 * u); }
+    npTex.needsUpdate = true;
+  }
+  const npG = new THREE.Group(); npG.position.set(4.78, TOP, 1.62); npG.rotation.y = -0.38; root.add(npG); npG.name = 'nowPlaying';
+  const npFoot = new THREE.Mesh(new RoundedBoxGeometry(1.74, 0.1, 0.5, 2, 0.03), oakMat); npFoot.position.set(0, 0.05, 0); npFoot.castShadow = npFoot.receiveShadow = true; npG.add(npFoot);
+  const npTilt = new THREE.Group(); npTilt.position.set(0, 0.1, -0.06); npTilt.rotation.x = -0.2; npG.add(npTilt);
+  const npFrame = new THREE.Mesh(new RoundedBoxGeometry(1.76, 1.04, 0.08, 3, 0.03), new THREE.MeshPhysicalMaterial({ map: oak, color: 0x9a6a4a, roughness: 0.5, normalMap: oakN.normalMap, normalScale: V2(0.3, 0.3), clearcoat: 0.5, clearcoatRoughness: 0.25 }));
+  npFrame.position.y = 0.52; npFrame.castShadow = true; npTilt.add(npFrame);
+  const npScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 0.912), new THREE.MeshStandardMaterial({ map: npTex, emissive: 0xffffff, emissiveMap: npTex, emissiveIntensity: 0.75, roughness: 0.22, metalness: 0 }));
+  npScreen.position.set(0, 0.52, 0.042); npTilt.add(npScreen);
+  drawNp();
+  function setNpImage(url) {
+    if (!url || url === np.url) return;
+    np.url = url;
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { if (np.url === url && !disposed) { np.img = im; drawNp(); } };
+    im.src = url;
   }
 
   // ── tonearm: S-shaped chrome arm on a gimbal, height ring, anti-skate dial, cue lever, rest with clip
@@ -924,7 +1159,9 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   const L = Math.hypot(toT.x, toT.z);
   const PLAY_Y = Math.atan2(toT.x, toT.z);
   const REST_Y = PLAY_Y + 0.62;
-  const INNER_Y = PLAY_Y - 0.3;
+  // yaw where the stylus sits at radius r: the run-out groove near the label for the song's end
+  const tipR = (y) => Math.hypot(PIVOT.x + Math.sin(y) * L, PIVOT.z + Math.cos(y) * L);
+  let INNER_Y = PLAY_Y; while (tipR(INNER_Y) > 0.66 && INNER_Y > PLAY_Y - 1.2) INNER_Y -= 0.002;
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1d1f25, roughness: 0.32, metalness: 0.9 });
   const turn = (pts, m, segs = 48) => { const g = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([a, b]) => V2(a, b)), segs), m); g.castShadow = true; return g; };
   // base: bezel, height (VTA) ring with ridges, lock
@@ -1080,12 +1317,16 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   }
 
   // ── layout / camera
-  let wide = true, W = 1, H = 1, mx = 0, my = 0, tx = 0, ty = 0, scrollT = 0;
+  let wide = true, W = 1, H = 1, mx = 0, my = 0, tx = 0, ty = 0, scrollT = 0, postFx = null;
   function resize() {
     // layout size, not the rendered one: a scale() animation on the way in must not shrink the drawing buffer
     const r = canvas.getBoundingClientRect();
     W = Math.max(1, canvas.offsetWidth || r.width); H = Math.max(1, canvas.offsetHeight || r.height);
+    // never more pixels than the tier's budget, whatever the screen
+    const eff = Math.max(0.5, Math.min(dpr, Math.sqrt(pixCap / (W * H))));
+    renderer.setPixelRatio(eff);
     renderer.setSize(W, H, false);
+    if (postFx) { postFx.composer.setPixelRatio(eff); postFx.composer.setSize(W, H); postFx.rtOld.setSize(Math.round(W * eff), Math.round(H * eff)); }
     camera.aspect = W / H;
     wide = W / H > 1.15;
     if (wide && !center) camera.setViewOffset(W, H, -W * 0.2, 0, W, H); else camera.clearViewOffset();
@@ -1207,6 +1448,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     ring: { a: [-0.2, 0.75, 5.2, [0.2, 0, 0.8], 0.04, 30], b: [0.4, 0.6, 4.4, [0.6, 0, 0.6], -0.03, 30] },
     gimbal: { a: [-1.9, 0.35, 2.8, [2.2, 0.4, -1.4], 0.04, 30], b: [-1.3, 0.2, 2.2, [2.0, 0.35, -1.1], -0.03, 32] },
     shellCam: { a: [0.9, 0.12, 2.0, [1.25, 0.15, 0.95], 0.03, 32], b: [0.45, 0.06, 1.6, [1.25, 0.12, 0.85], -0.03, 34] },
+    nowCard: { a: [-0.5, 0.2, 4.4, [4.7, -0.05, 1.55], 0.02, 30], b: [-0.1, 0.12, 3.5, [4.7, -0.05, 1.55], -0.02, 30] },
     // the new corners of the room
     guitar: { a: [0.65, 0.05, 11, [-16.9, -2.2, -2.9], 0.03, 30], b: [0.15, 0.12, 8.5, [-16.9, -1.2, -2.9], -0.02, 30] },
     panels: { a: [0.4, -0.02, 10, [-19.2, 7.4, -4.4], -0.03, 30], b: [-0.2, 0.04, 8, [-18.8, 7.6, -4.4], 0.02, 30] },
@@ -1301,37 +1543,48 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   // ── shot transitions: simple and calm. The old and the new shot are drawn into two images and mixed.
   // [name, seconds, fits a beat, shader mode]
   const TRN = [['glide', 3.2, false, 0], ['cut', 0, true, 1], ['fade', 1.3, true, 2], ['black', 1.4, false, 3], ['drift', 1.6, false, 13], ['glide', 3.2, false, 0], ['fade', 1.3, true, 2]];
-  const compMat = new THREE.ShaderMaterial({
-    uniforms: { A: { value: null }, B: { value: null }, p: { value: 0 }, mode: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, warm: { value: new THREE.Color(0xffa860) } },
-    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: `varying vec2 vUv; uniform sampler2D A; uniform sampler2D B; uniform float p; uniform int mode; uniform vec2 res; uniform vec3 warm;
-      vec4 tA(vec2 u){ return texture2D(A, clamp(u, 0.0, 1.0)); }
-      vec4 tB(vec2 u){ return texture2D(B, clamp(u, 0.0, 1.0)); }
-      float lum(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+  // ── post: scene → (shot mix) → bloom → grade → tone mapping. All in linear half float.
+  const msaa = webgl2 && tier ? 4 : 0;
+  const rtOpts = { type: THREE.HalfFloatType, samples: msaa };
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, rtOpts));
+  composer.addPass(new RenderPass(scene, camera));
+  // the old shot, drawn first into rtOld, is mixed with the new one while a transition runs
+  const rtOld = new THREE.WebGLRenderTarget(1, 1, rtOpts);
+  const mixPass = new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, A: { value: null }, p: { value: 0 }, mode: { value: 2 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 vUv; uniform sampler2D tDiffuse; uniform sampler2D A; uniform float p; uniform int mode;
       void main(){
-        vec2 uv = vUv; float q = smoothstep(0.0, 1.0, p), bell = sin(p * 3.14159), asp = res.x / res.y;
-        vec4 a = tA(uv), b = tB(uv), c = mix(a, b, q);
+        vec2 uv = vUv; float q = smoothstep(0.0, 1.0, p);
+        vec4 a = texture2D(A, uv), b = texture2D(tDiffuse, uv), c = mix(a, b, q);
         if (mode == 3) c = p < 0.5 ? a * (1.0 - smoothstep(0.0, 0.5, p)) : b * smoothstep(0.5, 1.0, p);
-        else if (mode == 13) { vec2 d = uv - 0.5; c = mix(tA(0.5 + d / (1.0 + p * 0.06) + vec2(p * 0.015, 0.0)), tB(0.5 + d / (1.06 - q * 0.06)), q); }
+        else if (mode == 13) { vec2 d = uv - 0.5; c = mix(texture2D(A, clamp(0.5 + d / (1.0 + p * 0.06) + vec2(p * 0.015, 0.0), 0.0, 1.0)), texture2D(tDiffuse, clamp(0.5 + d / (1.06 - q * 0.06), 0.0, 1.0)), q); }
         gl_FragColor = c;
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-    depthTest: false, depthWrite: false
+      }`
   });
-  const compScene = new THREE.Scene(), compCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  compScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compMat));
-  let rtA = null, rtB = null;
-  const _sz = new THREE.Vector2();
-  function targets() {
-    renderer.getDrawingBufferSize(_sz);
-    // capped near 1080p whatever the pixel ratio: two multisampled half float targets at 4K would take far too much GPU memory
-    const k = Math.min(1, Math.sqrt((1920 * 1080) / Math.max(1, _sz.x * _sz.y)));
-    if (k < 1) _sz.set(Math.max(1, Math.round(_sz.x * k)), Math.max(1, Math.round(_sz.y * k)));
-    if (!rtA) { const o = { type: THREE.HalfFloatType, samples: 4 }; rtA = new THREE.WebGLRenderTarget(_sz.x, _sz.y, o); rtB = new THREE.WebGLRenderTarget(_sz.x, _sz.y, o); }
-    else if (rtA.width !== _sz.x || rtA.height !== _sz.y) { rtA.setSize(_sz.x, _sz.y); rtB.setSize(_sz.x, _sz.y); }
-    compMat.uniforms.res.value.copy(_sz);
-  }
+  mixPass.uniforms.A.value = rtOld.texture; // set after: ShaderPass clones its uniforms
+  mixPass.enabled = false;
+  composer.addPass(mixPass);
+  // bloom only on what is really bright: lamp shades, flames, fairy lights, the neon, the screen
+  const bloom = tier ? new UnrealBloomPass(new THREE.Vector2(256, 256), mood.bloom, 0.55, 0.92) : null;
+  if (bloom) composer.addPass(bloom);
+  // a soft vignette and a fine, moving film grain
+  const grade = new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, seed: { value: 0 }, vig: { value: 0.32 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 vUv; uniform sampler2D tDiffuse; uniform float seed; uniform float vig;
+      void main(){
+        vec4 c = texture2D(tDiffuse, vUv); vec2 d = vUv - 0.5;
+        c.rgb *= 1.0 - vig * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+        float n = fract(sin(dot(vUv * 913.7 + seed, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        c.rgb *= 1.0 + n * 0.035;
+        gl_FragColor = c;
+      }`
+  });
+  composer.addPass(grade);
+  composer.addPass(new OutputPass());
+  postFx = { composer, rtOld };
+  resize();
   let trn = null, lastTrn = -1;
   const testTr = new URLSearchParams(location.search).get('tr');
   function pickTransition(onBeat) {
@@ -1374,6 +1627,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   if (reduced) lastT = 10;
 
   let heard = -1, playOn = true, playK = 1, changing = false, spinNow = 0;
+  let armProg = 0, armFrom = 0, lastArmY = 0, inChange = false, parkK = 0, pausedFor = 0;
   // beats: found in the lows of the music, used for the tempo display and (if wanted) to cut on the beat
   let lowPrev = 0, fluxAvg = 0.02, lastBeat = -9, beatNow = false, barNow = false, bpm = 0, popK = 0, lowLvl = 0.3;
   // a small beat tracker: onsets in the lows give the tempo, then the beats are predicted ahead
@@ -1431,8 +1685,10 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       // Steadily slow → a bit less resolution (never below minDpr); smooth again → back up to full sharpness.
       ft += (d - ft) * 0.03;
       if (now > paceHold) {
-        if (ft > 27 && dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); renderer.setPixelRatio(dpr); resize(); paceHold = now + 2500; ft = 16.7; }
-        else if (ft < 18.5 && dpr < maxDpr) { dpr = Math.min(maxDpr, dpr + 0.15); renderer.setPixelRatio(dpr); resize(); paceHold = now + 2500; }
+        if (ft > 27 && dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); resize(); paceHold = now + 2500; ft = 16.7; }
+        // already at the lowest resolution and still slow: bloom goes, it is the most expensive extra
+        else if (ft > 30 && bloom?.enabled) { bloom.enabled = false; paceHold = now + 2500; ft = 16.7; }
+        else if (ft < 18.5 && dpr < maxDpr) { dpr = Math.min(maxDpr, dpr + 0.15); resize(); paceHold = now + 2500; }
       }
     }
     lastFrame = now;
@@ -1440,7 +1696,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
   }
   function frame(ts) {
     dropHeld();
-    if (fixed === null && !pace(ts || performance.now())) { raf = visible ? requestAnimationFrame(frame) : 0; return; }
+    if (fixed === null && !pace(ts || performance.now())) { schedule(); return; }
     const t = fixed !== null ? +fixed : clock.getElapsedTime() - start;
     if (pending !== null && t >= T0) {
       const c = chg.length ? t - chg[chg.length - 1].s : Infinity;
@@ -1457,7 +1713,10 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     changing = false;
     let armY, up, spin, idx = manual && reduced ? tracks.length - 1 : 0, now3 = idx;
     let recP = REC_P, recQ = null, recVis = true, slP = SLOT_P, slQ = SLOT_Q, slTex = 0;
-    const playY = (since) => PLAY_Y + (INNER_Y - PLAY_Y) * 0.1 * Math.min(1, Math.max(0, since / 20));
+    const dt = Math.min(0.05, Math.max(0, t - lastT)); lastT = t;
+    // with the real song position the arm travels across the record like on a real deck
+    const hasProg = np.dur > 0;
+    const playY = (since) => hasProg ? PLAY_Y + (INNER_Y - PLAY_Y) * armProg : PLAY_Y + (INNER_Y - PLAY_Y) * 0.1 * Math.min(1, Math.max(0, since / 20));
     if (t < T0 || reduced || !tracks.length) {
       const swing = sine((t - T_SWING[0]) / (T_SWING[1] - T_SWING[0]));
       const drop = sine((t - T_DROP[0]) / (T_DROP[1] - T_DROP[0]));
@@ -1469,11 +1728,12 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       // next sleeve out, record out of it and onto the platter, needle down
       const { r, prev, next } = cyc(t);
       const ph = (a, b) => sine((r - a) / (b - a));
-      const lastPlay = playY(C);
       if (r < CH) {
         changing = true;
+        // the arm leaves from wherever it was; the next song starts at the outer edge
+        if (!inChange) { inChange = true; armFrom = hasProg ? lastArmY : playY(C); armProg = 0; }
         const raise = ph(0, 1.6), park = ph(1.6, 4.4), back = ph(19.6, 22), drop = ph(22, 23.8);
-        armY = r < 19.6 ? lerp(r < 1.6 ? playY(C) : lastPlay, REST_Y, park) : lerp(REST_Y, PLAY_Y, back);
+        armY = r < 19.6 ? lerp(armFrom, REST_Y, park) : lerp(REST_Y, PLAY_Y, back);
         up = r < 22 ? 0.18 * raise : 0.18 * (1 - drop);
         spin = r < 0.6 ? 1 : r < 4.2 ? 1 - ph(0.6, 4.2) : r < 22.6 ? 0 : 0;
         // sleeve A (current record) comes out of the crate
@@ -1498,6 +1758,7 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
         idx = r < 16.4 ? prev : next;
         now3 = prev;
       } else {
+        inChange = false;
         armY = playY(r - CH);
         up = 0;
         spin = r < 25.4 ? ph(22.4, 25.4) : 1;
@@ -1512,9 +1773,18 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     }
     if (sleeveMat.map !== coverTex[slTex]) { sleeveMat.map = coverTex[slTex]; sleeveMat.needsUpdate = true; }
     sleeve.position.copy(slP); sleeve.quaternion.copy(slQ);
+    if (!changing) armProg += ((hasProg ? Math.min(1, np.pos / np.dur) : 0) - armProg) * (1 - Math.exp(-dt * 2));
+    // paused: the cue lifts the arm and it swings back to its rest; on play it returns and lowers
+    const wantPark = !playOn && !changing && t > T_DROP[1] && !reduced;
+    pausedFor = wantPark ? pausedFor + dt : 0;
+    parkK = Math.min(1, Math.max(0, parkK + (pausedFor > 0.6 ? dt : -dt) / 2.4));
+    if (parkK > 0) {
+      const lift = sine(parkK / 0.25), swing = sine((parkK - 0.25) / 0.75);
+      armY = lerp(armY, REST_Y, swing); up = Math.max(up, 0.18 * lift);
+    }
+    lastArmY = armY;
     yaw.rotation.y = armY;
     pitch.rotation.x = -up + (up < 0.01 ? Math.sin(t * 9) * 0.0012 : 0);
-    const dt = Math.min(0.05, Math.max(0, t - lastT)); lastT = t;
     playK += ((playOn ? 1 : 0) - playK) * (1 - Math.exp(-dt * 1.6));
     spinNow = spin * (changing ? 1 : playK);
     angle += RPM * spinNow * dt;
@@ -1554,40 +1824,41 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
     }
     lastP = P;
     mx += (tx - mx) * 0.02; my += (ty - my) * 0.02;
-    rim.intensity = 30 + eS * 90;
+    rim.intensity = (8 + eS * 30) * (0.5 + 0.5 * mood.lamps);
+    // the LED strip under the sideboard breathes with the lows of the music
+    strip.material.color.copy(accentCol).multiplyScalar((0.3 + eS * 0.9) * lampF);
+    if (bloom) bloom.strength = mood.bloom + eS * 0.12;
+    grade.uniforms.seed.value = (t * 7.3) % 100;
+    moodTick(t);
     if (testTr !== null && testShot) trn = { m: TRN[+testTr][3], t0: t - (+new URLSearchParams(location.search).get('trp') || 0.5) * TRN[+testTr][1], d: TRN[+testTr][1], name: new URLSearchParams(location.search).get('from') || 'roomL', s: 0, e: 1 };
     // shadows: every frame while something big moves (record change, arm), otherwise every fourth
     renderer.shadowMap.needsUpdate = changing || up > 0.005 || ++shadowTick % 4 === 0;
     if (trn && t - trn.t0 < trn.d && t >= trn.t0) {
       // both shots keep moving while one turns into the other
-      targets();
-      aim(poseAt(trn.name, t, trn.s, trn.e)); renderer.setRenderTarget(rtA); renderer.render(scene, camera);
+      aim(poseAt(trn.name, t, trn.s, trn.e)); renderer.setRenderTarget(rtOld); renderer.render(scene, camera); renderer.setRenderTarget(null);
       renderer.shadowMap.needsUpdate = false;
-      aim(P); renderer.setRenderTarget(rtB); renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-      compMat.uniforms.A.value = rtA.texture; compMat.uniforms.B.value = rtB.texture;
-      compMat.uniforms.p.value = (t - trn.t0) / trn.d; compMat.uniforms.mode.value = trn.m;
-      renderer.render(compScene, compCam);
+      mixPass.enabled = true; mixPass.uniforms.p.value = (t - trn.t0) / trn.d; mixPass.uniforms.mode.value = trn.m;
     } else {
-      trn = null;
-      aim(P); renderer.render(scene, camera);
+      trn = null; mixPass.enabled = false;
     }
-    raf = visible ? requestAnimationFrame(frame) : 0;
+    aim(P); composer.render(rdt);
+    schedule();
   }
+  // frames run only while the room is on screen and the page is visible
+  const running = () => visible && !document.hidden && !disposed;
+  function schedule() { raf = running() ? requestAnimationFrame(frame) : 0; }
   const io = new IntersectionObserver(([e]) => {
     visible = e.isIntersecting;
-    if (visible && !raf) raf = requestAnimationFrame(frame);
+    if (running() && !raf) raf = requestAnimationFrame(frame);
   });
   io.observe(canvas);
-  raf = requestAnimationFrame(frame);
+  const onVis = () => { if (running() && !raf) { lastFrame = 0; raf = requestAnimationFrame(frame); } };
+  document.addEventListener('visibilitychange', onVis);
   let disposed = false;
+  raf = requestAnimationFrame(frame);
   const warm = () => {
     if (disposed) return;
-    try {
-      renderer.compile(scene, camera);
-      targets(); renderer.setRenderTarget(rtA); renderer.compile(scene, camera); renderer.setRenderTarget(null);
-      renderer.compile(compScene, compCam);
-    } catch {}
+    try { renderer.compile(scene, camera); } catch {}
   };
   // closed before the idle moment came: the warm-up must not touch the freed renderer
   const warmId = window.requestIdleCallback ? requestIdleCallback(warm, { timeout: 1500 }) : setTimeout(warm, 0);
@@ -1684,12 +1955,41 @@ export function createTurntable(canvas, { accent = '#4c8dff', reduced = false, t
       was.forEach(dropTex);
       deco.forEach(paintDeco);
     },
+    // the song shown on the display in the room
+    setSong({ title = '', artist = '', cover = '' } = {}) {
+      if (title === np.title && artist === np.artist && (!cover || cover === np.url)) return;
+      np.title = title; np.artist = artist;
+      if (cover && cover !== np.url) { np.img = null; setNpImage(cover); }
+      drawNp();
+    },
+    // playback position in seconds: the display's progress bar and the tonearm follow it
+    setProgress(pos, dur) {
+      np.pos = +pos || 0; np.dur = +dur || 0;
+      const sec = Math.floor(np.pos / (tier ? 1 : 2));
+      if (sec !== np.sec) { np.sec = sec; drawNp(); }
+    },
     dispose() {
       disposed = true;
       if (window.cancelIdleCallback && window.requestIdleCallback) cancelIdleCallback(warmId); else clearTimeout(warmId);
       cancelAnimationFrame(raf); raf = 0; visible = false; io.disconnect();
       removeEventListener('resize', resize); removeEventListener('pointermove', onMove); removeEventListener('scroll', onScroll);
-      rtA?.dispose(); rtB?.dispose();
+      document.removeEventListener('visibilitychange', onVis);
+      // free everything on the GPU: geometries, materials and every texture they use, plus the loose ones
+      const texSet = new Set([...coverTex, ...texs, ...decoTex, ...heldTex, plainVinyl, whiteTex, npTex, envTex]);
+      const freeMat = (m) => { if (!m) return; for (const k in m) { const v = m[k]; if (v && v.isTexture) texSet.add(v); } if (m.uniforms) for (const k in m.uniforms) { const v = m.uniforms[k].value; if (v && v.isTexture) texSet.add(v); } m.dispose(); };
+      scene.traverse((o) => {
+        o.geometry?.dispose();
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(freeMat);
+        if (o.isInstancedMesh) o.dispose();
+        if (o.shadow?.map) o.shadow.map.dispose();
+      });
+      [sleeveMat, sleeveBack, vinylMatB].forEach(freeMat);
+      texSet.forEach((t) => t?.dispose?.());
+      composer.passes.forEach((p) => p.dispose?.());
+      composer.dispose(); composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); rtOld.dispose();
+      pmrem.dispose();
+      scene.clear();
+      renderer.renderLists.dispose();
       renderer.dispose(); renderer.forceContextLoss();
     }
   };

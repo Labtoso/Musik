@@ -6154,6 +6154,7 @@ function chillShow(m) {
   // phone like Spotify: every artist on its own link, long lines run in a loop; desktop stays as it is
   if (matchMedia('(max-width: 899px)').matches && m.links) ar.innerHTML = m.links; else ar.textContent = m.artist;
   chill.el.querySelector('.ch-cover').innerHTML = m.src ? `<img src="${esc(m.src)}" alt="">` : '';
+  chill.room?.setSong?.({ title: m.title, artist: m.artist, cover: m.src });
   requestAnimationFrame(() => { spotMarquee(ti); spotMarquee(ar); });
 }
 addEventListener('resize', () => chill?.last && chillShow(chill.last));
@@ -6231,7 +6232,8 @@ async function openChill() {
     if (!chill || chill.el !== el) return;
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
     chill.meta = [chill.first];
-    chill.room = createTurntable(el.querySelector('canvas'), { accent, tracks: [{ cover: chill.first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+    chill.room = createTurntable(el.querySelector('canvas'), { accent, tracks: [{ cover: chill.first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') }, bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+    if (chill.last) chill.room.setSong?.({ title: chill.last.title, artist: chill.last.artist, cover: chill.last.src });
     chillMeta();
     el.classList.add('ready');
     // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
@@ -6241,6 +6243,7 @@ async function openChill() {
       if (!r) return;
       r.setAccent(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || accent);
       r.setPlaying?.(player.playing || player.buffering || chill.hold != null);
+      r.setProgress?.(player.position, player.duration || player.current?.duration || 0);
     }, 100);
   } catch (err) {
     console.warn('chill', err);
