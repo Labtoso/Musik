@@ -5674,7 +5674,8 @@ async function render() {
     clearTimeout(searchTimer);
     srDone('searching');
   }
-  if (state.route !== state.prevRoute) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
+  const fresh = state.route !== state.prevRoute;
+  if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   state.prevRoute = state.route;
   if (state.route !== 'wrapped') closeWrapped();
   try {
@@ -5695,6 +5696,8 @@ async function render() {
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
     main.innerHTML = html;
+    // a new page fades in (look.css), a page drawn again in place does not
+    main.classList.toggle('pg-in', fresh);
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
     warmSoon(200);

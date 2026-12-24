@@ -936,9 +936,9 @@ body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
   --surface2: rgba(255, 255, 255, 0.13);
   --line: rgba(255, 255, 255, 0.11);
   --muted: #b3b6c0;
-  --r-ctl: 12px;
-  --r-card: 20px;
-  --r-win: 28px;
+  --r-ctl: calc(12px * var(--rk, 1));
+  --r-card: calc(20px * var(--rk, 1));
+  --r-win: calc(28px * var(--rk, 1));
   --lg-fill: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.07));
   --lg-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.38), inset 0 -1px 0.5px rgba(255, 255, 255, 0.1), inset 1px 0 0.5px rgba(255, 255, 255, 0.07), inset -1px 0 0.5px rgba(255, 255, 255, 0.07);
   --lg-shadow: 0 22px 60px -22px rgba(0, 0, 0, 0.75), 0 2px 8px -2px rgba(0, 0, 0, 0.3);

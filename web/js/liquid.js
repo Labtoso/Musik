@@ -135,7 +135,8 @@ export function morphIn(el, anchor) {
   const m = el.getBoundingClientRect();
   const ox = Math.max(0, Math.min(m.width, a.x + a.w / 2 - m.left)), oy = Math.max(0, Math.min(m.height, a.y + a.h / 2 - m.top));
   el.style.transformOrigin = `${ox}px ${oy}px`;
-  const anim = el.animate([{ opacity: 0, transform: 'scale(0.55)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)' });
+  // one soft spring: it opens a touch past its size and settles, the fade is done before that
+  const anim = el.animate([{ opacity: 0, transform: 'scale(0.78)' }, { opacity: 1, offset: 0.3 }, { opacity: 1, transform: 'none' }], { duration: 440, easing: easing(SOFT) });
   anim.onfinish = () => (el.style.transformOrigin = '');
   requestAnimationFrame(() => lensSettle('lg-menu', 1.8, 360));
 }
@@ -145,7 +146,7 @@ export function morphOut(el, anchor) {
   el.style.pointerEvents = 'none';
   const a = rectOf(anchor), m = el.getBoundingClientRect();
   if (a) el.style.transformOrigin = `${Math.max(0, Math.min(m.width, a.x + a.w / 2 - m.left))}px ${Math.max(0, Math.min(m.height, a.y + a.h / 2 - m.top))}px`;
-  return el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.7)' }], { duration: 170, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }).finished.catch(() => {});
+  return el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.86)' }], { duration: 180, easing: 'cubic-bezier(0.4, 0, 0.8, 0.6)', fill: 'forwards' }).finished.catch(() => {});
 }
 
 // The tab bar stays full while scrolling, like in the standard theme (Sebastian 2026-11-17).
