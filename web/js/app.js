@@ -7576,6 +7576,7 @@ function myDeviceName() {
 function autoDeviceName() {
   const ua = navigator.userAgent;
   if (ECHO_SHOW) return 'Echo Show';
+  if (window.MusikAndroid?.isIOS) return window.MusikAndroid.model?.() || 'iPhone';
   if (window.MusikAndroid) {
     const m = ua.match(/Android [\d.]+; ([^;)]+?)(?: Build|\))/);
     return m && !/^K$/.test(m[1]) ? m[1].trim() : 'Android';
@@ -8700,6 +8701,8 @@ function appVersion() {
   if (window.musikDesktop?.version) return { kind: 'desktop', v: window.musikDesktop.version };
   return null;
 }
+/** Name of this app in the update list: the iPhone app speaks through the same bridge as the Android app. */
+const appLabel = (app) => t(app.kind !== 'android' ? 'updDesktop' : window.MusikAndroid?.isIOS ? 'updIos' : 'updAndroid');
 /** Newest version for this app: desktop, phone and server share the release number. */
 const appLatestOf = (u, app) => (app?.kind === 'desktop' && u?.desktop ? u.desktop : u?.latest);
 const vNewer = (a, b) => {
@@ -8738,10 +8741,10 @@ async function renderUpdates(force) {
   const appAvail = app && appLatest && vNewer(appLatest, app.v);
   // the app first, then the server: a new server can expect things an old app does not have yet
   if (appAvail && u.available && srvAction.includes('data-updserver')) srvAction = `<span class="muted small">${t('updAfterApp')}</span>`;
-  const both = appAvail && u.available && u.admin && u.how === 'self';
+  const both = appAvail && u.available && u.admin && u.how === 'self' && !window.MusikAndroid?.isIOS;
   box.innerHTML =
     (both ? `<div class="upd-row upd-all"><div><b>${t('updAll')}</b><span class="muted small">${t('updAllHint')}</span></div><button class="btn primary" data-updall>${t('updAllBtn')}</button></div>` : '') +
-    (app ? row(t(app.kind === 'android' ? 'updAndroid' : 'updDesktop'), app.v, appAvail, appAvail ? `<button class="btn ${both ? '' : 'primary'}" data-updapp>${t('updNow')}</button>` : '', appLatest) : '') +
+    (app ? row(appLabel(app), app.v, appAvail, appAvail ? `<button class="btn ${both ? '' : 'primary'}" data-updapp>${t('updNow')}</button>` : '', appLatest) : '') +
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
@@ -8853,7 +8856,7 @@ async function autoUpdateCheck() {
   try { gone = localStorage.getItem('musik.upddismiss') || ''; } catch {}
   if (gone === u.latest || $('.updbar')) return;
   const parts = [];
-  if (appOld) parts.push(t(app.kind === 'android' ? 'updAndroid' : 'updDesktop') + ' v' + esc(app.v));
+  if (appOld) parts.push(appLabel(app) + ' v' + esc(app.v));
   if (u.available) parts.push(t('updServer') + ' v' + esc(u.current));
   const srvBtn = u.available && u.admin && u.how === 'self';
   const btn = appOld
@@ -9066,7 +9069,7 @@ function pickUpload() {
 
 // ---------- login / connect ----------
 function clientName() {
-  if (window.MusikAndroid) return 'Android';
+  if (window.MusikAndroid) return window.MusikAndroid.isIOS ? 'iPhone' : 'Android';
   if (window.musikDesktop) return 'Desktop';
   return 'Browser';
 }
@@ -9960,6 +9963,9 @@ function buildShell() {
   const nav = (key, ic, label) => `<a href="#/${key}" data-nav="${key}">${icon(ic)}<span>${label}</span></a>`;
   const frameless = !!window.musikDesktop?.frameless;
   document.documentElement.classList.toggle('frameless', frameless);
+  // macOS: the system's own window buttons sit in the bar on the left, the app draws none
+  const macWin = frameless && !!window.musikDesktop?.mac;
+  document.documentElement.classList.toggle('macwin', macWin);
   // Linux app drawing without a graphics card: Liquid Glass leaves out what costs most there (style.css, html.nogpu)
   document.documentElement.classList.toggle('nogpu', window.musikDesktop?.gpu === false);
   $('#app').innerHTML = `
@@ -9967,7 +9973,7 @@ function buildShell() {
     <div class="tb-left"><button class="tb-more gonly" data-appmenu title="${t('gAppMenu')}">${icon('more')}</button><a class="tb-logo home-logo" href="#/home" title="${t('home')}" aria-label="${t('home')}"><span class="brandmark" aria-hidden="true"></span></a><button class="tb-btn" data-hist="-1" title="${t('back')}">${icon('back')}</button><button class="tb-btn fwd" data-hist="1" title="${t('forward')}">${icon('back')}</button></div>
     <div class="tb-mid"><a class="tb-home" href="#/home" title="${t('home')}">${icon('home')}</a><label class="tb-search">${icon('search')}<input id="tbq" type="search" placeholder="${t('tbSearch')}" autocomplete="off" spellcheck="false"><a class="tb-browse gonly" href="#/search" title="${t('gBrowse')}">${icon('browse')}</a></label></div>
     <div class="tb-right">${discordBtn('tb-discord')}<a class="tb-icon gonly" href="#/gnew" title="${t('gWhatsNew')}">${icon('bell')}</a><button class="tb-icon gonly" data-gpanel="friends" title="${t('gFriends')}">${icon('friends')}</button><button class="tb-avatar" data-profile title="${t('profile')}">${avatarInner()}</button>
-      ${frameless ? `<button class="tb-win" data-win="min" title="${t('minimize')}"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+      ${frameless && !macWin ? `<button class="tb-win" data-win="min" title="${t('minimize')}"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
       <button class="tb-win" data-win="max" title="${t('maximize')}"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
       <button class="tb-win close" data-win="close" title="${t('close')}"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>` : ''}</div>
   </div>`}

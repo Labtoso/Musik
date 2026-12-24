@@ -58,6 +58,7 @@ jobs:
           - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl, file: streyn-server-linux-x64 }
           - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: streyn-server-linux-arm64 }
           - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, file: streyn-server-windows-x64.exe }
+          - { name: macos-arm64, os: macos-15, target: aarch64-apple-darwin, file: streyn-server-macos-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -161,6 +162,8 @@ jobs:
         include:
           - { name: windows, os: windows-latest, bundle: none, out: Streyn.exe, srv: server-windows-x64, bin: streyn-server-windows-x64.exe, triple: x86_64-pc-windows-msvc, ext: .exe }
           - { name: linux, os: ubuntu-22.04, bundle: appimage, out: Streyn.AppImage, srv: server-linux-x64, bin: streyn-server-linux-x64, triple: x86_64-unknown-linux-gnu, ext: '' }
+          # Apple silicon (M1 and newer)
+          - { name: macos, os: macos-15, bundle: app, out: Streyn-macOS.dmg, srv: server-macos-arm64, bin: streyn-server-macos-arm64, triple: aarch64-apple-darwin, ext: '' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -245,6 +248,16 @@ jobs:
               cp setup/target/release/StreynSetup.exe "../${{ matrix.out }}"
             fi
             cp "../${{ matrix.out }}" "../$SETUP"
+          elif [ "${{ matrix.name }}" = macos ]; then
+            # Streyn.app, signed ad hoc (no Apple developer account): Apple silicon runs no unsigned code at all
+            npx tauri build --bundles app --config "$CFG"
+            APP=src-tauri/target/release/bundle/macos/Streyn.app
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            # the bundle for the in-app update, without macOS metadata files
+            COPYFILE_DISABLE=1 tar -czf ../Streyn-macOS.app.tar.gz -C "$(dirname "$APP")" Streyn.app
+            # the disk image to install: drag Streyn into Applications
+            mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+            hdiutil create -volname Streyn -srcfolder dmg -fs HFS+ -format UDZO -ov "../${{ matrix.out }}"
           else
             npx tauri build --bundles ${{ matrix.bundle }} --config "$CFG"
             f=$(find src-tauri/target/release/bundle/${{ matrix.bundle }} -maxdepth 1 -name "*.AppImage" | head -n1)
@@ -295,20 +308,69 @@ jobs:
           if (Test-Path (Join-Path $dir 'streyn-server.exe')) { throw 'server file still there' }
           if (Test-Path $dir) { Write-Host "::warning::install folder left: $((Get-ChildItem $dir).Name -join ', ')" }
           Write-Host 'Setup and uninstall OK'
+      # The app starts, finds the offline server next to it and keeps running (no crash on launch)
+      - name: Test app start
+        if: matrix.name == 'macos'
+        shell: bash
+        run: |
+          APP=desktop/src-tauri/target/release/bundle/macos/Streyn.app
+          test -x "$APP/Contents/MacOS/streyn-server"
+          file "$APP/Contents/MacOS/streyn" "$APP/Contents/MacOS/streyn-server" | tee /dev/stderr | grep -q arm64
+          "$APP/Contents/MacOS/streyn" & pid=$!
+          sleep 12
+          kill -0 "$pid" || { echo "::error::Streyn ended right after start"; exit 1; }
+          kill "$pid"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ matrix.name }}
           path: |
             ${{ matrix.out }}
+            Streyn-macOS.app.tar.gz
             streyn-desktop-*-windows-x64.exe
             streyn-desktop-server-*-windows-x64.exe
             streyn-setup-*-windows-x64.exe
           if-no-files-found: error
 
+  # iPhone and iPad: an unsigned .ipa to sideload (AltStore, SideStore, Sideloadly sign it with the user's Apple ID)
+  ios:
+    name: iPhone IPA
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Project
+        working-directory: ios
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        working-directory: ios
+        env:
+          V: ${{ needs.version.outputs.version }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          xcodebuild -project Streyn.xcodeproj -scheme Streyn -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION="$V" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee xcodebuild.log | grep -E '^(\*\*|error|warning: .*Streyn/)' || { tail -n 80 xcodebuild.log; exit 1; }
+          APP=build/Build/Products/Release-iphoneos/Streyn.app
+          test -f "$APP/connect.html" && test -f "$APP/loading.html"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx "$V"
+          mkdir -p Payload && cp -R "$APP" Payload/
+          COPYFILE_DISABLE=1 zip -qry ../Streyn.ipa Payload
+          ls -l ../Streyn.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios
+          path: Streyn.ipa
+          if-no-files-found: error
+
   release:
     name: Release
     if: needs.version.outputs.release == 'true'
-    needs: [version, server, android, desktop]
+    needs: [version, server, android, desktop, ios]
     runs-on: ubuntu-latest
     # creates the release, pushes site/version.json and starts the Pages workflow
     permissions:
@@ -390,8 +452,25 @@ jobs:
               echo "site/version.json already shows $CURV (newer than $V), left as it is"
               ok=1; break
             fi
-            printf '{"tag_name":"v%s","published_at":"%s"}\n' "$V" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > site/version.json
-            git add site/version.json
+            NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            printf '{"tag_name":"v%s","published_at":"%s"}\n' "$V" "$NOW" > site/version.json
+            # the source for AltStore and SideStore: they see the new iPhone app and install it themselves
+            jq -n --arg v "$V" --arg b "$GITHUB_RUN_NUMBER" --arg d "$NOW" --argjson size "$(stat -c%s out/Streyn.ipa)" \
+              --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/Streyn.ipa" '{
+                name: "Streyn", identifier: "de.labtoso.streyn.source", website: "https://musik.labtoso.de",
+                iconURL: "https://musik.labtoso.de/icon-512.png", subtitle: "Your own music server, on your iPhone.",
+                apps: [{
+                  name: "Streyn", bundleIdentifier: "de.labtoso.streyn", developerName: "LabtosoStudios",
+                  subtitle: "Your music, your server.", category: "entertainment", tintColor: "8C6CFF",
+                  iconURL: "https://musik.labtoso.de/icon-512.png",
+                  localizedDescription: "Streyn plays the music of your own Streyn server: your library, playlists, podcasts and more, in the background and on the lock screen.",
+                  versions: [{ version: $v, buildVersion: $b, date: $d, downloadURL: $url, size: $size, minOSVersion: "16.0",
+                    localizedDescription: ("Streyn " + $v + ": https://github.com/Labtoso/Musik/releases/tag/v" + $v) }],
+                  appPermissions: { entitlements: [], privacy: { NSLocalNetworkUsageDescription: "Streyn connects to your own Streyn server in your home network." } }
+                }],
+                news: []
+              }' > site/altstore.json
+            git add site/version.json site/altstore.json
             if git diff --cached --quiet; then ok=1; break; fi
             if git commit -qm "Download page: version $V" && git push -q origin main; then ok=1; break; fi
             sleep 5
