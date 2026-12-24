@@ -588,7 +588,9 @@ const glassPanes = (() => {
       // a convex rim like Apple's: the bend sits in a narrow band at the edge and pulls what lies under it in by a few
       // pixels, so the content stays recognisable (a stronger bend smeared covers across a whole capsule end)
       const bezel = Math.max(10, Math.min(22, Math.min(w, h) * 0.28));
-      lensFilter('lg-' + key, w, h, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, bezel, bezel * 1.6, 0.035);
+      const rr = getComputedStyle(el).borderTopLeftRadius;
+      const rad = rr.endsWith('%') ? (parseFloat(rr) / 100) * Math.min(w, h) : parseFloat(rr) || 0;
+      lensFilter('lg-' + key, w, h, rad, bezel, bezel * 1.6, 0.035);
     }
     // frost first, then the lens: the rim bends the softened colours, so the bend stays sharp instead of being blurred away
     el.style.backdropFilter = `blur(${frost}px) saturate(1.5) url(#lg-${key}) brightness(1.04)`;
@@ -1982,7 +1984,6 @@ document.addEventListener('click', (e) => {
 
 /** Home in Green opens like the original: no greeting, the profile picture (phone) and the filter chips All / Music / Podcasts. */
 function homeHead() {
-  if (curTheme() !== 'green') return homeHead();
   const f = state.homeFilter || 'all';
   const chip = (k, label) => `<button type="button" class="chip ${f === k ? 'on' : ''}" data-ghf="${k}">${label}</button>`;
   return `<div class="mhead ghome-head"><button class="avatar" data-profile title="${t('profile')}">${avatarInner()}</button><div class="ghchips">${chip('all', t('gAll'))}${chip('music', t('gMusic'))}<a class="chip" href="#/podcasts">${t('podcasts')}</a></div>${homeReloadBtn()}${discordBtn('m-only')}</div>`;
@@ -7315,7 +7316,7 @@ async function collectionMenu(anchor, ref) {
       { label: t('goAlbum'), icon: 'album', run: () => go(`#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist)}`) },
       artist && { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(artist)}`) },
       { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id))) },
-      { label: t('share'), icon: 'share', run: () => shareThing('album', { album, artist }, album) }
+      curTheme() === 'green' && { label: t('share'), icon: 'share', run: () => shareThing('album', { album, artist }, album) }
     ];
   } else if (kind === 'artist') {
     items = [
@@ -7619,7 +7620,7 @@ function parseColorIni(text) {
   const out = [];
   let cur = null;
   for (const raw of String(text).split(/\r?\n/)) {
-    const line = raw.replace(/[;#].*$/, '').trim();
+    const line = raw.replace(/;.*$/, '').replace(/^\s*#.*$/, '').trim();
     if (!line) continue;
     const sec = /^\[(.+)\]$/.exec(line);
     if (sec) { cur = { s: sec[1].trim().slice(0, 40), c: {} }; out.push(cur); continue; }
@@ -7673,7 +7674,7 @@ function saveSpice(patch) {
 }
 const spiceKey = (x) => (x.t || '') + '/' + x.s;
 function spiceCard(x, curKey) {
-  const c = x.c, col = (k, f) => '#' + (hexOk(c[k]) ? c[k] : c[f] || c.main);
+  const c = x.c, col = (k, f) => '#' + (hexOk(c[k]) ? c[k] : hexOk(c[f]) ? c[f] : hexOk(c.main) ? c.main : '121212');
   const k = spiceKey(x);
   return `<button type="button" class="spice-card ${k === curKey ? 'on' : ''}" data-spice-pick="${esc(k)}" style="--sp-main:${col('main')};--sp-side:${col('sidebar', 'main')};--sp-text:${col('text')};--sp-sub:${col('subtext', 'text')};--sp-btn:${col('button', 'text')};--sp-card:${col('card', 'main')}">
     <span class="spice-prev"><i class="sp-side"></i><i class="sp-main"><b></b><b></b><s></s></i></span><span class="spice-name"><b>${esc(x.s)}</b><small>${esc(x.t || t('spiceOwn'))}</small></span></button>`;
@@ -7724,7 +7725,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.id === 'spicesw') {
     const on = e.target.checked;
-    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l[0]; if (x) saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(l[0] || {}))}"]`)?.classList.add('on'); });
+    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
     saveSpice({ on });
     if (!on) document.querySelectorAll('.spice-card.on').forEach((n) => n.classList.remove('on'));
   }

@@ -246,9 +246,6 @@ addEventListener('click', (e) => {
 // over mixed content does not flicker. Runs after scrolling settles and after page changes, never per frame.
 const ADAPT = ['.bottomnav', '.navsearch', '.player', '.toast'];
 const imgLum = new Map();
-const cv = document.createElement('canvas');
-cv.width = cv.height = 4;
-const cx = cv.getContext('2d', { willReadFrequently: true });
 const lumOf = (r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 function parseRgb(s) {
   const m = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[,/ ]+([\d.]+%?))?/.exec(s || '');
@@ -262,7 +259,10 @@ function lumOfImg(img) {
   if (imgLum.has(key)) return imgLum.get(key);
   let l = null;
   try {
-    cx.clearRect(0, 0, 4, 4);
+    // a fresh canvas per picture: one picture from another server taints its canvas for good
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 4;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(img, 0, 0, 4, 4);
     const d = cx.getImageData(0, 0, 4, 4).data;
     let s = 0;
@@ -290,7 +290,7 @@ let adaptT = 0;
 function adapt() {
   adaptT = 0;
   if (!on()) return;
-  const bars = ADAPT.map((s) => document.querySelector(s)).filter((b) => b && b.offsetWidth && getComputedStyle(b).display !== 'none');
+  const bars = ADAPT.map((s) => document.querySelector(s)).filter((b) => b && b.offsetWidth && (!b.matches('.toast') || b.matches('.show')) && getComputedStyle(b).display !== 'none');
   const skip = [...bars, ...document.querySelectorAll('.menu, .modal-wrap, .devsheet-wrap, lg-glow')];
   for (const b of bars) {
     const r = b.getBoundingClientRect();
@@ -303,7 +303,7 @@ function adapt() {
     if (!ls.length) continue;
     const l = ls.reduce((a, v) => a + v, 0) / ls.length;
     const was = b.dataset.under;
-    const next = l > 0.6 ? 'light' : l < 0.45 ? 'dark' : was || 'dark';
+    const next = l > 0.6 ? 'light' : l < 0.45 ? 'dark' : was || (root.dataset.mode === 'light' ? 'light' : 'dark');
     if (next !== was) b.dataset.under = next;
   }
 }

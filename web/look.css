@@ -835,12 +835,12 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
   [data-theme='glass'] .bottomnav.noblob .navblob { opacity: 0; transition: none; }
 
   /* the mini player: a slim capsule (artwork, title, play, next) like Apple Music's, same width as tab bar + search */
-  [data-theme='glass'] .player { height: 58px; border-radius: 29px; padding: 0 8px 0 7px; margin-bottom: calc(88px + var(--safe-b)); }
+  [data-theme='glass'] .player { height: 58px; border-radius: calc(29px * var(--rk, 1)); padding: 0 8px 0 7px; margin-bottom: calc(88px + var(--safe-b)); }
   [data-theme='glass'] .player .np .cover.md, [data-theme='glass'] .player #np-cover .cover { width: 42px; height: 42px; border-radius: calc(10px * var(--rk, 1)); }
   [data-theme='glass'] .player .np > .like, [data-theme='glass'] .player .np > .devbtn { display: none; }
   [data-theme='glass'] .player .np-text .title { font-size: 14px; font-weight: 600; }
   [data-theme='glass'] .player .np-text .sub { font-size: 12.5px; }
-  [data-theme='glass'] #mini-progress { left: 26px; right: 26px; height: 2px; bottom: 3px; top: auto; border-radius: 2px; overflow: hidden; }
+  [data-theme='glass'] #mini-progress { left: 26px; right: 26px; height: 2px; bottom: 3px; top: auto; border-radius: calc(2px * var(--rk, 1)); overflow: hidden; }
 
   /* sheets float inset and their lower corners follow the curve of the screen (partial sheets of iOS 26) */
   [data-theme='glass'] .devsheet-wrap { padding: 0 8px calc(8px + var(--safe-b)); }
