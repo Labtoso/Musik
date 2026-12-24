@@ -69,7 +69,7 @@
   @keyframes uglow { 50% { opacity: .55; transform: scale(.94); } }
   @keyframes ubeat { 50% { transform: scale(.975); } }
   @keyframes udot { 50% { box-shadow: 0 0 0 5px rgba(255,255,255,.04); } }
-  @media (prefers-reduced-motion: reduce) { .upd, .upd-logo, .upd-ring::before, .upd li.on i { animation: none !important; } .upd.wait .upd-ring svg.r { animation: none; } .upd-ring .pr { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .upd, .upd-logo, .upd-ring::before, .upd li.on i { animation: none !important; } .upd.wait .upd-ring svg.r { animation: none; } .upd.wait .pr { opacity: 0; } .upd-ring .pr { transition: none; } }
 </style>
 </head>
 <body>
@@ -188,16 +188,19 @@
         fill(100);
         st.textContent = T.updRestart;
         step(2);
-      }).catch((err) => {
-        U.className = 'upd fail';
-        fill(100);
-        document.getElementById('uh').textContent = T.updFailH;
-        st.textContent = '';
-        document.getElementById('ue').textContent = err === 'unsupported' ? T.updUnsupported : T.updFail;
-        document.getElementById('uretry').hidden = err === 'unsupported';
-        document.getElementById(err === 'unsupported' ? 'uback' : 'uretry').focus();
-      });
+      }).catch(failed);
     };
+    // also called by the app when a download that started on an earlier load of this page fails
+    const failed = (err) => {
+      U.className = 'upd fail';
+      fill(100);
+      document.getElementById('uh').textContent = T.updFailH;
+      st.textContent = '';
+      document.getElementById('ue').textContent = err === 'unsupported' ? T.updUnsupported : T.updFail;
+      document.getElementById('uretry').hidden = err === 'unsupported';
+      document.getElementById(err === 'unsupported' ? 'uback' : 'uretry').focus();
+    };
+    window.updFailed = failed;
     document.getElementById('uback').onclick = () => invoke('open_saved');
     document.getElementById('uretry').onclick = run;
     run();

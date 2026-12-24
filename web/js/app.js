@@ -9198,57 +9198,62 @@ function updScreen(title, steps, withLog = false) {
     document.body.append(el);
   }
   const back = document.activeElement;
+  // everything behind the screen is out of reach for keyboard and screen reader while it is up
+  for (const n of document.body.children) if (n !== el && !n.inert && n.id !== 'srlive') { n.inert = true; n.dataset.usInert = ''; }
   el.className = 'updscr wait';
   el.tabIndex = -1;
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', title);
-  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st"></p><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol>${withLog ? `<button class="btn sm us-logbtn" aria-expanded="false">${esc(t('usLog'))}</button><pre class="updlog us-log" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
+  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
   const ring = el.querySelector('.pr');
   const st = el.querySelector('.us-st');
   const acts = el.querySelector('.us-acts');
   const logBtn = el.querySelector('.us-logbtn');
   if (logBtn) logBtn.onclick = () => { const l = el.querySelector('.us-log'); l.hidden = !l.hidden; logBtn.setAttribute('aria-expanded', String(!l.hidden)); };
   let at = -1;
+  const live = el.querySelector('[role="status"]');
+  const say = (text) => { live.textContent = ''; setTimeout(() => (live.textContent = text), 60); };
   const ctl = {
     el,
     step(n) {
       el.querySelectorAll('.us-steps li').forEach((li, i) => (li.className = i < n ? 'ok' : i === n ? 'on' : ''));
       // read out once per step, not on every percent
-      if (n !== at) { at = n; srSay(steps[n] ? `${title}: ${steps[n]}` : title, 'upd'); }
+      if (n !== at) { at = n; say(steps[n] ? `${title}: ${steps[n]}` : title); }
       return ctl;
     },
     pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
     status(html) { st.innerHTML = html; return ctl; },
     log(text) { const l = el.querySelector('.us-log'); if (l) { l.textContent = text; l.scrollTop = l.scrollHeight; } return ctl; },
     /** Stops the spinner and says something that needs the person, with the way back; not an error. */
-    note(msg) {
+    note(msg, primary = true) {
       el.classList.remove('wait');
       st.textContent = msg;
-      srSay(msg, 'upd');
-      return ctl.closable();
+      say(msg);
+      return ctl.closable(primary);
     },
     fail(msg) {
       el.className = 'updscr fail';
       ring.style.strokeDashoffset = '0';
       el.querySelector('h2').textContent = t('usFail');
       st.textContent = msg;
-      srSay(msg, 'upd');
+      say(msg);
       return ctl.closable();
     },
     button(label, fn, primary = false) {
       const b = document.createElement('button');
+      b.type = 'button';
       b.className = `btn${primary ? ' primary' : ''}`;
       b.textContent = label;
       b.onclick = fn;
       acts.append(b);
       return b;
     },
-    closable() {
+    closable(primary = true) {
       if (!el.querySelector('[data-usback]')) {
-        const b = ctl.button(t('usBack'), () => ctl.close(), true);
+        const b = ctl.button(t('usBack'), () => ctl.close(), primary);
         b.dataset.usback = '';
-        b.focus();
+        if (primary) b.focus();
       }
       return ctl;
     },
@@ -9256,6 +9261,7 @@ function updScreen(title, steps, withLog = false) {
       el.classList.add('out');
       clearTimeout(usTimer);
       usTimer = setTimeout(() => { if (el.classList.contains('out')) el.remove(); }, 300);
+      document.querySelectorAll('[data-us-inert]').forEach((n) => { n.inert = false; delete n.dataset.usInert; });
       if (back?.isConnected) back.focus?.();
     },
   };
@@ -9316,8 +9322,8 @@ async function updateServer() {
     show([t('updWaitStart') + ' ' + '.'.repeat((i % 20) + 1)]);
   }
   if (prog) prog.insertAdjacentHTML('beforeend', `<span>${t('updSlow', { v: r?.to || '' })}</span>`);
-  scr.note(t('updSlow', { v: r?.to || '' }));
-  scr.button(t('usReload'), () => location.reload());
+  scr.note(t('updSlow', { v: r?.to || '' }), false);
+  scr.button(t('usReload'), () => location.reload(), true).focus();
 }
 function updateApp(thenServer = false) {
   const app = appVersion();
@@ -9328,7 +9334,7 @@ function updateApp(thenServer = false) {
   const prog = $('#updprog');
   if (prog) prog.textContent = t('updDownloading', { p: 0 });
   if (app.kind === 'android') {
-    if (!appUpd?.el.isConnected) appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(esc(t('usWait')));
+    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(esc(t('usWait')));
     window.MusikAndroid.updateApp();
   } else window.musikDesktop.update();
 }

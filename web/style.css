@@ -2544,4 +2544,4 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 @keyframes usGlow { 50% { opacity: 0.55; transform: scale(0.94); } }
 @keyframes usBeat { 50% { transform: scale(0.975); } }
 @keyframes usDot { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .updscr, .updscr > div, .us-logo, .us-ring::before, .us-steps li.on i { animation: none !important; } .updscr.wait .us-ring svg.r { animation: none; } .us-ring .pr { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .updscr, .updscr > div, .us-logo, .us-ring::before, .us-steps li.on i { animation: none !important; } .updscr.wait .us-ring svg.r { animation: none; } .updscr.wait .pr { opacity: 0; } .us-ring .pr { transition: none; } }
