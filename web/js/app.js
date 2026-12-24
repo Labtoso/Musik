@@ -128,6 +128,7 @@ function applyPrefs() {
   else delete document.documentElement.dataset.oled;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f5f5f7' : oled ? '#000000' : '#111214');
   customAccent();
+  applySpice();
   window.MusikAndroid?.setMode?.(light ? 'light' : 'dark');
   window.MusikAndroid?.setAccent?.(accentNow());
   if (document.getElementById('gpanel')) gSync();
@@ -573,7 +574,7 @@ const glassPanes = (() => {
   // [selector, key, frost blur]: bars stay almost clear so the bend at the rim is plainly visible, big sheets frost more for reading
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
-  const PANES = [['.bottomnav', 'nav', 5], ['.player', 'player', 5], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
+  const PANES = [['.bottomnav', 'nav', 8], ['.navsearch', 'nsearch', 8], ['.player', 'player', 8], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -584,9 +585,12 @@ const glassPanes = (() => {
     const sig = `${w}x${h}`;
     if (sizes.get(key) !== sig) {
       sizes.set(key, sig);
-      // a thick convex rim: the bezel grows with the pane, the bend is strongest right at the edge, colours split a little like real glass
-      const bezel = Math.max(14, Math.min(30, Math.min(w, h) * 0.34));
-      lensFilter('lg-' + key, w, h, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, bezel, bezel * 2.8, 0.07);
+      // a convex rim like Apple's: the bend sits in a narrow band at the edge and pulls what lies under it in by a few
+      // pixels, so the content stays recognisable (a stronger bend smeared covers across a whole capsule end)
+      const bezel = Math.max(10, Math.min(22, Math.min(w, h) * 0.28));
+      const rr = getComputedStyle(el).borderTopLeftRadius;
+      const rad = rr.endsWith('%') ? (parseFloat(rr) / 100) * Math.min(w, h) : parseFloat(rr) || 0;
+      lensFilter('lg-' + key, w, h, rad, bezel, bezel * 1.6, 0.035);
     }
     // frost first, then the lens: the rim bends the softened colours, so the bend stays sharp instead of being blurred away
     el.style.backdropFilter = `blur(${frost}px) saturate(1.5) url(#lg-${key}) brightness(1.04)`;
@@ -616,7 +620,7 @@ const glassPanes = (() => {
 (() => {
   // Only the glass panes carry the angle: set on <html> it made the engine restyle every element of the page on every
   // mouse move (WebKitGTK on Linux dropped to a few frames per second). Whole degrees, and nothing when it did not change.
-  const RIMS = '.player, .bottomnav, .menu, .modal, .toast, .side, .navblob';
+  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, .navblob';
   let raf = 0, ang = 135, shown = '';
   const apply = () => {
     raf = 0;
@@ -642,7 +646,8 @@ const glassPanes = (() => {
 // ---------- tab bar with a glass blob that can be dragged from tab to tab ----------
 const navBlob = (() => {
   let watched = null, nav = null, blob = null, x = 0, v = 0, target = 0, w = 0, raf = 0, last = 0, drag = null, hover = -1;
-  const items = () => [...nav.querySelectorAll('a[data-nav]')];
+  // only the tabs the bar shows (Liquid Glass on the phone moves the search out into its own round button)
+  const items = () => [...nav.querySelectorAll('a[data-nav]')].filter((a) => a.offsetWidth);
   const slot = (i) => {
     const a = items()[i];
     return a ? a.offsetLeft + a.offsetWidth / 2 : 0;
@@ -692,12 +697,17 @@ const navBlob = (() => {
     }
     if (!blob || !nav.offsetWidth) return;
     const list = items();
+    if (!list.length) return;
     const nw = list[0].offsetWidth; // the marker fills its tab, so the gap to the bar is the same on every side
     if (nw !== w) {
       w = nw;
       blob.style.width = w + 'px';
       lens();
     }
+    // no tab of the bar open: the pill hides, and when a tab opens again it appears right there instead of sliding in
+    const none = !list.some((a) => a.classList.contains('on'));
+    if (none || nav.classList.contains('noblob')) animate = false;
+    nav.classList.toggle('noblob', none);
     target = slot(activeIndex());
     if (!animate || !x) {
       x = target; v = 0;
@@ -1972,6 +1982,19 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-profile]')) openProfile();
 });
 
+/** Home in Green opens like the original: no greeting, the profile picture (phone) and the filter chips All / Music / Podcasts. */
+function homeHead() {
+  const f = state.homeFilter || 'all';
+  const chip = (k, label) => `<button type="button" class="chip ${f === k ? 'on' : ''}" data-ghf="${k}">${label}</button>`;
+  return `<div class="mhead ghome-head"><button class="avatar" data-profile title="${t('profile')}">${avatarInner()}</button><div class="ghchips">${chip('all', t('gAll'))}${chip('music', t('gMusic'))}<a class="chip" href="#/podcasts">${t('podcasts')}</a></div>${homeReloadBtn()}${discordBtn('m-only')}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-ghf]');
+  if (!b) return;
+  state.homeFilter = b.dataset.ghf;
+  // the start page holds music only, so Music shows the same page; the chip just stays chosen like in the original
+  b.parentElement.querySelectorAll('[data-ghf]').forEach((x) => x.classList.toggle('on', x === b));
+});
 function pageHead(title, extra = '') {
   const initial = avatarInner();
   return `<div class="mhead"><button class="avatar" data-profile title="${t('profile')}">${initial}</button><h1>${title}</h1>${extra}${discordBtn('m-only')}</div>`;
@@ -2699,7 +2722,7 @@ async function buildHomeHtml(ctx) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
     const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
     const [mixPart, fy] = parts;
-    let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
+    let html = homeHead() + (await wrapP);
     html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
@@ -2727,7 +2750,7 @@ async function buildHomeHtml(ctx) {
     seenAlb.add(k);
     quick.push(x);
   }
-  let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
+  let html = homeHead() + (await wrapP);
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -3785,7 +3808,10 @@ views.album = async (params) => {
       sub: gOn()
         ? `${gAvatar(r.tracks.find((x) => x.artist === r.artist)?.id)}<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' • ' + year : ''} • ${songCount(r.tracks.length)}, ${gDur(total)}`
         : `<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' · ' + year : ''} · ${songCount(r.tracks.length)} · ${fmtTime(total)}`,
-      actions: listActions('album') + shareBtn('album', { album: r.album, artist: r.artist }, r.album)
+      // Green: like the original, sharing sits in the "…" menu next to play and shuffle
+      actions: listActions('album') + (curTheme() === 'green'
+        ? `<button class="icon-btn" data-cmenu="${esc('album:' + (r.album || '') + '\u0001' + (r.artist || ''))}" title="${t('more')}" aria-label="${t('more')}">${icon('more')}</button>`
+        : shareBtn('album', { album: r.album, artist: r.artist }, r.album))
     }) + trackList(r.tracks, { album: false, albumPage: true })
   );
 };
@@ -5685,6 +5711,7 @@ async function render() {
   document.querySelectorAll('.side-nav [data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === state.route));
   fsButtons();
   document.querySelectorAll('.bottomnav [data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === tab));
+  document.querySelectorAll('[data-navs]').forEach((a) => a.classList.toggle('on', tab === 'search'));
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
@@ -7288,7 +7315,8 @@ async function collectionMenu(anchor, ref) {
       '-',
       { label: t('goAlbum'), icon: 'album', run: () => go(`#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist)}`) },
       artist && { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(artist)}`) },
-      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id))) }
+      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id))) },
+      curTheme() === 'green' && { label: t('share'), icon: 'share', run: () => shareThing('album', { album, artist }, album) }
     ];
   } else if (kind === 'artist') {
     items = [
@@ -7576,8 +7604,150 @@ function openSettings(section = '') {
   }));
 }
 const openSettingsPage = openSettings;
+// ---------- Spicetify in Green: colour schemes (color.ini) and own CSS, as if Spicetify were installed ----------
+// The schemes of the official Spicetify themes ship with the app (web/vendor/spicetify, MIT). A scheme fills the same
+// slots Spicetify fills in the original (main, sidebar, player, card, text, subtext, button …); the picked colours are
+// kept in prefs.spice.c, so the look is there at once on the next start without loading the list.
+// applyPrefs runs before this part of the file is reached: everything applySpice needs is a function declaration (hoisted)
+function spiceKeys() { return ['text', 'subtext', 'main', 'main-elevated', 'main-secondary', 'highlight', 'highlight-elevated', 'sidebar', 'player', 'card', 'shadow', 'selected-row', 'button', 'button-active', 'button-secondary', 'button-disabled', 'tab-active', 'notification', 'notification-error', 'misc']; }
+let spiceList = null;
+const spiceSchemes = () => (spiceList ||= fetch('vendor/spicetify/schemes.json').then((r) => (r.ok ? r.json() : [])).catch(() => []));
+function hexOk(v) { return /^[0-9a-f]{6}$/i.test(String(v || '')); }
+function hexRgb(h) { return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+function hexLum(h) { const [r, g, b] = hexRgb(h); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; }
+/** Reads a Spicetify color.ini: [Scheme] sections with key = hex lines, ; comments. Returns [{ s, c }]. */
+function parseColorIni(text) {
+  const out = [];
+  let cur = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').replace(/^\s*#.*$/, '').trim();
+    if (!line) continue;
+    const sec = /^\[(.+)\]$/.exec(line);
+    if (sec) { cur = { s: sec[1].trim().slice(0, 40), c: {} }; out.push(cur); continue; }
+    const kv = /^([a-z-]+)\s*=\s*#?([0-9a-f]{6})\b/i.exec(line);
+    if (cur && kv && spiceKeys().includes(kv[1].toLowerCase())) cur.c[kv[1].toLowerCase()] = kv[2].toLowerCase();
+  }
+  return out.filter((x) => x.c.main && x.c.text);
+}
+function applySpice() {
+  let st = document.getElementById('spice-vars');
+  const sp = prefs.spice || {};
+  const on = curTheme() === 'green' && sp.on && sp.c && hexOk(sp.c.main) && hexOk(sp.c.text);
+  document.documentElement.toggleAttribute('data-spice', !!on);
+  const userCss = curTheme() === 'green' && sp.on && sp.css ? String(sp.css) : '';
+  let us = document.getElementById('spice-user');
+  if (userCss || us) {
+    us ||= Object.assign(document.createElement('style'), { id: 'spice-user' });
+    // own CSS comes last, so it wins like Spicetify's user.css; a closing tag inside it cannot break out of the style element
+    us.textContent = userCss.replace(/<\/style/gi, '<\\/style');
+    document.head.appendChild(us);
+  }
+  if (!on) { if (st) st.textContent = ''; return; }
+  const c = sp.c;
+  const h = (...ks) => { for (const k of ks) if (hexOk(c[k])) return '#' + c[k]; return null; };
+  const text = h('text'), main = h('main');
+  const rgba = (hex, a) => { const [r, g, b] = hexRgb(hex.slice(1)); return `rgba(${r}, ${g}, ${b}, ${a})`; };
+  const button = h('button', 'text');
+  const vars = {
+    '--g-frame': h('sidebar', 'main'), '--g-base': main, '--g-player': h('player', 'sidebar', 'main'),
+    '--g-highlight': h('highlight', 'card', 'main-elevated') || main, '--g-elevated': h('main-elevated', 'card') || main,
+    '--g-elevated-hi': h('highlight-elevated', 'highlight', 'card') || main, '--g-menu': h('main-elevated', 'card') || main,
+    '--g-tint': rgba(text, 0.07), '--g-tint-hi': rgba(text, 0.1), '--g-tint-press': rgba(text, 0.04),
+    '--g-text': text, '--g-sub': h('subtext') || text, '--g-ess': h('subtext') || text, '--g-deco': h('card', 'main-elevated') || main,
+    '--g-track': h('button-disabled', 'card') || main, '--g-green': button, '--g-green-hi': h('button-active', 'button') || button, '--g-green-press': button,
+    '--g-ink': main, '--accent': button, '--accent2': h('button-active', 'button') || button, '--accent-ink': hexLum(button.slice(1)) > 0.55 ? '#000' : '#fff',
+    '--bg': h('sidebar', 'main'), '--bg2': h('sidebar', 'main'), '--surface': h('card', 'main-elevated') || main, '--surface2': h('highlight', 'card') || main,
+    '--line': h('card', 'main-elevated') || main, '--text': text, '--muted': h('subtext') || text
+  };
+  // the variables of the original too, so CSS written for Spicetify (var(--spice-main) …) works in own CSS
+  for (const k of spiceKeys()) if (hexOk(c[k])) { vars['--spice-' + k] = '#' + c[k]; vars['--spice-rgb-' + k] = hexRgb(c[k]).join(','); }
+  const body = Object.entries(vars).filter(([, v]) => v).map(([k, v]) => `${k}: ${v} !important;`).join(' ');
+  st ||= Object.assign(document.createElement('style'), { id: 'spice-vars' });
+  st.textContent = `:root[data-theme='green'][data-spice] { ${body} color-scheme: ${hexLum(main.slice(1)) > 0.5 ? 'light' : 'dark'}; }`;
+  if (st.parentNode !== document.head || st.nextElementSibling?.tagName === 'LINK') document.head.appendChild(st);
+  if (us) document.head.appendChild(us);
+}
+function saveSpice(patch) {
+  prefs.spice = { ...(prefs.spice || {}), ...patch };
+  savePrefs();
+  applySpice();
+}
+const spiceKey = (x) => (x.t || '') + '/' + x.s;
+function spiceCard(x, curKey) {
+  const c = x.c, col = (k, f) => '#' + (hexOk(c[k]) ? c[k] : hexOk(c[f]) ? c[f] : hexOk(c.main) ? c.main : '121212');
+  const k = spiceKey(x);
+  return `<button type="button" class="spice-card ${k === curKey ? 'on' : ''}" data-spice-pick="${esc(k)}" style="--sp-main:${col('main')};--sp-side:${col('sidebar', 'main')};--sp-text:${col('text')};--sp-sub:${col('subtext', 'text')};--sp-btn:${col('button', 'text')};--sp-card:${col('card', 'main')}">
+    <span class="spice-prev"><i class="sp-side"></i><i class="sp-main"><b></b><b></b><s></s></i></span><span class="spice-name"><b>${esc(x.s)}</b><small>${esc(x.t || t('spiceOwn'))}</small></span></button>`;
+}
+async function spiceBody(q = '') {
+  const list = await spiceSchemes();
+  const sp = prefs.spice || {};
+  const cur = sp.on ? sp.key || '' : '';
+  const own = (sp.own || []).map((x) => ({ ...x, t: '' }));
+  const ql = q.trim().toLowerCase();
+  const all = [...own, ...list].filter((x) => !ql || (x.t + ' ' + x.s).toLowerCase().includes(ql));
+  return `<div class="spice-grid">${all.map((x) => spiceCard(x, cur)).join('') || `<p class="muted">${t('noResults')}</p>`}</div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-spice-pick]');
+  if (b) {
+    const k = b.dataset.spicePick;
+    const sp = prefs.spice || {};
+    const x = [...(sp.own || []).map((o) => ({ ...o, t: '' })), ...(await spiceSchemes())].find((y) => spiceKey(y) === k);
+    if (!x) return;
+    saveSpice({ on: true, key: k, c: x.c });
+    document.querySelectorAll('.spice-card').forEach((n) => n.classList.toggle('on', n === b));
+    const swc = document.getElementById('spicesw');
+    if (swc) swc.checked = true;
+    return;
+  }
+  if (e.target.closest('[data-spice-import]')) {
+    const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.ini,.txt,text/plain' });
+    inp.onchange = async () => {
+      const f = inp.files?.[0];
+      if (!f || f.size > 200000) return;
+      const found = parseColorIni(await f.text());
+      if (!found.length) return toast(t('spiceBadIni'));
+      const own = [...(prefs.spice?.own || []).filter((o) => !found.some((n) => n.s === o.s)), ...found].slice(-40);
+      saveSpice({ own, on: true, key: '/' + found[0].s, c: found[0].c });
+      toast(t('spiceImported', { n: found.length }));
+      const g = document.querySelector('.spice-grid');
+      if (g) g.outerHTML = await spiceBody(document.getElementById('spiceq')?.value || '');
+    };
+    inp.click();
+    return;
+  }
+  if (e.target.closest('[data-spice-css]')) {
+    const ta = document.getElementById('spicecss');
+    if (ta) { saveSpice({ css: ta.value.slice(0, 100000) }); toast(t('saved')); }
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'spicesw') {
+    const on = e.target.checked;
+    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
+    saveSpice({ on });
+    if (!on) document.querySelectorAll('.spice-card.on').forEach((n) => n.classList.remove('on'));
+  }
+});
+let spiceQT = 0;
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'spiceq') return;
+  clearTimeout(spiceQT);
+  spiceQT = setTimeout(async () => { const g = document.querySelector('.spice-grid'); if (g) g.outerHTML = await spiceBody(e.target.value); }, 150);
+});
+
 // ---------- settings submenus: a page inside settings with its own back arrow (excluded songs) ----------
 const SET_SUBS = {
+  spice: () => ({
+    title: 'Spicetify',
+    hint: t('spiceHint'),
+    body: `<section class="set-card spice-top">${setRow('Spicetify', sw('spicesw', !!prefs.spice?.on, 'Spicetify'), { hint: t('spiceOnHint') })}
+      <div class="spice-tools"><div class="searchbar">${icon('search')}<input id="spiceq" type="search" placeholder="${t('spiceSearch')}" autocomplete="off"></div><button class="btn" data-spice-import>${icon('upload')}${t('spiceImport')}</button></div></section>
+      <section class="set-card"><h3 class="spice-h">${t('spiceThemes')}</h3><div class="spice-slot">${'<div class="spice-grid"></div>'}</div></section>
+      <section class="set-card"><h3 class="spice-h">${t('spiceCss')}</h3><p class="muted small">${t('spiceCssHint')}</p><textarea id="spicecss" class="spice-css" spellcheck="false" rows="8" placeholder=":root { --spice-button: #ff5c8a; }">${esc(prefs.spice?.css || '')}</textarea><div class="spice-css-acts"><button class="btn primary" data-spice-css>${t('save')}</button></div></section>`,
+    after: async (box) => { const g = box.querySelector('.spice-grid'); if (g) g.outerHTML = await spiceBody(); }
+  }),
   taste: () => ({ title: t('tasteExcludedList'), hint: t('tasteExcludedHint'), body: `<div id="tastelist" class="tastelist">${tasteListHtml()}</div>` })
 };
 function openSetSub(id) {
@@ -7586,6 +7756,7 @@ function openSetSub(id) {
   box.innerHTML = `<div class="set-top"><div class="set-head"><button class="icon-btn" data-setsubback title="${t('back')}">${icon('back')}</button><h2>${esc(sub.title)}</h2></div><p class="muted small set-sub-hint">${sub.hint}</p></div><div class="set-sub-body"><div class="set-cards">${sub.body}</div></div>`;
   box.hidden = false;
   $('#settings').classList.add('sub');
+  sub.after?.(box);
   box.querySelector('[data-setsubback]')?.focus();
 }
 function closeSetSub() {
@@ -8868,7 +9039,7 @@ async function renderSettings() {
       setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
       `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'minecraft schrift font pixel bold fett 10 ten schriftart' })}</div>` +
-      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}</div>` +
+      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
         setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
@@ -10293,6 +10464,7 @@ function buildShell() {
     </footer>
     <div class="gconnect gonly" hidden>${icon('speaker')}<span></span></div>
     <nav class="bottomnav"><i class="navblob"></i>${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}</nav>
+    <a class="navsearch" href="#/search" data-navs aria-label="${t('search')}" title="${t('search')}">${icon('search')}</a>
   </div>
   <div id="fs" class="fs">
     <div class="fs-top"><button class="icon-btn" data-act="close-fs">${icon('down')}</button><span class="muted small">${t('nowPlaying')}</span><span class="fs-topr"><button class="icon-btn" data-act="chill" id="fs-chill" title="${t('chill')}" ${prefs.chill ? '' : 'hidden'}>${icon('expand')}</button><button class="icon-btn" data-act="menu">${icon('more')}</button></span></div>
