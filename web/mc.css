@@ -347,3 +347,6 @@
 
 /* blocky motion: the loading ring turns in steps */
 [data-theme='mc'] .loading::after { animation-timing-function: steps(8); }
+
+/* settings search: typed text readable on the dark field */
+[data-theme='mc']:not([data-mode='light']) .set-search input { color: #fff; }
