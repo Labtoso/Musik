@@ -1,10 +1,11 @@
 /* ---------- Minecraft theme (data-theme='mc') ----------
-   Own pixel fonts (tools/pixelfont, drawn for Streyn), own pixel textures made in code (mcTextures() in app.js),
+   Fonts: Streyn Craft (tools/pixelfont), a proportional cut of Monocraft (SIL OFL 1.1, vendor/streyn-craft.LICENSE).
+   Own pixel textures and the landscape on top of each page are drawn in code (mcTextures(), mcWorld() in app.js),
    no game files, logos or textures. Corners are pixel steps: the rounding slider (--round) sets how big the steps are,
    0 % is square. Loaded after look.css. */
-@font-face { font-family: 'Streyn Pixel'; src: url('vendor/streyn-pixel.woff2') format('woff2'); font-display: swap; }
-@font-face { font-family: 'Streyn Pixel Bold'; src: url('vendor/streyn-pixel-bold.woff2') format('woff2'); font-display: swap; }
-@font-face { font-family: 'Streyn Pixel 10'; src: url('vendor/streyn-pixel-10.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Streyn Craft'; src: url('vendor/streyn-craft.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Streyn Craft Bold'; src: url('vendor/streyn-craft-bold.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Streyn Craft Ten'; src: url('vendor/streyn-craft-ten.woff2') format('woff2'); font-display: swap; }
 
 :root[data-theme='mc'] {
   --bg: #1c1712;
@@ -19,11 +20,11 @@
   --pill: 0px;
   --mk: var(--round, 1);
   --mc-veil: rgba(20, 20, 22, 0.5);
-  --mc-font: 'Streyn Pixel';
+  --mc-font: 'Streyn Craft';
   /* raised block: light top-left, dark bottom-right, like a button in a block game */
   --mc-up: inset 2px 2px 0 rgba(255, 255, 255, 0.28), inset -2px -2px 0 rgba(0, 0, 0, 0.38);
   --mc-down: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.12);
-  --mc-shadow: 0.1em 0.1em 0 rgba(0, 0, 0, 0.55);
+  --mc-shadow: 0.125em 0.125em 0 rgba(0, 0, 0, 0.55);
   /* a button: highlight on top and left, a darker and thicker edge at the bottom; pressed turns it round */
   --mc-btn: inset 2px 2px 0 rgba(255, 255, 255, 0.32), inset -2px -4px 0 rgba(0, 0, 0, 0.34);
   --mc-btn-down: inset 2px 4px 0 rgba(0, 0, 0, 0.42), inset -2px -2px 0 rgba(255, 255, 255, 0.1);
@@ -35,8 +36,8 @@
   color-scheme: dark;
 }
 :root[data-theme='mc'][data-accent='green'] { --accent: #62b82f; --accent-ink: #fff; --mc-xp: #7efc20; }
-:root[data-theme='mc'][data-mcfont='bold'] { --mc-font: 'Streyn Pixel Bold'; }
-:root[data-theme='mc'][data-mcfont='ten'] { --mc-font: 'Streyn Pixel 10'; }
+:root[data-theme='mc'][data-mcfont='bold'] { --mc-font: 'Streyn Craft Bold'; }
+:root[data-theme='mc'][data-mcfont='ten'] { --mc-font: 'Streyn Craft Ten'; }
 /* light mode: the grey of an inventory window */
 :root[data-theme='mc'][data-mode='light'] {
   --bg: #c6c6c6; --bg2: #b4b4b4; --surface: #8b8b8b; --surface2: #a9a9a9; --line: #373737;
@@ -105,7 +106,7 @@
 /* ---------- buttons: stone blocks ---------- */
 [data-theme='mc'] .btn, [data-theme='mc'] .chip, [data-theme='mc'] .seg button.on, [data-theme='mc'] .side-nav a.on {
   background-color: #6f6f73; background-image: var(--mc-noise); background-size: 32px 32px; background-blend-mode: multiply;
-  color: #fff; box-shadow: var(--mc-btn); border: 2px solid #000; image-rendering: pixelated; text-shadow: 0.1em 0.1em 0 #3f3f3f;
+  color: #fff; box-shadow: var(--mc-btn); border: 2px solid #000; image-rendering: pixelated; text-shadow: 0.125em 0.125em 0 #3f3f3f;
   transition: none;
 }
 [data-theme='mc'] .chip { padding: 6px 12px; }
@@ -192,7 +193,7 @@
 [data-theme='mc'][data-mode='light'] .searchbar { background: #8b8b8b; border-color: #373737; color: #fff; }
 [data-theme='mc'] .setnav button {
   background: #6f6f73 var(--mc-noise) 0 0 / 32px 32px; background-blend-mode: multiply; color: #fff; border: 2px solid #000; box-shadow: var(--mc-btn);
-  text-shadow: 0.1em 0.1em 0 #3f3f3f; image-rendering: pixelated; transition: none;
+  text-shadow: 0.125em 0.125em 0 #3f3f3f; image-rendering: pixelated; transition: none;
 }
 [data-theme='mc'] .setnav button:hover { background-color: #84848a; border-color: #fff; color: var(--mc-hover-ink); }
 [data-theme='mc'] .setnav button.on { background-color: var(--accent); color: var(--accent-ink); }
@@ -211,7 +212,7 @@
 [data-theme='mc'][data-mode='light'] .row.sel { background: #8b8b8b; color: #fff; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px #000; }
 [data-theme='mc'] .qt { background: var(--mc-slot); box-shadow: var(--mc-slot-edge); transition: none; font-weight: 400; }
 [data-theme='mc'] .qt:hover { background: rgba(255, 255, 255, 0.16); color: var(--mc-hover-ink); }
-[data-theme='mc'][data-mode='light'] .qt { color: #fff; text-shadow: 0.1em 0.1em 0 #3f3f3f; }
+[data-theme='mc'][data-mode='light'] .qt { color: #fff; text-shadow: 0.125em 0.125em 0 #3f3f3f; }
 [data-theme='mc'][data-mode='light'] .qt:hover { background: #a3a3a3; color: #fff; }
 [data-theme='mc'] .qt .cover { border-right: 2px solid #000; }
 /* the big card on Home is a grass block: a strip of grass over dirt */
@@ -220,7 +221,7 @@
   border: 3px solid #000; box-shadow: var(--mc-up); padding-top: 30px; image-rendering: pixelated;
 }
 [data-theme='mc'][data-mode='light'] .hero { background: linear-gradient(#5d9b34 0 8px, #3f6e22 8px 12px, transparent 12px), linear-gradient(rgba(40, 26, 14, 0.42), rgba(40, 26, 14, 0.42)), var(--mc-dirt) 0 0 / 64px 64px, #79553a; }
-[data-theme='mc'][data-mode='light'] .hero :is(h1, p) { color: #fff; text-shadow: 0.1em 0.1em 0 #3f3f3f; }
+[data-theme='mc'][data-mode='light'] .hero :is(h1, p) { color: #fff; text-shadow: 0.125em 0.125em 0 #3f3f3f; }
 
 /* liked: a pixel heart, an empty frame when not liked */
 [data-theme='mc'] .like { position: relative; }
@@ -316,7 +317,7 @@
     box-shadow: inset 0 0 0 2px #000, inset 0 0 0 4px #fff, inset 0 0 0 6px #8b8b8b;
   }
   [data-theme='mc'][data-mode='light'] .bottomnav { background: linear-gradient(rgba(60, 60, 60, 0.55), rgba(60, 60, 60, 0.55)), var(--mc-noise) 0 0 / 64px 64px, #8b8b8b; }
-  [data-theme='mc'][data-mode='light'] .bottomnav a { color: #fff; text-shadow: 0.1em 0.1em 0 #3f3f3f; }
+  [data-theme='mc'][data-mode='light'] .bottomnav a { color: #fff; text-shadow: 0.125em 0.125em 0 #3f3f3f; }
 }
 
 /* ---------- scroll bars: square stone ---------- */
@@ -327,18 +328,63 @@
   [data-theme='mc'] ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 }
 
+/* ---------- the world on top of each page: sky for the time of day, hills and trees, clouds drifting in steps ---------- */
+[data-theme='mc'] #content { position: relative; }
+[data-theme='mc'].dyn #content { background: none; }
+[data-theme='mc'] #content::before, [data-theme='mc'] #content::after { content: ''; position: absolute; left: 0; right: 0; top: 0; pointer-events: none; image-rendering: pixelated; }
+[data-theme='mc'] #content::before {
+  height: 288px; background: linear-gradient(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0) 40%), var(--mc-world) 0 100% / auto 100% repeat-x;
+  -webkit-mask: linear-gradient(#000 62%, transparent); mask: linear-gradient(#000 62%, transparent);
+}
+[data-theme='mc'] #content::after { top: 18px; height: 72px; background: var(--mc-clouds) 0 0 / auto 100% repeat-x; animation: mc-clouds 240s steps(256) infinite; }
+@keyframes mc-clouds { to { background-position: -768px 0; } }
+[data-theme='mc'][data-mcphase='night'] #content::before { background: var(--mc-world) 0 100% / auto 100% repeat-x; }
+[data-theme='mc'][data-mode='light'] #content::before { background: linear-gradient(rgba(214, 214, 214, 0.5), rgba(198, 198, 198, 0.62)), var(--mc-world) 0 100% / auto 100% repeat-x; }
+[data-theme='mc'] #view { z-index: 1; }
+/* a picture of your own or pure black wins over the world */
+[data-theme='mc'][data-oled] #content::before, [data-theme='mc'][data-oled] #content::after, [data-theme='mc'].has-wall #content::before, [data-theme='mc'].has-wall #content::after { content: none; }
+@media (max-width: 899px) {
+  [data-theme='mc'] #content::before { height: 192px; }
+  [data-theme='mc'] #content::after { top: calc(var(--safe-t, 0px) + 10px); height: 48px; animation-name: mc-clouds-sm; }
+  @keyframes mc-clouds-sm { to { background-position: -512px 0; } }
+}
+@media (prefers-reduced-motion: reduce) { [data-theme='mc'] #content::after { animation: none; } }
+
+/* ---------- the logo in pixel letters, with the yellow line that pulses beside it ---------- */
+[data-theme='mc'] .logo .wordmark {
+  position: relative; height: auto; aspect-ratio: auto; background: none; -webkit-mask: none; mask: none;
+  font: 16px/1 'Streyn Craft Ten', ui-monospace, monospace; color: #f2f2f2; text-shadow: 0 2px 0 #6b6b6b, 0 4px 0 #2a2a2a; margin-top: -4px;
+}
+[data-theme='mc'] .logo .wordmark::before { content: 'Streyn'; }
+[data-theme='mc'] .logo .wordmark::after {
+  content: var(--mc-splash, ''); position: absolute; right: -16px; top: calc(100% + 6px); white-space: nowrap; transform-origin: 100% 50%;
+  font: 12px/1 'Streyn Craft', ui-monospace, monospace; color: #ffff55; text-shadow: 0.125em 0.125em 0 #3f3f15;
+  animation: mc-splash 0.55s ease-in-out infinite alternate; z-index: 2; pointer-events: none;
+}
+@keyframes mc-splash { from { transform: rotate(-9deg) scale(1); } to { transform: rotate(-9deg) scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { [data-theme='mc'] .logo .wordmark::after { animation: none; transform: rotate(-9deg); } }
+[data-theme='mc'][data-mode='light'] .logo .wordmark { color: #fff; text-shadow: 0 2px 0 #6b6b6b, 0 4px 0 #3a3a3a; }
+[data-theme='mc'][data-mode='light'] .logo .wordmark::after { color: #ffff55; text-shadow: 0.125em 0.125em 0 #3f3f15, 0 0 0 #000; }
+[data-theme='mc'] .side-top { position: relative; z-index: 2; padding-bottom: 22px; }
+
+/* buttons that sit right on the sky keep a dark edge so they stay visible on clouds and sun */
+[data-theme='mc'] .mhead > :is(.icon-btn, .avatar, .discord-btn), [data-theme='mc'] .mhead h1 { filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.6)); }
+
+/* ---------- icons get square ends, like they were drawn on a grid ---------- */
+[data-theme='mc'] svg.ic { stroke-linecap: square; stroke-linejoin: miter; }
+
 /* ---------- theme preview tile and the font picker ---------- */
-.themeprev.mc { background: linear-gradient(#5d9b34 0 12px, #3f6e22 12px 16px, transparent 16px), #79553a var(--mc-dirt) 0 0 / 48px 48px; image-rendering: pixelated; border-radius: 0; }
+.themeprev.mc { background: var(--mc-world, linear-gradient(#79a6ff, #c4daff)) 50% 100% / auto 100%, #79553a; image-rendering: pixelated; border-radius: 0; }
 .themeprev.mc i { left: 10px; border-radius: 0; background: rgba(0, 0, 0, 0.45); }
 .themeprev.mc i:nth-child(1) { top: 24px; background: #fff; box-shadow: 2px 2px 0 #3f3f3f; }
 .themeprev.mc i:nth-child(2) { top: 40px; }
 .themeprev.mc i:nth-child(3) { top: 54px; }
 .themeprev.mc b { border-radius: 0; background: #7a7a7e; border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.3), inset -2px -2px 0 rgba(0, 0, 0, 0.4); }
 .themeprev.mc b::after { border-radius: 0; background: #62b82f; }
-[data-theme-pick='mc'] .themename { font-family: 'Streyn Pixel', ui-monospace, monospace; font-weight: 400; }
-[data-prefseg='mcFont'][data-v='regular'] { font-family: 'Streyn Pixel', ui-monospace, monospace !important; }
-[data-prefseg='mcFont'][data-v='bold'] { font-family: 'Streyn Pixel Bold', ui-monospace, monospace !important; }
-[data-prefseg='mcFont'][data-v='ten'] { font-family: 'Streyn Pixel 10', ui-monospace, monospace !important; }
+[data-theme-pick='mc'] .themename { font-family: 'Streyn Craft', ui-monospace, monospace; font-weight: 400; }
+[data-prefseg='mcFont'][data-v='regular'] { font-family: 'Streyn Craft', ui-monospace, monospace !important; }
+[data-prefseg='mcFont'][data-v='bold'] { font-family: 'Streyn Craft Bold', ui-monospace, monospace !important; }
+[data-prefseg='mcFont'][data-v='ten'] { font-family: 'Streyn Craft Ten', ui-monospace, monospace !important; }
 
 /* motion: blocky, no soft scaling */
 [data-theme='mc'] :is(.btn, .chip, .playround, .themeopt):active { transform: none; }

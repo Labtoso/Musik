@@ -1,233 +1,122 @@
 #!/usr/bin/env python3
-"""Builds Streyn's own pixel fonts for the Minecraft theme from the bitmaps below (own drawing, no third-party font).
+"""Builds Streyn Craft, the pixel fonts of the Minecraft theme.
 
-Three faces: Pixel (regular), Pixel Bold (drawn twice, one pixel apart, like block games do it) and Pixel 10
-(a heavy display cut: every pixel doubled and thickened by half a pixel to the right and up).
+Source: Monocraft 4.2 by Idrees Hassan (SIL Open Font License 1.1, src/Monocraft.LICENSE), a font drawn after the
+block game's own lettering. Monocraft is monospaced; the game's lettering is not. This script reads Monocraft's pixel
+grid back out of the outlines, cuts every glyph to its own width plus one pixel of space (the way the game sets text),
+and puts the narrow letters back that Monocraft had widened with extra feet to fill its fixed cells (i, l, !, ...).
 
+Three faces, all from the same pixels:
+  Streyn Craft       regular
+  Streyn Craft Bold  every pixel drawn twice, one pixel apart, one pixel wider (how the game makes bold)
+  Streyn Craft Ten   heavy display cut for big titles: grid doubled, thickened by half a pixel right and down
+
+8 design pixels per em, so 16px text is exactly 2 screen pixels per design pixel.
 Usage: pip install fonttools skia-pathops brotli && python3 tools/pixelfont/build.py
-Writes web/vendor/streyn-pixel{,-bold,-10}.woff2.
+Writes web/vendor/streyn-craft{,-bold,-ten}.woff2 and web/vendor/streyn-craft.LICENSE.
 """
 import os
-import unicodedata
 
 import pathops
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.pointInsidePen import PointInsidePen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
 
-PX = 100  # one design pixel in font units, 10 pixels per em
-EM = 1000
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, 'src', 'Monocraft.ttf')
+VENDOR = os.path.join(HERE, '..', '..', 'web', 'vendor')
 
-# glyph -> (rows top to bottom, y of the bottom row; 0 = sits on the baseline, -2 = two-row descender)
-G = {}
+SP = 120  # one pixel in Monocraft units
+PX = 125  # one pixel in our units
+EM = 1000  # 8 pixels per em
 
-
-def g(ch, rows, base=0):
-    G[ch] = ([r for r in rows.split()], base)
-
-
-# capitals, 5 x 7
-g('A', '.###. #...# #...# ##### #...# #...# #...#')
-g('B', '####. #...# ####. #...# #...# #...# ####.')
-g('C', '.###. #...# #.... #.... #.... #...# .###.')
-g('D', '####. #...# #...# #...# #...# #...# ####.')
-g('E', '##### #.... ###.. #.... #.... #.... #####')
-g('F', '##### #.... ###.. #.... #.... #.... #....')
-g('G', '.#### #.... #..## #...# #...# #...# .###.')
-g('H', '#...# #...# ##### #...# #...# #...# #...#')
-g('I', '### .#. .#. .#. .#. .#. ###')
-g('J', '....# ....# ....# ....# ....# #...# .###.')
-g('K', '#...# #..#. ###.. #..#. #...# #...# #...#')
-g('L', '#.... #.... #.... #.... #.... #.... #####')
-g('M', '#...# ##.## #.#.# #...# #...# #...# #...#')
-g('N', '#...# ##..# #.#.# #..## #...# #...# #...#')
-g('O', '.###. #...# #...# #...# #...# #...# .###.')
-g('P', '####. #...# ####. #.... #.... #.... #....')
-g('Q', '.###. #...# #...# #...# #...# #..#. .##.#')
-g('R', '####. #...# ####. #...# #...# #...# #...#')
-g('S', '.#### #.... .###. ....# ....# #...# .###.')
-g('T', '##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..')
-g('U', '#...# #...# #...# #...# #...# #...# .###.')
-g('V', '#...# #...# #...# #...# #...# .#.#. ..#..')
-g('W', '#...# #...# #...# #...# #.#.# ##.## #...#')
-g('X', '#...# .#.#. ..#.. .#.#. #...# #...# #...#')
-g('Y', '#...# .#.#. ..#.. ..#.. ..#.. ..#.. ..#..')
-g('Z', '##### ....# ...#. ..#.. .#... #.... #####')
-# small letters, x-height 5, ascenders 7, descenders 2
-g('a', '.###. ....# .#### #...# .####')
-g('b', '#.... #.... #.##. ##..# #...# #...# ####.')
-g('c', '.###. #...# #.... #...# .###.')
-g('d', '....# ....# .##.# #..## #...# #...# .####')
-g('e', '.###. #...# ##### #.... .####')
-g('f', '..## .#.. #### .#.. .#.. .#.. .#..')
-g('g', '.#### #...# #...# #...# .#### ....# ####.', -2)
-g('h', '#.... #.... #.##. ##..# #...# #...# #...#')
-g('i', '# . # # # # #')
-g('j', '...# .... ...# ...# ...# ...# ...# #..# .##.', -2)
-g('k', '#... #... #..# #.#. ##.. #.#. #..#')
-g('l', '#. #. #. #. #. #. .#')
-g('m', '##.#. #.#.# #.#.# #...# #...#')
-g('n', '####. #...# #...# #...# #...#')
-g('o', '.###. #...# #...# #...# .###.')
-g('p', '#.##. ##..# #...# #...# ####. #.... #....', -2)
-g('q', '.##.# #..## #...# #...# .#### ....# ....#', -2)
-g('r', '#.##. ##..# #.... #.... #....')
-g('s', '.#### #.... .###. ....# ####.')
-g('t', '.#. ### .#. .#. .#. ..#')
-g('u', '#...# #...# #...# #...# .####')
-g('v', '#...# #...# #...# .#.#. ..#..')
-g('w', '#...# #...# #.#.# #.#.# .####')
-g('x', '#...# .#.#. ..#.. .#.#. #...#')
-g('y', '#...# #...# #...# #...# .#### ....# ####.', -2)
-g('z', '##### ...#. ..#.. .#... #####')
-g('ß', '.###. #...# #..#. #.##. #...# #...# #.##.')
-# digits
-g('0', '.###. #...# #..## #.#.# ##..# #...# .###.')
-g('1', '..#.. .##.. ..#.. ..#.. ..#.. ..#.. #####')
-g('2', '.###. #...# ....# ..##. .#... #.... #####')
-g('3', '.###. #...# ....# ..##. ....# #...# .###.')
-g('4', '...## ..#.# .#..# #...# ##### ....# ....#')
-g('5', '##### #.... ####. ....# ....# #...# .###.')
-g('6', '..##. .#... #.... ####. #...# #...# .###.')
-g('7', '##### #...# ....# ...#. ..#.. ..#.. ..#..')
-g('8', '.###. #...# #...# .###. #...# #...# .###.')
-g('9', '.###. #...# #...# .#### ....# ...#. .##..')
-# punctuation and signs
-g('!', '# # # # # . #')
-g('"', '#.# #.#', 5)
-g('#', '.#.#. .#.#. ##### .#.#. ##### .#.#. .#.#.')
-g('$', '..#.. .#### #.#.. .###. ..#.# ####. ..#..')
-g('%', '#...# #..#. ...#. ..#.. .#... .#..# #...#')
-g('&', '..#.. .#.#. ..#.. .##.# #..#. #..#. .##.#')
-g("'", '# #', 5)
-g('(', '..# .#. #.. #.. #.. .#. ..#')
-g(')', '#.. .#. ..# ..# ..# .#. #..')
-g('*', '#..# .##. #..#', 3)
-g('+', '..#.. ..#.. ##### ..#.. ..#..', 1)
-g(',', '# #', -1)
-g('-', '#####', 3)
-g('.', '#')
-g('/', '....# ...#. ...#. ..#.. .#... .#... #....')
-g(':', '# . . . #')
-g(';', '# . . . # #', -1)
-g('<', '...# ..#. .#.. #... .#.. ..#. ...#')
-g('=', '##### ..... #####', 2)
-g('>', '#... .#.. ..#. ...# ..#. .#.. #...')
-g('?', '.###. #...# ....# ...#. ..#.. ..... ..#..')
-g('@', '.####. #....# #.##.# #.#.## #.#### #..... .####.')
-g('[', '### #.. #.. #.. #.. #.. ###')
-g('\\', '#.... .#... .#... ..#.. ...#. ...#. ....#')
-g(']', '### ..# ..# ..# ..# ..# ###')
-g('^', '..#.. .#.#. #...#', 4)
-g('_', '#####', -1)
-g('`', '#. .#', 5)
-g('{', '..## .#.. .#.. #... .#.. .#.. ..##')
-g('|', '# # # # # # # # #', -2)
-g('}', '##.. ..#. ..#. ...# ..#. ..#. ##..')
-g('~', '.##..# #..##.', 3)
-g('–', '#####', 3)
-g('—', '#######', 3)
-g('‘', '.# #.', 5)
-g('’', '.# #.', 5)
-g('‚', '.# #.', -1)
-g('“', '.#.# #.#.', 5)
-g('”', '.#.# #.#.', 5)
-g('„', '.#.# #.#.', -1)
-g('…', '#.#.#')
-g('•', '## ##', 2)
-g('·', '#', 2)
-g('°', '.#. #.# .#.', 4)
-g('×', '#.# .#. #.#', 1)
-g('«', '..#..# .#..#. #..#.. .#..#. ..#..#', 0)
-g('»', '#..#.. .#..#. ..#..# .#..#. #..#..', 0)
-g('¡', '# . # # # # #', -2)
-g('¿', '..#.. ..... ..#.. .#... #.... #...# .###.', -2)
-g('€', '..### .#... ####. .#... ####. .#... ..###')
-g('£', '..##. .#..# .#... ###.. .#... .#... #####')
-g('♥', '.#.#. ##### ##### .###. ..#..', 0)
-g('♪', '..### ..#.# ..#.. ..#.. ###.. ###..', 0)
-g('Æ', '.#### #.#.. #.#.. ##### #.#.. #.#.. #.###')
-g('æ', '.#.#. ..#.# .#### #.#.. .#.##')
-g('Ø', '.###. #..## #.#.# #.#.# #.#.# ##..# .###.')
-g('ø', '.###. #..## #.#.# ##..# .###.')
-g('Œ', '.#### #.#.. #.#.. #.### #.#.. #.#.. .####')
-g('œ', '.#.#. #.#.# #.### #.#.. .#.##')
-g('Ł', '.#... .#... .#.#. .##.. ##... .#... .####')
-g('ł', '.#. .#. .## ##. .#. .#. ..#')
-g('ı', '# # # # #')
-
-# accents: rows, and whether they hang below (cedilla, ogonek)
-ACC = {
-    '́': ('.# #.', False), '̀': ('#. .#', False), '̂': ('.#. #.#', False), '̈': ('#.#', False),
-    '̃': ('.#.# #.#.', False), '̊': ('.#. #.# .#.', False), '̌': ('#.# .#.', False),
-    '̇': ('#', False), '̆': ('#..# .##.', False), '̄': ('###', False), '̋': ('.#.# #.#.', False),
-    '̧': ('.#. ##.', True), '̨': ('#. .#', True),
+# Glyphs that Monocraft widened to fill a fixed cell, drawn back narrow. Rows top to bottom, '#' = pixel; the last
+# row sits on the baseline unless a descent is given.
+NARROW = {
+    'i': ('# . # # # # #', 0),
+    'l': ('#. #. #. #. #. #. .#', 0),
 }
 
 
-def compose():
-    """Latin letters with accents (é, ü, ñ, å, č, ç, ...) from base letter + mark, so song titles stay in one font."""
-    for cp in list(range(0xC0, 0x250)) + list(range(0x1E00, 0x1F00)):
-        ch = chr(cp)
-        if ch in G:
-            continue
-        d = unicodedata.normalize('NFD', ch)
-        if len(d) != 2 or d[1] not in ACC:
-            continue
-        base = d[0]
-        if base == 'i':
-            base = 'ı'
-        if base == 'j':
-            continue
-        if base not in G:
-            continue
-        rows, b = G[base]
-        arows, below = ACC[d[1]][0].split(), ACC[d[1]][1]
-        w, aw = len(rows[0]), len(arows[0])
-        width = max(w, aw)
-        off, aoff = (width - w) // 2, (width - aw) // 2
-        if below:
-            # sits under the last row; for a letter with a descender we skip it
-            if b < 0:
-                continue
-            new = [('.' * off + r).ljust(width, '.') for r in rows] + [('.' * aoff + r).ljust(width, '.') for r in arows]
-            G[ch] = (new, b - len(arows))
-        else:
-            top = b + len(rows) - 1
-            new = [('.' * aoff + r).ljust(width, '.') for r in arows] + ['.' * width] + [('.' * off + r).ljust(width, '.') for r in rows]
-            if top >= 6:  # capitals: no gap row, the mark sits right above the letter
-                new.pop(len(arows))
-            G[ch] = (new, b)
-
-
-def pixels(rows, base):
-    """set of (x, y) pixels, y up from the baseline"""
-    out = set()
+def rows_to_px(rows, descent=0):
+    rows = rows.split()
     n = len(rows)
-    for i, r in enumerate(rows):
-        y = base + (n - 1 - i)
-        for x, c in enumerate(r):
-            if c == '#':
-                out.add((x, y))
+    return {(x, n - 1 - i - descent) for i, r in enumerate(rows) for x, c in enumerate(r) if c == '#'}
+
+
+def read_pixels(font):
+    """codepoint -> set of (x, y) pixels with y up from the baseline, x from the glyph's own left edge"""
+    gs = font.getGlyphSet()
+    glyf = font['glyf']
+    out = {}
+    for cp, name in font.getBestCmap().items():
+        if 0xE000 <= cp <= 0xF8FF or cp >= 0xF0000 or cp in (0x20, 0xA0):
+            continue
+        g = glyf[name]
+        if not hasattr(g, 'xMin') or g.numberOfContours == 0 and not g.isComposite():
+            continue
+        g.recalcBounds(glyf)
+        offx, offy = g.xMin % SP, g.yMin % SP
+        px = set()
+        for y in range(g.yMin // SP - 1, g.yMax // SP + 1):
+            for x in range(g.xMin // SP - 1, g.xMax // SP + 1):
+                pen = PointInsidePen(gs, ((x + 0.5) * SP + offx, (y + 0.5) * SP + offy))
+                gs[name].draw(pen)
+                if pen.getResult():
+                    px.add((x, y))
+        if px:
+            out[cp] = px
     return out
 
 
+def trim(px):
+    x0 = min(x for x, _ in px)
+    return {(x - x0, y) for x, y in px}
+
+
+def narrow_accents(pixels):
+    """i and l with accents (í, ï, ľ, į, ...) follow the narrow base: keep Monocraft's mark, swap the letter under it"""
+    import unicodedata
+    for cp in list(pixels):
+        d = unicodedata.normalize('NFD', chr(cp))
+        if len(d) != 2 or d[0] not in NARROW:
+            continue
+        below = d[1] in '\u0327\u0328'
+        body = rows_to_px(*NARROW[d[0]])
+        if d[0] == 'i' and not below:
+            body = {(x, y) for x, y in body if y < 5}  # the dot gives way to the mark
+        top = 4 if d[0] == 'i' else 6
+        mark = {(x, y) for x, y in pixels[cp] if (y < 0 if below else y > top)}
+        if not mark:
+            continue
+        mark = trim(mark)
+        mw = max(x for x, _ in mark) + 1
+        bw = max(x for x, _ in body) + 1
+        shift = (mw - bw) // 2
+        if shift >= 0:
+            pixels[cp] = {(x + shift, y) for x, y in body} | mark
+        else:
+            pixels[cp] = body | {(x - shift, y) for x, y in mark}
+
+
 def variant(px, kind):
-    """returns (pixels in units of `unit`, unit, extra advance in units)"""
+    """returns (pixel set, unit size in our units, extra advance in units)"""
     if kind == 'regular':
         return px, PX, 0
     if kind == 'bold':
         return px | {(x + 1, y) for x, y in px}, PX, 1
-    # '10': doubled grid, thickened right and up by one half pixel
     s = {(2 * x + dx, 2 * y + dy) for x, y in px for dx in (0, 1) for dy in (0, 1)}
     s = s | {(x + 1, y) for x, y in s}
-    s = s | {(x, y + 1) for x, y in s}
+    s = s | {(x, y - 1) for x, y in s}
     return s, PX // 2, 1
 
 
-def glyph(pxset, unit):
+def outline(pxset, unit):
+    pen = TTGlyphPen(None)
     if not pxset:
-        return TTGlyphPen(None).glyph()
-    paths = []
+        return pen.glyph()
+    builder = pathops.OpBuilder(fix_winding=True)
     for x, y in pxset:
         p = pathops.Path()
         p.moveTo(x * unit, y * unit)
@@ -235,58 +124,79 @@ def glyph(pxset, unit):
         p.lineTo((x + 1) * unit, (y + 1) * unit)
         p.lineTo((x + 1) * unit, y * unit)
         p.close()
-        paths.append(p)
-    res = pathops.Path()
-    builder = pathops.OpBuilder(fix_winding=True)
-    for p in paths:
         builder.add(p, pathops.PathOp.UNION)
-    res = builder.resolve()
-    pen = TTGlyphPen(None)
-    res.draw(pen)
+    builder.resolve().draw(pen)
     return pen.glyph()
 
 
-def build(kind, family, out):
+def build(pixels, kind, family, out):
     names = ['.notdef', 'space', 'nbsp']
-    cmap = {32: 'space', 0xA0: 'nbsp'}
+    cmap = {0x20: 'space', 0xA0: 'nbsp'}
     glyphs, metrics = {}, {}
-    glyphs['.notdef'] = glyph({(x, y) for x in range(5) for y in range(7) if x in (0, 4) or y in (0, 6)}, PX)
-    metrics['.notdef'] = (6 * PX, 0)
-    space = 4 * PX if kind != '10' else 5 * PX
+    box = {(x, y) for x in range(5) for y in range(7) if x in (0, 4) or y in (0, 6)}
+    pxs, unit, extra = variant(box, kind)
+    glyphs['.notdef'] = outline(pxs, unit)
+    metrics['.notdef'] = ((6 + extra) * PX, 0)
     for n in ('space', 'nbsp'):
         glyphs[n] = TTGlyphPen(None).glyph()
-        metrics[n] = (space, 0)
-    for i, (ch, (rows, base)) in enumerate(sorted(G.items())):
-        name = 'g%04x' % ord(ch)
+        metrics[n] = ((4 + extra) * PX, 0)
+    for cp in sorted(pixels):
+        name = 'uni%04X' % cp if cp <= 0xFFFF else 'u%05X' % cp
         names.append(name)
-        cmap[ord(ch)] = name
-        pxs, unit, extra = variant(pixels(rows, base), kind)
-        gl = glyph(pxs, unit)
+        cmap[cp] = name
+        pxs, unit, extra = variant(pixels[cp], kind)
+        gl = outline(pxs, unit)
         glyphs[name] = gl
-        w = max((x for x, _ in pxs), default=-1) + 1
-        adv = (w + extra + (1 if unit == PX else 2)) * unit
-        gl.recalcBounds(None)
-        metrics[name] = (adv, getattr(gl, 'xMin', 0))
+        w = (max(x for x, _ in pxs) + 1) * unit
+        metrics[name] = (w + PX * (1 + extra), 0)
     fb = FontBuilder(EM, isTTF=True)
     fb.setupGlyphOrder(names)
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
+    for n, (adv, _) in list(metrics.items()):
+        g = fb.font['glyf'][n]
+        g.recalcBounds(fb.font['glyf'])
+        metrics[n] = (adv, getattr(g, 'xMin', 0))
     fb.setupHorizontalMetrics(metrics)
-    fb.setupHorizontalHeader(ascent=900, descent=-300)
-    style = {'regular': 'Regular', 'bold': 'Bold', '10': 'Regular'}[kind]
-    fb.setupNameTable({'familyName': family, 'styleName': style, 'copyright': 'Streyn', 'uniqueFontIdentifier': family + ' ' + style})
-    fb.setupOS2(sTypoAscender=900, sTypoDescender=-300, sTypoLineGap=0, usWinAscent=1000, usWinDescent=300,
-                sxHeight=500, sCapHeight=700, usWeightClass=700 if kind == 'bold' else 400)
-    fb.setupPost()
+    # 7 pixel capitals, 1-2 pixel descenders; the line box is 9 pixels like the game's
+    fb.setupHorizontalHeader(ascent=8 * PX, descent=-2 * PX, lineGap=0)
+    style = 'Bold' if kind == 'bold' else 'Regular'
+    copyright_ = 'Copyright (c) 2022, Idrees Hassan (Monocraft). Proportional cut and Bold/Ten faces (c) Streyn.'
+    fb.setupNameTable({
+        'familyName': family, 'styleName': style, 'copyright': copyright_, 'uniqueFontIdentifier': family + ' ' + style,
+        'version': 'Version 2.0', 'licenseDescription': 'SIL Open Font License 1.1', 'licenseInfoURL': 'https://openfontlicense.org',
+    })
+    fb.setupOS2(sTypoAscender=8 * PX, sTypoDescender=-2 * PX, sTypoLineGap=0, usWinAscent=8 * PX, usWinDescent=2 * PX,
+                sxHeight=5 * PX, sCapHeight=7 * PX, usWeightClass=700 if kind == 'bold' else 400, fsType=0)
+    fb.setupPost(underlinePosition=-PX, underlineThickness=PX)
     fb.font.flavor = 'woff2'
     fb.save(out)
     return len(names)
 
 
+LICENSE_HEAD = """Streyn Craft (streyn-craft.woff2, streyn-craft-bold.woff2, streyn-craft-ten.woff2)
+is a Modified Version of Monocraft 4.2 (https://github.com/IdreesInc/Monocraft):
+glyphs cut to proportional widths, narrow letters redrawn, Bold and Ten faces derived. Built by tools/pixelfont/build.py.
+
+"""
+
+
+def main():
+    pixels = {cp: trim(px) for cp, px in read_pixels(TTFont(SRC)).items()}
+    for ch, spec in NARROW.items():
+        pixels[ord(ch)] = rows_to_px(*spec)
+    narrow_accents(pixels)
+    pixels[ord('ľ')] = rows_to_px('#.# #.# #.. #.. #.. #.. .#.')  # the caron of l is a small stroke at its side
+    for kind, fam, fn in (('regular', 'Streyn Craft', 'streyn-craft.woff2'), ('bold', 'Streyn Craft Bold', 'streyn-craft-bold.woff2'),
+                          ('ten', 'Streyn Craft Ten', 'streyn-craft-ten.woff2')):
+        path = os.path.join(VENDOR, fn)
+        n = build(pixels, kind, fam, path)
+        print(fn, n, 'glyphs', os.path.getsize(path), 'bytes')
+    with open(os.path.join(HERE, 'src', 'Monocraft.LICENSE'), encoding='utf-8') as f:
+        lic = f.read()
+    with open(os.path.join(VENDOR, 'streyn-craft.LICENSE'), 'w', encoding='utf-8') as f:
+        f.write(LICENSE_HEAD + lic)
+
+
 if __name__ == '__main__':
-    compose()
-    here = os.path.dirname(os.path.abspath(__file__))
-    vend = os.path.join(here, '..', '..', 'web', 'vendor')
-    for kind, fam, fn in (('regular', 'Streyn Pixel', 'streyn-pixel.woff2'), ('bold', 'Streyn Pixel Bold', 'streyn-pixel-bold.woff2'), ('10', 'Streyn Pixel 10', 'streyn-pixel-10.woff2')):
-        n = build(kind, fam, os.path.join(vend, fn))
-        print(fn, n, 'glyphs', os.path.getsize(os.path.join(vend, fn)), 'bytes')
+    main()

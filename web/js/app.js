@@ -119,6 +119,8 @@ function applyPrefs() {
   document.documentElement.classList.toggle('gpure', gPure());
   document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   mcTextures();
+  mcWorld();
+  mcSplash();
   // Green is dark only
   const light = prefs.mode === 'light' && curTheme() !== 'green';
   document.documentElement.dataset.mode = light ? 'light' : 'dark';
@@ -160,6 +162,122 @@ function mcTextures() {
   // planks: rows of boards with a darker seam every fourth row
   root.style.setProperty('--mc-plank', tile((r, _x, y) => (y % 4 === 3 ? '#6b5434' : ['#a2834f', '#9c7f4e', '#b8945f', '#8f7445'][Math.floor(r * 4)])));
 }
+/**
+ * Minecraft theme: a little pixel landscape at the top of every page, like the world behind a title screen.
+ * Drawn once in code (own drawing, no game files): sky for the time of day, sun or moon, mountains, hills, trees.
+ * The clouds are a strip of their own that mc.css lets drift. Drawn again when the time of day changes.
+ * Also drawn in other themes (a few milliseconds, once): the theme picker shows it on the Minecraft tile.
+ */
+let mcWorldKey = '';
+function mcWorld() {
+  const root = document.documentElement;
+  const h = new Date().getHours();
+  // light mode stays in daylight, so dark letters on top keep enough contrast
+  const phase = prefs.mode === 'light' ? 'day' : h >= 21 || h < 5 ? 'night' : h < 8 ? 'dawn' : h < 18 ? 'day' : 'dusk';
+  if (mcWorldKey === phase) return;
+  const W = 320, H = 96;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const x = c.getContext('2d');
+  if (!x) return;
+  mcWorldKey = phase;
+  root.dataset.mcphase = phase;
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const px = (col, X, Y, w = 1, hh = 1) => { x.fillStyle = col; x.fillRect(X, Y, w, hh); };
+  // sky in flat bands, the way a block game blends its sky
+  const skies = {
+    day: ['#79a6ff', '#86b0ff', '#93b9ff', '#a3c4ff', '#b4cfff', '#c4daff'],
+    dawn: ['#4a5fa8', '#6b6fb4', '#a479a8', '#d98b86', '#f2a477', '#f8c48a'],
+    dusk: ['#2c3a7a', '#4b4d8f', '#7d5a93', '#bb6a7f', '#e7845f', '#f4a85c'],
+    night: ['#05070f', '#080c1a', '#0b1124', '#0f172e', '#141d38', '#1a2442']
+  }[phase];
+  skies.forEach((col, i) => px(col, 0, i * 9, W, 9));
+  px(skies[5], 0, 54, W, H - 54);
+  if (phase === 'night') {
+    for (let i = 0; i < 70; i++) px(rnd() > 0.85 ? '#ffffff' : '#b9c3e6', (rnd() * W) | 0, (rnd() * 50) | 0);
+    // the moon: a pale square with darker spots
+    px('#dfe4f0', 236, 10, 12, 12); px('#b8bfd3', 239, 13, 3, 3); px('#c7cde0', 243, 17, 3, 2); px('#b8bfd3', 238, 18, 2, 2);
+  } else {
+    const sy = phase === 'day' ? 10 : 34;
+    px(phase === 'day' ? '#fff7c2' : '#ffd38a', 230, sy - 2, 18, 18);
+    px(phase === 'day' ? '#ffffff' : '#ffe9b8', 233, sy + 1, 12, 12);
+  }
+  // a row of heights that moves in steps of whole blocks
+  const ridge = (base, amp, step, wl) => {
+    const out = [];
+    let y = base;
+    for (let X = 0; X < W; X += step) {
+      if (rnd() < wl) y += rnd() < 0.5 ? -step / 2 : step / 2;
+      y = Math.max(base - amp, Math.min(base + amp, y));
+      for (let k = 0; k < step; k++) out.push(Math.round(y));
+    }
+    return out;
+  };
+  const tint = { day: 1, dawn: 0.8, dusk: 0.7, night: 0.35 }[phase];
+  const shade = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    const f = (v) => Math.round(v * tint).toString(16).padStart(2, '0');
+    return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255);
+  };
+  // far mountains: blue grey stone, snow on the highest steps
+  const far = ridge(50, 16, 4, 0.7);
+  far.forEach((y, X) => {
+    px(shade('#7d8ba6'), X, y, 1, H - y);
+    if (y < 40) px(shade('#e8eef8'), X, y, 1, 2);
+  });
+  // hills: a grass edge over dirt
+  const mid = ridge(70, 8, 4, 0.55);
+  mid.forEach((y, X) => {
+    px(shade('#6c4c33'), X, y, 1, H - y);
+    px(shade(X % 5 === 0 ? '#5a9a32' : '#6db53d'), X, y, 1, 2);
+    px(shade('#4e8a2a'), X, y + 2, 1, 1);
+  });
+  // trees on the hills: a trunk and a square crown with lighter and darker leaves
+  for (let X = 6; X < W - 8; X += 14 + ((rnd() * 22) | 0)) {
+    const y = mid[X + 1];
+    px(shade('#6a4a2c'), X + 2, y - 6, 2, 6);
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) {
+      if ((i === 0 || i === 5) && (j === 0 || j === 4)) continue;
+      px(shade(rnd() < 0.3 ? '#2f6b1f' : rnd() < 0.5 ? '#3f8a28' : '#367a24'), X + i, y - 11 + j);
+    }
+  }
+  // a front layer of grass
+  const near = ridge(86, 4, 8, 0.5);
+  near.forEach((y, X) => {
+    px(shade('#5d3f29'), X, y, 1, H - y);
+    px(shade((X * 7) % 3 ? '#7cc24a' : '#69ad3b'), X, y, 1, 3);
+  });
+  root.style.setProperty('--mc-world', `url(${c.toDataURL()})`);
+  // clouds: flat white slabs on a see-through strip, tiled sideways
+  const cc = document.createElement('canvas');
+  cc.width = 256;
+  cc.height = 24;
+  const y2 = cc.getContext('2d');
+  if (y2) {
+    const cloud = phase === 'night' ? 'rgba(160,170,200,0.35)' : 'rgba(255,255,255,0.92)';
+    const under = phase === 'night' ? 'rgba(120,130,160,0.3)' : phase === 'day' ? 'rgba(214,226,246,0.95)' : 'rgba(240,200,190,0.9)';
+    for (const [cx, cy, w] of [[8, 4, 34], [70, 12, 22], [120, 2, 46], [196, 9, 30]]) {
+      y2.fillStyle = cloud;
+      y2.fillRect(cx, cy, w, 4);
+      y2.fillRect(cx + 6, cy - 2, w - 14, 2);
+      y2.fillStyle = under;
+      y2.fillRect(cx + 2, cy + 4, w - 4, 2);
+    }
+    root.style.setProperty('--mc-clouds', `url(${cc.toDataURL()})`);
+  }
+}
+setInterval(() => { if (document.visibilityState === 'visible') mcWorld(); }, 5 * 60 * 1000);
+/** the yellow line that pulses next to the logo, a new one each time the app starts (kept while the language stays) */
+let mcSplashPick = null;
+function mcSplash() {
+  const list = t('mcSplash').split('|').filter(Boolean);
+  if (!list.length) return;
+  if (mcSplashPick == null) mcSplashPick = Math.floor(Math.random() * list.length);
+  document.documentElement.style.setProperty('--mc-splash', JSON.stringify(list[mcSplashPick % list.length]));
+}
+
 /** Corner rounding of the Standard theme: 0 = sharp, 1 = normal, 2 = very round. CSS only reads it in Standard. */
 function applyRound() {
   const raw = prefs.round;
