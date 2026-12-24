@@ -63,27 +63,29 @@
   .upd.fail ol, .upd.fail .hint, .upd.fail .st, .upd.fail .upd-ring::before { display: none; }
   .upd .acts button { margin: 0; flex: 1; height: 40px; border-radius: 20px; }
   .upd .acts button.ghost { margin: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @keyframes uin { from { opacity: 0; transform: translateY(10px) scale(.98); } }
   @keyframes uspin { to { transform: rotate(270deg); } }
   @keyframes uglow { 50% { opacity: .55; transform: scale(.94); } }
   @keyframes ubeat { 50% { transform: scale(.975); } }
   @keyframes udot { 50% { box-shadow: 0 0 0 5px rgba(255,255,255,.04); } }
-  @media (prefers-reduced-motion: reduce) { .upd, .upd-logo, .upd-ring::before, .upd li.on i { animation: none !important; } .upd.wait .upd-ring svg.r { animation-duration: 3s; } .upd-ring .pr { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .upd, .upd-logo, .upd-ring::before, .upd li.on i { animation: none !important; } .upd.wait .upd-ring svg.r { animation: none; } .upd-ring .pr { transition: none; } }
 </style>
 </head>
 <body>
 <div class="tb" id="tb"><button type="button" data-w="min"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button><button type="button" data-w="max"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button><button type="button" class="x" data-w="close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></div>
 <button type="button" class="lang" id="lang"></button>
-<div class="upd" id="upd" role="status" aria-live="polite">
+<div class="upd" id="upd">
   <div class="upd-ring" aria-hidden="true">
     <svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" id="ur" cx="92" cy="92" r="85"/></svg>
     <div class="upd-logo"><svg viewBox="0 0 512 512"><path d="M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z"/></svg></div>
   </div>
   <h1 id="uh"></h1>
   <p class="st" id="ust"></p>
+  <span class="sr" id="usr" role="status"></span>
   <p class="hint" id="uhint"></p>
   <ol><li id="u1"><i></i><span></span></li><li id="u2"><i></i><span></span></li><li id="u3"><i></i><span></span></li></ol>
-  <p class="err" id="ue"></p>
+  <p class="err" id="ue" role="alert"></p>
   <div class="acts"><button type="button" class="ghost" id="uback"></button><button type="button" id="uretry"></button></div>
 </div>
 <form id="f">
@@ -157,7 +159,13 @@
     steps.forEach((li, i) => (li.querySelector('span').textContent = T['s' + (i + 1)]));
     document.getElementById('uback').textContent = T.back;
     document.getElementById('uretry').textContent = T.retry;
-    const step = (n) => steps.forEach((li, i) => { li.className = i < n ? 'ok' : i === n ? 'on' : ''; });
+    const sr = document.getElementById('usr');
+    let at = -1;
+    const step = (n) => {
+      steps.forEach((li, i) => { li.className = i < n ? 'ok' : i === n ? 'on' : ''; });
+      // read out once per step, not on every percent
+      if (n !== at) { at = n; sr.textContent = T.upd + ': ' + T['s' + (n + 1)]; }
+    };
     const fill = (p) => { ring.style.strokeDashoffset = String(FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); };
     const run = () => {
       U.className = 'upd wait';
@@ -165,6 +173,7 @@
       document.getElementById('uh').textContent = T.upd;
       ring.style.strokeDashoffset = '';
       st.textContent = T.updWait;
+      at = -1;
       step(0);
       window.updProgress = (p) => {
         U.classList.remove('wait');
@@ -172,7 +181,9 @@
         st.innerHTML = T.updP.replace('{p}', String(Number(p) | 0));
         if (p >= 100) { st.textContent = T.updInst; step(1); }
       };
-      invoke('self_update').then(() => {
+      invoke('self_update').then((r) => {
+        // a reloaded page while the first download still runs: progress keeps coming from that one
+        if (r === 'busy') return;
         U.classList.remove('wait');
         fill(100);
         st.textContent = T.updRestart;
@@ -184,6 +195,7 @@
         st.textContent = '';
         document.getElementById('ue').textContent = err === 'unsupported' ? T.updUnsupported : T.updFail;
         document.getElementById('uretry').hidden = err === 'unsupported';
+        document.getElementById(err === 'unsupported' ? 'uback' : 'uretry').focus();
       });
     };
     document.getElementById('uback').onclick = () => invoke('open_saved');

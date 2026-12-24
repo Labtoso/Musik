@@ -9184,69 +9184,101 @@ async function renderUpdates(force) {
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
-/** Server update with the server's own output mirrored in a small terminal. */
 /** Full screen while the app or the server updates: round logo in a ring that fills with the progress, three steps below. */
 const US_FULL = 534.07;
-let appUpd = null;
 const US_NOTE = 'M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z';
-function updScreen(title, steps) {
+let appUpd = null;
+let usTimer = 0;
+function updScreen(title, steps, withLog = false) {
+  clearTimeout(usTimer);
   let el = $('#updscr');
   if (!el) {
     el = document.createElement('div');
     el.id = 'updscr';
     document.body.append(el);
   }
+  const back = document.activeElement;
   el.className = 'updscr wait';
+  el.tabIndex = -1;
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', title);
-  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st" aria-live="polite"></p><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol></div>`;
+  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st"></p><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol>${withLog ? `<button class="btn sm us-logbtn" aria-expanded="false">${esc(t('usLog'))}</button><pre class="updlog us-log" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
   const ring = el.querySelector('.pr');
   const st = el.querySelector('.us-st');
+  const acts = el.querySelector('.us-acts');
+  const logBtn = el.querySelector('.us-logbtn');
+  if (logBtn) logBtn.onclick = () => { const l = el.querySelector('.us-log'); l.hidden = !l.hidden; logBtn.setAttribute('aria-expanded', String(!l.hidden)); };
+  let at = -1;
   const ctl = {
     el,
-    step(n) { el.querySelectorAll('.us-steps li').forEach((li, i) => (li.className = i < n ? 'ok' : i === n ? 'on' : '')); return ctl; },
+    step(n) {
+      el.querySelectorAll('.us-steps li').forEach((li, i) => (li.className = i < n ? 'ok' : i === n ? 'on' : ''));
+      // read out once per step, not on every percent
+      if (n !== at) { at = n; srSay(steps[n] ? `${title}: ${steps[n]}` : title, 'upd'); }
+      return ctl;
+    },
     pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
-    wait() { el.classList.add('wait'); ring.style.strokeDashoffset = ''; return ctl; },
     status(html) { st.innerHTML = html; return ctl; },
+    log(text) { const l = el.querySelector('.us-log'); if (l) { l.textContent = text; l.scrollTop = l.scrollHeight; } return ctl; },
+    /** Stops the spinner and says something that needs the person, with the way back; not an error. */
+    note(msg) {
+      el.classList.remove('wait');
+      st.textContent = msg;
+      srSay(msg, 'upd');
+      return ctl.closable();
+    },
     fail(msg) {
       el.className = 'updscr fail';
       ring.style.strokeDashoffset = '0';
       el.querySelector('h2').textContent = t('usFail');
       st.textContent = msg;
-      ctl.closable();
-      return ctl;
+      srSay(msg, 'upd');
+      return ctl.closable();
+    },
+    button(label, fn, primary = false) {
+      const b = document.createElement('button');
+      b.className = `btn${primary ? ' primary' : ''}`;
+      b.textContent = label;
+      b.onclick = fn;
+      acts.append(b);
+      return b;
     },
     closable() {
-      if (el.querySelector('.us-close')) return ctl;
-      const b = document.createElement('button');
-      b.className = 'btn primary us-close';
-      b.textContent = t('usBack');
-      b.onclick = () => ctl.close();
-      el.firstElementChild.append(b);
-      b.focus();
+      if (!el.querySelector('[data-usback]')) {
+        const b = ctl.button(t('usBack'), () => ctl.close(), true);
+        b.dataset.usback = '';
+        b.focus();
+      }
       return ctl;
     },
     close() {
       el.classList.add('out');
-      setTimeout(() => el.remove(), 300);
+      clearTimeout(usTimer);
+      usTimer = setTimeout(() => { if (el.classList.contains('out')) el.remove(); }, 300);
+      if (back?.isConnected) back.focus?.();
     },
   };
-  return ctl.step(0);
+  el.onkeydown = (e) => { if (e.key === 'Escape' && el.querySelector('[data-usback]')) ctl.close(); };
+  ctl.step(0);
+  el.focus();
+  return ctl;
 }
+/** Server update with the server's own output mirrored in a small terminal. */
 async function updateServer() {
   const prog = $('#updprog');
   const before = (await api('GET', '/api/info', undefined, { token: null }).catch(() => ({}))).version;
   document.querySelectorAll('[data-updserver],[data-updall]').forEach((b) => (b.disabled = true));
   if (prog) prog.innerHTML = `<span>${t('updServerRunning')}</span><pre class="updlog" aria-live="polite"></pre>`;
-  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')]).status(esc(t('updServerRunning')));
+  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(esc(t('updServerRunning')));
   const term = () => $('#updprog .updlog');
   let lines = [];
   const show = (extra = []) => {
     const el = term();
-    if (!el) return;
+    if (!el) return scr.log([...lines, ...extra].join('\n'));
     el.textContent = [...lines, ...extra].join('\n');
     el.scrollTop = el.scrollHeight;
+    scr.log(el.textContent);
   };
   const lastLine = () => esc(String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140));
   let polling = true;
@@ -9276,7 +9308,7 @@ async function updateServer() {
     const v = (await api('GET', '/api/info', undefined, { token: null, timeout: 3000 }).catch(() => ({}))).version;
     if (v && v !== before) {
       show([t('updWaitStart'), t('updRunning', { v })]);
-      scr.step(2).pct(100).status(esc(t('updDone', { v })));
+      scr.step(3).pct(100).status(esc(t('updDone', { v })));
       toast(t('updDone', { v }));
       setTimeout(() => location.reload(), 1800);
       return;
@@ -9284,7 +9316,8 @@ async function updateServer() {
     show([t('updWaitStart') + ' ' + '.'.repeat((i % 20) + 1)]);
   }
   if (prog) prog.insertAdjacentHTML('beforeend', `<span>${t('updSlow', { v: r?.to || '' })}</span>`);
-  scr.fail(t('updSlow', { v: r?.to || '' }));
+  scr.note(t('updSlow', { v: r?.to || '' }));
+  scr.button(t('usReload'), () => location.reload());
 }
 function updateApp(thenServer = false) {
   const app = appVersion();
@@ -9313,10 +9346,11 @@ window.musikAppUpdate = (stateName, pct) => {
   } else if (stateName === 'install') {
     // the system installer can be cancelled: the way back stays on screen
     scr.pct(100).step(1).status(esc(t('usInst'))).closable();
-  } else if (stateName === 'none') {
-    scr.pct(100).step(3).status(esc(msg)).closable();
+  } else if (stateName === 'permission') {
+    // a normal first step on a new phone, not an error
+    scr.note(msg);
   } else {
-    // permission, error, signature, ios: said on the screen with the way back
+    // error, signature: said on the screen with the way back
     scr.fail(msg);
   }
 };

@@ -2531,7 +2531,12 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 .us-steps li.on i { opacity: 1; background: var(--text); animation: usDot 1.2s ease-in-out infinite; }
 .us-steps li.ok i { opacity: 1; background: var(--accent); }
 .updscr.fail .us-steps { display: none; }
-.us-close { margin-top: 22px; min-width: 160px; }
+.us-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
+.us-acts:empty { display: none; }
+.us-acts .btn { min-width: 150px; }
+.us-logbtn { margin-top: 18px; }
+.us-log { width: 100%; max-height: 180px; margin-top: 10px; text-align: left; }
+[data-mode='light'] .updscr { background: radial-gradient(120% 80% at 50% 38%, color-mix(in srgb, var(--accent) 10%, var(--bg)) 0%, var(--bg) 62%); }
 @keyframes usIn { from { opacity: 0; } }
 @keyframes usOut { to { opacity: 0; } }
 @keyframes usUp { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
@@ -2539,4 +2544,4 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 @keyframes usGlow { 50% { opacity: 0.55; transform: scale(0.94); } }
 @keyframes usBeat { 50% { transform: scale(0.975); } }
 @keyframes usDot { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .updscr, .updscr > div, .us-logo, .us-ring::before, .us-steps li.on i { animation: none !important; } .updscr.wait .us-ring svg.r { animation-duration: 3s; } .us-ring .pr { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .updscr, .updscr > div, .us-logo, .us-ring::before, .us-steps li.on i { animation: none !important; } .updscr.wait .us-ring svg.r { animation: none; } .us-ring .pr { transition: none; } }
