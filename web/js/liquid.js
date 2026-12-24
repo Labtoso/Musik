@@ -239,3 +239,84 @@ addEventListener('click', (e) => {
   };
   requestAnimationFrame(look);
 }, true);
+
+// ---------- adaptive glass: it reads what lies under it and turns light over bright content, dark over dark ----------
+// A few points along the middle of each bar are probed: a picture is averaged once (tiny canvas, cached per address),
+// anything else gives the first background colour that is not see-through. Light from 0.6, dark below 0.45, so a bar
+// over mixed content does not flicker. Runs after scrolling settles and after page changes, never per frame.
+const ADAPT = ['.bottomnav', '.navsearch', '.player', '.toast'];
+const imgLum = new Map();
+const cv = document.createElement('canvas');
+cv.width = cv.height = 4;
+const cx = cv.getContext('2d', { willReadFrequently: true });
+const lumOf = (r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+function parseRgb(s) {
+  const m = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[,/ ]+([\d.]+%?))?/.exec(s || '');
+  if (!m) return null;
+  const a = m[4] == null ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+  return { l: lumOf(+m[1], +m[2], +m[3]), a };
+}
+function lumOfImg(img) {
+  const key = img.currentSrc || img.src;
+  if (!key || !img.complete || !img.naturalWidth) return null;
+  if (imgLum.has(key)) return imgLum.get(key);
+  let l = null;
+  try {
+    cx.clearRect(0, 0, 4, 4);
+    cx.drawImage(img, 0, 0, 4, 4);
+    const d = cx.getImageData(0, 0, 4, 4).data;
+    let s = 0;
+    for (let i = 0; i < d.length; i += 4) s += lumOf(d[i], d[i + 1], d[i + 2]);
+    l = s / 16;
+  } catch {} // a picture from another server without permission cannot be read: it does not count
+  if (imgLum.size > 400) imgLum.clear();
+  imgLum.set(key, l);
+  return l;
+}
+function lumAt(x, y, skip) {
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (skip.some((s) => s === el || s.contains(el))) continue;
+    if (el.tagName === 'IMG') {
+      const l = lumOfImg(el);
+      if (l != null) return l;
+      continue;
+    }
+    const c = parseRgb(getComputedStyle(el).backgroundColor);
+    if (c && c.a > 0.5) return c.l;
+  }
+  return null;
+}
+let adaptT = 0;
+function adapt() {
+  adaptT = 0;
+  if (!on()) return;
+  const bars = ADAPT.map((s) => document.querySelector(s)).filter((b) => b && b.offsetWidth && getComputedStyle(b).display !== 'none');
+  const skip = [...bars, ...document.querySelectorAll('.menu, .modal-wrap, .devsheet-wrap, lg-glow')];
+  for (const b of bars) {
+    const r = b.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > innerHeight) continue;
+    const ls = [];
+    for (const f of [0.12, 0.3, 0.5, 0.7, 0.88]) for (const g of [0.3, 0.7]) {
+      const l = lumAt(r.left + r.width * f, r.top + r.height * g, skip);
+      if (l != null) ls.push(l);
+    }
+    if (!ls.length) continue;
+    const l = ls.reduce((a, v) => a + v, 0) / ls.length;
+    const was = b.dataset.under;
+    const next = l > 0.6 ? 'light' : l < 0.45 ? 'dark' : was || 'dark';
+    if (next !== was) b.dataset.under = next;
+  }
+}
+export function adaptSoon(ms = 120) {
+  clearTimeout(adaptT);
+  adaptT = setTimeout(() => requestAnimationFrame(adapt), ms);
+}
+addEventListener('scroll', () => adaptSoon(), { capture: true, passive: true });
+addEventListener('resize', () => adaptSoon(200), { passive: true });
+addEventListener('hashchange', () => adaptSoon(450));
+// pictures that arrive late (load does not bubble and never reaches window, so the document catches it on the way down)
+document.addEventListener('load', (e) => e.target?.tagName === 'IMG' && on() && adaptSoon(400), true);
+new MutationObserver(() => {
+  if (!on()) for (const s of ADAPT) document.querySelector(s)?.removeAttribute('data-under');
+  else adaptSoon(300);
+}).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-mode'] });
