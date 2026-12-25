@@ -2059,6 +2059,7 @@ pub fn router(st: St) -> Router {
         .route("/recommend/shuffle", post(rec_shuffle))
         .route("/home", get(home))
         .merge(crate::ext::routes())
+        .merge(crate::algo::routes())
         .merge(crate::taste::routes())
         .merge(crate::mixes::routes())
         .merge(crate::wrapped::routes())

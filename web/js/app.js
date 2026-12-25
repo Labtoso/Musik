@@ -44,6 +44,8 @@ const prefs = Object.assign({ lang: nativeLang || 'en', accent: 'cover', volume:
 // older versions stored the browser language without being asked: only a real choice counts
 if (!prefs.langChosen && !nativeLang) prefs.lang = 'en';
 if (nativeLang) prefs.lang = nativeLang;
+// 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
+if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -54,6 +56,7 @@ function rememberLang(lang) {
   prefs.lang = lang;
   prefs.langChosen = true;
   savePrefs();
+  roomStale();
   try {
     window.MusikAndroid?.setLang?.(lang);
   } catch {}
@@ -224,7 +227,10 @@ document.addEventListener('click', (e) => {
   savePrefs();
   applyPrefs();
   applyDyn(player?.current, true);
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
 });
 // eye button next to a hidden field (client id, keys): show or hide what is typed
 document.addEventListener('click', (e) => {
@@ -1136,14 +1142,27 @@ function songCount(n) {
   return n === 1 ? t('song') : t('songs', { n });
 }
 
-// ---------- in-app messages: three presets, each with its own entrance and exit (settings → General) ----------
-const TOAST_STYLES = ['pop', 'slide', 'island'];
+// ---------- in-app messages: four presets, each with its own place, shape, entrance and exit (settings → General) ----------
+const TOAST_STYLES = ['pop', 'strip', 'note', 'edge'];
+// the two presets before 2.4.6 carry on as their closest new one
+const TOAST_OLD = { slide: 'edge', island: 'note' };
+const toastPref = () => {
+  const v = TOAST_OLD[prefs.toastStyle] || prefs.toastStyle;
+  return TOAST_STYLES.includes(v) ? v : 'pop';
+};
 // Green stays plain (a short fade and rise, like the big streaming app); Liquid Glass turns Pop into a calm glass rise
 const toastStyle = () => {
   const theme = curTheme();
-  const st = TOAST_STYLES.includes(prefs.toastStyle) ? prefs.toastStyle : 'pop';
+  const st = toastPref();
   return theme === 'green' ? 'plain' : theme === 'glass' && st === 'pop' ? 'glass' : st;
 };
+/** Settings: every preset as a small screen that keeps playing its message, so they can be compared before one is picked. */
+function toastPicker() {
+  const cur = toastPref();
+  const tile = (v) =>
+    `<button type="button" class="wall-t tp-t ${cur === v ? 'on' : ''}" data-prefseg="toastStyle" data-v="${v}" aria-pressed="${cur === v}"><i class="tp" data-tp="${v}" aria-hidden="true"><b class="tp-nav"></b><em class="tp-msg"><s></s><u></u></em></i><span>${esc(t('toast_' + v))}</span></button>`;
+  return `<div class="wall-grid toast-grid" role="group" aria-label="${esc(t('toastStyle'))}">${TOAST_STYLES.map(tile).join('')}</div>`;
+}
 const TOAST_ICON = { ok: 'check', err: 'alert', info: 'info', pod: 'mic' };
 let toastTimer, toastOutTimer, lastErrText = '';
 /** The toast on screen leaves as a copy that fades out right where it is, while the new message comes in: no jump, no pop. */
@@ -1188,7 +1207,7 @@ function toast(msg, kind, tag) {
     el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
     el.dataset.style = toastStyle();
     el.style.setProperty('--toast-ms', ms + 'ms');
-    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-msg">${esc(msg)}</span><i class="t-bar"></i>`;
+    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-txt"><span class="t-head">${esc(t('toastK_' + el.dataset.kind))}</span><span class="t-msg">${esc(msg)}</span></span><i class="t-bar"></i>`;
     el.classList.remove('show', 'out');
     void el.offsetWidth; // restart the entrance when a second message follows right away
     el.classList.add('show');
@@ -6354,6 +6373,7 @@ function bindPlayer() {
   player.addEventListener('change', paintPlayButtons);
   player.addEventListener('state', miniVizSync);
   player.addEventListener('change', () => chill && chillMeta());
+  player.addEventListener('state', roomIdle);
   // a speaker display follows its own player: big player or room while a song is there, standby without
   player.addEventListener('change', () => !remoteEmitting && dispSync());
   player.addEventListener('change', () => !remoteEmitting && setTimeout(presenceTick, 800));
@@ -6487,18 +6507,22 @@ function openFs(open, fromHistory = false, animate = true) {
 }
 // ---------- chillscreen: the room from the website, with its camera moves, around the song that plays ----------
 let chill = null;
+// on unless switched off in the settings (an old false only comes from the switch); Pure Green hides it
+function chillOn() { return (prefs.chill ?? true) && !gPure(); }
 function chillSync() {
   const b = $('#fs-chill');
-  const on = !!prefs.chill && !gPure();
+  const on = chillOn();
   if (b) b.hidden = !on;
   if (!on && chill) closeChill();
+  if (!on) roomDrop();
+  else roomIdle();
 }
 const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '';
 // once the room is likely to open (pointer, focus or touch on the room button): its modules (room.js → Babylon.js →
 // Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click; not on data saver
 let roomPreloaded = false;
 function roomPreload() {
-  if (roomPreloaded || navigator.connection?.saveData || !prefs.chill || gPure()) return;
+  if (roomPreloaded || navigator.connection?.saveData || !chillOn()) return;
   roomPreloaded = true;
   const add = (u) => { const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = new URL(u, import.meta.url).href; document.head.appendChild(l); };
   add('./room.js');
@@ -6560,6 +6584,8 @@ function chillRelease(m) {
 }
 async function openChill() {
   if (chill || !player.current) return;
+  // from now on this device builds the room ahead of time (touch devices only do that once it has been used)
+  if (!prefs.roomUsed) { prefs.roomUsed = 1; savePrefs(); }
   const el = document.createElement('div');
   el.className = 'chill';
   el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button>
@@ -6591,7 +6617,8 @@ async function openChill() {
   wake();
   requestAnimationFrame(() => el.classList.add('open'));
   history.pushState({ chill: 1 }, '');
-  try { await el.requestFullscreen?.({ navigationUI: 'hide' }); } catch {}
+  // full screen comes on by itself; the room does not wait for it (the canvas follows its size)
+  try { el.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch {}
   if (chill === room) chillAwake(true);
   // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
   if (chill === room) player.startViz();
@@ -6604,54 +6631,128 @@ async function openChill() {
   }, 100);
   await chillBuild(room);
 }
-/** Builds the 3D room into the open chill screen `room` (again after a lost graphics context). The build runs in steps
- *  and keeps the loader until it is done; closing meanwhile aborts it and frees what was built. */
+// ---------- the room ahead of time: one room is kept off the page. It is built in idle time once a song plays (chillscreen
+// on, not on data saver, enough memory) and parked again when the chillscreen closes, so opening it is instant.
+let roomKept = null; // { canvas, ac, ready: Promise<room|null>, room, owner: the open chill screen or null, lang, reduced, lost, failed }
+const roomReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const roomFine = () => matchMedia('(pointer: fine)').matches && !matchMedia('(pointer: coarse)').matches;
+// parked after closing: not on data saver or with little memory (unknown memory counts as little on phones)
+const roomKeepOk = () => chillOn() && !navigator.connection?.saveData && !matchMedia('(prefers-reduced-data: reduce)').matches
+  && (navigator.deviceMemory || (roomFine() ? 8 : 0)) >= 4;
+// built ahead of time only where it is likely used: desktops with a mouse, and touch devices whose owner opened the room before
+const roomPrebuildOk = () => roomKeepOk() && (roomFine() || !!prefs.roomUsed);
+// a kept room made for another language or motion setting is built again
+function roomStale() {
+  const k = roomKept;
+  if (k && !k.owner && (k.lang !== prefs.lang || k.reduced !== roomReduced())) roomDrop();
+}
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', roomStale);
+const chillAccent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
+/** The kept room, started now if there is none. */
+function roomPrep() {
+  if (roomKept) return roomKept;
+  const k = { canvas: document.createElement('canvas'), ac: new AbortController(), room: null, owner: null, lang: prefs.lang, reduced: roomReduced() };
+  roomKept = k;
+  k.ready = (async () => {
+    const { createTurntable } = await import('./room.js');
+    if (k.ac.signal.aborted) return null;
+    const r = await createTurntable(k.canvas, {
+      accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
+      bands: (o) => player.spectrum(o), reduced: k.reduced, signal: k.ac.signal, onLost: (restored) => roomLost(k, restored),
+      onTrack: (i) => { if (k.owner && k.owner === chill) { chillShow(chill.meta[i]); chillRelease(chill.meta[i]); } },
+    });
+    if (!r || k.ac.signal.aborted) {
+      r?.dispose();
+      if (roomKept === k) roomKept = null;
+      return null;
+    }
+    k.room = r;
+    // built ahead of time: its shaders are compiled now, off the page, instead of on the first frame
+    if (!k.owner) await r.warm();
+    return r;
+  })().catch((err) => {
+    console.warn('chill', err);
+    k.failed = true;
+    if (roomKept === k) roomKept = null;
+    return null;
+  });
+  return k;
+}
+function roomDrop() {
+  const k = roomKept;
+  if (!k || k.owner) return;
+  roomKept = null;
+  k.ac.abort();
+  k.room?.dispose();
+  k.canvas.remove();
+}
+/** The kept room lost its graphics context and has freed itself; an open chill screen builds a new one or closes. */
+function roomLost(k, restored) {
+  k.lost = true;
+  k.room = null;
+  if (roomKept === k) roomKept = null;
+  if (k.owner && k.owner === chill) chillLost(k.owner, restored);
+}
+// a song plays: build the room in idle time (a few seconds later, so the song's own start goes first)
+let roomIdleT = 0;
+function roomIdle() {
+  roomStale();
+  if (roomKept || roomIdleT || !player?.playing || document.hidden || !roomPrebuildOk()) return;
+  roomIdleT = setTimeout(() => {
+    const go = () => { roomIdleT = 0; if (!roomKept && player.playing && !document.hidden && roomPrebuildOk()) { roomPreload(); roomPrep(); } };
+    if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 6000 }); else go();
+  }, 3000);
+}
+// a parked room gives its graphics memory back after a while in the background
+let roomHiddenT = 0;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(roomHiddenT);
+  if (document.hidden) roomHiddenT = setTimeout(roomDrop, 10 * 60 * 1000);
+  else roomIdle();
+});
+/** Puts the kept room into the open chill screen `room` (built now if there is none yet, or again after a lost
+ *  graphics context). The loader stays until the room has drawn; closing meanwhile leaves it to finish off the page. */
 async function chillBuild(room) {
   const el = room.el;
-  room.ac?.abort();
-  const ac = (room.ac = new AbortController());
-  try {
-    const { createTurntable } = await import('./room.js');
-    if (chill !== room || ac.signal.aborted) return;
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
-    let first = room.last || room.first;
-    room.meta = [first];
-    const r = await createTurntable(el.querySelector('canvas'), {
-      accent, tracks: [{ cover: first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
-      bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-      signal: ac.signal, onLost: (restored) => chillLost(room, restored),
-    });
-    if (!r) return;
-    if (chill !== room || ac.signal.aborted) return r.dispose();
-    room.room = r;
-    // the song changed while the room was built (it plays already): its record goes on before the first frame instead of
-    // the one the build started with, so the room never stays on the old song (the build waits for its shaders first)
-    const now = player.current;
-    if (now && now.id !== first?.id) {
-      const m = chillNow(now);
-      if (m.src) { r.setCover(m.src, 0); room.meta[0] = first = m; }
-    }
-    if (first) r.setSong?.({ title: first.title, artist: first.artist, cover: first.src });
-    // what the room shows; a song that differs (no cover yet above) goes through next() in chillMeta like any change
-    room.id = first?.id ?? room.id;
-    chillMeta();
-    chillDecor();
-    el.classList.add('ready');
-  } catch (err) {
-    console.warn('chill', err);
-    if (chill !== room) return;
+  roomStale();
+  const k = roomPrep();
+  k.owner = room;
+  room.kept = k;
+  el.querySelector('canvas').replaceWith(k.canvas);
+  const r = await k.ready;
+  if (chill !== room || k.owner !== room) return;
+  if (!r) {
+    // a lost context is handled by roomLost; anything else means the room cannot be shown here
+    if (k.lost) return;
     toast(t('error'));
     closeChill();
+    return;
   }
+  room.room = r;
+  r.setAccent(chillAccent());
+  r.setBeatSync?.(prefs.chillSync || 'beat');
+  // the song that plays now goes on the record right away (it may have changed since the room was built or parked;
+  // the same cover again changes nothing)
+  const now = player.current;
+  const m = now ? chillNow(now) : room.last || room.first;
+  if (m) {
+    if (m.src) r.setCover(m.src);
+    room.meta = [];
+    room.meta[r.track] = m;
+    r.setSong?.({ title: m.title, artist: m.artist, cover: m.src });
+    room.id = m.id;
+  }
+  chillMeta();
+  chillDecor();
+  el.classList.add('ready');
 }
-/** The graphics context of the room was lost (the room has freed itself): back → build it again on a new canvas, else close. */
+/** The graphics context of the room was lost (the room has freed itself): back → build it again, else close. */
 function chillLost(room, restored) {
   if (chill !== room) return;
   room.room = null;
   chillRelease(); // a song waiting for its record plays now
   if (!restored) { toast(t('chillLost')); closeChill(); return; }
   room.el.classList.remove('ready');
-  room.el.querySelector('canvas').replaceWith(document.createElement('canvas'));
   chillBuild(room);
 }
 function closeChill(fromHistory) {
@@ -6660,14 +6761,22 @@ function closeChill(fromHistory) {
   chillRelease();
   if (!viz?.running && !miniViz?.running) player.stopViz();
   chill = null;
-  c.ac?.abort();
   snowCover();
   clearInterval(c.tick); clearTimeout(c.hide);
   chillAwake(false, c);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   c.el.classList.remove('open');
-  setTimeout(() => { c.room?.dispose(); c.el.remove(); }, 380);
+  setTimeout(() => { roomPark(c); c.el.remove(); }, 380);
   if (!fromHistory && history.state?.chill) history.back();
+}
+/** After the chill screen `c` closed: its room waits off the page for the next time (or is freed when that is not wanted). */
+function roomPark(c) {
+  const k = c.kept;
+  if (!k || k.owner !== c) return;
+  k.owner = null;
+  k.canvas.remove();
+  if (roomKept !== k) { k.ac.abort(); k.room?.dispose(); return; }
+  if (!roomKeepOk()) roomDrop();
 }
 /** The screen stays on while the room is open: Android and the desktop app natively (the page is plain
  *  http there, where the browser's wake lock does not exist), a browser through its wake lock. */
@@ -7918,7 +8027,8 @@ function setUnmark(box) {
   box.normalize();
 }
 // a settings row that is not shown whatever the search: another theme's block, or one of Streyn's extras in plain Green
-const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')));
+// Green always shows its own plain message, so the message styles have nothing to pick there
+const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')) || (curTheme() === 'green' && r.querySelector('.toast-grid')));
 /** Search: every word has to appear in the row, its hint, its keywords or its category title. */
 function filterSettings(q) {
   q = q.trim();
@@ -9283,6 +9393,154 @@ async function openNewestWrapped() {
   if (!years.length) return toast(t('wrNone'));
   location.hash = '#/wrapped/' + years[0];
 }
+// ---------- taking the algorithm along: one readable JSON file with everything the suggestions learn from ----------
+// the server's parts in its order, then the songs this device played lately (kept only here)
+const ALGO_PARTS = ['history', 'wrapped', 'likes', 'library', 'podcasts', 'settings', 'recent'];
+/** How many entries a part of a file holds, for the choice list. */
+function algoCount(f, p) {
+  const n = (v) => (Array.isArray(v) ? v.length : 0);
+  if (p === 'history' || p === 'wrapped') return n(f[p]?.plays);
+  if (p === 'likes') return n(f.likes?.own) + n(f.likes?.catalog);
+  if (p === 'library') return n(f.library?.playlists) + n(f.library?.imported) + n(f.library?.follows);
+  if (p === 'podcasts') return n(f.podcasts?.shows);
+  if (p === 'recent') return n(f.recent?.songs);
+  return f.settings?.data ? 1 : 0;
+}
+const algoLabel = (p, n) => t('algo_' + p) + (n == null || p === 'settings' ? '' : ` (${n.toLocaleString(getLang())})`);
+/** Saves a text file: through the phone's own save dialog in the Android app, else as a download. */
+function saveTextFile(name, text, mime = 'application/json') {
+  const and = window.MusikAndroid;
+  if (and?.saveFile) {
+    // a save dialog still open answers "not saved" before the next one starts
+    window.musikFileSaved?.(false);
+    return new Promise((resolve) => {
+      window.musikFileSaved = (ok) => {
+        window.musikFileSaved = null;
+        resolve(!!ok);
+      };
+      and.saveFile(name, mime, text);
+    });
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return Promise.resolve(true);
+}
+/** The file as text: indented, but every play, like and song on one line, so it stays readable and small. */
+function algoText(file) {
+  const rows = [];
+  const flat = (list) => (Array.isArray(list) ? list.map((x) => '\u0000' + (rows.push(JSON.stringify(x)) - 1)) : list);
+  const f = structuredClone(file);
+  for (const p of ['history', 'wrapped']) if (f[p]) f[p].plays = flat(f[p].plays);
+  if (f.likes) ['own', 'catalog'].forEach((k) => (f.likes[k] = flat(f.likes[k])));
+  if (f.library) {
+    f.library.follows = flat(f.library.follows);
+    for (const pl of [...(f.library.playlists || []), ...(f.library.imported || [])]) pl.songs = flat(pl.songs);
+  }
+  if (f.podcasts) ['shows', 'progress'].forEach((k) => (f.podcasts[k] = flat(f.podcasts[k])));
+  if (f.recent) f.recent.songs = flat(f.recent.songs);
+  return JSON.stringify(f, null, 2).replace(/"\\u0000(\d+)"/g, (_, i) => rows[i]);
+}
+/** Settings → Taste & mix: pick what goes along, then save it as one file. */
+async function exportAlgo() {
+  const fields = ALGO_PARTS.map((p) => ({ name: p, type: 'checkbox', label: t('algo_' + p), value: true }));
+  const pick = await dialog({ title: t('algoExportQ'), text: t('algoExportText'), fields, ok: t('algoExportBtn') });
+  if (!pick) return;
+  const parts = ALGO_PARTS.filter((p) => pick[p]);
+  if (!parts.length) return toast(t('algoNone'), 'err');
+  toast(t('algoWorking'));
+  let file;
+  try {
+    const srv = parts.filter((p) => p !== 'recent');
+    file = await api('GET', '/api/algo/export?parts=' + (srv.join(',') || 'none'), undefined, { timeout: 120000 });
+  } catch (err) {
+    return toast(errorText(err), 'err');
+  }
+  if (parts.includes('recent')) {
+    file.recent = { about: 'Songs from other platforms this device played lately (shown under Recently played).', songs: extHistory() };
+    file.parts = [...(file.parts || []), 'recent'];
+    file.counts = { ...(file.counts || {}), recent: file.recent.songs.length };
+  }
+  // the head first, then the parts in their order, so the file reads from the top
+  const ordered = {};
+  for (const k of ['format', 'version', 'app', 'exported', 'account', 'parts', 'counts', ...ALGO_PARTS]) if (file[k] !== undefined) ordered[k] = file[k];
+  file = ordered;
+  const day = new Date().toISOString().slice(0, 10);
+  const ok = await saveTextFile(`streyn-algo-${day}.json`, algoText(file));
+  if (ok) toast(t(window.musikDesktop ? 'algoSavedDl' : 'algoSaved'));
+}
+/** Settings → Taste & mix: open a file made by the export, pick its parts and lay them over this account. */
+function importAlgo() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    let file;
+    try {
+      file = JSON.parse(await f.text());
+    } catch {
+      file = null;
+    }
+    if (!file || file.format !== 'streyn-algo') return toast(t('algo_bad_file'), 'err');
+    if ((file.version || 0) > 1) return toast(t('algo_newer_file'), 'err');
+    const have = ALGO_PARTS.filter((p) => file[p] && algoCount(file, p) > 0);
+    if (!have.length) return toast(t('algoEmpty'), 'err');
+    const when = Date.parse(file.exported);
+    const from = t('algoFrom', { name: file.account || '?', date: Number.isFinite(when) ? new Date(when).toLocaleDateString(getLang()) : '?' });
+    const fields = have.map((p) => ({ name: p, type: 'checkbox', label: algoLabel(p, algoCount(file, p)), value: true }));
+    const pick = await dialog({ title: t('algoImportQ'), text: `${from} ${t('algoImportText')}`, fields, ok: t('algoImportBtn') });
+    if (!pick) return;
+    const parts = have.filter((p) => pick[p]);
+    if (!parts.length) return toast(t('algoNone'), 'err');
+    toast(t('algoWorking'));
+    let r = {};
+    const srv = parts.filter((p) => p !== 'recent');
+    if (srv.length) {
+      try {
+        // only the picked parts go to the server
+        const send = { format: file.format, version: file.version };
+        for (const p of srv) send[p] = file[p];
+        r = await api('POST', '/api/algo/import?parts=' + srv.join(','), send, { timeout: 300000 });
+      } catch (err) {
+        return toast(errorText(err), 'err');
+      }
+    }
+    let recent = 0;
+    if (parts.includes('recent') && Array.isArray(file.recent?.songs)) {
+      const mine = extHistory();
+      const ids = new Set(mine.map((x) => x.id));
+      const add = file.recent.songs.filter((x) => x && x.id && x.title && x.ext && !ids.has(x.id));
+      recent = add.length;
+      const all = [...mine, ...add].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
+      try {
+        localStorage.setItem(histKey(), JSON.stringify(all));
+      } catch {}
+    }
+    // everything built from the old state is made again
+    fyLoad = null;
+    topLoad = null;
+    dropWrappedYears();
+    dropHome();
+    if (srv.includes('settings')) await loadSettings().catch(() => {});
+    if (srv.includes('library')) await loadFollows(true).catch(() => {});
+    if (srv.includes('podcasts')) await loadPodSubs(true).catch(() => {});
+    const n = (r.plays || 0) + (r.wrappedPlays || 0);
+    const lists = (r.playlists || 0) + (r.imported || 0);
+    const any = n + (r.likes || 0) + lists + (r.follows || 0) + (r.podcasts || 0) + recent > 0 || r.settings;
+    let msg = any ? t('algoImported', { plays: n.toLocaleString(getLang()), likes: r.likes || 0, lists, recent }) : t('algoNothingNew');
+    if (r.missing) msg += ' ' + t('algoMissing', { n: r.missing });
+    toast(msg);
+    render();
+    renderSidebarPlaylists();
+  };
+  inp.click();
+}
 /** Settings → Taste & mix: deletes every play for good, also the ones Wrapped and the top songs keep. */
 async function deleteHistory() {
   const ok = await dialog({ title: t('histDelQ'), text: t('histDelText'), ok: t('histDelBtn'), danger: true });
@@ -9293,7 +9551,7 @@ async function deleteHistory() {
     return toast(errorText(err), 'err');
   }
   try {
-    localStorage.removeItem(HIST_KEY);
+    localStorage.removeItem(histKey());
   } catch {}
   lastRemembered = null;
   fyLoad = null;
@@ -9314,7 +9572,7 @@ async function resetTaste() {
   }
   // the streaming songs this device remembers belong to the history too
   try {
-    localStorage.removeItem(HIST_KEY);
+    localStorage.removeItem(histKey());
   } catch {}
   lastRemembered = null;
   fyLoad = null;
@@ -9331,6 +9589,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-devbt]')) return window.MusikAndroid?.openBluetooth?.();
   if (e.target.closest('[data-tastereset]')) return resetTaste();
   if (e.target.closest('[data-histdel]')) return deleteHistory();
+  if (e.target.closest('[data-algoexp]')) return exportAlgo();
+  if (e.target.closest('[data-algoimp]')) return importAlgo();
   if (e.target.closest('[data-wropen]')) return openNewestWrapped();
   if (e.target.closest('[data-resetasks]')) { window.MusikAndroid?.resetAsks?.(); return toast(t('askAgainDone')); }
   if (e.target.closest('[data-devask]')) return loadOutputs(true).then(redrawDevices);
@@ -9526,7 +9786,10 @@ document.addEventListener('click', (e) => {
   const k = b.dataset.prefseg;
   prefs[k] = b.dataset.v;
   savePrefs();
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
   prefChanged(k);
 });
 function wallPicker() {
@@ -9674,7 +9937,7 @@ async function renderSettings() {
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
       setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
       setGroup(t('sg_chill'),
-        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
+        setRow(t('chill'), psw('chill', true), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
         setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
@@ -9694,7 +9957,7 @@ async function renderSettings() {
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
-      setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
+      setRow(t('toastStyle'), toastPicker(), { hint: t('toastStyleHint'), wide: true, cls: 'gx', keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast leiste strip notiz note kante edge vorschau preview' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     setCard('discord', 'radio', 'Discord',
       setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
@@ -9706,7 +9969,10 @@ async function renderSettings() {
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
       setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
-      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' })) +
+      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' }) +
+      setGroup(t('algoMove'),
+        setRow(t('algoExport'), `<button class="btn" data-algoexp>${icon('upload')}${t('algoExportBtn')}</button>`, { hint: t('algoExportHint'), keys: 'algorithmus algorithm algo exportieren export sichern backup datei file json wrapped verlauf history bibliothek library' }) +
+        setRow(t('algoImport'), `<button class="btn" data-algoimp>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('algoImportHint'), keys: 'algorithmus algorithm algo importieren import wiederherstellen restore datei file json wrapped verlauf history bibliothek library umziehen move' }))) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('sources', 'link', t('sources'),
       setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => t('src_' + x)).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
@@ -10254,6 +10520,7 @@ function carAuth() {
   } catch {}
 }
 function logout() {
+  roomDrop();
   conn.token = null;
   carAuth();
   dispSync();
@@ -11210,7 +11477,7 @@ function buildShell() {
     <a class="navsearch" href="#/search" data-navs aria-label="${t('search')}" title="${t('search')}">${icon('search')}</a>
   </div>
   <div id="fs" class="fs">
-    <div class="fs-top"><button class="icon-btn" data-act="close-fs">${icon('down')}</button><span class="muted small">${t('nowPlaying')}</span><span class="fs-topr"><button class="icon-btn" data-act="chill" id="fs-chill" title="${t('chill')}" ${prefs.chill ? '' : 'hidden'}>${icon('expand')}</button><button class="icon-btn" data-act="menu">${icon('more')}</button></span></div>
+    <div class="fs-top"><button class="icon-btn" data-act="close-fs">${icon('down')}</button><span class="muted small">${t('nowPlaying')}</span><span class="fs-topr"><button class="icon-btn" data-act="chill" id="fs-chill" title="${t('chill')}" ${chillOn() ? '' : 'hidden'}>${icon('expand')}</button><button class="icon-btn" data-act="menu">${icon('more')}</button></span></div>
     <div id="fs-cover" class="fs-cover"></div>
     <div class="fs-meta"><div><div id="fs-title" class="title"></div><div id="fs-artist" class="sub"></div></div><span class="fs-acts"><button class="icon-btn" data-act="share" title="${t('share')}" aria-label="${t('share')}">${icon('share')}</button><button class="icon-btn like" data-act="like">${icon('heart')}</button></span></div>
     <div class="timeline"><input class="seek" type="range" min="0" max="1" step="0.1" value="0"><div class="times"><span class="t-pos">0:00</span><span class="t-dur">0:00</span></div></div>

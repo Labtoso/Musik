@@ -203,7 +203,7 @@ async fn put_settings(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R
 /// The sent keys are laid over the stored settings, so keys the app did not send (for example
 /// because loading the settings failed and it only knew its defaults) are kept. "sources" is
 /// merged per platform, and a finished setup assistant stays finished.
-fn merge_settings(stored: Option<Value>, incoming: serde_json::Map<String, Value>) -> Value {
+pub fn merge_settings(stored: Option<Value>, incoming: serde_json::Map<String, Value>) -> Value {
     let mut out = match stored {
         Some(Value::Object(m)) => m,
         _ => serde_json::Map::new(),
