@@ -969,7 +969,7 @@ class MainActivity : ComponentActivity() {
         /** Settings → algorithm export: the phone's own save dialog, then the text goes into the picked file. */
         @Suppress("UNUSED_PARAMETER")
         @JavascriptInterface fun saveFile(name: String, mime: String, text: String) {
-            if (!trustedPage || text.length > 64 * 1024 * 1024) {
+            if (!trustedPage || text.length > 32 * 1024 * 1024) {
                 fileSaved(false)
                 return
             }

@@ -24,7 +24,28 @@ pub const FORMAT_VERSION: i64 = 1;
 /// The parts the server knows (the app adds "recent", the songs this device played lately).
 pub const PARTS: [&str; 6] = ["history", "wrapped", "likes", "library", "podcasts", "settings"];
 /// Biggest file taken on import.
-const MAX_IMPORT: usize = 64 << 20;
+const MAX_IMPORT: usize = 32 << 20;
+/// Most plays taken per part of a file (a lifetime of daily listening fits easily).
+const MAX_PLAYS: usize = 300_000;
+/// Longest a play can count (one day): nonsense values must not tip the taste or Wrapped minutes.
+const MAX_SECS: f64 = 86_400.0;
+
+/// One export or import at a time on the whole server: both hold the database for a moment.
+static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Busy;
+impl Busy {
+    fn take() -> Result<Busy, ApiError> {
+        if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return Err(ApiError::new(429, "too_many"));
+        }
+        Ok(Busy)
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 pub fn routes() -> Router<St> {
     Router::new()
@@ -62,7 +83,9 @@ fn iso(ms: i64) -> String {
 async fn export_route(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<HashMap<String, String>>) -> R {
     let parts = parts_of(q.get("parts").map(String::as_str));
     let (uid, name) = (u.id, u.name.clone());
+    let busy = Busy::take()?;
     let out = tokio::task::spawn_blocking(move || {
+        let _busy = busy;
         let db = st.db.lock().unwrap();
         export(&db, uid, &name, &parts).map_err(|e| {
             eprintln!("algo export: {e}");
@@ -232,12 +255,10 @@ pub fn export(db: &Connection, uid: i64, name: &str, parts: &HashSet<&str>) -> r
 
 // ---------- import ----------
 
-async fn import_route(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
-    let wanted = req
-        .uri()
-        .query()
-        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("parts=")))
-        .map(|s| s.replace("%2C", ",").replace("%2c", ","));
+async fn import_route(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<HashMap<String, String>>, req: Request) -> R {
+    // nothing is taken without being asked for
+    let wanted = q.get("parts").filter(|s| !s.is_empty() && s.as_str() != "all").cloned().unwrap_or_else(|| "none".into());
+    let busy = Busy::take()?;
     let bytes = axum::body::to_bytes(req.into_body(), MAX_IMPORT).await.map_err(|_| ApiError::new(413, "too_large"))?;
     let file: Value = serde_json::from_slice(&bytes).map_err(|_| ApiError::new(400, "algo_bad_file"))?;
     if file["format"].as_str() != Some(FORMAT) {
@@ -246,9 +267,10 @@ async fn import_route(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R
     if file["version"].as_i64().unwrap_or(0) > FORMAT_VERSION {
         return Err(ApiError::new(400, "algo_newer_file"));
     }
-    let parts = parts_of(wanted.as_deref());
+    let parts = parts_of(Some(&wanted));
     let uid = u.id;
     let out = tokio::task::spawn_blocking(move || {
+        let _busy = busy;
         let mut db = st.db.lock().unwrap();
         let r = import(&mut db, uid, &file, &parts).map_err(|e| {
             eprintln!("algo import: {e}");
@@ -305,7 +327,11 @@ fn st_(v: &Value, k: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 fn num(v: &Value, k: &str) -> f64 {
-    v[k].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0)
+    v[k].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, MAX_SECS)
+}
+/// A moment from the file, when it is a real one (after 1970, not in the future); else `or`.
+fn when(v: &Value, k: &str, now: i64, or: i64) -> i64 {
+    v[k].as_i64().filter(|t| *t > 0 && *t < now + 86_400_000).unwrap_or(or)
 }
 
 pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>) -> rusqlite::Result<Value> {
@@ -331,7 +357,7 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
                 missing += 1;
                 continue;
             };
-            let ts = l["ts"].as_i64().unwrap_or(now);
+            let ts = when(l, "ts", now, now);
             n += tx.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![uid, id, ts])?;
         }
         for l in arr(&file["likes"], "catalog") {
@@ -341,8 +367,9 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
             if !song.is_object() || artist.is_empty() || title.is_empty() || data.len() > 4096 {
                 continue;
             }
-            let key = l["key"].as_str().filter(|k| !k.is_empty() && k.len() <= 400).map(str::to_string).unwrap_or_else(|| crate::taste::song_key(artist, title));
-            n += tx.execute("INSERT OR IGNORE INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?)", params![uid, key, data, l["ts"].as_i64().unwrap_or(now)])?;
+            // the key is made here like for every like, never taken from the file
+            let key = crate::taste::song_key(artist, title);
+            n += tx.execute("INSERT OR IGNORE INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?)", params![uid, key, data, when(l, "ts", now, now)])?;
         }
         res.insert("likes".into(), json!(n));
     }
@@ -367,14 +394,19 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
                 continue;
             }
             let ids: Vec<i64> = arr(p, "songs").iter().filter_map(|s| tracks.find(s)).take(10_000).collect();
-            missing += arr(p, "songs").len().saturating_sub(ids.len()).min(10_000);
+            let listed = arr(p, "songs").len().min(10_000);
+            missing += listed.saturating_sub(ids.len());
+            // none of its songs are here: no empty playlist
+            if listed > 0 && ids.is_empty() {
+                continue;
+            }
             if !have.insert((name.clone(), ids.clone())) {
                 continue;
             }
-            let created = p["created"].as_i64().unwrap_or(now);
+            let created = when(p, "created", now, now);
             tx.execute(
                 "INSERT INTO playlists (user_id, name, description, created, updated) VALUES (?,?,?,?,?)",
-                params![uid, name, st_(p, "description", 2000), created, p["updated"].as_i64().unwrap_or(created)],
+                params![uid, name, st_(p, "description", 2000), created, when(p, "updated", now, created)],
             )?;
             let pid = tx.last_insert_rowid();
             let mut ins = tx.prepare_cached("INSERT INTO playlist_tracks (playlist_id, pos, track_id) VALUES (?,?,?)")?;
@@ -401,10 +433,10 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
                 continue;
             }
             let meta = if p["meta"].is_object() { p["meta"].to_string() } else { "{}".into() };
-            let created = p["created"].as_i64().unwrap_or(now);
+            let created = when(p, "created", now, now);
             tx.execute(
                 "INSERT INTO imports (user_id, source, name, url, cover, created, updated, meta, kept) VALUES (?,?,?,?,?,?,?,?,?)",
-                params![uid, source, name, url, st_(p, "cover", 1000), created, p["updated"].as_i64().unwrap_or(created), if meta.len() > 16_384 { "{}".into() } else { meta }, p["kept"].as_bool().unwrap_or(false) as i64],
+                params![uid, source, name, url, st_(p, "cover", 1000), created, when(p, "updated", now, created), if meta.len() > 16_384 { "{}".into() } else { meta }, p["kept"].as_bool().unwrap_or(false) as i64],
             )?;
             let iid = tx.last_insert_rowid();
             let mut ins = tx.prepare_cached(
@@ -430,7 +462,7 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
             }
             n += tx.execute(
                 "INSERT OR IGNORE INTO follows (user_id, kind, ref, name, cover, created) VALUES (?,?,?,?,?,?)",
-                params![uid, kind, r, name, st_(f, "cover", 1000), f["created"].as_i64().unwrap_or(now)],
+                params![uid, kind, r, name, st_(f, "cover", 1000), when(f, "created", now, now)],
             )?;
         }
         res.insert("follows".into(), json!(n));
@@ -441,15 +473,15 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
         let mut n = 0;
         for s in arr(pod, "shows") {
             let Some(show) = s["show"].as_i64().filter(|i| *i > 0) else { continue };
-            let feed = st_(s, "feed", 2000);
-            let feed = if feed.starts_with("https://") || feed.starts_with("http://") { feed } else { String::new() };
+            // the show's feed is shared by all accounts and always comes from the podcast directory: a
+            // file never sets it; name and cover only fill empty fields, exactly like following in the app
             tx.execute(
-                "INSERT INTO pod_shows (id, feed, title, author, cover, updated) VALUES (?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET feed = CASE WHEN feed = '' THEN excluded.feed ELSE feed END, title = CASE WHEN title = '' THEN excluded.title ELSE title END, author = CASE WHEN author = '' THEN excluded.author ELSE author END, cover = CASE WHEN cover = '' THEN excluded.cover ELSE cover END",
-                params![show, feed, st_(s, "title", 500), st_(s, "author", 500), st_(s, "cover", 1000)],
+                "INSERT INTO pod_shows (id, feed, title, author, cover, updated) VALUES (?, '', ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = CASE WHEN title = '' THEN excluded.title ELSE title END, author = CASE WHEN author = '' THEN excluded.author ELSE author END, cover = CASE WHEN cover = '' THEN excluded.cover ELSE cover END",
+                params![show, st_(s, "title", 1000), st_(s, "author", 1000), st_(s, "cover", 1000), now],
             )?;
             n += tx.execute(
                 "INSERT OR IGNORE INTO pod_subs (user_id, show_id, created, seen) VALUES (?,?,?,?)",
-                params![uid, show, s["created"].as_i64().unwrap_or(now), s["seen"].as_i64().unwrap_or(0)],
+                params![uid, show, when(s, "created", now, now), when(s, "seen", now, 0)],
             )?;
         }
         for p in arr(pod, "progress").iter().take(50_000) {
@@ -463,7 +495,7 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
                 "INSERT INTO pod_progress (user_id, show_id, ep, pos, dur, done, data, updated) VALUES (?,?,?,?,?,?,?,?)
                  ON CONFLICT(user_id, show_id, ep) DO UPDATE SET pos = excluded.pos, dur = excluded.dur, done = excluded.done, data = excluded.data, updated = excluded.updated
                  WHERE excluded.updated > pod_progress.updated",
-                params![uid, show, ep, num(p, "pos"), num(p, "length"), p["done"].as_bool().unwrap_or(false) as i64, if data.len() > 8192 { "{}".into() } else { data }, p["updated"].as_i64().unwrap_or(0)],
+                params![uid, show, ep, num(p, "pos"), num(p, "length"), p["done"].as_bool().unwrap_or(false) as i64, if data.len() > 8192 { "{}".into() } else { data }, when(p, "updated", now, 0)],
             )?;
         }
         res.insert("podcasts".into(), json!(n));
@@ -508,13 +540,14 @@ fn import_plays(tx: &Transaction, uid: i64, plays: &[Value], live: bool, tracks:
     let (mut added, mut missing) = (0, 0);
     let mut own_ins = tx.prepare(&format!("INSERT INTO {own_t} (user_id, track_id, ts, played, duration, kind) VALUES (?,?,?,?,?,?)"))?;
     let mut ext_ins = tx.prepare(&format!("INSERT INTO {ext_t} (user_id, key, artist, ts, played, duration, kind, data) VALUES (?,?,?,?,?,?,?,?)"))?;
-    for p in plays {
+    for p in plays.iter().take(MAX_PLAYS) {
         let kind = p["kind"].as_str().unwrap_or("");
         let Some(ts) = p["ts"].as_i64().filter(|t| *t > 0 && *t < now + 86_400_000) else { continue };
         if !["complete", "skip", "partial"].contains(&kind) {
             continue;
         }
-        let (played, length) = (num(p, "played"), num(p, "length"));
+        let length = num(p, "length");
+        let played = if length > 0.0 { num(p, "played").min(length) } else { num(p, "played") };
         if p["own"].is_object() {
             let Some(id) = tracks.find(&p["own"]) else {
                 missing += 1;
@@ -622,6 +655,7 @@ mod tests {
         file["history"]["plays"][1]["own"]["file"] = json!("/other/place/a.mp3");
         file["history"]["plays"][2]["own"] = json!({ "title": "Gone", "artist": "Nobody", "file": "/x" });
         let r = import(&mut db, 2, &file, &PARTS.into_iter().collect()).unwrap();
+        assert_eq!(parts_of(Some("none")).len(), 0);
         assert_eq!(iso(1_798_160_400_000), "2026-12-25T01:00:00Z");
         assert_eq!(r["plays"], 2);
         assert_eq!(r["missing"], 1);

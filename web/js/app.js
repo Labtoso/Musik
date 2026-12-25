@@ -8877,6 +8877,8 @@ const algoLabel = (p, n) => t('algo_' + p) + (n == null || p === 'settings' ? ''
 function saveTextFile(name, text, mime = 'application/json') {
   const and = window.MusikAndroid;
   if (and?.saveFile) {
+    // a save dialog still open answers "not saved" before the next one starts
+    window.musikFileSaved?.(false);
     return new Promise((resolve) => {
       window.musikFileSaved = (ok) => {
         window.musikFileSaved = null;
@@ -8952,7 +8954,10 @@ function importAlgo() {
     const srv = parts.filter((p) => p !== 'recent');
     if (srv.length) {
       try {
-        r = await api('POST', '/api/algo/import?parts=' + srv.join(','), file, { timeout: 300000 });
+        // only the picked parts go to the server
+        const send = { format: file.format, version: file.version };
+        for (const p of srv) send[p] = file[p];
+        r = await api('POST', '/api/algo/import?parts=' + srv.join(','), send, { timeout: 300000 });
       } catch (err) {
         return toast(errorText(err), 'err');
       }
@@ -9411,11 +9416,11 @@ async function renderSettings() {
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
+      setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
+      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' }) +
       setGroup(t('algoMove'),
         setRow(t('algoExport'), `<button class="btn" data-algoexp>${icon('upload')}${t('algoExportBtn')}</button>`, { hint: t('algoExportHint'), keys: 'algorithmus algorithm algo exportieren export sichern backup datei file json wrapped verlauf history bibliothek library' }) +
-        setRow(t('algoImport'), `<button class="btn" data-algoimp>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('algoImportHint'), keys: 'algorithmus algorithm algo importieren import wiederherstellen restore datei file json wrapped verlauf history bibliothek library umziehen move' })) +
-      setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
-      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' })) +
+        setRow(t('algoImport'), `<button class="btn" data-algoimp>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('algoImportHint'), keys: 'algorithmus algorithm algo importieren import wiederherstellen restore datei file json wrapped verlauf history bibliothek library umziehen move' }))) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('sources', 'link', t('sources'),
       setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => t('src_' + x)).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
