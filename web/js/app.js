@@ -599,7 +599,8 @@ const glassPanes = (() => {
   // [selector, key, frost blur]: bars stay almost clear so the bend at the rim is plainly visible, big sheets frost more for reading
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
-  const PANES = [['.bottomnav', 'nav', 8], ['.navsearch', 'nsearch', 8], ['.player', 'player', 8], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.msheet', 'msheet', 16], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
+  // 2.1.1: frost measured against Apple's regular glass (HIG materials) side by side: bars 11px, sheets and menus deeper
+  const PANES = [['.bottomnav', 'nav', 11], ['.navsearch', 'nsearch', 11], ['.player', 'player', 11], ['.toast', 'toast', 11], ['.updbar', 'updbar', 11], ['.menu', 'menu', 12], ['.msheet', 'msheet', 16], ['.side', 'side', 11], ['.modal', 'modal', 14], ['.profile', 'profile', 14], ['.devsheet', 'devsheet', 14]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -612,7 +613,7 @@ const glassPanes = (() => {
     if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
       clearTimeout(el._lensT);
       // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
-      el.style.backdropFilter = `blur(${frost}px) saturate(1.5) brightness(1.04)`;
+      el.style.backdropFilter = `blur(${frost}px) saturate(1.15) brightness(1.03)`;
       el._lensT = setTimeout(() => {
         if (!el.isConnected) return;
         el._lensNow = true;
@@ -630,7 +631,7 @@ const glassPanes = (() => {
       lensFilter('lg-' + key, w, h, rad, bezel, bezel * 1.6, 0.035);
     }
     // frost first, then the lens: the rim bends the softened colours, so the bend stays sharp instead of being blurred away
-    el.style.backdropFilter = `blur(${frost}px) saturate(1.5) url(#lg-${key}) brightness(1.04)`;
+    el.style.backdropFilter = `blur(${frost}px) saturate(1.15) url(#lg-${key}) brightness(1.03)`;
     // a pane that just appeared materialises: its rim bends the light strongly at first and settles into clear glass
     if (!seen.has(el)) {
       seen.add(el);
