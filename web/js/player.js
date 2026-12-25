@@ -439,7 +439,7 @@ class HtmlEngine extends EventTarget {
     this.startT = autoplay ? performance.now() : 0;
     this.startHow = '';
     let fallback = null; // the player that played before, when the song starts in the one that loaded it ahead
-    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error) {
+    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error && spare.readyState >= 3) {
       // the other player already loaded this song: it starts there at once, the old one fades out or stops
       this.startHow = 'preloaded';
       const old = this.audio;
@@ -476,7 +476,14 @@ class HtmlEngine extends EventTarget {
       const load = this.loadId;
       const el = this.audio;
       const how = this.startHow;
+      // the song really started (a hang check below needs this, also for a start at a saved place)
+      // ('playing' alone is not enough: a player loaded ahead long ago says so at once and then hangs at its first second)
+      let started = false;
+      const from = el.currentTime || 0;
+      const moved = () => el.currentTime > from + 0.05 && ((started = true), el.removeEventListener('timeupdate', moved));
+      if (how === 'preloaded') el.addEventListener('timeupdate', moved);
       const failed = (e) => {
+        this.failedLoad = load;
         if (load !== this.loadId) return;
         // the new song did not start: the old one must not go on fading out alone
         this.#killTail();
@@ -504,6 +511,16 @@ class HtmlEngine extends EventTarget {
         }
         failed(e);
       });
+      // a song loaded ahead a while ago can hang without an error (its connection went quiet meanwhile):
+      // no sound after a moment, then it starts once more the normal way, so a second tap is never needed
+      if (how === 'preloaded') {
+        setTimeout(() => {
+          el.removeEventListener('timeupdate', moved);
+          if (load !== this.loadId || el !== this.audio || this.want === false || started || el.error || this.failedLoad === load) return;
+          this.spareUrl = '';
+          this.#load(this.index, pos, true, 'retry');
+        }, 2500);
+      }
     }
     this.#emit('index', { index: i, reason });
   }
