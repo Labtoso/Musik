@@ -203,7 +203,7 @@ function applyPrefs() {
   applyWall();
   applyRound();
 }
-/** Corner rounding of the Standard theme: 0 = sharp, 1 = normal, 2 = very round. CSS only reads it in Standard. */
+/** Corner rounding of the Standard and Pixel themes: 0 = sharp, 1 = normal, 2 = very round. Pixel draws it as 2 px steps (pixelCorners). */
 function applyRound() {
   const raw = prefs.round;
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : 1;
@@ -212,37 +212,40 @@ function applyRound() {
   root.setProperty('--round', String(v));
   // pills (chips, pill buttons, search field) are fully round from 100 % up and get sharper below, like everything else
   root.setProperty('--round-pill', v >= 1 ? '999px' : Math.round(18 * v * 10) / 10 + 'px');
-  root.setProperty('--px-clip', pixelCorners(v));
+  const px = pixelCorners(v);
+  root.setProperty('--px-clip', px.clip);
+  // how deep the pixel corners cut in: a focus ring sits that far inside so its corners stay visible
+  root.setProperty('--px-depth', px.depth + 'px');
 }
-/** Pixel theme corners: every step stays one 2 px block, the slider only changes how many there are.
- *  100 % is an 8 px radius (4 blocks), 200 % 16 px. Each coordinate is capped at 50 % so small things become pixel pills. */
+/** Pixel theme corners: every step stays one 2 px block, the slider only picks how many blocks the corner has.
+ *  Each 20 % of the slider is one shape: pixel quarter circles, symmetric on the diagonal, from one block (20 %) over
+ *  10 px (100 %) to 20 px (200 %). A row lists how many blocks are cut off, top row first.
+ *  Every coordinate is capped at 50 % so small things become pixel pills. */
 const PX_STEP = 2;
+const PX_CORNERS = [[1], [2, 1], [3, 1, 1], [4, 2, 1, 1], [5, 3, 2, 1, 1], [6, 4, 2, 2, 1, 1], [7, 4, 3, 2, 1, 1, 1], [8, 5, 4, 3, 2, 1, 1, 1], [9, 6, 5, 3, 3, 2, 1, 1, 1], [10, 7, 5, 4, 3, 2, 2, 1, 1, 1]];
 function pixelCorners(v) {
-  const n = Math.round((8 * v) / PX_STEP);
-  if (!n) return 'none';
-  // blocks cut off per row of the corner square, top row first: a cell goes when its centre lies outside the circle
-  const cut = [];
-  for (let j = 0; j < n; j++) {
-    const dy = n - j - 0.5;
-    let k = 0;
-    for (let i = 0; i < n; i++) if ((n - i - 0.5) ** 2 + dy * dy > n * n) k++;
-    cut.push(k);
+  const level = Math.round(v * 5);
+  const cut = PX_CORNERS[Math.min(level, PX_CORNERS.length) - 1];
+  if (!cut) return { clip: 'none', depth: 0 };
+  // top-left corner from the left edge up to the top edge, in px: one point per change of direction
+  const tl = [[0, cut.length * PX_STEP]];
+  for (let j = cut.length - 1; j >= 0; j--) {
+    const x = cut[j] * PX_STEP;
+    if (x !== tl[tl.length - 1][0]) tl.push([x, (j + 1) * PX_STEP]);
+    tl.push([x, j * PX_STEP]);
   }
-  if (!cut[0]) cut[0] = 1; // one block is the smallest visible corner
-  let last = n - 1;
-  while (!cut[last]) last--;
-  // top-left corner from the left edge up to the top edge, in px
-  const tl = [[0, (last + 1) * PX_STEP]];
-  for (let j = last; j >= 0; j--) tl.push([cut[j] * PX_STEP, (j + 1) * PX_STEP], [cut[j] * PX_STEP, j * PX_STEP]);
-  const near = (p) => (p ? `min(${p}px, 50%)` : '0');
-  const far = (p) => (p ? `calc(100% - min(${p}px, 50%))` : '100%');
+  // a run of rows with the same cut leaves points on one vertical line: keep only its ends
+  const corner = tl.filter((pt, i) => !(i > 0 && i < tl.length - 1 && tl[i - 1][0] === pt[0] && tl[i + 1][0] === pt[0]));
+  const near = (q) => (q ? `min(${q}px, 50%)` : '0');
+  const far = (q) => (q ? `calc(100% - min(${q}px, 50%))` : '100%');
+  const rev = [...corner].reverse();
   const pts = [
-    ...tl.map(([x, y]) => `${near(x)} ${near(y)}`),
-    ...[...tl].reverse().map(([x, y]) => `${far(x)} ${near(y)}`),
-    ...tl.map(([x, y]) => `${far(x)} ${far(y)}`),
-    ...[...tl].reverse().map(([x, y]) => `${near(x)} ${far(y)}`),
+    ...corner.map(([x, y]) => `${near(x)} ${near(y)}`),
+    ...rev.map(([x, y]) => `${far(x)} ${near(y)}`),
+    ...corner.map(([x, y]) => `${far(x)} ${far(y)}`),
+    ...rev.map(([x, y]) => `${near(x)} ${far(y)}`),
   ];
-  return `polygon(${pts.join(', ')})`;
+  return { clip: `polygon(${pts.join(', ')})`, depth: cut[0] * PX_STEP };
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-savepublic]')) return;
