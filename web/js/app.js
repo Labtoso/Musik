@@ -9184,8 +9184,8 @@ async function renderUpdates(force) {
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
-/** Full screen while the app or the server updates: round logo in a ring that fills with the progress, three steps below. */
-const US_FULL = 534.07;
+/** Full screen while the app or the server updates: the logo, whose circle fills with the progress. */
+const US_FULL = 389.56;
 const US_NOTE = 'M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z';
 let appUpd = null;
 let usTimer = 0;
@@ -9205,7 +9205,7 @@ function updScreen(title, steps, withLog = false) {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', title);
-  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
+  el.innerHTML = `<div><div class="us-mark" aria-hidden="true"><svg class="r" viewBox="0 0 132 132"><circle class="tr" cx="66" cy="66" r="62"/><circle class="pr" cx="66" cy="66" r="62"/></svg><svg viewBox="0 0 512 512"><path class="note" transform="translate(-4 16)" d="${US_NOTE}"/></svg></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
   const ring = el.querySelector('.pr');
   const st = el.querySelector('.us-st');
   const acts = el.querySelector('.us-acts');
@@ -9217,13 +9217,12 @@ function updScreen(title, steps, withLog = false) {
   const ctl = {
     el,
     step(n) {
-      el.querySelectorAll('.us-steps li').forEach((li, i) => (li.className = i < n ? 'ok' : i === n ? 'on' : ''));
       // read out once per step, not on every percent
       if (n !== at) { at = n; say(steps[n] ? `${title}: ${steps[n]}` : title); }
       return ctl;
     },
     pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
-    status(html) { st.innerHTML = html; return ctl; },
+    status(text) { st.textContent = text; return ctl; },
     log(text) { const l = el.querySelector('.us-log'); if (l) { l.textContent = text; l.scrollTop = l.scrollHeight; } return ctl; },
     /** Stops the spinner and says something that needs the person, with the way back; not an error. */
     note(msg, primary = true) {
@@ -9276,7 +9275,7 @@ async function updateServer() {
   const before = (await api('GET', '/api/info', undefined, { token: null }).catch(() => ({}))).version;
   document.querySelectorAll('[data-updserver],[data-updall]').forEach((b) => (b.disabled = true));
   if (prog) prog.innerHTML = `<span>${t('updServerRunning')}</span><pre class="updlog" aria-live="polite"></pre>`;
-  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(esc(t('updServerRunning')));
+  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(t('updServerRunning'));
   const term = () => $('#updprog .updlog');
   let lines = [];
   const show = (extra = []) => {
@@ -9286,7 +9285,7 @@ async function updateServer() {
     el.scrollTop = el.scrollHeight;
     scr.log(el.textContent);
   };
-  const lastLine = () => esc(String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140));
+  const lastLine = () => String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140);
   let polling = true;
   (async () => {
     while (polling) {
@@ -9307,14 +9306,14 @@ async function updateServer() {
   const r2 = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
   if (r2?.lines?.length) lines = r2.lines;
   show([t('updWaitStart')]);
-  scr.step(1).status(esc(t('updWaitStart')));
+  scr.step(1).status(t('updWaitStart'));
   // the server restarts; wait until it answers with the new version
   for (let i = 0; i < 60; i++) {
     await new Promise((res) => setTimeout(res, 2000));
     const v = (await api('GET', '/api/info', undefined, { token: null, timeout: 3000 }).catch(() => ({}))).version;
     if (v && v !== before) {
       show([t('updWaitStart'), t('updRunning', { v })]);
-      scr.step(3).pct(100).status(esc(t('updDone', { v })));
+      scr.step(2).pct(100).status(t('updDone', { v }));
       toast(t('updDone', { v }));
       setTimeout(() => location.reload(), 1800);
       return;
@@ -9334,7 +9333,7 @@ function updateApp(thenServer = false) {
   const prog = $('#updprog');
   if (prog) prog.textContent = t('updDownloading', { p: 0 });
   if (app.kind === 'android') {
-    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(esc(t('usWait')));
+    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(t('usWait'));
     window.MusikAndroid.updateApp();
   } else window.musikDesktop.update();
 }
@@ -9348,10 +9347,10 @@ window.musikAppUpdate = (stateName, pct) => {
   if (!scr) return;
   if (stateName === 'download') {
     scr.step(0);
-    if (pct > 0) scr.pct(pct).status(esc(t('updDownloading', { p: '\u0000' })).replace('\u0000', `<b>${pct | 0}</b>`));
+    if (pct > 0) scr.pct(pct).status(t('updDownloading', { p: pct | 0 }));
   } else if (stateName === 'install') {
     // the system installer can be cancelled: the way back stays on screen
-    scr.pct(100).step(1).status(esc(t('usInst'))).closable();
+    scr.pct(100).step(1).status(t('usInst')).closable();
   } else if (stateName === 'permission') {
     // a normal first step on a new phone, not an error
     scr.note(msg);
