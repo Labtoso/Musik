@@ -1120,7 +1120,7 @@
 [data-theme='green'] .ped .pld-img > .ic { color: #7f7f7f; }
 [data-theme='green'] .pld-f label { color: #b3b3b3; background: var(--g-menu); }
 [data-theme='green'] .pld-f input, [data-theme='green'] .pld-f.ta { background: rgba(255, 255, 255, 0.1); border-radius: 4px; color: #fff; }
-[data-theme='green'] .pld-f textarea { color: #fff; }
+[data-theme='green'] .modal.ped .pld-f.ta textarea, [data-theme='green'] .modal.ped .pld-f.ta textarea:hover, [data-theme='green'] .modal.ped .pld-f.ta textarea:focus { color: #fff; background: none; border: 0; box-shadow: none; }
 [data-theme='green'] .pld-f input:focus, [data-theme='green'] .pld-f.ta:focus-within { background: #333; border-color: #535353; }
 [data-theme='green'] .modal.crop .btn.primary { background: #fff; border-color: #fff; color: #000; }
 @media (prefers-reduced-motion: reduce) { [data-theme='green'] .modal.ped .btn.primary.pld-save:hover { transform: none; } }
