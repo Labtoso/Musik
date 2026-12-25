@@ -4543,7 +4543,7 @@ const WIZ_STEPS = [
   { id: 'artists' },
   { id: 'play' },
   { id: 'sound' },
-  { id: 'discord', when: () => (typeof window.streynDiscordReady === 'function' ? !!window.streynDiscordReady() : typeof window.musikDesktop?.discord === 'function') },
+  { id: 'discord', when: () => discordReady() },
   { id: 'done' }
 ];
 const wizSteps = () => WIZ_STEPS.filter((s) => !s.when || s.when()).map((s) => s.id);
