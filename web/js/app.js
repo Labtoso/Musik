@@ -9184,8 +9184,8 @@ async function renderUpdates(force) {
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
-/** Full screen while the app or the server updates: round logo in a ring that fills with the progress, three steps below. */
-const US_FULL = 534.07;
+/** Full screen while the app or the server updates: the logo, whose circle fills with the progress. */
+const US_FULL = 389.56;
 const US_NOTE = 'M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z';
 let appUpd = null;
 let usTimer = 0;
@@ -9205,7 +9205,7 @@ function updScreen(title, steps, withLog = false) {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', title);
-  el.innerHTML = `<div><div class="us-ring" aria-hidden="true"><svg class="r" viewBox="0 0 184 184"><circle class="tr" cx="92" cy="92" r="85"/><circle class="pr" cx="92" cy="92" r="85"/></svg><div class="us-logo"><svg viewBox="0 0 512 512"><path d="${US_NOTE}"/></svg></div></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span><ol class="us-steps">${steps.map((x) => `<li><i></i>${esc(x)}</li>`).join('')}</ol>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
+  el.innerHTML = `<div><div class="us-mark" aria-hidden="true"><svg class="r" viewBox="0 0 132 132"><circle class="tr" cx="66" cy="66" r="62"/><circle class="pr" cx="66" cy="66" r="62"/></svg><svg viewBox="0 0 512 512"><path class="note" transform="translate(-4 16)" d="${US_NOTE}"/></svg></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
   const ring = el.querySelector('.pr');
   const st = el.querySelector('.us-st');
   const acts = el.querySelector('.us-acts');
@@ -9217,7 +9217,6 @@ function updScreen(title, steps, withLog = false) {
   const ctl = {
     el,
     step(n) {
-      el.querySelectorAll('.us-steps li').forEach((li, i) => (li.className = i < n ? 'ok' : i === n ? 'on' : ''));
       // read out once per step, not on every percent
       if (n !== at) { at = n; say(steps[n] ? `${title}: ${steps[n]}` : title); }
       return ctl;
