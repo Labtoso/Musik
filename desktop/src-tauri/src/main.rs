@@ -662,6 +662,12 @@ fn main() {
                 .background_color(tauri::window::Color(17, 18, 20, 255))
                 // own dark title bar like Spotify, drawn by the web app (window.musikDesktop.win)
                 .decorations(cfg!(target_os = "macos"))
+                // files the web app makes itself (algorithm export, Wrapped picture) go into the Downloads
+                // folder under their own name; downloads of anything else are refused
+                .on_download(|_, event| match event {
+                    tauri::webview::DownloadEvent::Requested { url, .. } => matches!(url.scheme(), "blob" | "data"),
+                    _ => true,
+                })
                 // the Spotify sign-in belongs in the real browser, Streyn waits for it
                 .on_navigation(move |url| {
                     // window buttons of the web app's own title bar
