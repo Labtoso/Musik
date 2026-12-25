@@ -19,7 +19,8 @@
       "appimage"
     ],
     "externalBin": [
-      "binaries/streyn-server"
+      "binaries/streyn-server",
+      "binaries/streyn-net"
     ],
     "publisher": "LabtosoStudios",
     "copyright": "Copyright (c) LabtosoStudios. All rights reserved.",

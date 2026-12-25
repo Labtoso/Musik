@@ -9,8 +9,10 @@ import { icon } from './icons.js';
 import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
 import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
+import { initNet, netDeviceRow, netAdminRow, fillNet, maybeEnroll } from './net.js';
 import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 
+initNet((m, k) => toast(m, k));
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -10202,6 +10204,8 @@ async function renderSettings() {
         : info?.remote
           ? setRow(t('remoteAddr'), `<button class="btn" data-copyremote="${esc(info.remote)}">${t('copy')}</button>`, { hint: `<code class="addr">${esc(info.remote)}</code><br>${t('remoteOn')}`, keys: 'tailscale unterwegs remote' })
           : setRow(t('remoteAddr'), `<a class="btn" href="${GUIDE}" target="_blank" rel="noopener">${t('guide')}</a>`, { hint: t('remoteOff'), keys: 'tailscale unterwegs remote' })) +
+      netDeviceRow(setRow) +
+      netAdminRow(setRow, !!conn.user?.admin && !info?.publicSide) +
       (conn.user?.admin
         ? setRow(t('publicLinks'), `<div class="remoteedit"><input id="publicurl" class="textin" value="${esc(info?.public || '')}" placeholder="https://streyn.tail1234.ts.net:8443" autocomplete="off" spellcheck="false" inputmode="url"><button class="btn primary" data-savepublic>${t('save')}</button></div>`, { hint: `${info?.public ? t('publicOn') : t('publicOff')} <a href="${GUIDE}#public" target="_blank" rel="noopener">${t('guide')}</a>`, keys: 'öffentlich public teilen share funnel link', wide: true })
         : '')),
@@ -10215,6 +10219,7 @@ async function renderSettings() {
   const q = $('#setq')?.value || '';
   s.innerHTML = `<div class="set-cards">${cards}<p class="muted empty set-none" hidden>${t('noSettings')}</p><p class="set-legal"><a href="${IMPRESSUM_URL}" target="_blank" rel="noopener" data-ext>Impressum</a></p></div>`;
   liveThumbs();
+  fillNet(!!conn.user?.admin && !info?.publicSide);
   if (offline.ok()) redrawOffline();
   $('#setnav').innerHTML = [...s.querySelectorAll('.set-card')].map((c) => `<button data-setjump="${c.id}">${esc(c.querySelector('h3 span').textContent)}</button>`).join('');
   filterSettings(q);
@@ -11745,6 +11750,8 @@ function restoredSession(ok) {
 
 function startApp() {
   document.body.classList.remove('auth');
+  // the apps' own Tailscale connection: set up once in the background while the server is reachable
+  if (!offlineMode) setTimeout(() => api('GET', '/api/info', undefined, { token: null, timeout: 6000 }).then(maybeEnroll).catch(() => {}), 6000);
   if (!player) {
     // seen through the remote control: while another device of the account is steered, the player shows and steers that one
     player = remoteWrap(new Player());

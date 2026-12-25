@@ -2,7 +2,7 @@
 //!
 //! - one plain Rust program, no installer framework, no plug-in DLLs unpacked to %TEMP%
 //! - no administrator rights (manifest: asInvoker), no services, no autostart, no scheduled tasks
-//! - writes exactly: %APPDATA%\Streyn\Streyn.exe and streyn-server.exe (where Spotify keeps
+//! - writes exactly: %APPDATA%\Streyn\Streyn.exe, streyn-server.exe and streyn-net.exe (where Spotify keeps
 //!   Spotify.exe), the Start menu shortcut (plus a Desktop shortcut on the first install) and its
 //!   own entry under HKCU\...\Uninstall\Streyn so it shows up in "Installed apps"
 //! - the app keeps its data like Spotify: %APPDATA%\Streyn\prefs and %LOCALAPPDATA%\Streyn\
@@ -25,9 +25,11 @@ use std::path::PathBuf;
 const VERSION: &str = env!("STREYN_VERSION");
 const APP_EXE: &str = "Streyn.exe";
 const SERVER_EXE: &str = "streyn-server.exe";
+const NET_EXE: &str = "streyn-net.exe";
 
 static APP_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.bin"));
 static SERVER_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/server.bin"));
+static NET_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/net.bin"));
 
 struct Payload {
     name: &'static str,
@@ -35,10 +37,11 @@ struct Payload {
     sha256: &'static str,
 }
 
-fn payloads() -> [Payload; 2] {
+fn payloads() -> [Payload; 3] {
     [
         Payload { name: APP_EXE, packed: APP_BIN, sha256: env!("STREYN_APP_SHA256") },
         Payload { name: SERVER_EXE, packed: SERVER_BIN, sha256: env!("STREYN_SERVER_SHA256") },
+        Payload { name: NET_EXE, packed: NET_BIN, sha256: env!("STREYN_NET_SHA256") },
     ]
 }
 
@@ -120,7 +123,7 @@ fn clean_leftovers(dir: &Path) {
 }
 
 fn is_leftover(lower_name: &str) -> bool {
-    let known = lower_name.starts_with("streyn.exe.") || lower_name.starts_with("streyn-server.exe.");
+    let known = lower_name.starts_with("streyn.exe.") || lower_name.starts_with("streyn-server.exe.") || lower_name.starts_with("streyn-net.exe.");
     (known && (lower_name.contains(".old-") || lower_name.ends_with(".new"))) || lower_name == "uninstall.exe"
 }
 
@@ -174,7 +177,7 @@ fn main() {
     let had_old = old.as_ref().map(|o| o.join(APP_EXE).is_file()).unwrap_or(false);
     let result = install(&dir).and_then(|fresh| {
         let fresh = fresh && !had_old;
-        let size: u64 = [APP_EXE, SERVER_EXE].iter().filter_map(|n| std::fs::metadata(dir.join(n)).ok()).map(|m| m.len()).sum();
+        let size: u64 = [APP_EXE, SERVER_EXE, NET_EXE].iter().filter_map(|n| std::fs::metadata(dir.join(n)).ok()).map(|m| m.len()).sum();
         win::register(&dir, VERSION, size)?;
         // the old program files only go once the new entry and all shortcuts point to the new place
         if win::shortcuts(&dir, fresh) {
@@ -288,6 +291,8 @@ mod tests {
     fn leftovers_only_known_names() {
         assert!(is_leftover("streyn.exe.old-42"));
         assert!(is_leftover("streyn-server.exe.new"));
+        assert!(is_leftover("streyn-net.exe.old-7"));
+        assert!(!is_leftover("streyn-net.exe"));
         assert!(is_leftover("uninstall.exe"));
         assert!(!is_leftover("streyn.exe"));
         assert!(!is_leftover("streyn-server.exe"));

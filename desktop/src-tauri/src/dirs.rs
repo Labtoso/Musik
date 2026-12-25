@@ -1,7 +1,7 @@
 //! Where the desktop app keeps its files.
 //!
 //! Windows, laid out like Spotify:
-//!   %APPDATA%\Streyn\                 Streyn.exe, streyn-server.exe (written by the setup) and `prefs`
+//!   %APPDATA%\Streyn\                 Streyn.exe, streyn-server.exe, streyn-net.exe (written by the setup) and `prefs`
 //!   %LOCALAPPDATA%\Streyn\Browser\    the web view's data (sign-in, language, theme of the web app)
 //!   %LOCALAPPDATA%\Streyn\Storage\    offline downloads (songs and their database)
 //!   %LOCALAPPDATA%\Streyn\Data\       cache (downloaded updates)

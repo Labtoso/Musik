@@ -53,7 +53,9 @@ class StreynLibrary(private val ctx: Context) {
     private fun candidates(a: Auth): List<String> {
         val remote = prefs.getString("remote", null)?.trimEnd('/')?.takeIf { it.isNotEmpty() }
         val home = prefs.getString("server", null)?.trimEnd('/')?.takeIf { it.isNotEmpty() }
-        val pair = listOfNotNull(home, remote)
+        // Streyn's own Tailscale connection serves the same server (refused at once while it is not running)
+        val own = StreynNet.ORIGIN.takeIf { StreynNet.target(ctx) != null }
+        val pair = listOfNotNull(home, remote, own)
         // the other address belongs to the home server only
         val all = if (a.origin in pair) (listOf(a.origin) + pair).distinct() else listOf(a.origin)
         // the sign-in never goes from an encrypted address to a plain one

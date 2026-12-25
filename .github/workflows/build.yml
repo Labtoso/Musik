@@ -96,9 +96,42 @@ jobs:
           name: server-${{ matrix.name }}
           path: ${{ matrix.file }}
 
+  # streyn-net: the apps' own Tailscale connection (Go, Tailscale's tsnet). One plain program per
+  # platform, built without cgo and with -trimpath, so the same source always gives the same file.
+  net:
+    name: Tailscale helper
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: net/go.mod
+          cache-dependency-path: net/go.sum
+      - name: Build
+        working-directory: net
+        run: |
+          go vet ./...
+          V=$(tr -d ' \n\r' < ../VERSION)
+          # Windows: version info and icon like the other Streyn files
+          go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../desktop/src-tauri/icons/icon.ico \
+            --product-name Streyn --file-description "Streyn Tailscale connection" \
+            --copyright "Copyright (c) LabtosoStudios. All rights reserved." --original-filename streyn-net.exe \
+            --product-version "$V" --file-version "$V"
+          mkdir -p ../out
+          b() { CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "../out/$3" .; }
+          b linux amd64 streyn-net-linux-x64
+          b linux arm64 streyn-net-linux-arm64
+          b windows amd64 streyn-net-windows-x64.exe
+          b darwin arm64 streyn-net-macos-arm64
+          ls -la ../out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: net
+          path: out/*
+
   android:
     name: Android APK
-    needs: [version, test]
+    needs: [version, test, net]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -130,6 +163,15 @@ jobs:
           cp target/aarch64-linux-android/release/streyn-server ../android/app/src/main/jniLibs/arm64-v8a/libmusikserver.so
           cp target/x86_64-linux-android/release/streyn-server ../android/app/src/main/jniLibs/x86_64/libmusikserver.so
           file ../android/app/src/main/jniLibs/*/libmusikserver.so
+      # the built-in Tailscale connection, a plain program like the offline server
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: net
+          path: netbin
+      - name: Built-in Tailscale
+        run: |
+          cp netbin/streyn-net-linux-arm64 android/app/src/main/jniLibs/arm64-v8a/libstreynnet.so
+          cp netbin/streyn-net-linux-x64 android/app/src/main/jniLibs/x86_64/libstreynnet.so
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -179,13 +221,13 @@ jobs:
 
   desktop:
     name: Desktop ${{ matrix.name }}
-    needs: [version, server]
+    needs: [version, server, net]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: windows, os: windows-latest, bundle: none, out: Streyn.exe, srv: server-windows-x64, bin: streyn-server-windows-x64.exe, triple: x86_64-pc-windows-msvc, ext: .exe }
-          - { name: linux, os: ubuntu-22.04, bundle: appimage, out: Streyn.AppImage, srv: server-linux-x64, bin: streyn-server-linux-x64, triple: x86_64-unknown-linux-gnu, ext: '' }
+          - { name: windows, os: windows-latest, bundle: none, out: Streyn.exe, srv: server-windows-x64, bin: streyn-server-windows-x64.exe, net: streyn-net-windows-x64.exe, triple: x86_64-pc-windows-msvc, ext: .exe }
+          - { name: linux, os: ubuntu-22.04, bundle: appimage, out: Streyn.AppImage, srv: server-linux-x64, bin: streyn-server-linux-x64, net: streyn-net-linux-x64, triple: x86_64-unknown-linux-gnu, ext: '' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -199,6 +241,15 @@ jobs:
         run: |
           mkdir -p desktop/src-tauri/binaries
           cp "srv/${{ matrix.bin }}" "desktop/src-tauri/binaries/streyn-server-${{ matrix.triple }}${{ matrix.ext }}"
+          chmod +x desktop/src-tauri/binaries/*
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: net
+          path: netbin
+      - name: Built-in Tailscale
+        shell: bash
+        run: |
+          cp "netbin/${{ matrix.net }}" "desktop/src-tauri/binaries/streyn-net-${{ matrix.triple }}${{ matrix.ext }}"
           chmod +x desktop/src-tauri/binaries/*
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -232,7 +283,8 @@ jobs:
           SIDECAR="src-tauri/binaries/streyn-server-${{ matrix.triple }}${{ matrix.ext }}"
           # the setup itself is pinned too: same app, same offline server, same setup code = the very same
           # file as last release. A new unsigned file starts with zero reputation at every scanner.
-          HS=$(cd .. && { echo "$H"; git ls-files -s desktop/setup; } | git hash-object --stdin | cut -c1-10)
+          HS=$(cd .. && { echo "$H"; git ls-files -s desktop/setup net; } | git hash-object --stdin | cut -c1-10)
+          NETBIN="src-tauri/binaries/streyn-net-${{ matrix.triple }}${{ matrix.ext }}"
           SETUP="streyn-setup-$DV-$HS-windows-x64.exe"
           CFG="{\"version\":\"$DV\"}"
           npm ci
@@ -265,7 +317,7 @@ jobs:
               echo "Setup unchanged: reusing $SETUP"
               cp "prevsetup/$SETUP" "../${{ matrix.out }}"
             else
-              STREYN_APP_EXE="$PWD/src-tauri/target/release/streyn.exe" STREYN_SERVER_EXE="$PWD/$SIDECAR" STREYN_VERSION="$DV" \
+              STREYN_APP_EXE="$PWD/src-tauri/target/release/streyn.exe" STREYN_SERVER_EXE="$PWD/$SIDECAR" STREYN_NET_EXE="$PWD/$NETBIN" STREYN_VERSION="$DV" \
                 cargo build --release --locked --manifest-path setup/Cargo.toml
               cp setup/target/release/StreynSetup.exe "../${{ matrix.out }}"
             fi
@@ -304,8 +356,8 @@ jobs:
           if (-not (Test-Path (Join-Path $old 'Storage\music\keep.txt'))) { throw 'old data was removed' }
           Remove-Item -Recurse -Force $old
           Get-ChildItem $dir | Format-Table Name, Length | Out-String | Write-Host
-          foreach ($f in 'Streyn.exe', 'streyn-server.exe') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f missing" } }
-          $extra = Get-ChildItem $dir | Where-Object { $_.Name -notin 'Streyn.exe', 'streyn-server.exe' }
+          foreach ($f in 'Streyn.exe', 'streyn-server.exe', 'streyn-net.exe') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f missing" } }
+          $extra = Get-ChildItem $dir | Where-Object { $_.Name -notin 'Streyn.exe', 'streyn-server.exe', 'streyn-net.exe' }
           if ($extra) { throw "unexpected files: $($extra.Name -join ', ')" }
           if (-not (Test-Path $lnk)) { throw 'Start menu shortcut missing' }
           $u = (Get-ItemProperty $key).UninstallString
@@ -318,6 +370,7 @@ jobs:
           if (Test-Path $key) { throw 'uninstall entry still there' }
           if (Test-Path $lnk) { throw 'shortcut still there' }
           if (Test-Path (Join-Path $dir 'streyn-server.exe')) { throw 'server file still there' }
+          if (Test-Path (Join-Path $dir 'streyn-net.exe')) { throw 'Tailscale helper still there' }
           if (Test-Path $dir) { Write-Host "::warning::install folder left: $((Get-ChildItem $dir).Name -join ', ')" }
           Write-Host 'Setup and uninstall OK'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -334,7 +387,7 @@ jobs:
   # Its own job, so Windows, Linux and Android never wait for it or fail with it.
   macos:
     name: macOS (Apple silicon)
-    needs: [version, test]
+    needs: [version, test, net]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -359,6 +412,14 @@ jobs:
           cp "$B" ../streyn-server-macos-arm64
           mkdir -p ../desktop/src-tauri/binaries
           cp "$B" ../desktop/src-tauri/binaries/streyn-server-aarch64-apple-darwin
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: net
+          path: netbin
+      - name: Built-in Tailscale
+        run: |
+          cp netbin/streyn-net-macos-arm64 desktop/src-tauri/binaries/streyn-net-aarch64-apple-darwin
+          chmod +x desktop/src-tauri/binaries/streyn-net-aarch64-apple-darwin
       - name: Desktop app
         working-directory: desktop
         run: |
@@ -382,7 +443,7 @@ jobs:
       - name: Test app start
         run: |
           APP=desktop/src-tauri/target/release/bundle/macos/Streyn.app
-          for f in streyn streyn-server; do [ "$(lipo -archs "$APP/Contents/MacOS/$f")" = arm64 ]; done
+          for f in streyn streyn-server streyn-net; do [ "$(lipo -archs "$APP/Contents/MacOS/$f")" = arm64 ]; done
           "$APP/Contents/MacOS/streyn" & pid=$!
           sleep 12
           kill -0 "$pid" || { echo "::error::Streyn ended right after start"; exit 1; }

@@ -49,7 +49,7 @@ pub struct PublicSide;
 /// home, and sign-in attempts are rationed so passwords can't be guessed in bulk.
 pub async fn public_guard(mut req: Request, next: axum::middleware::Next) -> Response {
     let path = req.uri().path().to_string();
-    const HOME_ONLY: [&str; 7] = ["/api/setup", "/api/update", "/api/remote", "/api/public-url", "/api/users", "/api/library/scan", "/api/upload"];
+    const HOME_ONLY: [&str; 8] = ["/api/setup", "/api/update", "/api/remote", "/api/public-url", "/api/users", "/api/library/scan", "/api/upload", "/api/tailnet"];
     if HOME_ONLY.iter().any(|p| path == *p || path.starts_with(&format!("{p}/"))) {
         return ApiError::new(403, "local_only").into_response();
     }
@@ -157,7 +157,7 @@ impl FromRequestParts<St> for AuthQ {
         Ok(AuthQ(u))
     }
 }
-fn admin(u: &User) -> Result<(), ApiError> {
+pub(crate) fn admin(u: &User) -> Result<(), ApiError> {
     if u.admin {
         Ok(())
     } else {
@@ -347,7 +347,7 @@ pub async fn body_json<T: serde::de::DeserializeOwned + Default>(
 
 // ---------- handlers ----------
 /// The address for on the go: the one an admin saved in the settings, else REMOTE_URL of the installation.
-fn remote_url(st: &St) -> Option<String> {
+pub(crate) fn remote_url(st: &St) -> Option<String> {
     let saved: Option<String> = st
         .db
         .lock()
@@ -377,7 +377,7 @@ async fn info(State(st): State<St>, req: Request) -> Json<Value> {
     let public = public_url(&st);
     let here = req.extensions().get::<PublicSide>().is_some();
     Json(
-        json!({ "name": st.name, "app": "musik", "version": VERSION, "match": crate::yt::match_version(), "setup": setup && !here, "remote": remote, "public": public, "publicSide": here, "ytdlp": crate::ytdl::available(), "offline": crate::offline::enabled(), "local": crate::local::enabled(), "proof": crate::local::proof() }),
+        json!({ "name": st.name, "app": "musik", "version": VERSION, "match": crate::yt::match_version(), "setup": setup && !here, "remote": remote, "public": public, "publicSide": here, "ytdlp": crate::ytdl::available(), "offline": crate::offline::enabled(), "local": crate::local::enabled(), "proof": crate::local::proof(), "tailnet": crate::tailnet::ready(&st) }),
     )
 }
 async fn set_public(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
@@ -2074,6 +2074,7 @@ pub fn router(st: St) -> Router {
         .merge(crate::invite::routes())
         .merge(crate::podcast::routes())
         .merge(crate::spotify::routes())
+        .merge(crate::tailnet::routes())
         .fallback(|| async { ApiError::new(404, "not_found") });
     // the server on the device answers only its own pages
     let origin = if crate::local::enabled() {

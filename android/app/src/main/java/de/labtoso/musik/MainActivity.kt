@@ -213,6 +213,7 @@ class MainActivity : ComponentActivity() {
                 pushSafeArea()
             }
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                pageUrl = url ?: ""
                 // every page starts with light system icons (the pages are dark); the app page re-picks them from its colours
                 androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = false
@@ -373,6 +374,8 @@ class MainActivity : ComponentActivity() {
         else goneOrigin?.let { outState.putString("goneOrigin", it) }
     }
 
+    /** Address of the page in the main frame, for the bridge (web.url may only be read on the main thread). */
+    @Volatile private var pageUrl = ""
     /** Whether the page shown in the main frame is one of ours; set when a page starts loading. */
     @Volatile private var trustedPage = false
     /** The page is the server on the phone (it may ask for the key to create the first account). */
@@ -387,11 +390,13 @@ class MainActivity : ComponentActivity() {
             val b = Uri.parse(base)
             return b.scheme.equals(u.scheme, true) && b.host.equals(u.host, true) && portOf(b) == portOf(u)
         }
-        return same(LOCAL) || (DeviceServer.isOn(this) && same(DeviceServer.ORIGIN)) || same(prefs.getString("server", null)) || same(prefs.getString("remote", null))
+        return same(LOCAL) || (DeviceServer.isOn(this) && same(DeviceServer.ORIGIN)) || same(prefs.getString("server", null)) || same(prefs.getString("remote", null)) ||
+            (StreynNet.target(this) != null && same(StreynNet.ORIGIN))
     }
     private fun portOf(u: Uri): Int = if (u.port != -1) u.port else if (u.scheme.equals("https", true)) 443 else 80
 
-    /** Home address first, then the address for on the go (Tailscale) that the server told us about. */
+    /** Home address first, then the address for on the go (Tailscale) that the server told us about, then
+     *  Streyn's own Tailscale connection when neither answers (no Tailscale app needed). */
     private var lastOpen = 0L
     /** Raised by every choice of a page (offline, connect page): a probe started before it does not navigate any more. */
     private val selection = java.util.concurrent.atomic.AtomicInteger()
@@ -405,7 +410,7 @@ class MainActivity : ComponentActivity() {
         val remote = prefs.getString("remote", null)
         // fast start: open the address that worked last time right away; only if it fails, look again
         val last = prefs.getString("lastTarget", null)
-        if (first && last != null && (last == server || last == remote)) {
+        if (first && last != null && last != StreynNet.ORIGIN && (last == server || last == remote)) {
             lastOpen = now - 8000 // a failure right after this may look again at once
             return web.loadUrl("$last/")
         }
@@ -413,9 +418,16 @@ class MainActivity : ComponentActivity() {
         val gen = selection.get()
         thread {
             // home and on-the-go address are asked at the same time, the first good answer wins
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
             val done = java.util.concurrent.ExecutorCompletionService<String?>(pool)
             val tries = listOfNotNull(server, remote).distinct()
+            // the own connection gets going a moment later: at home or with a Tailscale app it is never started
+            val own = StreynNet.worthTrying(this)
+            if (own) done.submit {
+                val head = if (last == StreynNet.ORIGIN) 0L else 2500L
+                Thread.sleep(head)
+                if (StreynNet.ensure(this) && probe(StreynNet.ORIGIN, 8000).first == "ok") StreynNet.ORIGIN else null
+            }
             tries.forEach { o ->
                 done.submit {
                     val (state, rem) = probe(o, if (o == server) 3000 else 6000)
@@ -428,14 +440,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
             var target: String? = null
-            repeat(tries.size) {
+            repeat(tries.size + if (own) 1 else 0) {
                 if (target == null) target = runCatching { done.take().get() }.getOrNull()
             }
             pool.shutdownNow()
+            // home address or Tailscale app works: the own connection rests, unless songs still come through it
+            if (target != null && target != StreynNet.ORIGIN) main.post { if (!playingThroughNet()) StreynNet.release() }
             // another page was chosen meanwhile (offline, connect page): that choice stays
             if (gen != selection.get()) return@thread
             target?.let { prefs.edit().putString("lastTarget", it).apply() }
             when {
+                target == StreynNet.ORIGIN -> main.post {
+                    // the page behind the own connection is a new address for the browser: it gets the session along
+                    val a = StreynNet.takeAuth(this)
+                    if (gen == selection.get() && !pageGone) web.loadUrl("$target/" + if (a != null) "#/?auth=$a" else "")
+                }
                 target != null -> main.post { if (gen == selection.get() && !pageGone) web.loadUrl("$target/") }
                 // no server: the playlists kept on this phone, like Spotify's offline mode
                 hasOffline() -> openLocal()
@@ -643,9 +662,17 @@ class MainActivity : ComponentActivity() {
     /** The server of the page shown now, with its other address (home / on the go) when it is the home server. */
     private fun pageServers(): List<Uri>? {
         val page = web.url?.let { Uri.parse(it) }?.takeIf { it.scheme == "http" || it.scheme == "https" } ?: return null
-        val pair = listOfNotNull(prefs.getString("server", null), prefs.getString("remote", null))
+        val pair = listOfNotNull(prefs.getString("server", null), prefs.getString("remote", null),
+            StreynNet.ORIGIN.takeIf { StreynNet.target(this) != null })
             .filter { it.isNotEmpty() }.map { Uri.parse(it) }
         return if (pair.any { sameServer(it, page) }) pair + page else listOf(page)
+    }
+    /** Songs are playing right now from the own connection's address. */
+    private fun playingThroughNet(): Boolean {
+        val c = controller ?: return false
+        if (!c.isPlaying) return false
+        val o = c.currentMediaItem?.requestMetadata?.extras?.getString(StreynLibrary.EXTRA_ORIGIN) ?: return web.url?.startsWith(StreynNet.ORIGIN) == true
+        return o.startsWith(StreynNet.ORIGIN)
     }
     private fun sameServer(a: Uri, b: Uri) =
         a.scheme.equals(b.scheme, true) && a.host.equals(b.host, true) && portOf(a) == portOf(b)
@@ -1186,6 +1213,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        /** Streyn's own Tailscale connection: whether this app has it and its state, for the settings. */
+        @JavascriptInterface fun netInfo(): String = JSONObject()
+            .put("supported", File(applicationInfo.nativeLibraryDir, "libstreynnet.so").exists())
+            .put("ready", StreynNet.ready(this@MainActivity)).put("running", StreynNet.running())
+            .put("active", pageUrl.startsWith(StreynNet.ORIGIN)).put("error", StreynNet.lastError).toString()
+        /** A key the server handed out (asked by the page with its own session): log in once, keep the login. */
+        @JavascriptInterface fun netEnroll(key: String, target: String, auth: String) {
+            if (!trustedPage || !key.startsWith("tskey-") || !(target.startsWith("http://") || target.startsWith("https://"))) return
+            StreynNet.enroll(this@MainActivity, key, target, auth)
+        }
+        @JavascriptInterface fun netForget() { if (trustedPage) thread { StreynNet.forget(this@MainActivity) } }
         // like the desktop app: only when something was downloaded, otherwise "offline" opens an empty app
         @JavascriptInterface fun canOffline(): Boolean = hasOffline()
         @JavascriptInterface fun getServer(): String = if (DeviceServer.isOn(this@MainActivity)) "" else prefs.getString("server", "") ?: ""

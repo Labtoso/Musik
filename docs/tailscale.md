@@ -61,6 +61,30 @@ Die Adresse `100.x.y.z` zeigt dir die Tailscale-App auf diesem Rechner an. Start
 
 ## 3. Handy und PC verbinden
 
+<a name="eingebaut"></a>
+### Eingebaut (empfohlen): ohne Tailscale-App
+
+Streyn für Android, Windows, Linux und Mac hat eine eigene Tailscale-Verbindung. Sie braucht kein VPN-Profil und keine Admin-Rechte, und andere VPNs laufen weiter. Erreichen weder die Adresse zuhause noch eine Tailscale-App den Server, startet die App sie von selbst. Ein Wächter prüft sie alle 15 Sekunden und startet sie neu, wenn sie nicht mehr antwortet. Zuhause im WLAN ruht sie.
+
+Einmal einrichten:
+
+1. In der Tailscale-Verwaltung die Richtlinie unter **Access controls** ergänzen, damit die Apps nur Streyn erreichen:
+
+   ```json
+   "tagOwners": { "tag:streyn": ["autogroup:admin"], "tag:streyn-client": ["autogroup:admin"] },
+   "grants": [{ "src": ["tag:streyn-client"], "dst": ["tag:streyn"], "ip": ["tcp:8484", "tcp:443"] }]
+   ```
+
+   Dem Server-Gerät (**streyn**) unter **Machines** den Tag `tag:streyn` geben.
+   Die Beschränkung greift nur, wenn die Standard-Regel „alle dürfen alles“ (`"src": ["*"], "dst": ["*"]`) nicht mehr in der Richtlinie steht.
+2. Unter [Settings → OAuth clients](https://login.tailscale.com/admin/settings/oauth) einen OAuth-Client anlegen: Scope **Auth Keys** mit Schreibrecht, Tag `tag:streyn-client`.
+3. In Streyn unter **Einstellungen → Unterwegs → Tailscale für die Apps** Client-ID und Secret eintragen und speichern. Streyn prüft sie sofort. Das Secret bleibt auf dem Server und geht nie an ein Gerät.
+4. Jede App einmal zuhause öffnen. Sie holt sich einen eigenen Einmal-Schlüssel, meldet sich an und merkt sich die Anmeldung.
+
+Ein normaler Auth-Key (`tskey-auth-…`) geht im Secret-Feld auch, läuft aber nach 90 Tagen ab. Den Stand siehst du auf jedem Gerät unter **Einstellungen → Unterwegs → Eingebautes Tailscale**.
+
+### Mit der Tailscale-App
+
 1. Installiere die Tailscale-App:
    - Android: [Play Store](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
    - Windows, Linux, macOS: [tailscale.com/download](https://tailscale.com/download)

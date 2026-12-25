@@ -3,6 +3,7 @@
 
 mod dirs;
 mod discord;
+mod net;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -28,6 +29,18 @@ struct Config {
     /// Linux: draw with the graphics card (Settings > Hardware acceleration); None = decided by the app
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gpu: Option<bool>,
+    /// Streyn's own Tailscale connection: the server's address in the tailnet, see net.rs
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    net_target: Option<String>,
+    /// logged in to Tailscale once (the login is kept by streyn-net)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    net_ready: bool,
+    /// one-time key for the first login, removed once it worked
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    net_key: Option<String>,
+    /// session of the page that set it up, handed to the page opened through the connection
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    net_auth: Option<String>,
 }
 
 /// Linux: how WebKitGTK draws the page, set before the first web view exists.
@@ -450,6 +463,9 @@ fn is_app_page(app: &AppHandle, url: &Url) -> bool {
         return true;
     }
     let cfg = load_config(app);
+    if origin == net::ORIGIN && cfg.net_target.is_some() {
+        return true;
+    }
     let connected = CONNECTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     [cfg.server, cfg.remote].iter().chain(connected.iter()).flatten().any(|s| s.trim_end_matches('/') == origin)
 }
@@ -657,9 +673,18 @@ fn open_best(app: AppHandle, win: WebviewWindow) {
                     }
                 });
             }
+            net::release();
             open_server(&win, &server);
         } else if let Some(r) = cfg.remote.as_deref().filter(|r| check(r) == "ok") {
+            net::release();
             open_server(&win, r);
+        } else if net::worth_trying(&app) && net::ensure(&app) && check(net::ORIGIN) == "ok" {
+            // neither address answers, no Tailscale app here: Streyn's own Tailscale connection.
+            // The page there is a new address for the web view: it gets the session along, once.
+            let hand = net::take_auth(&app).map(|a| format!("#/?auth={a}")).unwrap_or_default();
+            if let Ok(u) = Url::parse(&format!("{}/{hand}", net::ORIGIN)) {
+                let _ = win.navigate(u);
+            }
         } else if has_offline(&app) {
             open_local(app, win);
         } else {
@@ -834,7 +859,7 @@ fn main() {
             // The key for the app's functions only goes to the top page (Windows runs this script in frames too).
             // The webview's own right-click menu (back, reload, inspect) never shows; text fields keep copy and paste.
             let init = format!(
-                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, mac: {}, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, localKey: window.top === window && location.origin === {:?} ? {:?} : '', setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; document.addEventListener('contextmenu', function (e) {{ var t = e.target; if (!(t && t.closest && t.closest('input, textarea, [contenteditable]:not([contenteditable=\"false\"])'))) e.preventDefault(); }}, true); }})();",
+                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, mac: {}, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, net: {}, netInfo: function (id) {{ location.href = 'musik-win://netinfo?k=' + K + '&cb=' + id; }}, netEnroll: function (key, target, auth) {{ location.href = 'musik-win://netenroll?k=' + K + '&key=' + encodeURIComponent(key) + '&target=' + encodeURIComponent(target) + '&auth=' + encodeURIComponent(auth || ''); }}, netForget: function () {{ location.href = 'musik-win://netforget?k=' + K; }}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, localKey: window.top === window && location.origin === {:?} ? {:?} : '', setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; document.addEventListener('contextmenu', function (e) {{ var t = e.target; if (!(t && t.closest && t.closest('input, textarea, [contenteditable]:not([contenteditable=\"false\"])'))) e.preventDefault(); }}, true); }})();",
                 nav_key(),
                 app.package_info().version.to_string(),
                 cfg!(target_os = "macos"),
@@ -845,6 +870,7 @@ fn main() {
                 } else {
                     "null"
                 },
+                net::bin().is_file(),
                 gpu,
                 DEVICE,
                 device_key()
@@ -914,6 +940,17 @@ fn main() {
                                     });
                                 }
                                 "folder" => open_off_folder(&wh),
+                                // Streyn's own Tailscale connection (settings, and the key the server handed out)
+                                "netinfo" => {
+                                    let cb: u64 = query_param(url, "cb").parse().unwrap_or(0);
+                                    let out = net::info(&wh).to_string();
+                                    let _ = w.eval(&format!("window.__musikNet && window.__musikNet({cb}, {out})"));
+                                }
+                                "netenroll" => net::enroll(&wh, &query_param(url, "key"), &query_param(url, "target"), &query_param(url, "auth")),
+                                "netforget" => {
+                                    let app = wh.clone();
+                                    std::thread::spawn(move || net::forget(&app));
+                                }
                                 "goonline" => open_best(wh.clone(), w.clone()),
                                 // handed to the one Discord worker; the newest state wins
                                 "discord" => discord::update(&query_param(url, "d")),
@@ -1025,6 +1062,7 @@ fn main() {
                     let _ = c.kill();
                     let _ = c.wait();
                 }
+                net::stop();
             }
         });
 }

@@ -56,7 +56,7 @@ pub fn clean_leftovers() {
     let Ok(rd) = std::fs::read_dir(&dir) else { return };
     for e in rd.flatten() {
         let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-        if (n.starts_with("streyn.exe.") || n.starts_with("streyn-server.exe.")) && (n.contains(".old-") || n.ends_with(".new")) {
+        if (n.starts_with("streyn.exe.") || n.starts_with("streyn-server.exe.") || n.starts_with("streyn-net.exe.")) && (n.contains(".old-") || n.ends_with(".new")) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -177,7 +177,7 @@ pub fn uninstall(silent: bool) -> bool {
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-            let ours = n == "streyn-server.exe" || n == "uninstall.exe" || n.starts_with("streyn.exe.") || n.starts_with("streyn-server.exe.");
+            let ours = n == "streyn-server.exe" || n == "streyn-net.exe" || n == "uninstall.exe" || n.starts_with("streyn.exe.") || n.starts_with("streyn-server.exe.") || n.starts_with("streyn-net.exe.");
             if ours && e.path() != exe && e.path() != renamed {
                 // a running offline server is renamed out of the way instead, in the same folder
                 if std::fs::remove_file(e.path()).is_err() && !n.contains(".old-") {
