@@ -225,7 +225,10 @@ document.addEventListener('click', (e) => {
   savePrefs();
   applyPrefs();
   applyDyn(player?.current, true);
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
 });
 // eye button next to a hidden field (client id, keys): show or hide what is typed
 document.addEventListener('click', (e) => {
@@ -1137,14 +1140,27 @@ function songCount(n) {
   return n === 1 ? t('song') : t('songs', { n });
 }
 
-// ---------- in-app messages: three presets, each with its own entrance and exit (settings → General) ----------
-const TOAST_STYLES = ['pop', 'slide', 'island'];
+// ---------- in-app messages: four presets, each with its own place, shape, entrance and exit (settings → General) ----------
+const TOAST_STYLES = ['pop', 'strip', 'note', 'edge'];
+// the two presets before 2.4.6 carry on as their closest new one
+const TOAST_OLD = { slide: 'edge', island: 'note' };
+const toastPref = () => {
+  const v = TOAST_OLD[prefs.toastStyle] || prefs.toastStyle;
+  return TOAST_STYLES.includes(v) ? v : 'pop';
+};
 // Green stays plain (a short fade and rise, like the big streaming app); Liquid Glass turns Pop into a calm glass rise
 const toastStyle = () => {
   const theme = curTheme();
-  const st = TOAST_STYLES.includes(prefs.toastStyle) ? prefs.toastStyle : 'pop';
+  const st = toastPref();
   return theme === 'green' ? 'plain' : theme === 'glass' && st === 'pop' ? 'glass' : st;
 };
+/** Settings: every preset as a small screen that keeps playing its message, so they can be compared before one is picked. */
+function toastPicker() {
+  const cur = toastPref();
+  const tile = (v) =>
+    `<button type="button" class="wall-t tp-t ${cur === v ? 'on' : ''}" data-prefseg="toastStyle" data-v="${v}" aria-pressed="${cur === v}"><i class="tp" data-tp="${v}" aria-hidden="true"><b class="tp-nav"></b><em class="tp-msg"><s></s><u></u></em></i><span>${esc(t('toast_' + v))}</span></button>`;
+  return `<div class="wall-grid toast-grid" role="group" aria-label="${esc(t('toastStyle'))}">${TOAST_STYLES.map(tile).join('')}</div>`;
+}
 const TOAST_ICON = { ok: 'check', err: 'alert', info: 'info', pod: 'mic' };
 let toastTimer, toastOutTimer, lastErrText = '';
 /** The toast on screen leaves as a copy that fades out right where it is, while the new message comes in: no jump, no pop. */
@@ -1189,7 +1205,7 @@ function toast(msg, kind, tag) {
     el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
     el.dataset.style = toastStyle();
     el.style.setProperty('--toast-ms', ms + 'ms');
-    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-msg">${esc(msg)}</span><i class="t-bar"></i>`;
+    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-txt"><span class="t-head">${esc(t('toastK_' + el.dataset.kind))}</span><span class="t-msg">${esc(msg)}</span></span><i class="t-bar"></i>`;
     el.classList.remove('show', 'out');
     void el.offsetWidth; // restart the entrance when a second message follows right away
     el.classList.add('show');
@@ -8009,7 +8025,8 @@ function setUnmark(box) {
   box.normalize();
 }
 // a settings row that is not shown whatever the search: another theme's block, or one of Streyn's extras in plain Green
-const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')));
+// Green always shows its own plain message, so the message styles have nothing to pick there
+const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')) || (curTheme() === 'green' && r.querySelector('.toast-grid')));
 /** Search: every word has to appear in the row, its hint, its keywords or its category title. */
 function filterSettings(q) {
   q = q.trim();
@@ -9374,6 +9391,154 @@ async function openNewestWrapped() {
   if (!years.length) return toast(t('wrNone'));
   location.hash = '#/wrapped/' + years[0];
 }
+// ---------- taking the algorithm along: one readable JSON file with everything the suggestions learn from ----------
+// the server's parts in its order, then the songs this device played lately (kept only here)
+const ALGO_PARTS = ['history', 'wrapped', 'likes', 'library', 'podcasts', 'settings', 'recent'];
+/** How many entries a part of a file holds, for the choice list. */
+function algoCount(f, p) {
+  const n = (v) => (Array.isArray(v) ? v.length : 0);
+  if (p === 'history' || p === 'wrapped') return n(f[p]?.plays);
+  if (p === 'likes') return n(f.likes?.own) + n(f.likes?.catalog);
+  if (p === 'library') return n(f.library?.playlists) + n(f.library?.imported) + n(f.library?.follows);
+  if (p === 'podcasts') return n(f.podcasts?.shows);
+  if (p === 'recent') return n(f.recent?.songs);
+  return f.settings?.data ? 1 : 0;
+}
+const algoLabel = (p, n) => t('algo_' + p) + (n == null || p === 'settings' ? '' : ` (${n.toLocaleString(getLang())})`);
+/** Saves a text file: through the phone's own save dialog in the Android app, else as a download. */
+function saveTextFile(name, text, mime = 'application/json') {
+  const and = window.MusikAndroid;
+  if (and?.saveFile) {
+    // a save dialog still open answers "not saved" before the next one starts
+    window.musikFileSaved?.(false);
+    return new Promise((resolve) => {
+      window.musikFileSaved = (ok) => {
+        window.musikFileSaved = null;
+        resolve(!!ok);
+      };
+      and.saveFile(name, mime, text);
+    });
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return Promise.resolve(true);
+}
+/** The file as text: indented, but every play, like and song on one line, so it stays readable and small. */
+function algoText(file) {
+  const rows = [];
+  const flat = (list) => (Array.isArray(list) ? list.map((x) => '\u0000' + (rows.push(JSON.stringify(x)) - 1)) : list);
+  const f = structuredClone(file);
+  for (const p of ['history', 'wrapped']) if (f[p]) f[p].plays = flat(f[p].plays);
+  if (f.likes) ['own', 'catalog'].forEach((k) => (f.likes[k] = flat(f.likes[k])));
+  if (f.library) {
+    f.library.follows = flat(f.library.follows);
+    for (const pl of [...(f.library.playlists || []), ...(f.library.imported || [])]) pl.songs = flat(pl.songs);
+  }
+  if (f.podcasts) ['shows', 'progress'].forEach((k) => (f.podcasts[k] = flat(f.podcasts[k])));
+  if (f.recent) f.recent.songs = flat(f.recent.songs);
+  return JSON.stringify(f, null, 2).replace(/"\\u0000(\d+)"/g, (_, i) => rows[i]);
+}
+/** Settings → Taste & mix: pick what goes along, then save it as one file. */
+async function exportAlgo() {
+  const fields = ALGO_PARTS.map((p) => ({ name: p, type: 'checkbox', label: t('algo_' + p), value: true }));
+  const pick = await dialog({ title: t('algoExportQ'), text: t('algoExportText'), fields, ok: t('algoExportBtn') });
+  if (!pick) return;
+  const parts = ALGO_PARTS.filter((p) => pick[p]);
+  if (!parts.length) return toast(t('algoNone'), 'err');
+  toast(t('algoWorking'));
+  let file;
+  try {
+    const srv = parts.filter((p) => p !== 'recent');
+    file = await api('GET', '/api/algo/export?parts=' + (srv.join(',') || 'none'), undefined, { timeout: 120000 });
+  } catch (err) {
+    return toast(errorText(err), 'err');
+  }
+  if (parts.includes('recent')) {
+    file.recent = { about: 'Songs from other platforms this device played lately (shown under Recently played).', songs: extHistory() };
+    file.parts = [...(file.parts || []), 'recent'];
+    file.counts = { ...(file.counts || {}), recent: file.recent.songs.length };
+  }
+  // the head first, then the parts in their order, so the file reads from the top
+  const ordered = {};
+  for (const k of ['format', 'version', 'app', 'exported', 'account', 'parts', 'counts', ...ALGO_PARTS]) if (file[k] !== undefined) ordered[k] = file[k];
+  file = ordered;
+  const day = new Date().toISOString().slice(0, 10);
+  const ok = await saveTextFile(`streyn-algo-${day}.json`, algoText(file));
+  if (ok) toast(t(window.musikDesktop ? 'algoSavedDl' : 'algoSaved'));
+}
+/** Settings → Taste & mix: open a file made by the export, pick its parts and lay them over this account. */
+function importAlgo() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    let file;
+    try {
+      file = JSON.parse(await f.text());
+    } catch {
+      file = null;
+    }
+    if (!file || file.format !== 'streyn-algo') return toast(t('algo_bad_file'), 'err');
+    if ((file.version || 0) > 1) return toast(t('algo_newer_file'), 'err');
+    const have = ALGO_PARTS.filter((p) => file[p] && algoCount(file, p) > 0);
+    if (!have.length) return toast(t('algoEmpty'), 'err');
+    const when = Date.parse(file.exported);
+    const from = t('algoFrom', { name: file.account || '?', date: Number.isFinite(when) ? new Date(when).toLocaleDateString(getLang()) : '?' });
+    const fields = have.map((p) => ({ name: p, type: 'checkbox', label: algoLabel(p, algoCount(file, p)), value: true }));
+    const pick = await dialog({ title: t('algoImportQ'), text: `${from} ${t('algoImportText')}`, fields, ok: t('algoImportBtn') });
+    if (!pick) return;
+    const parts = have.filter((p) => pick[p]);
+    if (!parts.length) return toast(t('algoNone'), 'err');
+    toast(t('algoWorking'));
+    let r = {};
+    const srv = parts.filter((p) => p !== 'recent');
+    if (srv.length) {
+      try {
+        // only the picked parts go to the server
+        const send = { format: file.format, version: file.version };
+        for (const p of srv) send[p] = file[p];
+        r = await api('POST', '/api/algo/import?parts=' + srv.join(','), send, { timeout: 300000 });
+      } catch (err) {
+        return toast(errorText(err), 'err');
+      }
+    }
+    let recent = 0;
+    if (parts.includes('recent') && Array.isArray(file.recent?.songs)) {
+      const mine = extHistory();
+      const ids = new Set(mine.map((x) => x.id));
+      const add = file.recent.songs.filter((x) => x && x.id && x.title && x.ext && !ids.has(x.id));
+      recent = add.length;
+      const all = [...mine, ...add].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
+      try {
+        localStorage.setItem(histKey(), JSON.stringify(all));
+      } catch {}
+    }
+    // everything built from the old state is made again
+    fyLoad = null;
+    topLoad = null;
+    dropWrappedYears();
+    dropHome();
+    if (srv.includes('settings')) await loadSettings().catch(() => {});
+    if (srv.includes('library')) await loadFollows(true).catch(() => {});
+    if (srv.includes('podcasts')) await loadPodSubs(true).catch(() => {});
+    const n = (r.plays || 0) + (r.wrappedPlays || 0);
+    const lists = (r.playlists || 0) + (r.imported || 0);
+    const any = n + (r.likes || 0) + lists + (r.follows || 0) + (r.podcasts || 0) + recent > 0 || r.settings;
+    let msg = any ? t('algoImported', { plays: n.toLocaleString(getLang()), likes: r.likes || 0, lists, recent }) : t('algoNothingNew');
+    if (r.missing) msg += ' ' + t('algoMissing', { n: r.missing });
+    toast(msg);
+    render();
+    renderSidebarPlaylists();
+  };
+  inp.click();
+}
 /** Settings → Taste & mix: deletes every play for good, also the ones Wrapped and the top songs keep. */
 async function deleteHistory() {
   const ok = await dialog({ title: t('histDelQ'), text: t('histDelText'), ok: t('histDelBtn'), danger: true });
@@ -9384,7 +9549,7 @@ async function deleteHistory() {
     return toast(errorText(err), 'err');
   }
   try {
-    localStorage.removeItem(HIST_KEY);
+    localStorage.removeItem(histKey());
   } catch {}
   lastRemembered = null;
   fyLoad = null;
@@ -9405,7 +9570,7 @@ async function resetTaste() {
   }
   // the streaming songs this device remembers belong to the history too
   try {
-    localStorage.removeItem(HIST_KEY);
+    localStorage.removeItem(histKey());
   } catch {}
   lastRemembered = null;
   fyLoad = null;
@@ -9422,6 +9587,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-devbt]')) return window.MusikAndroid?.openBluetooth?.();
   if (e.target.closest('[data-tastereset]')) return resetTaste();
   if (e.target.closest('[data-histdel]')) return deleteHistory();
+  if (e.target.closest('[data-algoexp]')) return exportAlgo();
+  if (e.target.closest('[data-algoimp]')) return importAlgo();
   if (e.target.closest('[data-wropen]')) return openNewestWrapped();
   if (e.target.closest('[data-resetasks]')) { window.MusikAndroid?.resetAsks?.(); return toast(t('askAgainDone')); }
   if (e.target.closest('[data-devask]')) return loadOutputs(true).then(redrawDevices);
@@ -9617,7 +9784,10 @@ document.addEventListener('click', (e) => {
   const k = b.dataset.prefseg;
   prefs[k] = b.dataset.v;
   savePrefs();
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
   prefChanged(k);
 });
 function wallPicker() {
@@ -9785,7 +9955,7 @@ async function renderSettings() {
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
-      setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
+      setRow(t('toastStyle'), toastPicker(), { hint: t('toastStyleHint'), wide: true, cls: 'gx', keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast leiste strip notiz note kante edge vorschau preview' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     setCard('discord', 'radio', 'Discord',
       setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
@@ -9797,7 +9967,10 @@ async function renderSettings() {
       setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
       setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
-      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' })) +
+      setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' }) +
+      setGroup(t('algoMove'),
+        setRow(t('algoExport'), `<button class="btn" data-algoexp>${icon('upload')}${t('algoExportBtn')}</button>`, { hint: t('algoExportHint'), keys: 'algorithmus algorithm algo exportieren export sichern backup datei file json wrapped verlauf history bibliothek library' }) +
+        setRow(t('algoImport'), `<button class="btn" data-algoimp>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('algoImportHint'), keys: 'algorithmus algorithm algo importieren import wiederherstellen restore datei file json wrapped verlauf history bibliothek library umziehen move' }))) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('sources', 'link', t('sources'),
       setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => t('src_' + x)).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
