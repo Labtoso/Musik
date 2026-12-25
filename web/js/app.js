@@ -81,6 +81,26 @@ const WALLS = [
   { id: 'streynpattern', de: 'Streyn Muster', en: 'Streyn pattern', css: `${logoUri('rgba(255,255,255,0.05)', false)} 0 0 / 74px 74px, radial-gradient(70% 60% at 20% 10%, color-mix(in srgb, var(--accent) 40%, transparent) 0%, transparent 70%), radial-gradient(70% 60% at 90% 100%, #ff5ca855 0%, transparent 70%), #0b0b10` },
   { id: 'streyncorner', de: 'Streyn Ecke', en: 'Streyn corner', css: `${logoUri('rgba(255,255,255,0.08)')} right -12vmin bottom -14vmin / 70vmin no-repeat, linear-gradient(135deg, color-mix(in srgb, var(--accent) 34%, #0a0a0f) 0%, #0a0a0f 65%)` }
 ];
+// animated backgrounds (Standard and Liquid Glass): the scenes live in live.js; `fb` is a still stand-in for the picker
+// and for devices without WebGL
+const LIVE = [
+  { id: 'drift', de: 'Treiben', en: 'Drift', fb: 'radial-gradient(60% 70% at 25% 35%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%), radial-gradient(55% 65% at 78% 65%, color-mix(in srgb, var(--accent) 30%, #7b5cff), transparent 70%), #08080c' },
+  { id: 'borealis', de: 'Nordlicht', en: 'Borealis', fb: 'radial-gradient(80% 35% at 45% 62%, #1fe39a55, transparent 70%), radial-gradient(70% 30% at 65% 48%, #7b52ff44, transparent 70%), linear-gradient(0deg, #02040a, #050b16)' },
+  { id: 'tide', de: 'Gezeiten', en: 'Tide', fb: 'linear-gradient(175deg, #02040a 0%, #04101f 45%, #0a2a45 70%, #0d4a55 100%)' },
+  { id: 'bloom', de: 'Blüte', en: 'Bloom', fb: 'radial-gradient(30% 40% at 50% 50%, #ff8aa055, transparent 70%), radial-gradient(45% 60% at 50% 50%, #a86bff33, transparent 72%), #0a060a' },
+  { id: 'silk', de: 'Seide', en: 'Silk', fb: 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, #050507), color-mix(in srgb, var(--accent) 36%, #050507) 50%, color-mix(in srgb, var(--accent) 10%, #050507))' },
+  { id: 'lagoon', de: 'Lagune', en: 'Lagoon', fb: 'radial-gradient(70% 60% at 50% 40%, #0f5a6044, transparent 70%), linear-gradient(0deg, #021012, #04181c)' },
+  { id: 'dusk', de: 'Dämmerung', en: 'Dusk', fb: 'radial-gradient(40% 35% at 50% 85%, #c0603399, transparent 70%), linear-gradient(0deg, #3a1610, #1d0812 45%, #07060f)' },
+  { id: 'orbit', de: 'Umlauf', en: 'Orbit', fb: 'radial-gradient(22% 30% at 30% 55%, color-mix(in srgb, var(--accent) 50%, transparent), transparent 70%), radial-gradient(18% 26% at 70% 42%, color-mix(in srgb, var(--accent) 30%, #ff5ca8), transparent 70%), #07070b' },
+  { id: 'prism', de: 'Prisma', en: 'Prism', fb: 'linear-gradient(120deg, #060608 20%, #ff5c7a22 35%, #ffd25c22 45%, #5cffb022 55%, #5c8dff22 65%, #060608 80%)' },
+  { id: 'nebula', de: 'Sternennebel', en: 'Nebula', fb: 'radial-gradient(55% 50% at 40% 45%, #5a249655, transparent 70%), radial-gradient(45% 45% at 68% 60%, #1a52aa44, transparent 70%), #030308' }
+];
+const LIVE_THEMES = ['default', 'glass'];
+/** The animated background shown now, or '' (only Standard and Liquid Glass have them). */
+const liveNow = () => (LIVE_THEMES.includes(curTheme()) && LIVE.some((x) => x.id === prefs.wallLive) ? prefs.wallLive : '');
+let liveMod = null;
+// scenes this device could not draw (no WebGL, a shader that does not compile, a lost context): their still stand-in instead
+const liveFail = new Set();
 function wallBg(id = prefs.wall) {
   if (id === 'custom') {
     let d = '';
@@ -93,7 +113,35 @@ function wallBg(id = prefs.wall) {
 }
 function applyWall() {
   const root = document.documentElement;
-  const bg = gPure() ? '' : wallBg();
+  const live = liveNow();
+  if (live && !liveFail.has(live)) {
+    root.classList.add('has-wall');
+    document.getElementById('wall')?.remove();
+    root.style.setProperty('--wall-op', String(prefs.wallOp ?? 0.7));
+    import('./live.js').then((m) => {
+      liveMod = m;
+      if (liveNow() !== live) return;
+      const fail = (id, lost) => {
+        liveFail.add(id);
+        // a lost GPU context is often only for a while (app sent to the background, GPU reset): try again on return
+        if (lost) {
+          const back = () => {
+            if (document.hidden) return;
+            document.removeEventListener('visibilitychange', back);
+            if (liveFail.delete(id)) applyWall();
+          };
+          document.addEventListener('visibilitychange', back);
+        }
+        applyWall();
+        wallRefresh();
+      };
+      if (m.start(live, { speed: prefs.liveSpeed ?? 1, onFail: fail })) return liveCover();
+      fail(live);
+    });
+    return;
+  }
+  liveMod?.stop();
+  const bg = gPure() ? '' : live ? LIVE.find((x) => x.id === live).fb : wallBg();
   root.classList.toggle('has-wall', !!bg);
   let el = document.getElementById('wall');
   if (!bg) return el?.remove();
@@ -104,7 +152,7 @@ function applyWall() {
     el.appendChild(document.createElement('i'));
     document.body.prepend(el);
   }
-  const key = prefs.wall + ':' + bg.length;
+  const key = (live || prefs.wall) + ':' + bg.length;
   if (el.dataset.k !== key) {
     el.dataset.k = key;
     el.firstChild.style.background = bg;
@@ -120,7 +168,6 @@ function applyPrefs() {
   if (curTheme() !== 'green') document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
   document.documentElement.classList.toggle('gpure', gPure());
   document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
-  mcTextures();
   // Green is dark only
   const light = prefs.mode === 'light' && curTheme() !== 'green';
   document.documentElement.dataset.mode = light ? 'light' : 'dark';
@@ -136,31 +183,6 @@ function applyPrefs() {
   if (document.getElementById('gpanel')) gSync();
   applyWall();
   applyRound();
-}
-/** Minecraft theme: small pixel textures drawn once in code (own noise, no game files), used by mc.css as tiles. */
-function mcTextures() {
-  const root = document.documentElement;
-  if (root.style.getPropertyValue('--mc-noise')) return;
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const tile = (pick) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 16;
-    const x = c.getContext('2d');
-    if (!x) return '';
-    for (let i = 0; i < 256; i++) {
-      x.fillStyle = pick(rnd(), i % 16, (i / 16) | 0);
-      x.fillRect(i % 16, (i / 16) | 0, 1, 1);
-    }
-    return `url(${c.toDataURL()})`;
-  };
-  const from = (list) => (r) => list[Math.floor(r * list.length)];
-  // grey noise, tinted by any colour with background-blend-mode: multiply
-  root.style.setProperty('--mc-noise', tile(from(['#ffffff', '#f2f2f2', '#e6e6e6', '#dadada', '#ececec', '#d2d2d2'])));
-  root.style.setProperty('--mc-dirt', tile(from(['#866043', '#79553a', '#593d29', '#966c4a', '#6c4a31', '#b9855c'])));
-  root.style.setProperty('--mc-slate', tile(from(['#4d4d50', '#3f3f43', '#36363a', '#58585c', '#454549', '#2f2f33'])));
-  // planks: rows of boards with a darker seam every fourth row
-  root.style.setProperty('--mc-plank', tile((r, _x, y) => (y % 4 === 3 ? '#6b5434' : ['#a2834f', '#9c7f4e', '#b8945f', '#8f7445'][Math.floor(r * 4)])));
 }
 /** Corner rounding of the Standard theme: 0 = sharp, 1 = normal, 2 = very round. CSS only reads it in Standard. */
 function applyRound() {
@@ -220,8 +242,8 @@ const curTheme = () => (themeList().includes(prefs.theme) ? prefs.theme : 'defau
 /** Green is plain Spotify: Streyn's extras (wallpaper, visualizers, room, Discord, source logos) stay away unless switched back on. Green only. */
 const gPure = () => curTheme() === 'green' && !prefs.greenExtras;
 // one accent for every theme, Green included; Green shows Spotify green while it is left on "From cover" (the default)
-const accentNow = () => (['green', 'mc'].includes(curTheme()) && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
-/** Themes whose corners follow the rounding slider (Minecraft: as pixel steps). */
+const accentNow = () => (curTheme() === 'green' && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
+/** Themes whose corners follow the rounding slider (Pixel: as pixel steps). */
 const roundTheme = () => ['default', 'mc'].includes(curTheme());
 const MC_FONTS = ['regular', 'bold', 'ten'];
 // the second accent only colours the marks of liked songs (heart, tick); left alone it is Spotify green like before
@@ -485,6 +507,7 @@ function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   document.querySelectorAll('.std-only').forEach((x) => (x.hidden = !roundTheme()));
   document.querySelectorAll('.mc-only').forEach((x) => (x.hidden = curTheme() !== 'mc'));
+  wallRefresh();
   chillSync();
   vizSync();
   miniVizSync();
@@ -837,6 +860,11 @@ function snowSync() {
 /** The snow pauses while the chill room or the big player covers the screen. Called after either opens or closes. */
 function snowCover() {
   snowMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
+  liveCover();
+}
+/** The animated background rests while the chill room or the big player covers the screen. */
+function liveCover() {
+  liveMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
 }
 snowSync();
 
@@ -909,6 +937,11 @@ applyVizTune();
 function applyLogos() {
   document.documentElement.classList.toggle('nologos', prefs.logos === false);
 }
+/** The Discord button next to the profile picture can be hidden in the settings. */
+function applyDiscordBtn() {
+  document.documentElement.classList.toggle('nodiscord', prefs.discordBtn === false);
+}
+applyDiscordBtn();
 applyLogos();
 let sameOrigin = null;
 // ---------- offline: the apps run a small server on the device that keeps copies of playlists ----------
@@ -1363,6 +1396,7 @@ function rowCtx(listEl, row, i) {
     playlistId: listEl.dataset.playlist ? Number(listEl.dataset.playlist) : null,
     importId: listEl.dataset.import ? Number(listEl.dataset.import) : null,
     likes: listEl.dataset.likes != null,
+    recent: RECENT_LISTS.has(listEl.dataset.list) || (state.route === 'recent' && !listEl.dataset.queue && !!listEl.closest('#view')),
     position: i,
     // a sorted playlist shows songs in another order than they are stored: the stored place
     plPos: tracks?.plPos?.[i],
@@ -1398,6 +1432,7 @@ function trackMenu(anchor, tr, ctx = {}) {
     },
     tr.album && tr.album_id && tr.ext?.source === 'spotify' && { label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
     ctx.queueIndex != null && { label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
+    ctx.recent && { label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
     !tr._off && { label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
     !tr.ext && !tr._off && Number.isInteger(Number(tr.id)) && conn.user?.admin && {
       label: t('deleteSong'),
@@ -2186,6 +2221,63 @@ function histTrack(x) {
   if (x.cover) extCovers.set(x.id, x.cover);
   return { id: x.id, title: x.title, artist: x.artist, album: x.album || '', duration: x.duration || 0, has_cover: !!x.cover, ext: x.ext, liked: false };
 }
+// ---------- taking a song out of "Recently played": platform songs leave the list on this device, own songs are hidden
+// account-wide until they are played again (the plays stay, so Wrapped and suggestions don't change) ----------
+const RECENT_LISTS = new Set(['recent', 'recentext', 'gnewrecent', 'grecent']);
+const recentHidden = () => (settings.recentHide && typeof settings.recentHide === 'object' && !Array.isArray(settings.recentHide) ? settings.recentHide : {});
+// own songs: hidden when the key is there; with a play time (full list), only plays from before the hiding stay away
+const recentShown = (tr, at = 0) => {
+  if (!tr || tr.ext) return true;
+  const h = recentHidden()['l:' + tr.id];
+  return h == null || (at > 0 && at > h);
+};
+async function hideRecent(tr, card) {
+  try {
+    if (tr.ext) {
+      const key = histKey();
+      localStorage.setItem(key, JSON.stringify(extHistory().filter((x) => x.id !== tr.id)));
+    } else {
+      // the newest 100 are kept (the settings blob has a size limit), older ones have long left the list anyway
+      const all = Object.entries({ ...recentHidden(), ['l:' + tr.id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100);
+      await saveSettings({ recentHide: Object.fromEntries(all) });
+    }
+  } catch (err) {
+    return toast(errorText(err));
+  }
+  dropHome();
+  if (card?.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    card.classList.add('rm-fade');
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  toast(t('clearedRecent'));
+  const gp = $('#gpanel');
+  if (gp?.querySelector('[data-list="grecent"]')) gRenderQueue(gp);
+  render();
+}
+// Delete or Backspace on the song under the mouse takes it out of "Recently played", like the menu entry
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || $('.menu, .modal-wrap')) return;
+  const el = [...document.querySelectorAll(':hover')].pop();
+  const card = el?.closest('[data-cards] > .card');
+  const row = !card && el?.closest('.tracks .row');
+  let tr = null;
+  if (card && RECENT_LISTS.has(card.parentElement.dataset.cards)) tr = state.lists?.[card.parentElement.dataset.cards]?.[Number(card.dataset.i)];
+  else if (row) {
+    const listEl = row.closest('.tracks');
+    if (RECENT_LISTS.has(listEl.dataset.list) || (state.route === 'recent' && !listEl.dataset.queue && listEl.closest('#view'))) tr = state.lists?.[listEl.dataset.list]?.[Number(row.dataset.i)];
+  }
+  if (!tr) return;
+  e.preventDefault();
+  hideRecent(tr, card || row);
+});
+/** An own song played again comes back into "Recently played". */
+function unhideRecent(tr) {
+  if (!tr || tr.ext || !recentHidden()['l:' + tr.id]) return;
+  const h = { ...recentHidden() };
+  delete h['l:' + tr.id];
+  saveSettings({ recentHide: h }).catch(() => {});
+}
 /** Songs played lately for the start page, without the ones left out of the taste profile (the full list at #/recent keeps them). */
 async function recentForHome() {
   const skip = await tasteSkip().catch(() => new Set());
@@ -2807,7 +2899,7 @@ async function buildHomeHtml(ctx) {
   html += ownMix
     ? `<section class="sec home-mix"><div class="sec-head m-only"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(h.mix, { reasons: true })}</section>`
     : mixPart;
-  const recentAll = [...h.recent, ...recentExt].slice(0, 14);
+  const recentAll = [...h.recent.filter((tr) => recentShown(tr)), ...recentExt].slice(0, 14);
   if (recentAll.length) html += section(t('recent'), trackCards(recentAll, 'recent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
   if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
   html += fyPart;
@@ -3646,12 +3738,14 @@ const LIB_TABS = ['overview', 'tracks', 'albums', 'artists', 'playlists', 'podca
 const plCard = (p) => `<a class="card" data-ref="playlist:${p.id}" href="#/playlist/${p.id}">${coverImg(artKey('playlist', p.id, p.art) || p.cover_id, 'lg')}<div class="c-title">${esc(p.name)}</div><div class="c-sub">${songCount(p.tracks)}</div></a>`;
 const keptCard = (im) => `<a class="card" data-ref="import:${im.id}" href="#/imported/${im.id}">${coverImg(artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), 'lg')}<div class="c-title">${esc(im.name)}</div><div class="c-sub">${songCount(im.total)}</div></a>`;
 const importCard = (im) => `<a class="card" data-ref="import:${im.id}" href="#/imported/${im.id}">${im.art ? coverImg(artKey('import', im.id, im.art), 'lg') : im.cover ? `<div class="cover lg"><img loading="lazy" alt="" src="${esc(im.cover)}"></div>` : coverImg(im.cover_id, 'lg')}<div class="c-title">${esc(im.name)}</div><div class="c-sub">${srcBadge(im.source)} ${t('importedOf', { local: im.matched, total: im.total })}</div></a>`;
+/** Songs downloaded from imported playlists stay out of "Recently added" when the setting says so. */
+const dlRecentQ = () => (settings.dlRecent === false ? '&stored=0' : '');
 const showAllLink = (tab, extra = '') => `<a class="link" href="#/library?tab=${tab}${extra}">${t('showAll')}</a>`;
 /** The first page of the library: everything at a glance, each kind in its own row with a link to the full list, like Spotify's start page. */
 async function libOverview() {
   const none = () => [];
   const [songs, albums, artists, fol, lists, imps, subs, cont, tops, , wrYears] = await Promise.all([
-    get('/api/tracks?limit=6&sort=added').catch(() => ({ items: [], total: 0 })),
+    get('/api/tracks?limit=6&sort=added' + dlRecentQ()).catch(() => ({ items: [], total: 0 })),
     get('/api/albums').catch(none),
     get('/api/artists').catch(none),
     loadFollows(true).catch(none),
@@ -3904,7 +3998,7 @@ document.addEventListener('click', (e) => {
 views.recent = async () => {
   const own = await get('/api/history?limit=500').catch(() => []);
   const seen = new Set();
-  const tracks = [...(Array.isArray(own) ? own : []).map((x) => ({ at: Number(x.ts) || 0, tr: x.track })), ...extHistory().map((x) => ({ at: Number(x.at) || 0, tr: histTrack(x) }))]
+  const tracks = [...(Array.isArray(own) ? own : []).filter((x) => recentShown(x.track, Number(x.ts) || 0)).map((x) => ({ at: Number(x.ts) || 0, tr: x.track })), ...extHistory().map((x) => ({ at: Number(x.at) || 0, tr: histTrack(x) }))]
     .sort((a, b) => b.at - a.at)
     .filter((x) => x.tr && x.tr.id != null && !seen.has(String(x.tr.id)) && seen.add(String(x.tr.id)))
     .slice(0, 300)
@@ -6218,6 +6312,7 @@ function bindPlayer() {
   podBindPlayer();
   // a song that only came back paused after a restart is not played yet: it counts once it starts
   player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && rememberPlay(player.current));
+  player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && unhideRecent(player.current));
   player.addEventListener('state', renderState);
   player.addEventListener('state', paintPlayButtons);
   player.addEventListener('change', paintPlayButtons);
@@ -7511,8 +7606,9 @@ function contextTarget(el) {
   };
   const tcard = el.closest('[data-cards] > .card');
   if (tcard) return () => {
-    const tr = state.lists?.[tcard.parentElement.dataset.cards]?.[Number(tcard.dataset.i)];
-    return tr ? (pt) => trackMenu(pt, tr, {}) : null;
+    const key = tcard.parentElement.dataset.cards;
+    const tr = state.lists?.[key]?.[Number(tcard.dataset.i)];
+    return tr ? (pt) => trackMenu(pt, tr, { recent: RECENT_LISTS.has(key), row: tcard }) : null;
   };
   if (el.closest('#mini, #fs-cover, .fs-meta') && player?.current) return () => (pt) => trackMenu(pt, player.current, {});
   const ref = el.closest('[data-ref]');
@@ -7713,9 +7809,11 @@ function setNavOn(id) {
     if (b.dataset.setjump === id) on = b;
   });
   if (on) {
+    // measured against the row itself (offsetLeft counts from the panel, which pushed the chip half out at the left edge)
     const nav = on.parentElement;
-    const x = on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2;
-    nav.scrollTo({ left: Math.max(0, x), behavior: setSmooth() });
+    const r = on.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    const x = nav.scrollLeft + (r.left - n.left) - (nav.clientWidth - r.width) / 2;
+    nav.scrollTo({ left: Math.min(Math.max(0, x), nav.scrollWidth - nav.clientWidth), behavior: setSmooth() });
   }
   if (id) setCatKeep(id);
 }
@@ -8989,7 +9087,7 @@ function glyphRows() {
   prefs.glyphSens = Number(o.sens ?? 1);
   prefs.glyphFlash = o.flash ?? true;
   if ((prefs.glyphOn ?? true) && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
-  return `<h4 class="set-sub">${icon('bolt')}${t('glyph')}</h4>` + (
+  return `<h4 class="set-subh">${icon('bolt')}${t('glyph')}</h4>` + (
     setRow(t('glyphOn'), psw('glyphOn', true), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
     `<div class="glyph-only" ${(prefs.glyphOn ?? true) ? '' : 'hidden'}>` +
     setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
@@ -9054,7 +9152,7 @@ function prngShow(inp) {
   const r = inp.parentElement.querySelector('[data-prefreset]');
   if (r) r.hidden = Number(inp.value) === Number(inp.dataset.d);
 }
-const PREF_FMT = { round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { liveSpeed: (v) => +Number(v).toFixed(2) + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -9078,7 +9176,9 @@ function prefChanged(k) {
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
+  if (k === 'discordBtn') applyDiscordBtn();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
+  if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
@@ -9134,10 +9234,33 @@ function wallPicker() {
     `<button type="button" class="wall-t ${cur === id ? 'on' : ''}" data-wall="${id}" title="${esc(label)}"><i style="${esc(style)}">${inner}</i><span>${esc(label)}</span></button>`;
   return `<div class="wall-grid">${tile('', t('wallNone'), '', icon('close'))}${tile('custom', t('wallOwn'), own ? `background:center/cover no-repeat url("${own}")` : '', own ? `<em class="wall-edit" data-wallpick title="${t('wallPick')}">${icon('upload')}</em>` : icon('upload'))}${WALLS.map((w) => tile(w.id, w[getLang()] || w.en, `background:${w.css.replace(/min\(46vmin, 420px\)|70vmin/g, '62%').replace(/-12vmin|-14vmin/g, '-14%')}`)).join('')}</div>`;
 }
+/** Picture or animated (Standard and Liquid Glass only). */
+const wallKind = () => `<div class="seg">${['still', 'live'].map((k) => `<button type="button" data-wallkind="${k}" class="${(liveNow() ? 'live' : 'still') === k ? 'on' : ''}">${t('wallKind_' + k)}</button>`).join('')}</div>`;
+function livePicker() {
+  const cur = liveNow();
+  const tile = (w) =>
+    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${esc(w[getLang()] || w.en)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}"></i><span>${esc(w[getLang()] || w.en)}</span></button>`;
+  return `<div class="wall-grid live-grid">${LIVE.map(tile).join('')}</div>`;
+}
+/** The pickers' tiles get real still frames of the scenes, in the current colours, once live.js is here. */
+function liveThumbs() {
+  if (!liveNow() || !document.querySelector('.wall-anim:not([hidden]) [data-live-thumb]')) return;
+  import('./live.js').then((m) => {
+    liveMod = m;
+    m.thumbs((id, u) => document.querySelectorAll(`[data-live-thumb="${id}"]`).forEach((el) => (el.style.background = `center / cover no-repeat url("${u}")`)));
+  });
+}
 function wallRefresh() {
-  document.querySelectorAll('.wall-grid').forEach((g) => (g.outerHTML = wallPicker()));
-  const o = $('.wall-only');
-  if (o) o.hidden = !prefs.wall;
+  const live = !!liveNow();
+  document.querySelectorAll('.wall-grid:not(.live-grid)').forEach((g) => (g.outerHTML = wallPicker()));
+  document.querySelectorAll('.live-grid').forEach((g) => (g.outerHTML = livePicker()));
+  document.querySelectorAll('[data-wallkind]').forEach((b) => b.classList.toggle('on', (b.dataset.wallkind === 'live') === live));
+  document.querySelectorAll('.wall-kind').forEach((x) => (x.hidden = !LIVE_THEMES.includes(curTheme())));
+  document.querySelectorAll('.wall-still').forEach((x) => (x.hidden = live));
+  document.querySelectorAll('.wall-anim').forEach((x) => (x.hidden = !live));
+  document.querySelectorAll('.wall-only').forEach((x) => (x.hidden = !prefs.wall && !live));
+  document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = live && !liveFail.has(liveNow())));
+  liveThumbs();
 }
 /** A picture of one's own: made smaller (at most 2560 px) and kept on this device. */
 function wallChoose() {
@@ -9183,6 +9306,27 @@ document.addEventListener('click', (e) => {
     e.stopPropagation();
     return wallChoose();
   }
+  const k = e.target.closest('[data-wallkind]');
+  if (k) {
+    const on = k.dataset.wallkind === 'live';
+    if (on === !!liveNow()) return;
+    if (on) prefs.wallLive = LIVE.some((x) => x.id === prefs.wallLiveLast) ? prefs.wallLiveLast : LIVE[0].id;
+    else (prefs.wallLiveLast = prefs.wallLive), (prefs.wallLive = '');
+    savePrefs();
+    applyWall();
+    return wallRefresh();
+  }
+  const lv = e.target.closest('[data-wall-live]');
+  if (lv) {
+    prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
+    liveFail.delete(prefs.wallLive); // a fresh try
+    savePrefs();
+    applyWall();
+    // only the mark moves: the tiles keep their pictures
+    document.querySelectorAll('[data-wall-live]').forEach((x) => x.classList.toggle('on', x.dataset.wallLive === prefs.wallLive));
+    document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = !liveFail.has(prefs.wallLive)));
+    return;
+  }
   const b = e.target.closest('[data-wall]');
   if (!b) return;
   const id = b.dataset.wall;
@@ -9202,9 +9346,9 @@ async function renderSettings() {
   const accents = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
   const cards = [
     setCard('look', 'palette', t('look'),
-      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
+      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
-      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'minecraft schrift font pixel bold fett 10 ten schriftart' })}</div>` +
+      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}</div>` +
       `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
@@ -9213,8 +9357,10 @@ async function renderSettings() {
         setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
         setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: 'dynamisch dynamic cover farbe color hintergrund background automatisch auto' })) +
       setGroup(t('sg_bg'),
-        setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' }) +
-        `<div class="wall-only gx" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
+        `<div class="wall-kind" ${LIVE_THEMES.includes(curTheme()) ? '' : 'hidden'}>${setRow(t('wallKind'), wallKind(), { hint: t('wallKindHint'), keys: 'hintergrund background animiert animated bewegt live bewegung motion wallpaper' })}</div>` +
+        `<div class="wall-still" ${liveNow() ? 'hidden' : ''}>${setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' })}</div>` +
+        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt drift borealis nordlicht tide gezeiten bloom blüte silk seide lagoon lagune dusk dämmerung orbit umlauf prism prisma nebula sternennebel', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
+        `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() && !liveFail.has(liveNow()) ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
@@ -9246,8 +9392,9 @@ async function renderSettings() {
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       setRow(t('wzRunAgain'), `<a class="btn" href="#/welcome?again=1" data-closesettings>${icon('refresh')}${t('wzRunAgainBtn')}</a>`, { hint: t('wzRunAgainRow'), keys: 'einrichtung setup tour assistent wizard erster start first start onboarding neu again wiederholen' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
-    (discordReady() ? setCard('discord', 'radio', 'Discord',
-      setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' })) : '') +
+    setCard('discord', 'radio', 'Discord',
+      setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
+      (discordReady() ? setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' }) : '')) +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
@@ -9263,6 +9410,7 @@ async function renderSettings() {
     setCard('library', 'library', t('library'),
       setRow(t('libraryNow'), user.admin ? `<button class="btn" data-scan>${icon('refresh')}${t('scan')}</button>` : '', { hint: (lib ? t('stats', { tracks: lib.tracks, artists: lib.artists, albums: lib.albums }) : '') + '<span id="scaninfo"></span>', keys: 'scan einlesen' }) +
       setRow(t('upload'), `<button class="btn" data-upload>${icon('upload')}${t('upload')}</button>`, { hint: '<span id="upload-progress"></span>', keys: 'hochladen dateien files' }) +
+      setRow(t('dlRecent'), asw('dlRecent', true), { hint: t('dlRecentHint'), keys: 'herunterladen download playlist zuletzt hinzugefügt recently added bibliothek library server speichern store' }) +
       (user.admin && lib ? setRow(t('folders'), '', { hint: lib.dirs.map(esc).join(', '), keys: 'ordner folder' }) : '')),
     setCard('account', 'user', t('account'),
       setRow(esc(user.name || ''), `<button class="btn" data-logout>${t('logout')}</button>`, { hint: user.admin ? t('admin') : t('account'), keys: 'name abmelden logout' }) +
@@ -9287,6 +9435,7 @@ async function renderSettings() {
   ].join('');
   const q = $('#setq')?.value || '';
   s.innerHTML = `<div class="set-cards">${cards}<p class="muted empty set-none" hidden>${t('noSettings')}</p><p class="set-legal"><a href="${IMPRESSUM_URL}" target="_blank" rel="noopener" data-ext>Impressum</a></p></div>`;
+  liveThumbs();
   if (offline.ok()) redrawOffline();
   $('#setnav').innerHTML = [...s.querySelectorAll('.set-card')].map((c) => `<button data-setjump="${c.id}">${esc(c.querySelector('h3 span').textContent)}</button>`).join('');
   filterSettings(q);

@@ -666,6 +666,8 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'][data-mode='light'] .toast { box-shadow: var(--v-sh3); }
 [data-theme='default'] .auth-card { background: var(--v-pop); border: 0; box-shadow: inset 0 0 0 1px var(--v-hair2), var(--v-sh3); }
 [data-theme='default'] .profile { background: var(--v-pop); }
+/* PC: the profile drawer hangs right under the title bar and wears its colour, so bar and drawer read as one piece */
+.frameless:not([data-mode='light'])[data-theme='default'] .profile { background: var(--bg); box-shadow: inset -1px 0 0 var(--line), 10px 0 40px rgba(0, 0, 0, 0.5); }
 
 /* settings */
 [data-theme='default'] .set-card { background: var(--v-card); border: 0; border-radius: calc(16px * var(--rk, 1)); box-shadow: inset 0 0 0 1px var(--v-hair), var(--v-sh1); }

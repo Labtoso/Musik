@@ -18,7 +18,7 @@
   --safe-t: env(safe-area-inset-top, 0px);
   color-scheme: dark;
 }
-/* corner rounding (Settings > Look, Standard and Minecraft only; Minecraft turns it into pixel corners via --mk in mc.css). --round is set from app.js, every
+/* corner rounding (Settings > Look, Standard and Pixel only; Pixel turns it into pixel corners via --mk in mc.css). --round is set from app.js, every
    radius in style.css/look.css is multiplied by --rk, pills use --pill (full pill from 100 %, about half a chip's height
    times the setting below); circles (50 %) stay round. Liquid Glass and Green keep 1. */
 :root[data-theme='default'] { --rk: var(--round, 1); --pill: var(--round-pill, 999px); }
@@ -233,6 +233,8 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .tracks .row { grid-template-columns: var(--cols); }
 /* "Remove from this playlist": the row folds away before the list is drawn again */
 .tracks .row.rm-out { overflow: hidden; opacity: 0; padding-top: 0; padding-bottom: 0; transition: height 0.2s ease, opacity 0.16s ease, padding 0.2s ease; pointer-events: none; }
+.rm-fade { opacity: 0 !important; transform: scale(0.96); transition: opacity 0.18s ease, transform 0.18s ease; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .rm-fade { transform: none; transition: none; } }
 .tracks.nocover .lead { width: 28px; }
 .reason { color: var(--muted); }
 
@@ -339,8 +341,8 @@ mark.set-hl { color: inherit; background: color-mix(in srgb, var(--accent) 34%, 
 .glyph-diag { display: block; opacity: 0.7; font-variant-numeric: tabular-nums; }
 /* Settings → Experimental: a short note on top and a small heading per topic */
 .set-note { margin: 0 0 6px; }
-.set-sub { display: flex; align-items: center; gap: 8px; margin: 14px 0 2px; font-size: 14px; font-weight: 600; }
-.set-sub .ic { width: 16px; height: 16px; color: var(--accent); }
+.set-subh { display: flex; align-items: center; gap: 8px; margin: 14px 0 2px; font-size: 14px; font-weight: 600; }
+.set-subh .ic { width: 16px; height: 16px; color: var(--accent); }
 .sr-hint:empty { display: none; }
 .sr-ctl { flex: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .set-row.wide .sr-ctl { justify-content: flex-start; }
@@ -1884,6 +1886,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 .pld-cover:active { filter: brightness(0.85); }
 .pld-foot { justify-content: flex-end; }
 .nologos .src.logo { display: none !important; }
+.nodiscord .discord-btn { display: none !important; }
 /* the edit screen fills the phone exactly, so the song list scrolls inside it */
 .modal-wrap:has(.modal.reorder) { grid-template-rows: minmax(0, 1fr); }
 @media (max-width: 899px) { .modal.reorder { height: 100%; min-height: 0; overflow: hidden; } }
@@ -2505,6 +2508,11 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 .ghome-head .ghchips { display: flex; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
 .ghome-head .ghchips::-webkit-scrollbar { display: none; }
 .ghome-head .ghchips .chip { flex: none; white-space: nowrap; }
+/* animated background (2.2): a small canvas scaled up behind Standard and Liquid Glass, opacity set by the user */
+#wall-live { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 0.6s ease; }
+#wall-live.in { opacity: var(--wall-op, 0.7); }
+#wall-live.ready { transition: none; }
+@media (prefers-reduced-motion: reduce) { #wall-live { transition: none; } }
 /* update screen (phone app update, server update): the logo itself; its circle fills with the progress */
 .updscr { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) 24px calc(24px + var(--safe-b)); text-align: center; color: var(--text); background: var(--bg); animation: usIn 0.2s ease both; }
 .updscr.out { animation: usOut 0.2s ease both; }
