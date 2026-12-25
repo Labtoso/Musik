@@ -81,6 +81,10 @@ class MainActivity : ComponentActivity() {
         fileCallback?.onReceiveValue(uris.toTypedArray())
         fileCallback = null
     }
+    private val pickOne = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        fileCallback?.onReceiveValue(if (uri != null) arrayOf(uri) else arrayOf())
+        fileCallback = null
+    }
     private var photoUri: Uri? = null
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = photoUri
@@ -237,8 +241,15 @@ class MainActivity : ComponentActivity() {
                 fileCallback?.onReceiveValue(arrayOf())
                 fileCallback = callback
                 // the page says what it wants: a picture (cover, profile, background), a photo from the camera, or music
-                val type = params.acceptTypes.flatMap { it.split(',') }.map { it.trim() }.firstOrNull { it.contains('/') }
-                    ?: if (params.acceptTypes.any { it.isNotBlank() }) "*/*" else "audio/*"
+                // one MIME type is passed on as it is; file endings or several types open everything, the page checks the file
+                val accept = params.acceptTypes.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
+                val type = when {
+                    accept.isEmpty() -> "*/*"
+                    accept.size == 1 && accept[0].contains('/') -> accept[0]
+                    else -> "*/*"
+                }
+                val many = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                val pick = { runCatching { if (many) pickFiles.launch(type) else pickOne.launch(type) }.onFailure { fileCallback?.onReceiveValue(arrayOf()); fileCallback = null } }
                 if (params.isCaptureEnabled && type.startsWith("image")) {
                     val dir = java.io.File(cacheDir, "camera").apply { mkdirs() }
                     dir.listFiles()?.forEach { it.delete() }
@@ -246,11 +257,12 @@ class MainActivity : ComponentActivity() {
                     val u = runCatching { FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f) }.getOrNull()
                     if (u != null) {
                         photoUri = u
-                        runCatching { takePhoto.launch(u) }.onFailure { fileCallback?.onReceiveValue(arrayOf()); fileCallback = null; photoUri = null }
+                        // no camera app: the normal picture picker instead
+                        runCatching { takePhoto.launch(u) }.onFailure { photoUri = null; pick() }
                         return true
                     }
                 }
-                runCatching { pickFiles.launch(type) }.onFailure { fileCallback?.onReceiveValue(arrayOf()); fileCallback = null }
+                pick()
                 return true
             }
         }

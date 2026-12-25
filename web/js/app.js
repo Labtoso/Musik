@@ -5288,6 +5288,9 @@ document.addEventListener('click', (e) => {
 });
 // drag & drop in queue
 let dragFrom = null;
+// a file let go where nothing takes it must not replace the app with that file
+document.addEventListener('dragover', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
+document.addEventListener('drop', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
 document.addEventListener('dragstart', (e) => {
   const row = e.target.closest?.('.queue-view .row');
   if (!row) return;
@@ -6917,11 +6920,12 @@ function cropImage(file) {
       // the stage has the photo's shape, so at zoom 1 all of it is in view; the square spans its short side
       const L = 760, ar = Math.min(2, Math.max(0.5, img.width / img.height));
       const W = Math.round(ar >= 1 ? L : L * ar), H = Math.round(ar >= 1 ? L / ar : L);
-      const S = Math.min(W, H), MX = (W - S) / 2, MY = (H - S) / 2, OUT = 640;
+      const S = Math.min(W, H), OUT = 640;
       cv.width = W;
       cv.height = H;
       cv.parentElement.style.aspectRatio = `${W} / ${H}`;
-      if (H > W) cv.parentElement.style.width = `${(W / H) * 100}%`;
+      // never taller than the screen leaves room for: the buttons stay reachable on a landscape phone
+      cv.parentElement.style.width = `min(100%, calc((100dvh - 290px) * ${W / H}))`;
       const base = S / Math.min(img.width, img.height); // the photo fills the square at zoom 1
       let z = 1, cx = img.width / 2, cy = img.height / 2, dragging = false; // centre of the square in photo pixels
       const clamp = () => {
@@ -6937,7 +6941,13 @@ function cropImage(file) {
         clamp();
         g.fillStyle = '#000';
         g.fillRect(0, 0, W, H);
-        paint(g, MX, MY);
+        // the photo stays put while it fits the stage and the square moves over it; zoomed in past the stage
+        // the photo follows so the square stays in view
+        const sc = base * z, pw = img.width * sc, ph = img.height * sc;
+        const px = pw <= W ? (W - pw) / 2 : Math.min(0, Math.max(W - pw, W / 2 - cx * sc));
+        const py = ph <= H ? (H - ph) / 2 : Math.min(0, Math.max(H - ph, H / 2 - cy * sc));
+        g.drawImage(img, px, py, pw, ph);
+        const MX = Math.round(px + cx * sc - S / 2), MY = Math.round(py + cy * sc - S / 2);
         // outside the square: dimmed, the square itself bright with a thin frame
         g.fillStyle = 'rgba(0,0,0,0.6)';
         g.beginPath();
@@ -6982,9 +6992,10 @@ function cropImage(file) {
           pinch = d;
           return;
         }
+        // the square follows the finger
         const k = W / cv.clientWidth / (base * z);
-        cx -= (e.clientX - px) * k;
-        cy -= (e.clientY - py) * k;
+        cx += (e.clientX - px) * k;
+        cy += (e.clientY - py) * k;
         draw();
       });
       const up = (e) => {
@@ -7269,7 +7280,7 @@ function playlistDialog(pl = null, kind = 'playlist') {
     let own = !!pl?.art;
     const desc = imp ? pl?.meta?.description || '' : pl?.description || '';
     const field = (n, max, val, ph, ta) =>
-      `<div class="pld-f${ta ? ' ta' : ''}"><label for="pld-${n}">${t(n === 'name' ? 'playlistName' : 'description')}</label>${ta ? `<textarea id="pld-${n}" name="${n}" maxlength="${max}" placeholder="${ph}">${esc(val)}</textarea>` : `<input id="pld-${n}" name="${n}" maxlength="${max}" value="${esc(val)}" placeholder="${ph}" autocomplete="off"${n === 'name' ? ' aria-describedby="pld-err"' : ''}>`}<span class="pld-count" aria-hidden="true"><b>0</b>/${max}</span></div>`;
+      `<div class="pld-f${ta ? ' ta' : ''}"><label for="pld-${n}">${t(n === 'name' ? 'playlistName' : 'description')}</label>${ta ? `<textarea id="pld-${n}" name="${n}" maxlength="${max}" placeholder="${ph}">${esc(val)}</textarea>` : `<input id="pld-${n}" name="${n}" maxlength="${max}" value="${esc(val)}" placeholder="${ph}" autocomplete="off">`}<span class="pld-count" aria-hidden="true"><b>0</b>/${max}</span></div>`;
     wrap.innerHTML = `<form class="modal pld ped" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
       <p class="pld-err" id="pld-err" role="alert" hidden>${icon('info')}<span>${t('nameRequired')}</span></p>
       <div class="pld-grid">
@@ -7294,6 +7305,9 @@ function playlistDialog(pl = null, kind = 'playlist') {
       cover.classList.add('own');
     };
     cover.classList.toggle('own', own);
+    // the floating label sits on the border: its patch takes the dialog's colour (solid, also on see-through glass)
+    const mbg = getComputedStyle(form).backgroundColor.match(/[\d.]+/g) || [];
+    form.style.setProperty('--ped-bg', mbg.length >= 3 && (mbg[3] === undefined || Number(mbg[3]) > 0.9) ? `rgb(${mbg[0]}, ${mbg[1]}, ${mbg[2]})` : '#1e2029');
     const choose = async (f) => { if (f === undefined) f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); };
     // like the original: the picture itself chooses a photo, the "…" on it holds change and remove
     const photoMenu = (anchor) =>
@@ -7327,7 +7341,7 @@ function playlistDialog(pl = null, kind = 'playlist') {
       e.preventDefault();
       cover.classList.remove('drop');
       const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'));
-      if (f) choose(f);
+      f ? choose(f) : toast(t('badImage'), 'err');
     });
     // counters show up near the limit, the label floats while a field is in use
     form.querySelectorAll('.pld-f').forEach((box) => {
@@ -7336,7 +7350,7 @@ function playlistDialog(pl = null, kind = 'playlist') {
       const upd = () => {
         n.textContent = el.value.length;
         box.classList.toggle('near', el.value.length >= el.maxLength * 0.8);
-        if (el.name === 'name' && el.value.trim()) (err.hidden = true), el.removeAttribute('aria-invalid');
+        if (el.name === 'name' && el.value.trim()) (err.hidden = true), el.removeAttribute('aria-invalid'), el.removeAttribute('aria-describedby');
       };
       el.addEventListener('input', upd);
       upd();
@@ -7353,6 +7367,7 @@ function playlistDialog(pl = null, kind = 'playlist') {
         err.hidden = true;
         requestAnimationFrame(() => (err.hidden = false));
         form.elements.name.setAttribute('aria-invalid', 'true');
+        form.elements.name.setAttribute('aria-describedby', 'pld-err');
         return form.elements.name.focus();
       }
       const btn = form.querySelector('.pld-save');
