@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older: the session for the car and voice assistants is never backed up -->
+<!-- Android 11 and older: the session for the car and voice assistants and the server on the phone are never backed up -->
 <full-backup-content>
     <exclude domain="sharedpref" path="car.xml" />
+    <exclude domain="file" path="local/" />
 </full-backup-content>

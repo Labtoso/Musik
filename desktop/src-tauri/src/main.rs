@@ -195,6 +195,10 @@ fn open_server(win: &WebviewWindow, origin: &str) {
 #[tauri::command]
 async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> String {
     let Some(origin) = normalize(&server) else { return "offline".into() };
+    // the server on this computer is started with "Run on this device", not typed in
+    if origin == DEVICE {
+        return "notmusik".into();
+    }
     let o = origin.clone();
     // the check and the config file both block, so neither runs on the async handler itself
     let state = tauri::async_runtime::spawn_blocking(move || {
@@ -209,9 +213,7 @@ async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> Strin
                 c.local = false;
             });
             // a server elsewhere was picked: the one on this computer is not needed any more
-            if o != DEVICE {
-                stop_device();
-            }
+            stop_device();
         }
         state
     })
@@ -243,24 +245,35 @@ fn saved_mode(app: AppHandle) -> &'static str {
     }
 }
 
-/// Connect page → "Run on this device": from now on the app starts its own server and opens it.
+/// Connect page → "Run on this device", and the start page when that is saved: from now on the app starts
+/// its own server; opens it once it answers. Fails with "local" (not started) or "write" (not saved).
 #[tauri::command]
 async fn use_local(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    let a = app.clone();
-    let saved = tauri::async_runtime::spawn_blocking(move || {
-        update_config(&a, |c| {
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        update_config(&app, |c| {
             c.local = true;
             c.server = Some(DEVICE.to_string());
             c.remote = None;
         })
+        .map_err(|_| "write".to_string())?;
+        if ensure_device() {
+            Ok(())
+        } else {
+            Err("local".to_string())
+        }
     })
     .await
-    .map_err(|_| "write".to_string())?;
-    if saved.is_err() {
-        return Err("write".into());
+    .map_err(|_| "local".to_string())?;
+    if r.is_ok() {
+        open_server(&window, DEVICE);
     }
-    open_device(window);
-    Ok(())
+    r
+}
+
+/// The "Run on this device" button only shows when the server file came with the app.
+#[tauri::command]
+fn can_local() -> bool {
+    server_bin().is_file()
 }
 
 // ---- self-update: download the latest build from the release page and swap it in
@@ -380,7 +393,11 @@ async fn self_update(app: AppHandle, window: WebviewWindow) -> Result<&'static s
 /// Back from the update page to the server.
 #[tauri::command]
 fn open_saved(app: AppHandle, window: WebviewWindow) {
-    if let Some(s) = load_config(&app).server {
+    let cfg = load_config(&app);
+    if cfg.local {
+        return open_home(&window);
+    }
+    if let Some(s) = cfg.server {
         open_server(&window, &s);
     }
 }
@@ -590,7 +607,7 @@ fn open_local(app: AppHandle, win: WebviewWindow) {
 fn open_best(app: AppHandle, win: WebviewWindow) {
     let cfg = load_config(&app);
     if cfg.local {
-        return open_device(win);
+        return open_home(&win);
     }
     let Some(server) = cfg.server.clone() else {
         if has_offline(&app) {
@@ -626,7 +643,7 @@ fn open_best(app: AppHandle, win: WebviewWindow) {
 
 // ---- on this device: the whole Streyn server runs on this computer while the app is open (no home server).
 // Same file as the offline server (streyn-server next to the app), started in its own mode: only on
-// 127.0.0.1, no downloads of other programs, updated with the app, ends with the app.
+// 127.0.0.1, no other programs started, updated with the app, ends with the app.
 const DEVICE: &str = "http://127.0.0.1:8486";
 static DEVICE_PROC: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 
@@ -635,92 +652,106 @@ fn device_dir() -> PathBuf {
     let s = &dirs::get().storage;
     s.parent().map(|p| p.join("Server")).unwrap_or_else(|| s.join("Server"))
 }
+/// Key of this run for the server on this computer: only with it can the first account be created, and the
+/// server proves with it that it is the one this app started (not another program on the same port).
+fn device_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(make_key)
+}
+fn device_proof() -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(format!("streyn-local:{}", device_key()).as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
 fn device_up() -> bool {
     ureq::get(&format!("{DEVICE}/api/info"))
-        .timeout(Duration::from_millis(800))
+        .timeout(Duration::from_millis(1500))
         .call()
         .ok()
         .and_then(|r| r.into_json::<serde_json::Value>().ok())
-        .map(|v| v.get("local").and_then(|o| o.as_bool()) == Some(true))
+        .map(|v| v.get("local").and_then(|o| o.as_bool()) == Some(true) && v.get("proof").and_then(|p| p.as_str()) == Some(device_proof().as_str()))
         .unwrap_or(false)
+}
+/// Whether the server this app started is still running (None: none started).
+fn own_alive(g: &mut Option<std::process::Child>) -> bool {
+    g.as_mut().map(|c| matches!(c.try_wait(), Ok(None))).unwrap_or(false)
 }
 /// Starts the server on this computer unless it already answers. It reads its standard input: when this
 /// app ends in any way (closed, crashed, killed), the pipe closes and the server stops by itself.
+/// The lock is only held to start it, never while waiting, so closing the app is never held up.
 fn ensure_device() -> bool {
-    let mut guard = DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner());
     if device_up() {
         return true;
     }
-    let bin = server_bin();
-    if !bin.is_file() {
-        return false;
-    }
-    let dir = device_dir();
-    if std::fs::create_dir_all(dir.join("data")).is_err() {
-        return false;
-    }
-    if let Some(mut c) = guard.take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
-    let log = std::fs::File::create(dir.join("server.log")).ok();
-    let mut cmd = std::process::Command::new(&bin);
-    cmd.current_dir(&dir)
-        .env("STREYN_LOCAL", "1")
-        .env("HOST", "127.0.0.1")
-        .env("PORT", "8486")
-        .env("PUBLIC_PORT", "0")
-        .env("DATA_DIR", dir.join("data"))
-        .env_remove("STREYN_OFFLINE")
-        .stdin(std::process::Stdio::piped());
-    match log.as_ref().and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?))) {
-        Some((o, e)) => {
-            cmd.stdout(o).stderr(e);
-        }
-        None => {
-            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        }
-    }
-    #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let Ok(mut child) = cmd.spawn() else { return false };
-    #[cfg(windows)]
-    if !win::tie_to_app(&child) {
-        eprintln!("local server could not be tied to the app; it ends when the app closes its input");
+        let mut guard = DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner());
+        // a server of ours that is only busy (first start, a scan) is waited for, not started twice
+        if !own_alive(&mut guard) {
+            let bin = server_bin();
+            let dir = device_dir();
+            if !bin.is_file() || std::fs::create_dir_all(dir.join("data")).is_err() {
+                return false;
+            }
+            let log = std::fs::File::create(dir.join("server.log")).ok();
+            let mut cmd = std::process::Command::new(&bin);
+            cmd.current_dir(&dir)
+                .env("STREYN_LOCAL", "1")
+                .env("STREYN_KEY", device_key())
+                .env("HOST", "127.0.0.1")
+                .env("PORT", "8486")
+                .env("PUBLIC_PORT", "0")
+                .env("DATA_DIR", dir.join("data"))
+                .stdin(std::process::Stdio::piped());
+            // settings of a home server installed on the same computer do not belong here
+            for k in ["STREYN_OFFLINE", "MUSIK_OFFLINE", "MUSIK_LOCAL", "MUSIK_KEY", "STREYN_ENV", "MUSIK_ENV", "STREYN_DOCKER", "MUSIK_DOCKER", "REMOTE_URL", "PUBLIC_URL", "PUBLIC_HOST", "WEB_DIR", "YTDLP_PATH", "MUSIC_DIRS", "AUDIO_CACHE_DIR", "SERVER_NAME"] {
+                cmd.env_remove(k);
+            }
+            match log.as_ref().and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?))) {
+                Some((o, e)) => {
+                    cmd.stdout(o).stderr(e);
+                }
+                None => {
+                    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                }
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let Ok(child) = cmd.spawn() else { return false };
+            #[cfg(windows)]
+            if !win::tie_to_app(&child) {
+                eprintln!("local server could not be tied to the app; it ends when the app closes its input");
+            }
+            *guard = Some(child);
+        }
     }
     // the first start creates the database: up to half a minute
     for _ in 0..200 {
         if device_up() {
-            *guard = Some(child);
             return true;
         }
-        // ended right away (port taken by another program, damaged file): no point in waiting
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        // ended (port taken by another program, damaged file) or stopped meanwhile: no point in waiting
+        if !own_alive(&mut DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner())) {
             return false;
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    stop_device();
     false
 }
 fn stop_device() {
-    if let Some(mut c) = DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    let child = DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(mut c) = child {
         let _ = c.kill();
         let _ = c.wait();
     }
 }
-fn open_device(win: WebviewWindow) {
-    std::thread::spawn(move || {
-        if ensure_device() {
-            open_server(&win, DEVICE);
-        } else {
-            let _ = win.eval("window.showError && window.showError('local')");
-        }
-    });
+/// The start page starts the server on this computer itself (use_local) and shows "Starting local server".
+fn open_home(win: &WebviewWindow) {
+    if let Ok(u) = Url::parse(home_url()) {
+        let _ = win.navigate(u);
+    }
 }
 
 #[tauri::command]
@@ -761,7 +792,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     mac::clean_leftovers();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![connect, saved_server, saved_mode, use_local, self_update, open_saved, use_offline, can_offline])
+        .invoke_handler(tauri::generate_handler![connect, saved_server, saved_mode, use_local, can_local, self_update, open_saved, use_offline, can_offline])
         .setup(|app| {
             // folders like Spotify's, files of earlier versions moved over before anything reads them
             dirs::init(app.handle());
@@ -775,7 +806,7 @@ fn main() {
             // The key for the app's functions only goes to the top page (Windows runs this script in frames too).
             // The webview's own right-click menu (back, reload, inspect) never shows; text fields keep copy and paste.
             let init = format!(
-                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, mac: {}, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; document.addEventListener('contextmenu', function (e) {{ var t = e.target; if (!(t && t.closest && t.closest('input, textarea, [contenteditable]:not([contenteditable=\"false\"])'))) e.preventDefault(); }}, true); }})();",
+                "(function () {{ var K = window.top === window ? {:?} : ''; window.musikDesktop = {{ version: {:?}, frameless: true, mac: {}, changeServer: function () {{ location.href = {:?} + '?change=1'; }}, update: function () {{ location.href = {:?} + '?update=1'; }}, win: function (a) {{ location.href = 'musik-win://' + a; }}, offlineCall: {}, openFolder: function () {{ location.href = 'musik-win://folder?k=' + K; return true; }}, goOnline: function () {{ location.href = 'musik-win://goonline?k=' + K; }}, discord: function (j) {{ location.href = 'musik-win://discord?k=' + K + '&d=' + encodeURIComponent(j); }}, awake: function (on) {{ location.href = 'musik-win://awake?k=' + K + '&on=' + (on ? 1 : 0); }}, open: function (u) {{ location.href = 'musik-win://open?k=' + K + '&u=' + encodeURIComponent(u); }}, gpu: {}, localKey: window.top === window && location.origin === {:?} ? {:?} : '', setGpu: function (on) {{ location.href = 'musik-win://gpu?k=' + K + '&on=' + (on ? 1 : 0); }} }}; document.addEventListener('contextmenu', function (e) {{ var t = e.target; if (!(t && t.closest && t.closest('input, textarea, [contenteditable]:not([contenteditable=\"false\"])'))) e.preventDefault(); }}, true); }})();",
                 nav_key(),
                 app.package_info().version.to_string(),
                 cfg!(target_os = "macos"),
@@ -786,7 +817,9 @@ fn main() {
                 } else {
                     "null"
                 },
-                gpu
+                gpu,
+                DEVICE,
+                device_key()
             );
             let wh = app.handle().clone();
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
@@ -887,7 +920,7 @@ fn main() {
                                 // back arrow on an outside page: to the server, else to the connect page
                                 "home" => {
                                     let cfg = load_config(&wh);
-                                    match cfg.server {
+                                    match cfg.server.filter(|_| !cfg.local) {
                                         Some(s) => open_server(&w, &s),
                                         None => {
                                             if let Ok(u) = Url::parse(home_url()) {
@@ -939,7 +972,9 @@ fn main() {
                 })
                 .initialization_script(&init)
                 .build()?;
-            if load_config(&handle).server.is_some() || load_config(&handle).local || has_offline(&handle) {
+            // with "Run on this device" the start page starts the server itself (use_local)
+            let cfg = load_config(&handle);
+            if !cfg.local && (cfg.server.is_some() || has_offline(&handle)) {
                 open_best(handle, win);
             }
             Ok(())

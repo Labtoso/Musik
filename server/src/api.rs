@@ -279,6 +279,8 @@ struct Login {
     name: String,
     password: String,
     client: String,
+    /// server on the device: the key of the app that started it (see local::key_ok)
+    key: String,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -375,7 +377,7 @@ async fn info(State(st): State<St>, req: Request) -> Json<Value> {
     let public = public_url(&st);
     let here = req.extensions().get::<PublicSide>().is_some();
     Json(
-        json!({ "name": st.name, "app": "musik", "version": VERSION, "match": crate::yt::match_version(), "setup": setup && !here, "remote": remote, "public": public, "publicSide": here, "ytdlp": crate::ytdl::available(), "offline": crate::offline::enabled(), "local": crate::local::enabled() }),
+        json!({ "name": st.name, "app": "musik", "version": VERSION, "match": crate::yt::match_version(), "setup": setup && !here, "remote": remote, "public": public, "publicSide": here, "ytdlp": crate::ytdl::available(), "offline": crate::offline::enabled(), "local": crate::local::enabled(), "proof": crate::local::proof() }),
     )
 }
 async fn set_public(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
@@ -410,6 +412,9 @@ async fn set_remote(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
 
 async fn setup(State(st): State<St>, req: Request) -> R {
     let b: Login = body_json(req).await?;
+    if crate::local::enabled() && !crate::local::key_ok(&b.key) {
+        return Err(ApiError::new(403, "forbidden"));
+    }
     // password hashing is CPU heavy: off the async workers
     tokio::task::spawn_blocking(move || -> R {
         if !auth::needs_setup(&st.db.lock().unwrap()) {
@@ -1963,8 +1968,14 @@ pub fn router(st: St) -> Router {
         .merge(crate::podcast::routes())
         .merge(crate::spotify::routes())
         .fallback(|| async { ApiError::new(404, "not_found") });
+    // the server on the device answers only its own pages
+    let origin = if crate::local::enabled() {
+        tower_http::cors::AllowOrigin::predicate(|o: &HeaderValue, _| o.to_str().map(|o| o.starts_with("http://127.0.0.1:") || o.starts_with("http://localhost:")).unwrap_or(false))
+    } else {
+        tower_http::cors::AllowOrigin::from(Any)
+    };
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(origin)
         .allow_methods([
             Method::GET,
             Method::HEAD,
@@ -1984,6 +1995,12 @@ pub fn router(st: St) -> Router {
         .nest("/api", api.layer(axum::middleware::from_fn(gzip_json)))
         .fallback(web)
         .layer(cors)
+        .layer(axum::middleware::from_fn(|req: Request, next: axum::middleware::Next| async move {
+            if crate::local::enabled() && !crate::local::host_ok(req.headers().get(header::HOST).and_then(|h| h.to_str().ok())) {
+                return ApiError::new(403, "forbidden").into_response();
+            }
+            next.run(req).await
+        }))
         .layer(axum::middleware::map_response(
             |mut res: Response| async move {
                 res.headers_mut().insert(

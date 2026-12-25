@@ -59,6 +59,8 @@
   body.starting form, body.starting .lang { display: none; }
   body.starting .upd { display: grid; justify-items: center; text-align: center; width: min(360px, 100% - 48px); margin-top: 24px; animation: uin .2s ease both; }
   body.pending form, body.pending .lang { visibility: hidden; }
+  body.starting .upd .acts { display: flex; } body.starting .upd #uretry { display: none; }
+  @media (prefers-reduced-motion: reduce) { body.starting .upd.wait .pr { opacity: 1; } }
   .or { display: flex; align-items: center; gap: 10px; color: #6b6e76; font-size: 12px; margin: 18px 0 2px; }
   .or::before, .or::after { content: ''; flex: 1; height: 1px; background: #2c2f35; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -90,9 +92,9 @@
   <button id="b"></button>
   <button type="button" class="ghost" id="off" hidden></button>
   <p id="offhelp" hidden></p>
-  <div class="or" id="or"></div>
+  <div id="locbox" hidden><div class="or" id="or"></div>
   <button type="button" class="ghost" id="loc"></button>
-  <p id="lochelp"></p>
+  <p id="lochelp"></p></div>
 </form>
 <script>
   // own title bar: the window has no system frame
@@ -114,8 +116,8 @@
     location.reload();
   };
   const T = de
-    ? { h: 'Mit Server verbinden', l: 'Server-Adresse', help: 'Die Adresse zeigt der Server beim Start an, z. B. http://192.168.1.50:8484', b: 'Verbinden', off: 'Offline verwenden', offhelp: 'Spielt die Playlists, die du auf diesen Computer heruntergeladen hast.', connecting: 'Verbinde …', offline: 'Server nicht erreichbar. Adresse prüfen.', notmusik: 'Unter dieser Adresse läuft kein Streyn-Server.', upd: 'Streyn wird aktualisiert', updP: 'Lade … {p} %', updFail: 'Update fehlgeschlagen. Prüfe die Internetverbindung.', updUnsupported: 'Diese Version kann sich nicht selbst aktualisieren. Lade die neue Version von der Download-Seite.', back: 'Zurück', retry: 'Nochmal', s1: 'Laden', s2: 'Installieren', s3: 'Neustart', updWait: 'Verbinde mit dem Download …', updInst: 'Wird installiert …', updRestart: 'Streyn startet neu …', updFailH: 'Update hat nicht geklappt', or: 'oder', loc: 'Auf diesem Gerät starten', lochelp: 'Ohne Heimserver: Streyn startet seinen eigenen Server im Hintergrund, solange die App offen ist.', start: 'Lokaler Server startet', startSub: 'Beim ersten Mal dauert es einen Moment.', local: 'Der lokale Server ließ sich nicht starten.', write: 'Die Einstellung ließ sich nicht speichern.' }
-    : { h: 'Connect to server', l: 'Server address', help: 'The server prints its address on start, e.g. http://192.168.1.50:8484', b: 'Connect', off: 'Use offline', offhelp: 'Plays the playlists you downloaded to this computer.', connecting: 'Connecting …', offline: 'Server not reachable. Check the address.', notmusik: 'No Streyn server at this address.', upd: 'Updating Streyn', updP: 'Downloading … {p} %', updFail: 'Update failed. Check the internet connection.', updUnsupported: 'This version cannot update itself. Get the new version from the download page.', back: 'Back', retry: 'Try again', s1: 'Download', s2: 'Install', s3: 'Restart', updWait: 'Connecting to the download …', updInst: 'Installing …', updRestart: 'Streyn is restarting …', updFailH: 'The update did not work', or: 'or', loc: 'Run on this device', lochelp: 'No home server needed: Streyn runs its own server in the background while the app is open.', start: 'Starting local server', startSub: 'The first start takes a moment.', local: 'The local server could not start.', write: 'The setting could not be saved.' };
+    ? { h: 'Mit Server verbinden', l: 'Server-Adresse', help: 'Die Adresse zeigt der Server beim Start an, z. B. http://192.168.1.50:8484', b: 'Verbinden', off: 'Offline verwenden', offhelp: 'Spielt die Playlists, die du auf diesen Computer heruntergeladen hast.', connecting: 'Verbinde …', offline: 'Server nicht erreichbar. Adresse prüfen.', notmusik: 'Unter dieser Adresse läuft kein Streyn-Server.', upd: 'Streyn wird aktualisiert', updP: 'Lade … {p} %', updFail: 'Update fehlgeschlagen. Prüfe die Internetverbindung.', updUnsupported: 'Diese Version kann sich nicht selbst aktualisieren. Lade die neue Version von der Download-Seite.', back: 'Zurück', retry: 'Nochmal', s1: 'Laden', s2: 'Installieren', s3: 'Neustart', updWait: 'Verbinde mit dem Download …', updInst: 'Wird installiert …', updRestart: 'Streyn startet neu …', updFailH: 'Update hat nicht geklappt', or: 'oder', loc: 'Auf diesem Gerät starten', lochelp: 'Ohne Heimserver: Streyn startet seinen eigenen Server im Hintergrund, solange die App offen ist.', start: 'Lokaler Server startet', startSub: 'Beim ersten Mal dauert es einen Moment.', local: 'Der lokale Server ließ sich nicht starten.', cancel: 'Abbrechen', write: 'Die Einstellung ließ sich nicht speichern.' }
+    : { h: 'Connect to server', l: 'Server address', help: 'The server prints its address on start, e.g. http://192.168.1.50:8484', b: 'Connect', off: 'Use offline', offhelp: 'Plays the playlists you downloaded to this computer.', connecting: 'Connecting …', offline: 'Server not reachable. Check the address.', notmusik: 'No Streyn server at this address.', upd: 'Updating Streyn', updP: 'Downloading … {p} %', updFail: 'Update failed. Check the internet connection.', updUnsupported: 'This version cannot update itself. Get the new version from the download page.', back: 'Back', retry: 'Try again', s1: 'Download', s2: 'Install', s3: 'Restart', updWait: 'Connecting to the download …', updInst: 'Installing …', updRestart: 'Streyn is restarting …', updFailH: 'The update did not work', or: 'or', loc: 'Run on this device', lochelp: 'No home server needed: Streyn runs its own server in the background while the app is open.', start: 'Starting local server', startSub: 'The first start takes a moment.', local: 'The local server could not start.', cancel: 'Cancel', write: 'The setting could not be saved.' };
   document.documentElement.lang = de ? 'de' : 'en';
   for (const k of ['h', 'l', 'help', 'b', 'or', 'loc', 'lochelp']) document.getElementById(k).textContent = T[k];
   const q = new URLSearchParams(location.search);
@@ -148,6 +150,10 @@
       document.getElementById('uh').textContent = T.start;
       document.getElementById('ust').textContent = T.startSub;
       document.getElementById('usr').textContent = T.start;
+      // a way back to the connect page while it starts
+      const back = document.getElementById('uback');
+      back.textContent = T.cancel;
+      back.onclick = () => { location.search = '?change=1'; };
     }, 250);
   };
   window.showError = (code) => {
@@ -159,12 +165,14 @@
     locBtn.disabled = false;
     if (offBtn) offBtn.disabled = false;
   };
-  locBtn.onclick = () => {
+  const runLocal = () => {
     locBtn.disabled = true;
     e.textContent = '';
     starting(true);
     invoke('use_local').catch((err) => window.showError(err === 'write' ? 'write' : 'local'));
   };
+  locBtn.onclick = runLocal;
+  invoke('can_local').then((ok) => { document.getElementById('locbox').hidden = !ok; }).catch(() => {});
   if (q.has('update')) {
     document.body.classList.remove('pending');
     // update screen: the logo's circle fills with the download
@@ -223,10 +231,10 @@
     document.getElementById('uback').onclick = () => invoke('open_saved');
     document.getElementById('uretry').onclick = run;
     run();
-  } else Promise.all([invoke('saved_server'), invoke('saved_mode').catch(() => 'server')]).then(([saved, mode]) => {
+  } else Promise.all([invoke('saved_server').catch(() => ''), invoke('saved_mode').catch(() => 'server')]).then(([saved, mode]) => {
     document.body.classList.remove('pending');
-    // the app starts the server on this computer by itself
-    if (mode === 'local' && !q.has('change')) { locBtn.disabled = true; starting(true); return; }
+    // "Run on this device" is saved: start the server on this computer and open it
+    if (mode === 'local' && !q.has('change')) { runLocal(); return; }
     s.value = saved || '';
     if (saved && !q.has('change')) {
       // The app opens the saved server by itself; show progress meanwhile.

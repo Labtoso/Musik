@@ -8,7 +8,7 @@ The full guide (install, apps, on the go, sharing, offline, themes, help) lives 
 
 ## Install the server
 
-**No home server?** Pick **Run on this device** on the connect page of the Android, Windows, Linux or macOS app. The app then starts its own Streyn server in the background (only reachable from that device), shows "Starting local server" while it comes up, stops it when you close the app completely and updates it together with the app. Its data stays on the device (Android: app storage, Windows: `%LOCALAPPDATA%\Streyn\Server`). Other devices can't connect to it; for several devices use a server below.
+**No home server?** Pick **Run on this device** on the connect page of the Android, Windows, Linux or macOS app. The app then starts its own Streyn server in the background (only reachable from that device), shows "Starting local server" while it comes up, stops it when you close the app completely and updates it together with the app. Its database stays on the device (Android: app storage, Windows: `%LOCALAPPDATA%\Streyn\Server`); on a computer it also plays the songs in your Music folder. Only the app that started it can create its account. Other devices can't connect to it; for several devices use a server below.
 
 
 **Proxmox** (node shell): creates a Debian container, installs everything and prints the address.

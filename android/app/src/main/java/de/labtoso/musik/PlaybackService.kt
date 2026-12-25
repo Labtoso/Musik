@@ -771,8 +771,6 @@ class PlaybackService : MediaLibraryService() {
         // paused for an assistant or a call and about to carry on by itself: the service must stay
         if (p == null || p.mediaItemCount == 0 || (!p.playWhenReady && focus?.waiting != true)) {
             stopSelf()
-            // the app was closed for good and nothing plays: the server on the phone ("On this device") ends too
-            Thread { DeviceServer.stop() }.start()
         }
     }
 
@@ -803,6 +801,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        // the player is gone and no screen of the app is left: the server on the phone ("On this device") ends too
+        if (MainActivity.alive <= 0) Thread { DeviceServer.stop() }.start()
         saveSpot()
         ui.removeCallbacks(spotTick)
         GlyphLights.stop()

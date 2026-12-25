@@ -243,7 +243,8 @@ pub fn init(data_dir: &Path) {
     let tmp = bin.join("tmp");
     std::fs::create_dir_all(&tmp).ok();
     TMP.set(tmp).ok();
-    let cache = data_dir.join("audio-cache");
+    // the apps may keep the song cache where the system can free it (Android: the app's cache folder)
+    let cache = std::env::var_os("AUDIO_CACHE_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| data_dir.join("audio-cache"));
     std::fs::create_dir_all(&cache).ok();
     CACHE.set(cache).ok();
     std::thread::spawn(move || {
@@ -251,18 +252,17 @@ pub fn init(data_dir: &Path) {
         let local = win_ytdlp::exe(&bin);
         #[cfg(not(windows))]
         let local = bin.join("yt-dlp");
-        let user_set = std::env::var_os("YTDLP_PATH").map(PathBuf::from).filter(|p| p.is_file());
-        // the server on the device (inside the apps) never downloads or runs programs of its own:
-        // only a yt-dlp the user installed himself, else the light way alone
+        // the server on the device (inside the apps) never downloads or starts other programs: the light way alone
         let fetch = !crate::local::enabled();
+        let user_set = std::env::var_os("YTDLP_PATH").map(PathBuf::from).filter(|p| fetch && p.is_file());
         #[cfg(windows)]
         let ytdlp = user_set
             .or_else(|| (fetch && (local.is_file() || on_path("yt-dlp").is_none())).then(|| win_ytdlp::ensure(&bin)).flatten())
-            .or_else(|| on_path("yt-dlp"));
+            .or_else(|| on_path("yt-dlp").filter(|_| fetch));
         #[cfg(not(windows))]
         let ytdlp = user_set
             .or_else(|| (fetch && local.is_file()).then(|| local.clone()))
-            .or_else(|| on_path("yt-dlp"))
+            .or_else(|| on_path("yt-dlp").filter(|_| fetch))
             .or_else(|| {
                 if !fetch {
                     return None;
@@ -284,7 +284,9 @@ pub fn init(data_dir: &Path) {
             }
         }
         let deno_local = bin.join(if cfg!(windows) { "deno.exe" } else { "deno" });
-        let js = if fetch && deno_local.is_file() {
+        let js = if !fetch {
+            None
+        } else if deno_local.is_file() {
             Some(format!("deno:{}", deno_local.display()))
         } else if let Some(p) = on_path("deno") {
             Some(format!("deno:{}", p.display()))
@@ -292,7 +294,7 @@ pub fn init(data_dir: &Path) {
             Some(format!("node:{}", p.display()))
         } else if let Some(p) = on_path("bun") {
             Some(format!("bun:{}", p.display()))
-        } else if let Some(asset) = deno_asset().filter(|_| fetch) {
+        } else if let Some(asset) = deno_asset() {
             println!("Downloading deno for yt-dlp ...");
             let zip = bin.join("deno.zip");
             let ok = download(&format!("https://github.com/denoland/deno/releases/latest/download/{asset}"), &zip)

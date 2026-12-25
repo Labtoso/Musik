@@ -83,10 +83,13 @@ fn main() {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
     let base = std::env::current_dir().unwrap_or_else(|_| exe_dir.clone());
-    load_env_file(&base.join(".env"));
-    load_env_file(&exe_dir.join(".env"));
-    if let Some(f) = brand_env("ENV") {
-        load_env_file(Path::new(&f));
+    // the server on the device takes its settings only from the app that started it
+    if !local::enabled() {
+        load_env_file(&base.join(".env"));
+        load_env_file(&exe_dir.join(".env"));
+        if let Some(f) = brand_env("ENV") {
+            load_env_file(Path::new(&f));
+        }
     }
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let resolve = |p: &str| {

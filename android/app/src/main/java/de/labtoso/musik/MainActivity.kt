@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** The server on the phone for offline mode, started once per app process. */
         @Volatile var proc: Process? = null
+        /** Screens of the app that exist right now: the server on the phone stays while there is one. */
+        @Volatile var alive = 0
     }
     private lateinit var web: WebView
     /** The page's renderer died (the system took its memory): the activity is rebuilt, this WebView is gone. */
@@ -95,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        alive++
         // songs the player skipped because they are nowhere to be found: the page shows a short message
         PlaybackService.onNotice = notice
         // edge to edge like Spotify: the page runs behind the status bar and the gesture bar, no black strips.
@@ -170,7 +173,14 @@ class MainActivity : ComponentActivity() {
         web.addJavascriptInterface(Bridge(), "MusikAndroid")
         audio.registerAudioDeviceCallback(deviceCallback, main)
         web.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String?) = pushSafeArea()
+            override fun onPageFinished(view: WebView, url: String?) {
+                // back from the app never leads to the "Starting local server" screen again
+                if (clearAfterDevice && url != null && url.startsWith(DeviceServer.ORIGIN + "/")) {
+                    clearAfterDevice = false
+                    view.clearHistory()
+                }
+                pushSafeArea()
+            }
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 // every page starts with light system icons (the pages are dark); the app page re-picks them from its colours
                 androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -181,6 +191,7 @@ class MainActivity : ComponentActivity() {
                 statusStrip.setBackgroundColor(Color.parseColor("#111214"))
                 navStrip.setBackgroundColor(Color.parseColor("#111214"))
                 trustedPage = url != null && isTrusted(Uri.parse(url))
+                devicePage = trustedPage && url != null && url.startsWith(DeviceServer.ORIGIN + "/")
                 // a new page steers no other device yet: the volume keys are the phone's own again
                 remoteVol = false
                 // a new page never inherits "screen stays on" from the room of the page before
@@ -309,6 +320,9 @@ class MainActivity : ComponentActivity() {
 
     /** Whether the page shown in the main frame is one of ours; set when a page starts loading. */
     @Volatile private var trustedPage = false
+    /** The page is the server on the phone (it may ask for the key to create the first account). */
+    @Volatile private var devicePage = false
+    private var clearAfterDevice = false
 
     /** The app's own pages, the server, the address for on the go and the server on the phone. Compared by exact origin, not by prefix. */
     private fun isTrusted(u: Uri): Boolean {
@@ -427,7 +441,12 @@ class MainActivity : ComponentActivity() {
         val gen = selection.incrementAndGet()
         var opened = false
         // the loading screen only when the start takes a moment
-        main.postDelayed({ if (!opened && gen == selection.get() && !pageGone) web.loadUrl("file:///android_asset/loading.html?local=1") }, 250)
+        main.postDelayed({
+            if (!opened && gen == selection.get() && !pageGone) {
+                clearAfterDevice = true
+                web.loadUrl("file:///android_asset/loading.html?local=1")
+            }
+        }, 250)
         thread {
             val ok = DeviceServer.ensure(applicationContext)
             main.post {
@@ -1081,6 +1100,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         @JavascriptInterface fun canLocal(): Boolean = DeviceServer.available(this@MainActivity)
+        @JavascriptInterface fun localKey(): String = if (devicePage) DeviceServer.key else ""
         @JavascriptInterface fun goOnline() = main.post { lastOpen = 0; openBest() }
         /** The address for on the go was changed in the settings: use it from now on (not only after the next full check). */
         @JavascriptInterface fun setRemote(url: String) {
@@ -1106,7 +1126,8 @@ class MainActivity : ComponentActivity() {
             if (!trustedPage) return
             thread {
                 val origin = normalize(input)
-                val (state, rem) = if (origin == null) "offline" to null else probe(origin)
+                // the server on the phone is started with "Run on this device", not typed in
+                val (state, rem) = if (origin == null) "offline" to null else if (origin == DeviceServer.ORIGIN) "notmusik" to null else probe(origin)
                 main.post {
                     if (pageGone) return@post
                     if (state == "ok" && origin != null) {
@@ -1117,7 +1138,7 @@ class MainActivity : ComponentActivity() {
                         e.apply()
                         selection.incrementAndGet()
                         // a server elsewhere was picked: the one on the phone is not needed any more
-                        if (origin != DeviceServer.ORIGIN) thread { DeviceServer.stop() }
+                        thread { DeviceServer.stop() }
                         web.loadUrl("$origin/")
                     } else {
                         web.evaluateJavascript("window.onConnectResult && window.onConnectResult(${JSONObject.quote(state)})", null)
@@ -1225,6 +1246,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        alive--
         runCatching { audio.unregisterAudioDeviceCallback(deviceCallback) }
         VizTap.wanted = false
         main.removeCallbacks(ticker)
