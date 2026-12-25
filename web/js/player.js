@@ -439,7 +439,7 @@ class HtmlEngine extends EventTarget {
     this.startT = autoplay ? performance.now() : 0;
     this.startHow = '';
     let fallback = null; // the player that played before, when the song starts in the one that loaded it ahead
-    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error && spare.readyState >= 2) {
+    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error && spare.readyState >= 3) {
       // the other player already loaded this song: it starts there at once, the old one fades out or stops
       this.startHow = 'preloaded';
       const old = this.audio;
@@ -476,7 +476,11 @@ class HtmlEngine extends EventTarget {
       const load = this.loadId;
       const el = this.audio;
       const how = this.startHow;
+      // the song really started (a hang check below needs this, also for a start at a saved place)
+      let started = false;
+      el.addEventListener('playing', () => (started = true), { once: true });
       const failed = (e) => {
+        this.failedLoad = load;
         if (load !== this.loadId) return;
         // the new song did not start: the old one must not go on fading out alone
         this.#killTail();
@@ -508,7 +512,7 @@ class HtmlEngine extends EventTarget {
       // no sound after a moment, then it starts once more the normal way, so a second tap is never needed
       if (how === 'preloaded') {
         setTimeout(() => {
-          if (load !== this.loadId || el !== this.audio || this.want === false || el.currentTime > 0.05 || el.error) return;
+          if (load !== this.loadId || el !== this.audio || this.want === false || started || el.error || this.failedLoad === load) return;
           this.spareUrl = '';
           this.#load(this.index, pos, true, 'retry');
         }, 2500);
