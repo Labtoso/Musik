@@ -685,6 +685,18 @@ async fn tracks(
             }
         }
     }
+    // stored=0: leaves out songs downloaded from imported playlists (setting "show downloads under Recently added")
+    if q.get("stored").map(String::as_str) == Some("0") {
+        if let Some(dir) = st.library.store_dir() {
+            let mut pre = path_str(&dir);
+            if !pre.ends_with(std::path::MAIN_SEPARATOR) {
+                pre.push(std::path::MAIN_SEPARATOR);
+            }
+            let esc: String = pre.chars().flat_map(|c| if "\\%_".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+            wh = if wh.is_empty() { "WHERE path NOT LIKE ? ESCAPE '\\'".to_string() } else { format!("{wh} AND path NOT LIKE ? ESCAPE '\\'") };
+            args.push(format!("{esc}%").into());
+        }
+    }
     let db = st.db.lock().unwrap();
     let total: i64 = db
         .query_row(
