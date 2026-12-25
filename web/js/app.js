@@ -4811,8 +4811,9 @@ function sourcesForm() {
 // Steps with `when` only show where they apply. `where` (server, this device or download) gets its content with the install options.
 const WIZ_STEPS = [
   { id: 'hello' },
+  // only the apps can switch between a server and the one on the device
+  { id: 'where', when: () => !!(window.musikDesktop || window.MusikAndroid) },
   { id: 'look' },
-  { id: 'where', when: () => false },
   { id: 'genres' },
   { id: 'artists' },
   { id: 'play' },
@@ -4913,6 +4914,15 @@ async function wizStep(ids, i, step) {
       wizCard(
         setRow(t('wizLangAsk'), `<div class="seg">${['en', 'de'].map((l) => `<button type="button" data-wlang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`) +
         setRow(t('wizNameAsk'), `<input id="wizname" class="textin" maxlength="40" value="${esc(conn.user?.name || '')}" autocomplete="nickname" aria-label="${esc(t('wizNameAsk'))}">`, { hint: t('wzNameHint'), wide: true })));
+  }
+  if (step === 'where') {
+    const info = await api('GET', '/api/info', undefined, { token: null, timeout: 6000 }).catch(() => null);
+    const now = info?.local ? 'local' : conn.user?.admin ? 'server' : 'app';
+    const opt = (k, ic) => `<div class="wz-opt wz-way ${now === k ? 'on' : ''}"><span class="wz-opt-h">${icon(ic)}<b>${t('wzW_' + k)}</b>${k === 'server' ? `<span class="defbadge">${t('wzWRec')}</span>` : ''}${now === k ? `<span class="wz-now">${t('wzWNow')}</span>` : ''}</span><span class="muted small">${t('wzWd_' + k)}</span></div>`;
+    return wizFrame(i, wizHead(t('wzWhereTitle'), t('wzWhereText')),
+      `<div class="wz-opts wz-ways">${opt('server', 'speaker')}${opt('local', 'computer')}${opt('app', 'devices')}</div>
+      <div class="wz-where-now"><span class="muted small">${info?.local ? t('onDevice') : esc(conn.server)}</span><button type="button" class="btn" data-chserver>${t('changeServer')}</button></div>
+      <p class="muted small wz-later">${t('wzWhereLater')}</p>`);
   }
   if (step === 'look') {
     return wizFrame(i, wizHead(t('wizLookTitle'), t('wizLookText')),
