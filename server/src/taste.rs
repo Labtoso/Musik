@@ -139,14 +139,14 @@ fn party_playlist(title: &str) -> bool {
 /// The first named artist: "A, B & C feat. D" → "a".
 /// Catalog songs (artist|title keys) the user left out of the taste profile.
 pub fn excluded_keys(db: &Connection, user_id: i64) -> HashSet<String> {
-    excluded_with(db, user_id, false).1
+    excluded_all(db, user_id).1
 }
 
 /// Everything the user left out of the taste profile, read once: (local track ids, artist|title keys),
 /// from single songs (settings: tasteExclude) and from whole playlists (settings: tastePlaylists).
-/// With `catalog_only`, keys come only from songs that are no own file (catalog songs, imported
-/// rows without a match): an own file left out stays that one file, not its live versions or remixes.
-fn excluded_with(db: &Connection, user_id: i64, catalog_only: bool) -> (HashSet<i64>, HashSet<String>) {
+/// The keys also cover other copies of a left-out song and survive a file getting a new id on a rescan;
+/// the app marks a song as left out by the same key.
+pub fn excluded_all(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
     let songs = db
         .query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
         .ok()
@@ -158,7 +158,7 @@ fn excluded_with(db: &Connection, user_id: i64, catalog_only: bool) -> (HashSet<
         if let Some(id) = tid {
             ids.insert(id);
         }
-        if !a.is_empty() && !ti.is_empty() && (tid.is_none() || !catalog_only) {
+        if !a.is_empty() && !ti.is_empty() {
             keys.insert(song_key(&a, &ti));
         }
     }
@@ -169,16 +169,11 @@ fn excluded_with(db: &Connection, user_id: i64, catalog_only: bool) -> (HashSet<
         }
         let a = x.get("artist").and_then(|a| a.as_str()).unwrap_or("");
         let t = x.get("title").and_then(|t| t.as_str()).unwrap_or("");
-        if !a.is_empty() && !t.is_empty() && (id.is_none() || !catalog_only) {
+        if !a.is_empty() && !t.is_empty() {
             keys.insert(song_key(a, t));
         }
     }
     (ids, keys)
-}
-
-/// For the own library: ids, and keys of left-out songs that are no own file.
-pub fn excluded_local(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
-    excluded_with(db, user_id, true)
 }
 
 /// The songs of the playlists the user left out of the taste profile (settings: tastePlaylists,

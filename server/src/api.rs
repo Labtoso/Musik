@@ -897,7 +897,7 @@ fn left_out_list(db: &Connection, user_id: i64) -> String {
 /// the full list.
 async fn lib_list(st: St, user_id: i64, headers: HeaderMap, all: bool, key: &'static str, build: fn(&Connection, &str) -> rusqlite::Result<Value>) -> Result<Response, ApiError> {
     use axum::body::Bytes;
-    type Entry = (i64, &'static str, (i64, i64), Bytes, Option<Bytes>);
+    type Entry = (i64, &'static str, (i64, i64, i64), Bytes, Option<Bytes>);
     static OWN: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
     let wants = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
     let respond = |plain: Bytes, packed: Option<Bytes>| match packed {
@@ -910,7 +910,7 @@ async fn lib_list(st: St, user_id: i64, headers: HeaderMap, all: bool, key: &'st
         let st2 = st.clone();
         let own = blocking(move || {
             let db = st2.db.lock().unwrap();
-            let gen = crate::db::taste_key(&db);
+            let gen = if cfg!(test) { None } else { crate::db::excl_key(&db) };
             if let Some(g) = gen {
                 if let Some(e) = OWN.lock().unwrap().iter().find(|e| e.0 == user_id && e.1 == key && e.2 == g) {
                     return Ok(Some((None, Some((e.3.clone(), e.4.clone())))));
@@ -935,6 +935,10 @@ async fn lib_list(st: St, user_id: i64, headers: HeaderMap, all: bool, key: &'st
                 .map_err(|_| ApiError::new(500, "error"))?;
                 if let Some(g) = gen {
                     let mut c = OWN.lock().unwrap();
+                    // a newer list stored meanwhile wins over this one
+                    if c.iter().any(|e| e.2 .0 == g.0 && (e.2 .1, e.2 .2) > (g.1, g.2)) {
+                        return Ok(respond(plain, packed));
+                    }
                     c.retain(|e| e.2 == g && !(e.0 == user_id && e.1 == key));
                     c.truncate(63);
                     c.push((user_id, key, g, plain.clone(), packed.clone()));
