@@ -150,6 +150,11 @@ fn apply(msg: &str) {
             "details": cut(m["title"].as_str().unwrap_or("Streyn"), 128),
             "assets": { "large_image": m["cover"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("streyn"), "large_text": cut(m["album"].as_str().unwrap_or("Streyn"), 128) },
         });
+        // Streyn's logo small on the cover, like other music apps show theirs
+        if a["assets"]["large_image"].as_str().map(|u| !u.ends_with("/icon-512.png")).unwrap_or(false) {
+            a["assets"]["small_image"] = json!("https://musik.labtoso.de/icon-512.png");
+            a["assets"]["small_text"] = json!("Streyn");
+        }
         // the button is optional (settings): only an https link gets one
         if let Some(url) = m["url"].as_str().filter(|u| u.starts_with("https://")) {
             a["buttons"] = json!([{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": url }]);
