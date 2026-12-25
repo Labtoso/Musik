@@ -3125,7 +3125,7 @@ async function runSearch(q) {
   const later = [];
   const useSpotify = (mode === 'all' || mode === 'spotify') && spotify.connected();
   const deezer = () =>
-    get('/api/catalog/search?q=' + encodeURIComponent(q)).then((c) => {
+    get('/api/catalog/search?top=1&q=' + encodeURIComponent(q)).then((c) => {
       data.cat = { tracks: (c.tracks || []).map(extTrack), artists: (c.artists || []).map(catArtist), albums: (c.albums || []).map(catAlbum), playlists: [], src: 'deezer' };
     });
   // like the Msik bot: names, covers and everything else from Spotify, the sound later from YouTube Music
@@ -3136,12 +3136,11 @@ async function runSearch(q) {
           if (!r) throw new Error('none');
           data.cat = { tracks: r.tracks.map(extTrack), artists: r.artists.map(spArtist), albums: r.albums.map(spAlbum), playlists: r.playlists.map(spPlaylist), src: 'spotify' };
         })
-        .catch(() => (mode === 'all' ? deezer() : null))
+        .catch(() => deezer())
         .catch(() => {})
     );
-  else if (mode === 'spotify') data.note = 'spotifyConnectFirst';
-  // without Spotify the public Deezer catalog fills in names and covers
-  if (mode === 'all' && !useSpotify) later.push(deezer().catch(() => {}));
+  // without Spotify the public Deezer catalog fills in names and covers (also in the Catalog tab)
+  else if (mode !== 'ytmusic') later.push(deezer().catch(() => {}));
   // YouTube Music: only songs (the audio tracks), never videos
   if (mode === 'all' || mode === 'ytmusic') later.push(searchYouTubeMusic(q).then((l) => { data.ytm = l; }).catch(() => {}));
   // podcasts and episodes, like Spotify's search shows them below the music
