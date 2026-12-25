@@ -149,6 +149,7 @@ document.addEventListener('click', async (e) => {
     toast(t(ERRS[err.code] || 'error'), 'err');
   } finally {
     b.disabled = false;
-    fillNet(!!conn.user?.admin);
+    // later: on the computer the bridge call above is a navigation, a second one at once could cancel it
+    setTimeout(() => fillNet(!!conn.user?.admin), 700);
   }
 });

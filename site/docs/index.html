@@ -387,7 +387,7 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
 <p>Let the apps reach only Streyn, nothing else at home:</p>
 <pre data-lang="json"><code>"tagOwners": { "tag:streyn": ["autogroup:admin"], "tag:streyn-client": ["autogroup:admin"] },
 "grants": [{ "src": ["tag:streyn-client"], "dst": ["tag:streyn"], "ip": ["tcp:8484", "tcp:443"] }]</code></pre>
-<p>Give the server the tag <code>tag:streyn</code> in the admin console. A plain auth key also works in the same field, but it expires after 90 days.</p>
+<p>Give the server the tag <code>tag:streyn</code> in the admin console. The limit only works once the default allow-all rule is gone from the policy. A plain auth key also works in the same field, but it expires after 90 days.</p>
 <h2>Without opening a link</h2>
 <p>Create an auth key in the Tailscale admin under <b>Settings → Keys</b>, then:</p>
 <pre data-lang="bash"><code>read -rsp "Tailscale auth key: " key; echo
@@ -566,7 +566,7 @@ sudo systemctl start streyn</code></pre></li></ol>
 <p>So erreichen die Apps nur Streyn und sonst nichts im Heimnetz:</p>
 <pre data-lang="json"><code>"tagOwners": { "tag:streyn": ["autogroup:admin"], "tag:streyn-client": ["autogroup:admin"] },
 "grants": [{ "src": ["tag:streyn-client"], "dst": ["tag:streyn"], "ip": ["tcp:8484", "tcp:443"] }]</code></pre>
-<p>Gib dem Server in der Verwaltung den Tag <code>tag:streyn</code>. Ein normaler Auth-Key geht im selben Feld auch, läuft aber nach 90 Tagen ab.</p>
+<p>Gib dem Server in der Verwaltung den Tag <code>tag:streyn</code>. Die Beschränkung greift erst, wenn die Standard-Regel „alle dürfen alles“ aus der Richtlinie raus ist. Ein normaler Auth-Key geht im selben Feld auch, läuft aber nach 90 Tagen ab.</p>
 <h2>Ohne Link öffnen</h2>
 <p>Leg im Tailscale-Admin unter <b>Settings → Keys</b> einen Auth-Key an, dann:</p>
 <pre data-lang="bash"><code>read -rsp "Tailscale auth key: " key; echo

@@ -582,9 +582,10 @@ fn open_best(app: AppHandle, win: WebviewWindow) {
         } else if let Some(r) = cfg.remote.as_deref().filter(|r| check(r) == "ok") {
             net::release();
             open_server(&win, r);
-        } else if net::usable(&app) && net::ensure(&app) && check(net::ORIGIN) == "ok" {
-            // neither address answers, no Tailscale app here: Streyn's own Tailscale connection
-            let hand = load_config(&app).net_auth.map(|a| format!("#/?auth={a}")).unwrap_or_default();
+        } else if net::worth_trying(&app) && net::ensure(&app) && check(net::ORIGIN) == "ok" {
+            // neither address answers, no Tailscale app here: Streyn's own Tailscale connection.
+            // The page there is a new address for the web view: it gets the session along, once.
+            let hand = net::take_auth(&app).map(|a| format!("#/?auth={a}")).unwrap_or_default();
             if let Ok(u) = Url::parse(&format!("{}/{hand}", net::ORIGIN)) {
                 let _ = win.navigate(u);
             }

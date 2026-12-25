@@ -76,6 +76,7 @@ Einmal einrichten:
    ```
 
    Dem Server-Gerät (**streyn**) unter **Machines** den Tag `tag:streyn` geben.
+   Die Beschränkung greift nur, wenn die Standard-Regel „alle dürfen alles“ (`"src": ["*"], "dst": ["*"]`) nicht mehr in der Richtlinie steht.
 2. Unter [Settings → OAuth clients](https://login.tailscale.com/admin/settings/oauth) einen OAuth-Client anlegen: Scope **Auth Keys** mit Schreibrecht, Tag `tag:streyn-client`.
 3. In Streyn unter **Einstellungen → Unterwegs → Tailscale für die Apps** Client-ID und Secret eintragen und speichern. Streyn prüft sie sofort. Das Secret bleibt auf dem Server und geht nie an ein Gerät.
 4. Jede App einmal zuhause öffnen. Sie holt sich einen eigenen Einmal-Schlüssel, meldet sich an und merkt sich die Anmeldung.

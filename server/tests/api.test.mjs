@@ -243,6 +243,10 @@ test('built-in Tailscale: admin settings, keys only when set up, secrets never s
   s.setToken(r.json.token);
   r = await s.api('GET', '/api/tailnet');
   assert.equal(r.status, 403);
+  // a plain auth key may be reusable: listeners do not get it
+  r = await s.api('POST', '/api/tailnet/enroll');
+  assert.equal(r.status, 403);
+  s.setToken(admin);
   r = await s.api('POST', '/api/tailnet/enroll');
   assert.equal(r.status, 200);
   assert.equal(r.json.key, 'tskey-auth-kTEST-123');

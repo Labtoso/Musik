@@ -12,6 +12,7 @@ import './wall.js';
 import { initNet, netDeviceRow, netAdminRow, fillNet, maybeEnroll } from './net.js';
 import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 
+initNet((m, k) => toast(m, k));
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -1148,7 +1149,6 @@ function toastGhost(el) {
   setTimeout(drop, 400);
 }
 /** Show a short message. kind: ok (default), err, info or pod; errors from errorText() are found on their own. */
-initNet((m, k) => toast(m, k));
 function toast(msg, kind, tag) {
   const el = $('#toast');
   if (!el) return;

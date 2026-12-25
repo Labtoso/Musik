@@ -2,7 +2,8 @@
 // (streyn-net); the first time they reach this server (at home, or through a Tailscale app) they
 // ask here for a key, log in with it once and keep the login. With an OAuth client saved, every
 // device gets its own one-time key, tagged so the tailnet policy can limit it to Streyn; the
-// client secret never leaves this server. A plain auth key also works and is handed out as is.
+// client secret never leaves this server. A plain auth key also works, but it is handed out as it
+// is (it may be reusable), so then only admin accounts get it.
 use crate::api::{admin, body_json, db_err, remote_url, ApiError, Auth, St, R};
 use axum::extract::{Request, State};
 use axum::routing::{get, post};
@@ -75,33 +76,38 @@ async fn set_cfg(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
         }
         return get_cfg(State(st), Auth(u, String::new())).await;
     }
-    if let Some(t) = s("tag").filter(|t| !t.is_empty()) {
-        if !valid_tag(&t) {
-            return Err(ApiError::new(400, "bad_tag"));
-        }
-        set_kv(&st, "ts_tag", &t)?;
+    let new_tag = s("tag").filter(|t| !t.is_empty());
+    if new_tag.as_deref().is_some_and(|t| !valid_tag(t)) {
+        return Err(ApiError::new(400, "bad_tag"));
     }
     let id = s("clientId").unwrap_or_default();
     let secret = s("clientSecret").unwrap_or_default();
     let key = s("authKey").unwrap_or_default();
-    if !id.is_empty() || !secret.is_empty() {
-        if id.len() > 200 || secret.len() > 300 || !secret.is_empty() && !secret.starts_with("tskey-client-") {
-            return Err(ApiError::new(400, "bad_secret"));
-        }
-        if !id.is_empty() {
-            set_kv(&st, "ts_client_id", &id)?;
-        }
-        if !secret.is_empty() {
-            set_kv(&st, "ts_client_secret", &secret)?;
-        }
-        // try it right away, so a wrong secret shows up here and not on a phone far from home
-        let (cid, csec) = (kv(&st, "ts_client_id"), kv(&st, "ts_client_secret"));
+    if id.len() > 200 || secret.len() > 300 || !secret.is_empty() && !secret.starts_with("tskey-client-") {
+        return Err(ApiError::new(400, "bad_secret"));
+    }
+    // the client as it would be after saving: tried first (with the tag), saved only when Tailscale
+    // accepts it, so a wrong secret shows up here and not on a phone far from home
+    let cid = if id.is_empty() { kv(&st, "ts_client_id") } else { Some(id.clone()) };
+    let csec = if secret.is_empty() { kv(&st, "ts_client_secret") } else { Some(secret.clone()) };
+    let t = new_tag.clone().unwrap_or_else(|| tag(&st));
+    let changes_client = !id.is_empty() || !secret.is_empty() || new_tag.is_some() && mode(&st) == Some("oauth");
+    if changes_client {
         if let (Some(cid), Some(csec)) = (cid, csec) {
-            let t = tag(&st);
+            let t = t.clone();
             tokio::task::spawn_blocking(move || token(&cid, &csec).and_then(|tok| mint(&tok, &t, true)))
                 .await
                 .map_err(|_| ApiError::new(500, "internal"))??;
         }
+    }
+    if let Some(t) = &new_tag {
+        set_kv(&st, "ts_tag", t)?;
+    }
+    if !id.is_empty() {
+        set_kv(&st, "ts_client_id", &id)?;
+    }
+    if !secret.is_empty() {
+        set_kv(&st, "ts_client_secret", &secret)?;
     }
     if !key.is_empty() {
         if key.len() > 300 || !key.starts_with("tskey-auth-") {
@@ -113,6 +119,9 @@ async fn set_cfg(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
 }
 
 static HANDED_OUT: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+fn refund() {
+    HANDED_OUT.lock().unwrap().pop();
+}
 fn budget() -> bool {
     let mut l = HANDED_OUT.lock().unwrap();
     l.retain(|t| t.elapsed() < Duration::from_secs(3600));
@@ -124,18 +133,23 @@ fn budget() -> bool {
 }
 
 /// A key for this device's own Tailscale connection, plus the server's address in the tailnet.
-async fn enroll(State(st): State<St>, Auth(_u, _): Auth) -> R {
+async fn enroll(State(st): State<St>, Auth(u, _): Auth) -> R {
     let target = remote_url(&st).ok_or(ApiError::new(409, "no_remote"))?;
     let m = mode(&st).ok_or(ApiError::new(409, "not_set_up"))?;
+    // a plain auth key may be reusable: only for admins, invited listeners need the OAuth client
+    if m == "key" {
+        admin(&u)?;
+    }
     if !budget() {
         return Err(ApiError::new(429, "too_many"));
     }
     let key = match m {
         "oauth" => {
             let (cid, csec, t) = (kv(&st, "ts_client_id").unwrap_or_default(), kv(&st, "ts_client_secret").unwrap_or_default(), tag(&st));
-            tokio::task::spawn_blocking(move || token(&cid, &csec).and_then(|tok| mint(&tok, &t, false)))
+            let r = tokio::task::spawn_blocking(move || token(&cid, &csec).and_then(|tok| mint(&tok, &t, false)))
                 .await
-                .map_err(|_| ApiError::new(500, "internal"))??
+                .map_err(|_| ApiError::new(500, "internal"))?;
+            r.inspect_err(|_| refund())?
         }
         _ => kv(&st, "ts_auth_key").unwrap_or_default(),
     };

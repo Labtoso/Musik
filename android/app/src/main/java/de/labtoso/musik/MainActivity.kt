@@ -172,6 +172,7 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) = pushSafeArea()
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                pageUrl = url ?: ""
                 // every page starts with light system icons (the pages are dark); the app page re-picks them from its colours
                 androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = false
@@ -305,6 +306,8 @@ class MainActivity : ComponentActivity() {
         else goneOrigin?.let { outState.putString("goneOrigin", it) }
     }
 
+    /** Address of the page in the main frame, for the bridge (web.url may only be read on the main thread). */
+    @Volatile private var pageUrl = ""
     /** Whether the page shown in the main frame is one of ours; set when a page starts loading. */
     @Volatile private var trustedPage = false
 
@@ -347,7 +350,7 @@ class MainActivity : ComponentActivity() {
             val done = java.util.concurrent.ExecutorCompletionService<String?>(pool)
             val tries = listOfNotNull(server, remote).distinct()
             // the own connection gets going a moment later: at home or with a Tailscale app it is never started
-            val own = StreynNet.usable(this)
+            val own = StreynNet.worthTrying(this)
             if (own) done.submit {
                 val head = if (last == StreynNet.ORIGIN) 0L else 2500L
                 Thread.sleep(head)
@@ -377,7 +380,7 @@ class MainActivity : ComponentActivity() {
             when {
                 target == StreynNet.ORIGIN -> main.post {
                     // the page behind the own connection is a new address for the browser: it gets the session along
-                    val a = StreynNet.auth(this)
+                    val a = StreynNet.takeAuth(this)
                     if (gen == selection.get() && !pageGone) web.loadUrl("$target/" + if (a != null) "#/?auth=$a" else "")
                 }
                 target != null -> main.post { if (gen == selection.get() && !pageGone) web.loadUrl("$target/") }
@@ -1096,7 +1099,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun netInfo(): String = JSONObject()
             .put("supported", File(applicationInfo.nativeLibraryDir, "libstreynnet.so").exists())
             .put("ready", StreynNet.ready(this@MainActivity)).put("running", StreynNet.running())
-            .put("active", web.url?.startsWith(StreynNet.ORIGIN) == true).put("error", StreynNet.lastError).toString()
+            .put("active", pageUrl.startsWith(StreynNet.ORIGIN)).put("error", StreynNet.lastError).toString()
         /** A key the server handed out (asked by the page with its own session): log in once, keep the login. */
         @JavascriptInterface fun netEnroll(key: String, target: String, auth: String) {
             if (!trustedPage || !key.startsWith("tskey-") || !(target.startsWith("http://") || target.startsWith("https://"))) return

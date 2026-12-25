@@ -114,7 +114,7 @@ jobs:
           V=$(tr -d ' \n\r' < ../VERSION)
           # Windows: version info and icon like the other Streyn files
           go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../desktop/src-tauri/icons/icon.ico \
-            --product-name Streyn --file-description "Streyn Tailscale connection" --company-name LabtosoStudios \
+            --product-name Streyn --file-description "Streyn Tailscale connection" \
             --copyright "Copyright (c) LabtosoStudios. All rights reserved." --original-filename streyn-net.exe \
             --product-version "$V" --file-version "$V"
           mkdir -p ../out

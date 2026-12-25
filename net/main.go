@@ -12,10 +12,15 @@
 //	STREYN_NET_TARGET  the server's address in the tailnet, e.g. http://100.101.102.103:8484
 //	STREYN_NET_LISTEN  loopback address to serve on, e.g. 127.0.0.1:8486
 //	STREYN_NET_NAME    device name in the tailnet, e.g. streyn-pixel-9
+//	STREYN_NET_SECRET  random value per start; /.streyn-net/status echoes it, so the app knows it
+//	                   talks to its own helper and not to another program on the same port
 //	TS_AUTHKEY         one-time key, only needed for the first login
 //
 // It ends when its standard input closes (the app quit or was killed), so it never outlives
-// the app. Exit code 3 means the node is not logged in and no key was given.
+// the app. Exit code 3 means the node is not logged in (no key, or the key was refused).
+//
+// Only pages of the app itself may use it: requests from other websites (an Origin header that is
+// not this address) and other host names (DNS rebinding) are turned away.
 package main
 
 import (
@@ -57,6 +62,11 @@ func main() {
 	target := env("STREYN_NET_TARGET", "")
 	listen := env("STREYN_NET_LISTEN", "127.0.0.1:8486")
 	name := env("STREYN_NET_NAME", "streyn-app")
+	secret := os.Getenv("STREYN_NET_SECRET")
+	authKey := os.Getenv("TS_AUTHKEY")
+	// not passed on to the backend, which would read them by itself
+	os.Unsetenv("TS_AUTHKEY")
+	os.Unsetenv("STREYN_NET_SECRET")
 	if dir == "" || target == "" {
 		log.Fatal("STREYN_NET_DIR and STREYN_NET_TARGET are required")
 	}
@@ -82,7 +92,7 @@ func main() {
 	srv := &tsnet.Server{
 		Dir:       dir,
 		Hostname:  name,
-		AuthKey:   os.Getenv("TS_AUTHKEY"),
+		AuthKey:   authKey,
 		Ephemeral: false,
 		Logf:      func(string, ...any) {}, // the backend is very chatty
 		UserLogf:  log.Printf,
@@ -120,14 +130,26 @@ func main() {
 			http.Error(w, "Streyn server not reachable over Tailscale", http.StatusBadGateway)
 		},
 	}
+	self := "http://" + listen
 	mux := http.NewServeMux()
 	mux.HandleFunc(statusPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]any{"state": state.Load(), "target": target})
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": state.Load(), "secret": secret})
 	})
 	mux.Handle("/", proxy)
-	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
+	guard := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != listen {
+			http.Error(w, "wrong host", http.StatusMisdirectedRequest)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" && o != self {
+			http.Error(w, "not allowed", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	hs := &http.Server{Handler: guard, ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
@@ -141,7 +163,7 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if err := waitRunning(ctx, lc); err != nil {
+	if err := waitRunning(ctx, lc, authKey != ""); err != nil {
 		if errors.Is(err, errNeedsLogin) {
 			state.Store("needs-login")
 			log.Print("not logged in to Tailscale and no key given")
@@ -158,7 +180,7 @@ func main() {
 
 var errNeedsLogin = errors.New("needs login")
 
-func waitRunning(ctx context.Context, lc *local.Client) error {
+func waitRunning(ctx context.Context, lc *local.Client, withKey bool) error {
 	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
 	if err != nil {
 		return err
@@ -170,6 +192,11 @@ func waitRunning(ctx context.Context, lc *local.Client) error {
 			return err
 		}
 		if n.ErrMessage != nil {
+			// with a key, an error here means the key was refused (expired, used, wrong tag)
+			if withKey {
+				log.Printf("login refused: %s", *n.ErrMessage)
+				return errNeedsLogin
+			}
 			return fmt.Errorf("backend: %s", *n.ErrMessage)
 		}
 		if n.BrowseToURL != nil && *n.BrowseToURL != "" {
@@ -180,7 +207,7 @@ func waitRunning(ctx context.Context, lc *local.Client) error {
 			case ipn.Running:
 				return nil
 			case ipn.NeedsLogin:
-				if os.Getenv("TS_AUTHKEY") == "" {
+				if !withKey {
 					return errNeedsLogin
 				}
 			}

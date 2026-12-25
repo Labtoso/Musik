@@ -24,6 +24,10 @@ static PROC: Mutex<Option<Proc>> = Mutex::new(None);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static WATCHDOG: AtomicBool = AtomicBool::new(false);
 static LAST_ERROR: Mutex<&'static str> = Mutex::new("");
+/// Random per start: the program echoes it, so a different program on the same port is never trusted.
+static SECRET: Mutex<String> = Mutex::new(String::new());
+/// When the last start failed: no new try for two minutes, so offline mode is not held up.
+static FAILED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn bin() -> PathBuf {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
@@ -40,18 +44,31 @@ pub fn usable(app: &AppHandle) -> bool {
     let c = load_config(app);
     bin().is_file() && c.net_target.is_some() && (c.net_ready || c.net_key.is_some())
 }
+/// Usable and it did not just fail.
+pub fn worth_trying(app: &AppHandle) -> bool {
+    let recent = FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+    !recent && usable(app)
+}
+/// Session of the page that set the connection up, handed once to the page opened through it.
+pub fn take_auth(app: &AppHandle) -> Option<String> {
+    update_config(app, |c| c.net_auth.take()).ok().flatten()
+}
 pub fn running() -> bool {
     PROC.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_some_and(|p| matches!(p.child.try_wait(), Ok(None)))
 }
 
-/// Running and logged in (asks the program itself, not the server).
+/// Our own program is running and logged in (asks it, not the server).
 pub fn up() -> bool {
+    let secret = SECRET.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if secret.is_empty() || !running() {
+        return false;
+    }
     ureq::get(&format!("{ORIGIN}/.streyn-net/status"))
         .timeout(Duration::from_millis(800))
         .call()
         .ok()
         .and_then(|r| r.into_json::<serde_json::Value>().ok())
-        .is_some_and(|v| v.get("state").and_then(|s| s.as_str()) == Some("running"))
+        .is_some_and(|v| v.get("state").and_then(|s| s.as_str()) == Some("running") && v.get("secret").and_then(|s| s.as_str()) == Some(secret.as_str()))
 }
 
 /// What the settings show.
@@ -79,8 +96,11 @@ pub fn enroll(app: &AppHandle, key: &str, target: &str, auth: &str) {
             c.net_auth = auth;
         }
     });
+    *FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let app = app.clone();
     std::thread::spawn(move || {
+        // a running helper still has the old target or login: start it again with the new one
+        stop();
         // only for the login: if no page uses it now, it rests again
         if start(&app) && !WANTED.load(Ordering::SeqCst) {
             stop();
@@ -105,6 +125,9 @@ pub fn forget(app: &AppHandle) {
 pub fn ensure(app: &AppHandle) -> bool {
     WANTED.store(true, Ordering::SeqCst);
     let ok = up() || start(app);
+    if !ok {
+        *FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
     if ok && !WATCHDOG.swap(true, Ordering::SeqCst) {
         let app = app.clone();
         std::thread::spawn(move || watchdog(app));
@@ -144,12 +167,14 @@ fn start(app: &AppHandle) -> bool {
     }
     stop();
     let _ = std::fs::create_dir_all(&dir);
+    let secret = make_secret();
     let mut cmd = Command::new(&b);
     cmd.current_dir(&dir)
         .env("STREYN_NET_DIR", dir.join("state"))
         .env("STREYN_NET_TARGET", &target)
         .env("STREYN_NET_LISTEN", LISTEN)
         .env("STREYN_NET_NAME", device_name())
+        .env("STREYN_NET_SECRET", &secret)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(dir.join("net.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
@@ -170,15 +195,22 @@ fn start(app: &AppHandle) -> bool {
         eprintln!("streyn-net could not be tied to the app; it ends when its input closes");
     }
     let stdin = child.stdin.take();
+    let pid = child.id();
+    *SECRET.lock().unwrap_or_else(|e| e.into_inner()) = secret;
     *PROC.lock().unwrap_or_else(|e| e.into_inner()) = Some(Proc { child, _stdin: stdin });
     let first = cfg.net_key.is_some();
     let deadline = Instant::now() + Duration::from_secs(if first { 45 } else { 30 });
     while Instant::now() < deadline {
+        // stopped meanwhile (the home address works again): no need to wait any longer
+        let mine = PROC.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.child.id() == pid);
+        if !mine {
+            return false;
+        }
         let ended = PROC.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|p| p.child.try_wait().ok().flatten());
         if let Some(status) = ended {
             *PROC.lock().unwrap_or_else(|e| e.into_inner()) = None;
             if status.code() == Some(3) {
-                // the login is gone (device removed in Tailscale): the page asks the server again
+                // no login, or the key was refused: the page asks the server for a new one
                 let _ = update_config(app, |c| {
                     c.net_ready = false;
                     c.net_key = None;
@@ -200,7 +232,22 @@ fn start(app: &AppHandle) -> bool {
         std::thread::sleep(Duration::from_millis(250));
     }
     set_error("timeout");
+    stop();
     false
+}
+
+fn make_secret() -> String {
+    // the time and this process are enough to tell our helper from another program on the port
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::new();
+    for i in 0..2u64 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(i);
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u32(std::process::id());
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
 }
 
 /// Every 15 s while wanted: two misses in a row (or the program ended) start it again, with growing pauses.
