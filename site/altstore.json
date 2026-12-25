@@ -16,13 +16,13 @@
       "localizedDescription": "Streyn plays the music of your own Streyn server: your library, playlists, podcasts and more, in the background and on the lock screen.",
       "versions": [
         {
-          "version": "2.9.0",
-          "buildVersion": "294",
-          "date": "2026-12-25T16:54:54Z",
-          "downloadURL": "https://github.com/Labtoso/Musik/releases/download/v2.9.0/Streyn.ipa",
-          "size": 146443,
+          "version": "2.10.0",
+          "buildVersion": "299",
+          "date": "2026-12-25T21:05:31Z",
+          "downloadURL": "https://github.com/Labtoso/Musik/releases/download/v2.10.0/Streyn.ipa",
+          "size": 146445,
           "minOSVersion": "16.0",
-          "localizedDescription": "Streyn 2.9.0: https://github.com/Labtoso/Musik/releases/tag/v2.9.0"
+          "localizedDescription": "Streyn 2.10.0: https://github.com/Labtoso/Musik/releases/tag/v2.10.0"
         }
       ],
       "appPermissions": {
