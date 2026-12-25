@@ -120,7 +120,6 @@ function applyPrefs() {
   if (curTheme() !== 'green') document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
   document.documentElement.classList.toggle('gpure', gPure());
   document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
-  mcTextures();
   // Green is dark only
   const light = prefs.mode === 'light' && curTheme() !== 'green';
   document.documentElement.dataset.mode = light ? 'light' : 'dark';
@@ -136,31 +135,6 @@ function applyPrefs() {
   if (document.getElementById('gpanel')) gSync();
   applyWall();
   applyRound();
-}
-/** Minecraft theme: small pixel textures drawn once in code (own noise, no game files), used by mc.css as tiles. */
-function mcTextures() {
-  const root = document.documentElement;
-  if (root.style.getPropertyValue('--mc-noise')) return;
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const tile = (pick) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 16;
-    const x = c.getContext('2d');
-    if (!x) return '';
-    for (let i = 0; i < 256; i++) {
-      x.fillStyle = pick(rnd(), i % 16, (i / 16) | 0);
-      x.fillRect(i % 16, (i / 16) | 0, 1, 1);
-    }
-    return `url(${c.toDataURL()})`;
-  };
-  const from = (list) => (r) => list[Math.floor(r * list.length)];
-  // grey noise, tinted by any colour with background-blend-mode: multiply
-  root.style.setProperty('--mc-noise', tile(from(['#ffffff', '#f2f2f2', '#e6e6e6', '#dadada', '#ececec', '#d2d2d2'])));
-  root.style.setProperty('--mc-dirt', tile(from(['#866043', '#79553a', '#593d29', '#966c4a', '#6c4a31', '#b9855c'])));
-  root.style.setProperty('--mc-slate', tile(from(['#4d4d50', '#3f3f43', '#36363a', '#58585c', '#454549', '#2f2f33'])));
-  // planks: rows of boards with a darker seam every fourth row
-  root.style.setProperty('--mc-plank', tile((r, _x, y) => (y % 4 === 3 ? '#6b5434' : ['#a2834f', '#9c7f4e', '#b8945f', '#8f7445'][Math.floor(r * 4)])));
 }
 /** Corner rounding of the Standard theme: 0 = sharp, 1 = normal, 2 = very round. CSS only reads it in Standard. */
 function applyRound() {
@@ -220,8 +194,8 @@ const curTheme = () => (themeList().includes(prefs.theme) ? prefs.theme : 'defau
 /** Green is plain Spotify: Streyn's extras (wallpaper, visualizers, room, Discord, source logos) stay away unless switched back on. Green only. */
 const gPure = () => curTheme() === 'green' && !prefs.greenExtras;
 // one accent for every theme, Green included; Green shows Spotify green while it is left on "From cover" (the default)
-const accentNow = () => (['green', 'mc'].includes(curTheme()) && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
-/** Themes whose corners follow the rounding slider (Minecraft: as pixel steps). */
+const accentNow = () => (curTheme() === 'green' && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
+/** Themes whose corners follow the rounding slider (Pixel: as pixel steps). */
 const roundTheme = () => ['default', 'mc'].includes(curTheme());
 const MC_FONTS = ['regular', 'bold', 'ten'];
 // the second accent only colours the marks of liked songs (heart, tick); left alone it is Spotify green like before
@@ -9084,9 +9058,9 @@ async function renderSettings() {
   const accents = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
   const cards = [
     setCard('look', 'palette', t('look'),
-      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
+      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
-      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'minecraft schrift font pixel bold fett 10 ten schriftart' })}</div>` +
+      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}</div>` +
       `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
