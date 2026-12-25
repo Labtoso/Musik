@@ -23,11 +23,13 @@ let crystal = null;
 // snow caps: surfaces whose top edge carries snow, re-measured on scroll/resize and every CAP_MS
 const CAP_SEL = '#player, #view .hero, #view .detail-head > :first-child';
 const CAP_MIN_W = 150, CAP_MS = 400, CAP_GROW_S = 30;
-// while the page scrolls the caps hide (the flakes run at a capped frame rate and the caps would trail) and come back after this
-const CAP_QUIET_MS = 160;
+// while the page scrolls, the caps follow every frame on their own canvas; a full re-check (hit tests) at most this often
+const CAP_SCROLL_MS = 150;
 // floating layers that a cap's ridge (drawn a little above the edge) must never paint over
 const CAP_OVER = '.menu, .msheet, .modal, .toast, .tip, [role="menu"], [role="dialog"]';
-let caps = [], capAt = 0, capDirty = true, capTimer = 0, capSig = '', scrollAt = 0, quietT = 0, stillRaf = 0;
+// caps live on their own canvas (kv), so they can follow scrolling at the display rate without redrawing the flakes
+let kv = null, kx = null, capRaf = 0, capGrow = -1;
+let caps = [], capAt = 0, capDirty = true, capTimer = 0, capSig = '';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -111,6 +113,9 @@ function size() {
   cv.width = Math.round(w * dpr);
   cv.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  kv.width = cv.width;
+  kv.height = cv.height;
+  capGrow = -1;
   const n = wanted();
   if (flakes.length > n) flakes.length = n;
   while (flakes.length < n) flakes.push(flake(false));
@@ -139,7 +144,7 @@ function draw(n = flakes.length, k = 1) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalAlpha = 1;
-  drawCaps(reduced() ? 1 : Math.min(1, clock / CAP_GROW_S));
+  paintCaps();
 }
 
 /** Small seeded random, so a surface keeps the same snow line between frames and re-measures. */
@@ -152,89 +157,82 @@ function seeded(n) {
 }
 
 const CAP_PAD = 6; // room around a cap's picture for its soft shadow
-const capTop = (phone) => (phone ? 11 : 13); // room above the edge for the lumps
+const capTop = (phone) => (phone ? 13 : 15); // room above the edge for the lumps
 
-/** The snow on one surface, drawn once into its own small picture (at device pixels) and reused every frame:
- *  rounded pillows of different widths sitting on a thin base layer, thinning out towards rounded corners,
- *  the end pillows curling a little over the corner, a few short drops hanging over the edge, a soft
- *  shade from white on top to cool blue below and a faint shadow under it. */
+/** The snow on one surface, drawn once into its own small picture (at device pixels) and reused every frame.
+ *  Built like real snow on a ledge: a base layer that thins out towards rounded corners, round pillows of
+ *  different sizes on top, a soft lip that hangs a little over the front edge with gentle bulges, shaded from
+ *  white on top to cool blue underneath, a light rim along the top and a soft shadow below. */
 function capSprite(cw, radius, phone, light) {
   const rnd = seeded(Math.round(cw) * 31 + Math.round(radius));
-  const peak = phone ? 4.2 : 5.2;
+  const peak = phone ? 5 : 6.5;
   const inset = Math.min(radius * 0.45, cw / 4);
   const x0 = inset, x1 = cw - inset, span = x1 - x0;
-  const fade = Math.min(0.22, 54 / span);
+  const fade = Math.min(0.22, 60 / span);
   const env = (x) => {
     const t = Math.max(0, Math.min(1, (x - x0) / span));
     const e = Math.min(1, t / fade, (1 - t) / fade);
     return e * e * (3 - 2 * e);
   };
-  const base = (x) => -(0.9 + peak * 0.35) * env(x);
-  const path = new Path2D();
-  const ridge = new Path2D();
-  path.moveTo(x0 - 1.5, 0.6);
-  path.quadraticCurveTo(x0 - 1.5, -1.2, x0 + 1.5, base(x0 + 1.5));
-  ridge.moveTo(x0 + 1.5, base(x0 + 1.5));
-  // pillows: uneven widths and heights, each a soft round hump between two dips
-  let x = x0 + 1.5;
-  while (x < x1 - 2) {
+  const base = (x) => -(0.8 + peak * 0.4) * env(x);
+  const path = new Path2D(), ridge = new Path2D();
+  // rounded end over the corner
+  path.moveTo(x0 - 2, 1);
+  path.bezierCurveTo(x0 - 2.5, -0.6, x0 - 0.5, -1.4, x0 + 2, base(x0 + 2));
+  ridge.moveTo(x0 + 2, base(x0 + 2));
+  // pillows: cubic humps (rounder than a sine), mostly mid-sized with now and then a long drift or a small tuft
+  let x = x0 + 2;
+  while (x < x1 - 2.5) {
     const q = rnd();
-    // mostly mid-sized pillows, now and then a long low drift or a small tuft
-    const wd = Math.min(x1 - 1.5 - x, (phone ? 10 : 12) + q * q * (phone ? 60 : 84) + rnd() * 10);
+    const wd = Math.min(x1 - 2 - x, (phone ? 12 : 14) + q * q * (phone ? 54 : 78) + rnd() * 10);
     const nx = x + wd;
-    const mid = x + wd * (0.4 + rnd() * 0.2);
-    const hump = peak * (0.3 + rnd() * 0.7) * env(mid) * Math.min(1, wd / 26);
-    const cy = Math.min(base(x), base(nx)) - hump * 2;
-    path.quadraticCurveTo(mid, cy, nx, base(nx));
-    ridge.quadraticCurveTo(mid, cy, nx, base(nx));
+    const hump = peak * (0.35 + rnd() * 0.65) * env(x + wd / 2) * Math.min(1, wd / 24);
+    const cy = Math.min(base(x), base(nx)) - hump * 1.33;
+    const k = wd * (0.12 + rnd() * 0.1);
+    path.bezierCurveTo(x + k, cy, nx - k, cy, nx, base(nx));
+    ridge.bezierCurveTo(x + k, cy, nx - k, cy, nx, base(nx));
     x = nx;
   }
-  path.quadraticCurveTo(x1 + 1.5, -1.2, x1 + 1.5, 0.6);
-  // underside: a thin band over the edge with a few short rounded drops
-  const drops = [];
-  const nDrops = Math.round((span / 260) * rnd() + rnd() * 1.4);
-  for (let i = 0; i < nDrops; i++) {
-    const d = x0 + span * (0.15 + rnd() * 0.7);
-    if (drops.every((o) => Math.abs(o - d) > 12)) drops.push(d); // drops too close would overlap
+  path.bezierCurveTo(x1 + 0.5, -1.4, x1 + 2.5, -0.6, x1 + 2, 1);
+  // lip under the front: hangs a little over the edge, with soft round bulges of different width
+  const lip = 2.6;
+  let ux;
+  path.lineTo(x1, lip * env(x1));
+  ux = x1;
+  while (ux > x0 + 1) {
+    const wd = Math.min(ux - x0, 12 + rnd() * 30);
+    const nx = ux - wd;
+    const sag = (rnd() < 0.55 ? 1.2 + rnd() * 2.6 : 0.3) * env(ux - wd / 2);
+    path.bezierCurveTo(ux - wd * 0.25, lip * env(ux) + sag * 1.33, nx + wd * 0.25, lip * env(nx) + sag * 1.33, nx, lip * env(nx));
+    ux = nx;
   }
-  drops.sort((p, q) => q - p);
-  const band = 3.4;
-  path.lineTo(x1, band * env(x1));
-  for (const d of drops) {
-    const b = band * env(d), len = 2.2 + rnd() * 2.8, half = 1.6 + rnd() * 0.8;
-    path.lineTo(d + half * 1.8, b);
-    path.bezierCurveTo(d + half, b + len * 0.3, d + half, b + len, d, b + len);
-    path.bezierCurveTo(d - half, b + len, d - half, b + len * 0.3, d - half * 1.8, b);
-  }
-  path.lineTo(x0, band * env(x0));
+  path.lineTo(x0 - 2, 1);
   path.closePath();
 
-  const top = capTop(phone), bottom = 15;
+  const top = capTop(phone), bottom = 14;
   const c = document.createElement('canvas');
   c.width = Math.ceil((cw + CAP_PAD * 2) * dpr);
   c.height = Math.ceil((top + bottom) * dpr);
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, CAP_PAD * dpr, top * dpr);
-  const grad = g.createLinearGradient(0, -peak * 1.6, 0, band + 4);
-  if (light) {
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.55, '#f1f5fb');
-    grad.addColorStop(1, '#d3deee');
-  } else {
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.55, '#eef3f9');
-    grad.addColorStop(1, '#c9d5e6');
-  }
-  g.shadowColor = light ? 'rgba(50, 70, 105, 0.28)' : 'rgba(0, 0, 0, 0.45)';
-  g.shadowBlur = 3 * dpr;
-  g.shadowOffsetY = 1 * dpr;
+  const grad = g.createLinearGradient(0, -peak * 1.5, 0, lip + 4);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.5, light ? '#f3f6fb' : '#f1f5fa');
+  grad.addColorStop(0.82, light ? '#dfe7f2' : '#dae3ef');
+  grad.addColorStop(1, light ? '#c6d3e6' : '#b9c8dd');
+  g.shadowColor = light ? 'rgba(45, 65, 100, 0.3)' : 'rgba(0, 0, 0, 0.5)';
+  g.shadowBlur = 3.5 * dpr;
+  g.shadowOffsetY = 1.4 * dpr;
   g.fillStyle = grad;
   g.fill(path);
   g.shadowColor = 'transparent';
-  // a fine cool line along the top, so the snow keeps its shape on white surfaces
-  g.strokeStyle = light ? 'rgba(110, 135, 175, 0.42)' : 'rgba(255, 255, 255, 0.6)';
-  g.lineWidth = 0.7;
+  // light rim on the top (dark mode) or a fine cool outline (light mode, so it keeps its shape on white)
+  g.save();
+  g.translate(0, light ? 0 : 0.7);
+  g.strokeStyle = light ? 'rgba(105, 130, 172, 0.45)' : 'rgba(255, 255, 255, 0.85)';
+  g.lineWidth = light ? 0.7 : 1;
   g.stroke(ridge);
+  g.restore();
   return { c, top, bottom, cw };
 }
 
@@ -271,18 +269,59 @@ function measureCaps() {
   return changed;
 }
 
-function drawCaps(grow) {
-  const now = performance.now();
-  if (now - scrollAt < CAP_QUIET_MS) return;
-  if (capDirty || now - capAt > CAP_MS) measureCaps();
-  if (!caps.length || grow <= 0) return;
+/** Moves the known caps to where their surfaces are now (rects only, no hit tests): cheap enough for every frame. */
+function moveCaps() {
+  let moved = false;
+  caps = caps.filter((c) => {
+    const r = c.el.getBoundingClientRect();
+    if (r.top < 8 || r.top > h - 4 || !c.el.isConnected) return (moved = true), false;
+    // scrolled under a sticky header or a menu: drop it until the next full check
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 3);
+    if (!hit || !(hit === c.el || c.el.contains(hit))) return (moved = true), false;
+    if (r.left !== c.x || r.top !== c.y) {
+      c.x = r.left;
+      c.y = r.top;
+      moved = true;
+    }
+    return true;
+  });
+  return moved;
+}
+
+/** Redraws the caps canvas when something changed: a new measurement, a move, or the layer still growing. */
+function paintCaps(force = false) {
+  if (!kx) return;
+  let changed = force;
+  if (capDirty || performance.now() - capAt > CAP_MS) changed = measureCaps() || changed;
+  const grow = reduced() ? 1 : Math.min(1, clock / CAP_GROW_S);
+  if (Math.abs(grow - capGrow) > 0.004) changed = true;
+  // without a GPU a second full-screen layer costs a CPU blend every frame: there the caps go onto the flake
+  // canvas, which draw() has just cleared (they then move at the flakes' frame rate)
+  if (noGpu()) {
+    if (!kv.hidden) {
+      kv.hidden = true;
+      kx.clearRect(0, 0, kv.width, kv.height);
+    }
+    blitCaps(ctx, grow);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return;
+  }
+  kv.hidden = false;
+  if (!changed) return;
+  capGrow = grow;
+  kx.setTransform(1, 0, 0, 1, 0, 0);
+  kx.clearRect(0, 0, kv.width, kv.height);
+  blitCaps(kx, grow);
+}
+
+function blitCaps(g, grow) {
+  if (grow <= 0) return;
   for (const c of caps) {
     // grows from a thin dusting to the full layer: scaled up from the edge
     const p = c.pic;
-    ctx.setTransform(1, 0, 0, 0.25 + 0.75 * grow, Math.round((c.x - CAP_PAD) * dpr), Math.round(c.y * dpr));
-    ctx.drawImage(p.c, 0, -Math.round(p.top * dpr));
+    g.setTransform(1, 0, 0, 0.25 + 0.75 * grow, Math.round((c.x - CAP_PAD) * dpr), Math.round(c.y * dpr));
+    g.drawImage(p.c, 0, -Math.round(p.top * dpr));
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
 /** Reduced motion: a few faint flakes that stay where they are. */
@@ -329,29 +368,32 @@ function loop() {
 }
 
 function onResize() {
-  capDirty = true;
   clearTimeout(resizeT);
   resizeT = setTimeout(size, 150);
 }
 
-/** Scrolling moves the surfaces: measure again with the next frame (or redraw right away when nothing moves). */
+/** Scrolling moves the surfaces: the caps follow on the next frame, with a full re-check now and then. */
 function onScroll() {
-  capDirty = true;
-  scrollAt = performance.now();
-  if (!cv || raf || covered || !reduced()) return;
-  // reduced motion: nothing redraws by itself, so hide the caps once and bring them back when the scrolling stops
-  if (!stillRaf) stillRaf = requestAnimationFrame(() => {
-    stillRaf = 0;
-    still();
+  if (!kv || covered || capRaf) return;
+  capRaf = requestAnimationFrame(() => {
+    capRaf = 0;
+    if (performance.now() - capAt > CAP_SCROLL_MS) capDirty = true;
+    const moved = capDirty ? false : moveCaps();
+    if (!noGpu()) paintCaps(moved);
+    else if (!raf && reduced()) still(); // the caps sit on the flake canvas there
   });
-  clearTimeout(quietT);
-  quietT = setTimeout(still, CAP_QUIET_MS + 20);
 }
 
 /** The view changed (another page, a resized window): measure the surfaces again right away. */
 function onMoved() {
   capDirty = true;
-  if (cv && !raf && reduced() && !covered) still();
+  if (kv && !covered) refreshCaps();
+}
+
+/** Repaint the caps outside the flake loop (on the flake canvas without a GPU, so redraw everything there). */
+function refreshCaps() {
+  if (!noGpu()) paintCaps(true);
+  else if (!raf && reduced()) still();
 }
 
 function onMotion() {
@@ -370,6 +412,12 @@ export function start() {
   cv.setAttribute('aria-hidden', 'true');
   ctx = cv.getContext('2d');
   document.body.appendChild(cv);
+  kv = document.createElement('canvas');
+  kv.id = 'snowcaps';
+  if (covered) kv.style.visibility = 'hidden';
+  kv.setAttribute('aria-hidden', 'true');
+  kx = kv.getContext('2d');
+  document.body.appendChild(kv);
   reducedMq = matchMedia('(prefers-reduced-motion: reduce)');
   reducedMq.addEventListener?.('change', onMotion);
   makeSprite();
@@ -383,7 +431,7 @@ export function start() {
   document.addEventListener('visibilitychange', loop);
   // with reduced motion nothing redraws by itself: surfaces that appear or slide in still get their snow
   capTimer = setInterval(() => {
-    if (reduced() && !covered && !document.hidden && measureCaps()) still();
+    if (reduced() && !covered && !document.hidden && measureCaps()) refreshCaps();
   }, 1000);
   window.addEventListener('hashchange', onMoved);
   size();
@@ -396,8 +444,11 @@ export function cover(on) {
   if (on === covered) return;
   covered = on;
   if (!cv) return;
-  cv.style.visibility = on ? 'hidden' : '';
-  if (!on && reduced()) still();
+  cv.style.visibility = kv.style.visibility = on ? 'hidden' : '';
+  if (!on) {
+    capDirty = true;
+    if (reduced()) still();
+  }
   loop();
 }
 
@@ -407,9 +458,8 @@ export function stop() {
   raf = 0;
   clearTimeout(resizeT);
   clearInterval(capTimer);
-  clearTimeout(quietT);
-  cancelAnimationFrame(stillRaf);
-  stillRaf = 0;
+  cancelAnimationFrame(capRaf);
+  capRaf = 0;
   window.removeEventListener('hashchange', onMoved);
   window.removeEventListener('resize', onResize);
   document.removeEventListener('scroll', onScroll, { capture: true });
@@ -417,7 +467,9 @@ export function stop() {
   reducedMq?.removeEventListener?.('change', onMotion);
   modeObs?.disconnect();
   cv.remove();
-  cv = ctx = sprite = crystal = reducedMq = modeObs = null;
+  kv.remove();
+  cv = ctx = kv = kx = sprite = crystal = reducedMq = modeObs = null;
+  capGrow = -1;
   flakes = [];
   caps = [];
 }
