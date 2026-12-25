@@ -888,6 +888,7 @@ const paintBars = (() => {
 })();
 
 let player = null;
+let spiceMod = null; // Spicetify (web/js/spice.js), loaded only in Green with the Spicetify switch on
 let viz = null;
 let miniViz = null;
 // visualizer tuning from the settings: sensitivity, lows / mids / highs, accent or rainbow colours
@@ -1216,7 +1217,7 @@ function menu(anchor, items) {
   // no separator at the start, the end or twice in a row
   items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
   m.innerHTML = items
-    .map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`))
+    .map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.svg || (it.icon ? icon(it.icon) : '')}<span>${esc(it.label)}</span></button>`))
     .join('');
   document.body.appendChild(m);
   const list = items.filter(Boolean);
@@ -1414,6 +1415,9 @@ function trackMenu(anchor, tr, ctx = {}) {
       }
     }
   ];
+  // Spicetify extensions add their own entries at the end, like in the original
+  const sx = spiceMod ? spiceMod.ctxMenuItems([spiceMod.uriOf(tr)], anchor, spiceCtxUri()) : [];
+  if (sx.length) items.push('-', ...sx);
   menu(anchor, items);
 }
 
@@ -1947,6 +1951,8 @@ function openProfile() {
   const wrap = document.createElement('div');
   wrap.className = 'profile-wrap';
   const item = (attr, ic, label) => `<button ${attr}>${icon(ic)}<span>${label}</span></button>`;
+  // entries Spicetify extensions put into the profile menu (Spicetify.Menu)
+  const pfSpice = spiceMod ? spiceMod.profileMenuItems($('[data-profile]') || document.body) : [];
   wrap.innerHTML = `<aside class="profile" role="dialog" aria-label="${t('profile')}">
     <div class="pf-head"><span class="avatar big">${initial}</span><div><b>${esc(name)}</b>${settings.bio ? `<p class="pf-bio">${esc(settings.bio)}</p>` : ''}<button class="pf-edit muted small" data-pfedit>${t('editProfile')}</button></div></div>
     <nav class="pf-nav">
@@ -1955,6 +1961,8 @@ function openProfile() {
       ${item('data-pfgo="#/likes"', 'heart', t('likes'))}
       ${item('data-pfgo="#/queue"', 'queue', t('queue'))}
       ${item('data-pfupd', 'download', t('updates'))}
+      ${spiceMod?.appNames().filter((a) => a.name === 'marketplace').length ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
+      ${pfSpice.map((it, i) => `<button data-pfsx="${i}" class="${it.on ? 'on' : ''}">${it.svg || icon('sparkle')}<span>${esc(it.label)}</span></button>`).join('')}
     </nav>
     <div class="pf-foot">${item('data-pfset', 'gear', t('settings'))}</div>
   </aside>`;
@@ -1965,6 +1973,7 @@ function openProfile() {
     const b = e.target.closest('button, a');
     if (!b) return;
     closeProfile();
+    if (b.dataset.pfsx) return Promise.resolve(pfSpice[Number(b.dataset.pfsx)]?.run?.()).catch(() => {});
     if (b.dataset.pfgo) go(b.dataset.pfgo);
     else if (b.hasAttribute('data-pfset')) openSettingsPage();
     else if (b.hasAttribute('data-pfupd')) openSettingsPage('updates');
@@ -5696,6 +5705,7 @@ let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
   closeMenu();
+  spiceMod?.unmountApp();
   const hash = location.hash || '#/home';
   const [pathPart, query = ''] = hash.slice(2).split('?');
   const [name, id] = pathPart.split('/');
@@ -5744,6 +5754,7 @@ async function render() {
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
     main.innerHTML = html;
+    if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), decodeURIComponent(id || ''));
     // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
     // loader that was on screen (from it to an empty page and back would flash)
     main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
@@ -7327,6 +7338,12 @@ async function collectionMenu(anchor, ref) {
     ];
   } else if (kind === 'likes')
     items = [...common, '-', { label: tastePlExcluded('likes') ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded('likes', '', !tastePlExcluded('likes')) }];
+  // Spicetify extensions: their entries for playlists and the liked songs
+  if (spiceMod) {
+    const uri = kind === 'playlist' ? 'spotify:playlist:streyn-' + id : kind === 'likes' ? 'spotify:collection:tracks' : kind === 'spplaylist' ? 'spotify:playlist:' + id : '';
+    const sx = uri ? spiceMod.ctxMenuItems([uri], anchor, uri) : [];
+    if (sx.length) items = [...items, '-', ...sx];
+  }
   menu(anchor, items);
 }
 document.addEventListener('click', (e) => {
@@ -7642,6 +7659,19 @@ function applySpice() {
     us.textContent = userCss.replace(/<\/style/gi, '<\\/style');
     document.head.appendChild(us);
   }
+  // Spicetify on (Green + switch): theme CSS and snippets from the Marketplace, kept as one text so they are there at start
+  const spOn = curTheme() === 'green' && !!sp.on;
+  document.documentElement.toggleAttribute('data-spice-on', spOn);
+  let mk = document.getElementById('spice-mk');
+  const mkCss = spOn ? (() => { try { return localStorage.getItem('streyn.spice.css') || ''; } catch { return ''; } })() : '';
+  if (mkCss || mk) {
+    mk ||= Object.assign(document.createElement('style'), { id: 'spice-mk' });
+    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style');
+    document.head.appendChild(mk);
+    if (us) document.head.appendChild(us);
+  }
+  // later, not now: applyPrefs runs before the player exists (and before this file has defined it)
+  if (spOn) setTimeout(spiceBoot);
   if (!on) { if (st) st.textContent = ''; return; }
   const c = sp.c;
   const h = (...ks) => { for (const k of ks) if (hexOk(c[k])) return '#' + c[k]; return null; };
@@ -7665,7 +7695,102 @@ function applySpice() {
   st ||= Object.assign(document.createElement('style'), { id: 'spice-vars' });
   st.textContent = `:root[data-theme='green'][data-spice] { ${body} color-scheme: ${hexLum(main.slice(1)) > 0.5 ? 'light' : 'dark'}; }`;
   if (st.parentNode !== document.head || st.nextElementSibling?.tagName === 'LINK') document.head.appendChild(st);
+  if (mk) document.head.appendChild(mk);
   if (us) document.head.appendChild(us);
+}
+/** Colour schemes of the Marketplace theme that is installed (its color.ini), shown with the theme's name. */
+function themeSchemes() {
+  const sp = prefs.spice || {};
+  return (sp.tsch || []).map((x) => ({ ...x, t: sp.tname || '' }));
+}
+function spiceOn() { return curTheme() === 'green' && !!prefs.spice?.on; }
+let spiceBootP = null;
+/** Loads Spicetify (API, then the installed extensions and apps) the first time it is on in this session. */
+function spiceBoot() {
+  if (!spiceOn() || !player) return Promise.resolve(spiceMod);
+  return (spiceBootP ||= (async () => {
+    try {
+      const [core, store] = await Promise.all([import('./spice.js'), import('./spicestore.js')]);
+      const bridge = spiceBridge();
+      await core.bootSpice(bridge, spiceOn);
+      spiceMod = core;
+      await store.startStore(bridge);
+      core.reattach();
+    } catch (e) {
+      console.error('[Spicetify]', e);
+      spiceBootP = null;
+    }
+    return spiceMod;
+  })());
+}
+/** The page a song is played from, as the original names it (the context of Spicetify.Player.data). */
+function spiceCtxUri() {
+  const k = String(playSrc.queue === player?.queue ? playSrc.key || '' : '');
+  const m = /^playlist:?(\d+)$/.exec(k) || /^pl(\d+)$/.exec(k);
+  if (m) return 'spotify:playlist:streyn-' + m[1];
+  if (k === 'likes') return 'spotify:collection:tracks';
+  return '';
+}
+async function spicePlayUri(uri, { skipTo } = {}) {
+  const u = String(uri || '');
+  const m = /^spotify:(track|album|playlist|artist|episode|show)[:/]([\w-]+)/.exec(u) || /open\.spotify\.com\/(track|album|playlist|artist|episode|show)\/([\w-]+)/.exec(u);
+  if (/^spotify:(collection|user:[^:]+:collection)/.test(u)) { const l = await spiceBridge().likes(); return l.length && player.playList(l, 0); }
+  if (!m) throw new Error('Unknown uri ' + u);
+  const [, kind, id] = m;
+  let tracks = [];
+  if (kind === 'playlist' && id.startsWith('streyn-')) tracks = (await get(`/api/playlists/${id.slice(7)}`)).tracks || [];
+  else if (kind === 'album') tracks = (await spotifyAlbum(id)).items.map(extTrack);
+  else if (kind === 'artist') tracks = (await spotifyArtist(id)).tracks.map(extTrack);
+  else tracks = ((await fetchLink(`https://open.spotify.com/${kind}/${id}`))?.items || []).map(extTrack);
+  if (!tracks.length) throw new Error('Nothing to play');
+  let start = 0;
+  if (skipTo?.uri) start = Math.max(0, tracks.findIndex((x) => spiceMod?.uriOf(x) === skipTo.uri));
+  else if (Number.isInteger(skipTo?.index)) start = Math.min(tracks.length - 1, Math.max(0, skipTo.index));
+  player.playList(tracks, start);
+}
+function spiceBridge() {
+  return {
+    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt,
+    lang: () => prefs.lang || 'en',
+    user: () => conn.user,
+    cover: (tr) => (tr ? coverUrl(tr.id) : '') || '',
+    setVolume: (v) => { player.setVolume(v); prefs.volume = v; savePrefs(); renderState(); },
+    mute: () => document.querySelector('#player [data-act="mute"]')?.click(),
+    colorOf: async (url) => {
+      const p = url ? await colorFromUrl(url) : null;
+      if (!p?.accent) return '';
+      const c = document.createElement('canvas').getContext('2d');
+      c.fillStyle = p.accent;
+      return c.fillStyle;
+    },
+    contextUri: spiceCtxUri,
+    themeName: () => prefs.spice?.tname || 'Green',
+    schemeName: () => String(prefs.spice?.key || '').split('/').pop(),
+    likes: async () => {
+      const [local] = await Promise.all([get('/api/likes'), loadExtLikes()]);
+      return [...[...extLikes.values()].map((x) => ({ ...histTrack(x), added: x.liked_at })), ...(local || [])];
+    },
+    playlists: async () => ((await get('/api/playlists').catch(() => [])) || []).map((p) => ({ id: p.id, name: p.name || '', canEdit: p.canEdit !== false, count: p.count ?? p.trackCount ?? 0, description: p.description || '', cover: '' })),
+    playlistTracks: async (id) => (await get(`/api/playlists/${encodeURIComponent(id)}`)).tracks || [],
+    addToPlaylist: async (id, tracks) => {
+      const ids = tracks.filter((x) => !x.ext && typeof x.id === 'number').map((x) => x.id);
+      if (!ids.length) throw new Error(t('error'));
+      await post(`/api/playlists/${encodeURIComponent(id)}/tracks`, { trackIds: ids });
+      state.cache.playlists = null;
+      renderSidebarPlaylists();
+    },
+    spotifyTrack: async (id) => { const it = (await fetchLink('https://open.spotify.com/track/' + id).catch(() => null))?.items?.[0]; return it ? extTrack(it) : null; },
+    playUri: spicePlayUri,
+    parseIni: parseColorIni,
+    setTheme: (name, schemes) => {
+      const sp = prefs.spice || {};
+      const wasTheme = String(sp.key || '').startsWith((sp.tname || '\u0000') + '/');
+      const patch = { tname: name, tsch: schemes.slice(0, 40) };
+      if (schemes.length) Object.assign(patch, { on: true, key: name + '/' + schemes[0].s, c: schemes[0].c });
+      else if (wasTheme) Object.assign(patch, { key: '', c: null });
+      saveSpice(patch);
+    }
+  };
 }
 function saveSpice(patch) {
   prefs.spice = { ...(prefs.spice || {}), ...patch };
@@ -7685,7 +7810,7 @@ async function spiceBody(q = '') {
   const cur = sp.on ? sp.key || '' : '';
   const own = (sp.own || []).map((x) => ({ ...x, t: '' }));
   const ql = q.trim().toLowerCase();
-  const all = [...own, ...list].filter((x) => !ql || (x.t + ' ' + x.s).toLowerCase().includes(ql));
+  const all = [...own, ...themeSchemes(), ...list].filter((x) => !ql || (x.t + ' ' + x.s).toLowerCase().includes(ql));
   return `<div class="spice-grid">${all.map((x) => spiceCard(x, cur)).join('') || `<p class="muted">${t('noResults')}</p>`}</div>`;
 }
 document.addEventListener('click', async (e) => {
@@ -7693,7 +7818,7 @@ document.addEventListener('click', async (e) => {
   if (b) {
     const k = b.dataset.spicePick;
     const sp = prefs.spice || {};
-    const x = [...(sp.own || []).map((o) => ({ ...o, t: '' })), ...(await spiceSchemes())].find((y) => spiceKey(y) === k);
+    const x = [...(sp.own || []).map((o) => ({ ...o, t: '' })), ...themeSchemes(), ...(await spiceSchemes())].find((y) => spiceKey(y) === k);
     if (!x) return;
     saveSpice({ on: true, key: k, c: x.c });
     document.querySelectorAll('.spice-card').forEach((n) => n.classList.toggle('on', n === b));
@@ -7725,7 +7850,8 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.id === 'spicesw') {
     const on = e.target.checked;
-    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
+    if (!on && spiceMod) toast(t('spiceReload'), 'info');
+    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l.find((y) => y.s === 'Original') || l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
     saveSpice({ on });
     if (!on) document.querySelectorAll('.spice-card.on').forEach((n) => n.classList.remove('on'));
   }
@@ -7744,12 +7870,25 @@ const SET_SUBS = {
     hint: t('spiceHint'),
     body: `<section class="set-card spice-top">${setRow('Spicetify', sw('spicesw', !!prefs.spice?.on, 'Spicetify'), { hint: t('spiceOnHint') })}
       <div class="spice-tools"><div class="searchbar">${icon('search')}<input id="spiceq" type="search" placeholder="${t('spiceSearch')}" autocomplete="off"></div><button class="btn" data-spice-import>${icon('upload')}${t('spiceImport')}</button></div></section>
+      <section class="set-card"><h3 class="spice-h">Marketplace</h3><p class="muted small">${t('spiceMkHint')}</p><div class="spice-css-acts start"><button class="btn primary" data-spmk>${icon('sparkle')}Marketplace</button><span class="muted small">${spiceCounts()}</span></div></section>
       <section class="set-card"><h3 class="spice-h">${t('spiceThemes')}</h3><div class="spice-slot">${'<div class="spice-grid"></div>'}</div></section>
       <section class="set-card"><h3 class="spice-h">${t('spiceCss')}</h3><p class="muted small">${t('spiceCssHint')}</p><textarea id="spicecss" class="spice-css" spellcheck="false" rows="8" placeholder=":root { --spice-button: #ff5c8a; }">${esc(prefs.spice?.css || '')}</textarea><div class="spice-css-acts"><button class="btn primary" data-spice-css>${t('save')}</button></div></section>`,
     after: async (box) => { const g = box.querySelector('.spice-grid'); if (g) g.outerHTML = await spiceBody(); }
   }),
   taste: () => ({ title: t('tasteExcludedList'), hint: t('tasteExcludedHint'), body: `<div id="tastelist" class="tastelist">${tasteListHtml()}</div>` })
 };
+/** "3 extensions · 1 theme …": what the Marketplace installed on this device. */
+function spiceCounts() {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem('streyn.spice.inst')) || {}; } catch {}
+  const n = [[v.ext?.length, 'spiceExts'], [v.theme ? 1 : 0, 'spiceThemes'], [v.snips?.length, 'spiceSnips'], [v.apps?.length, 'spiceApps']].filter(([c]) => c);
+  return n.length ? esc(n.map(([c, k]) => `${c} ${t(k)}`).join(' · ')) : t('spiceNone');
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-spmk]')) return;
+  if (!prefs.spice?.on) return toast(t('spiceTurnOn'), 'info');
+  go('#/spice/marketplace');
+});
 function openSetSub(id) {
   const box = $('#setsub'), sub = SET_SUBS[id]?.();
   if (!box || !sub) return;
@@ -10362,6 +10501,13 @@ document.addEventListener('click', (e) => {
 }
 
 // ---------- "What's New": the bell at the top ----------
+// a custom app of Spicetify (Marketplace included): its own page, drawn by the app after the page is on screen
+views.spice = async (params, id) => {
+  if (!spiceOn()) return { redirect: '#/home' };
+  await spiceBoot();
+  if (!spiceMod) return { redirect: '#/home' };
+  return `<section class="spice-app" data-app="${esc(decodeURIComponent(id || ''))}"></section>`;
+};
 views.gnew = async () => {
   const [lib, fol] = await Promise.all([get('/api/library').catch(() => ({})), loadFollows().catch(() => [])]);
   const albums = (lib.albums || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 24);
@@ -10610,6 +10756,8 @@ function buildShell() {
   paintDevice();
   watchFsCover();
   gSync();
+  // Spicetify: buttons of extensions and the links of custom apps go back into the new shell
+  spiceMod?.reattach();
   // the full player was built anew (e.g. other language): the display opens it again
   if (player && isDisplay()) {
     dispSig = '';
@@ -10660,6 +10808,7 @@ function startApp() {
   renderPlayer();
   carAuth();
   dispSync();
+  spiceBoot();
   if (offlineMode) offlineEmptyNote();
   loadSettings()
     .then(async () => {
