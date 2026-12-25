@@ -87,17 +87,28 @@ const WALLS = [
 // animated backgrounds (Standard and Liquid Glass): the scenes live in live.js; `fb` is a still stand-in for the picker
 // and for devices without WebGL
 const LIVE = [
-  { id: 'drift', de: 'Treiben', en: 'Drift', fb: 'radial-gradient(60% 70% at 25% 35%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%), radial-gradient(55% 65% at 78% 65%, color-mix(in srgb, var(--accent) 30%, #7b5cff), transparent 70%), #08080c' },
-  { id: 'borealis', de: 'Nordlicht', en: 'Borealis', fb: 'radial-gradient(80% 35% at 45% 62%, #1fe39a55, transparent 70%), radial-gradient(70% 30% at 65% 48%, #7b52ff44, transparent 70%), linear-gradient(0deg, #02040a, #050b16)' },
   { id: 'tide', de: 'Gezeiten', en: 'Tide', fb: 'linear-gradient(175deg, #02040a 0%, #04101f 45%, #0a2a45 70%, #0d4a55 100%)' },
-  { id: 'bloom', de: 'Blüte', en: 'Bloom', fb: 'radial-gradient(30% 40% at 50% 50%, #ff8aa055, transparent 70%), radial-gradient(45% 60% at 50% 50%, #a86bff33, transparent 72%), #0a060a' },
-  { id: 'silk', de: 'Seide', en: 'Silk', fb: 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, #050507), color-mix(in srgb, var(--accent) 36%, #050507) 50%, color-mix(in srgb, var(--accent) 10%, #050507))' },
-  { id: 'lagoon', de: 'Lagune', en: 'Lagoon', fb: 'radial-gradient(70% 60% at 50% 40%, #0f5a6044, transparent 70%), linear-gradient(0deg, #021012, #04181c)' },
-  { id: 'dusk', de: 'Dämmerung', en: 'Dusk', fb: 'radial-gradient(40% 35% at 50% 85%, #c0603399, transparent 70%), linear-gradient(0deg, #3a1610, #1d0812 45%, #07060f)' },
-  { id: 'orbit', de: 'Umlauf', en: 'Orbit', fb: 'radial-gradient(22% 30% at 30% 55%, color-mix(in srgb, var(--accent) 50%, transparent), transparent 70%), radial-gradient(18% 26% at 70% 42%, color-mix(in srgb, var(--accent) 30%, #ff5ca8), transparent 70%), #07070b' },
-  { id: 'prism', de: 'Prisma', en: 'Prism', fb: 'linear-gradient(120deg, #060608 20%, #ff5c7a22 35%, #ffd25c22 45%, #5cffb022 55%, #5c8dff22 65%, #060608 80%)' },
-  { id: 'nebula', de: 'Sternennebel', en: 'Nebula', fb: 'radial-gradient(55% 50% at 40% 45%, #5a249655, transparent 70%), radial-gradient(45% 45% at 68% 60%, #1a52aa44, transparent 70%), #030308' }
+  { id: 'dunes', de: 'Dünen', en: 'Dunes', fb: 'linear-gradient(180deg, #0d0914 0%, #331a17 55%, #6b3a22 100%)' },
+  { id: 'ridge', de: 'Bergkamm', en: 'Ridge', fb: 'linear-gradient(180deg, #05060f 0%, #1c2236 50%, #06070e 100%)' },
+  { id: 'ribbons', de: 'Bänder', en: 'Ribbons', fb: 'linear-gradient(150deg, #060609 30%, color-mix(in srgb, var(--accent) 30%, #060609) 60%, #060609 90%)' },
+  { id: 'sunrise', de: 'Morgenrot', en: 'Sunrise', fb: 'radial-gradient(60% 55% at 50% 110%, #9e4d2d, #3a1424 55%, #07050d 100%)' },
+  { id: 'contour', de: 'Höhenlinien', en: 'Contour', fb: 'radial-gradient(60% 60% at 40% 50%, color-mix(in srgb, var(--accent) 30%, #050608), #050608 75%)' },
+  { id: 'stratus', de: 'Wolkenmeer', en: 'Stratus', fb: 'linear-gradient(180deg, #08081a 0%, #2a2840 55%, #4e4a66 100%)' },
+  { id: 'current', de: 'Strömung', en: 'Current', fb: 'linear-gradient(90deg, #0f3836 0%, #08262a 50%, #02080a 100%)' },
+  { id: 'glimmer', de: 'Glimmer', en: 'Glimmer', fb: 'radial-gradient(12% 18% at 30% 40%, color-mix(in srgb, var(--accent) 30%, transparent), transparent), radial-gradient(10% 15% at 70% 65%, color-mix(in srgb, var(--accent) 22%, transparent), transparent), #07070c' },
+  { id: 'hush', de: 'Stille', en: 'Hush', fb: 'radial-gradient(80% 90% at 25% 35%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), #08080b' }
 ];
+// the five colours of Tide, picked with the dots on its tile
+const TIDE_COLS = [
+  { de: 'Ozean', en: 'Ocean', dot: '#1c8f98' },
+  { de: 'Abendrot', en: 'Sunset', dot: '#d0634f' },
+  { de: 'Moos', en: 'Moss', dot: '#5f9e66' },
+  { de: 'Lavendel', en: 'Lavender', dot: '#9a80d6' },
+  { de: 'Gold', en: 'Gold', dot: '#d8a040' }
+];
+// scenes of 2.3.0 that are gone: a chosen one becomes Tide
+if (prefs.wallLive && !LIVE.some((x) => x.id === prefs.wallLive)) prefs.wallLive = 'tide';
+const tideNow = () => (TIDE_COLS[prefs.tideCol] ? prefs.tideCol : 0);
 const LIVE_THEMES = ['default', 'glass'];
 /** The animated background shown now, or '' (only Standard and Liquid Glass have them). */
 const liveNow = () => (LIVE_THEMES.includes(curTheme()) && LIVE.some((x) => x.id === prefs.wallLive) ? prefs.wallLive : '');
@@ -117,6 +128,8 @@ function wallBg(id = prefs.wall) {
 function applyWall() {
   const root = document.documentElement;
   const live = liveNow();
+  // the animated background leaves the bars (player, tab bar, side) exactly as they are without a background
+  root.classList.toggle('live-wall', !!live && !liveFail.has(live));
   if (live && !liveFail.has(live)) {
     root.classList.add('has-wall');
     document.getElementById('wall')?.remove();
@@ -138,6 +151,7 @@ function applyWall() {
         applyWall();
         wallRefresh();
       };
+      m.setTide(tideNow());
       if (m.start(live, { speed: prefs.liveSpeed ?? 1, onFail: fail })) return liveCover();
       fail(live);
     });
@@ -9804,8 +9818,10 @@ function wallPicker() {
 const wallKind = () => `<div class="seg">${['still', 'live'].map((k) => `<button type="button" data-wallkind="${k}" class="${(liveNow() ? 'live' : 'still') === k ? 'on' : ''}">${t('wallKind_' + k)}</button>`).join('')}</div>`;
 function livePicker() {
   const cur = liveNow();
+  const name = (w) => esc(w[getLang()] || w.en);
+  const dots = () => `<em class="tide-cols">${TIDE_COLS.map((c, i) => `<b data-tidecol="${i}" class="${tideNow() === i ? 'on' : ''}" style="--c:${c.dot}" title="${name(c)}"></b>`).join('')}</em>`;
   const tile = (w) =>
-    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${esc(w[getLang()] || w.en)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}"></i><span>${esc(w[getLang()] || w.en)}</span></button>`;
+    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${name(w)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}">${w.id === 'tide' ? dots() : ''}</i><span>${name(w)}</span></button>`;
   return `<div class="wall-grid live-grid">${LIVE.map(tile).join('')}</div>`;
 }
 /** The pickers' tiles get real still frames of the scenes, in the current colours, once live.js is here. */
@@ -9813,7 +9829,8 @@ function liveThumbs() {
   if (!liveNow() || !document.querySelector('.wall-anim:not([hidden]) [data-live-thumb]')) return;
   import('./live.js').then((m) => {
     liveMod = m;
-    m.thumbs((id, u) => document.querySelectorAll(`[data-live-thumb="${id}"]`).forEach((el) => (el.style.background = `center / cover no-repeat url("${u}")`)));
+    m.setTide(tideNow());
+    m.previews();
   });
 }
 function wallRefresh() {
@@ -9882,6 +9899,14 @@ document.addEventListener('click', (e) => {
     applyWall();
     return wallRefresh();
   }
+  const tc = e.target.closest('[data-tidecol]');
+  if (tc) {
+    // a colour of Tide: picks Tide too
+    prefs.tideCol = Number(tc.dataset.tidecol);
+    document.querySelectorAll('[data-tidecol]').forEach((x) => x.classList.toggle('on', x === tc));
+    liveMod?.setTide?.(prefs.tideCol);
+    liveThumbs();
+  }
   const lv = e.target.closest('[data-wall-live]');
   if (lv) {
     prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
@@ -9925,7 +9950,7 @@ async function renderSettings() {
       setGroup(t('sg_bg'),
         `<div class="wall-kind" ${LIVE_THEMES.includes(curTheme()) ? '' : 'hidden'}>${setRow(t('wallKind'), wallKind(), { hint: t('wallKindHint'), keys: 'hintergrund background animiert animated bewegt live bewegung motion wallpaper' })}</div>` +
         `<div class="wall-still" ${liveNow() ? 'hidden' : ''}>${setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' })}</div>` +
-        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt drift borealis nordlicht tide gezeiten bloom blüte silk seide lagoon lagune dusk dämmerung orbit umlauf prism prisma nebula sternennebel', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
+        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt tide gezeiten dunes dünen ridge bergkamm ribbons bänder sunrise morgenrot contour höhenlinien stratus wolkenmeer current strömung glimmer hush stille farbe color', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
         `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() && !liveFail.has(liveNow()) ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
