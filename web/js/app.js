@@ -6188,7 +6188,7 @@ const TABS = ['home', 'search', 'library'];
 // which way a new page comes in (style.css, block "motion"): a new page or the next tab from the right ('next'), browser or
 // system back and the tab before from the left ('prev'). Every history entry carries a running number in its state, so back
 // and forward are read from the history itself. Search words, filters and sort don't make a new page
-const VIEW_PARAMS = new Set(['q', 'tab', 's', 'again', 'genre', 'sort', 'n', 'f', 'show']);
+const VIEW_PARAMS = new Set(['q', 'tab', 's', 'again', 'genre', 'sort', 'n', 'f']);
 function pageKey(pathPart, params) {
   const keep = [...params].filter(([k]) => !VIEW_PARAMS.has(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return pathPart + (keep.length ? '?' + new URLSearchParams(keep) : '');
@@ -6203,8 +6203,8 @@ function navNumber() {
   navTop = Math.max(navTop, n);
   return n;
 }
-function navDir(route, prevRoute, prevTab, tab) {
-  const n = navNumber(), was = navAt;
+function navDir(n, route, prevRoute, prevTab, tab) {
+  const was = navAt;
   navAt = n;
   if (!was) return 'fade';
   if (n < was) return 'prev';
@@ -6248,8 +6248,11 @@ async function render() {
   // another page (not the same one drawn again, nor only a changed search or filter) moves in from its side (style.css)
   const key = pageKey(pathPart, params);
   const moved = key !== state.prevKey;
+  // every history entry gets its number, also one that shows the same page (filter, tab of the library)
+  const navN = navNumber();
+  if (!moved) navAt = navN;
   if (moved) {
-    main.dataset.dir = navDir(state.route, state.prevRoute, state.prevTab, tab);
+    main.dataset.dir = navDir(navN, state.route, state.prevRoute, state.prevTab, tab);
     main.style.removeProperty('--pg-skip');
   }
   state.prevTab = tab;
@@ -6272,7 +6275,7 @@ async function render() {
     }
     // views may hand back a forward or their state with the html: both only count for the render that wins
     if (html && typeof html === 'object') {
-      if (html.redirect) return location.replace(html.redirect);
+      if (html.redirect) return main.classList.remove('pg-in'), location.replace(html.redirect);
       html.apply?.();
       html = html.html;
     }
@@ -6288,7 +6291,7 @@ async function render() {
       if (!skel) main.classList.add('pg-in');
       else if (late >= 440) main.classList.remove('pg-in');
       else if (late >= 60) main.style.setProperty('--pg-skip', `${-Math.round(late)}ms`);
-      // played in: what the page draws later (search results, rows added, a late shelf) must not move again
+      // played in: what the page draws after the move (search results, rows added, a late shelf) must not move again
       setTimeout(() => seq === renderSeq && main.classList.remove('pg-in'), 520 - Math.min(late, 440));
     }
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
@@ -6310,6 +6313,7 @@ async function render() {
     }
   } catch (e) {
     if (seq !== renderSeq) return;
+    main.classList.remove('pg-in');
     srDone('loadingPage');
     main.innerHTML = `<p class="muted empty">${esc(errorText(e))}</p>`;
   }
@@ -6735,7 +6739,7 @@ function openFs(open, fromHistory = false, animate = true) {
   paintBars();
   placeStage();
   setTimeout(placeStage, 350);
-  if (open && !was) history.pushState({ fs: 1 }, '');
+  if (open && !was) history.pushState({ ...(history.state || {}), fs: 1 }, '');
   // closed by a button, a swipe or a key: take back its history entry too, so the next back press is not a dead one
   if (!open && was && !fromHistory && history.state?.fs) history.back();
 }
@@ -6862,7 +6866,7 @@ async function openChill() {
   });
   wake();
   requestAnimationFrame(() => el.classList.add('open'));
-  history.pushState({ chill: 1 }, '');
+  history.pushState({ ...(history.state || {}), chill: 1 }, '');
   // full screen comes on by itself; the room does not wait for it (the canvas follows its size)
   try { el.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch {}
   if (chill === room) chillAwake(true);
@@ -10876,7 +10880,7 @@ async function showLogin(errorMsg = '') {
       // server on this device: only the app that started it may create the first account
       if (mode === 'setup') { let k = ''; try { k = window.musikDesktop?.localKey || window.MusikAndroid?.localKey?.() || ''; } catch {} if (k) body.key = k; }
       const r = await api('POST', mode === 'setup' ? '/api/setup' : mode === 'invite' ? `/api/invite/${invite}/signup` : '/api/login', body, { token: null });
-      if (mode === 'invite') history.replaceState(null, '', location.pathname + '#/home');
+      if (mode === 'invite') history.replaceState(history.state, '', location.pathname + '#/home');
       conn.token = r.token;
       conn.user = r.user;
       saveConn();

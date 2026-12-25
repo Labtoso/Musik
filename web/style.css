@@ -2772,7 +2772,7 @@ html.nogpu .wz2 :is(.wiz-nav, .wz-top) { -webkit-backdrop-filter: none !importan
 :where(:root:not([data-theme='green']) #view.pg-in) > :where(:nth-child(2)) { --pg-d: 30ms; }
 :where(:root:not([data-theme='green']) #view.pg-in) > :where(:nth-child(3)) { --pg-d: 60ms; }
 :where(:root:not([data-theme='green']) #view.pg-in) > :where(:nth-child(n + 4)) { --pg-d: 90ms; }
-:where(:root:not([data-theme='green'], [data-theme='glass'], .nogpu) #view.pg-in) :where([data-list], [data-cards]) > :where(.row, .card):nth-child(-n + 8) {
+:where(:root:not([data-theme='green'], [data-theme='glass'], .nogpu) #view.pg-in) :where([data-list], [data-cards]) > :where(.row, .card):where(:nth-child(-n + 8)) {
   animation: pg-fade calc(var(--pg-dur) - 0.04s) var(--pg-ease) backwards;
   animation-delay: calc(var(--pg-d, 0ms) + var(--pg-i) * 20ms + 20ms + var(--pg-skip, 0ms));
 }
