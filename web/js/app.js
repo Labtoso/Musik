@@ -1961,7 +1961,7 @@ function openProfile() {
       ${item('data-pfgo="#/likes"', 'heart', t('likes'))}
       ${item('data-pfgo="#/queue"', 'queue', t('queue'))}
       ${item('data-pfupd', 'download', t('updates'))}
-      ${spiceMod && spiceOn() ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
+      ${spiceMod && spiceOn() && spiceMod.appNames().some((x) => x.name === 'marketplace') ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
       ${pfSpice.map((it, i) => `<button data-pfsx="${i}" class="${it.on ? 'on' : ''}">${it.svg || icon('sparkle')}<span>${esc(it.label)}</span></button>`).join('')}
     </nav>
     <div class="pf-foot">${item('data-pfset', 'gear', t('settings'))}</div>

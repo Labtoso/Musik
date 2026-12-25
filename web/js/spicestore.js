@@ -54,6 +54,14 @@ async function getText(url) {
   return s;
 }
 const okUrl = (u) => /^https:\/\//i.test(String(u || ''));
+/** A file of this very repo on raw.githubusercontent.com, after the URL is normalised (no %2e%2e or backslash tricks). */
+function inRepo(u, user, repo) {
+  if (/%2e|%2f|%5c|\\/i.test(String(u))) return false;
+  try {
+    const x = new URL(u);
+    return x.origin === RAW && x.pathname.toLowerCase().startsWith(`/${user}/${repo}/`.toLowerCase()) && !x.pathname.includes('/../');
+  } catch { return false; }
+}
 // only https, and relative paths stay inside the repo
 const abs = (u, user, repo, branch) => (!u ? '' : /^https:\/\//i.test(u) ? u : /^[a-z][a-z0-9+.-]*:|^\/\//i.test(u) ? '' : `${RAW}/${user}/${repo}/${branch}/${String(u).replace(/^\.?\//, '')}`);
 
@@ -104,6 +112,8 @@ export function toggleExtension(id, on) {
   else markReload();
 }
 export async function installTheme(it) {
+  // a theme's CSS and colours come from its own repo only (CSS can load from anywhere through url())
+  if (!inRepo(it.cssURL, it.user, it.repo) || (it.schemesURL && !inRepo(it.schemesURL, it.user, it.repo))) throw new Error(T('spiceBadUrl'));
   const css = await getText(it.cssURL);
   const ini = it.schemesURL ? await getText(it.schemesURL).catch(() => '') : '';
   const old = inst().theme;
@@ -115,10 +125,9 @@ export async function installTheme(it) {
   const schemes = ini ? B.parseIni(ini) : [];
   B.setTheme(it.title, schemes);
   // a theme's extra files: only from its own repo, never from another host
-  const mine = `${RAW}/${it.user}/${it.repo}/`.toLowerCase();
   for (const inc of it.include || []) {
     const u = abs(inc, it.user, it.repo, it.branch);
-    if (!u.toLowerCase().startsWith(mine) || u.includes('..')) continue;
+    if (!inRepo(u, it.user, it.repo)) continue;
     if (/\.m?js(\?|$)/i.test(u) && okUrl(u)) await installExtension({ url: u, name: u.split('/').pop(), theme: it.id }).catch((e) => B.toast(e.message, 'err'));
     else if (/\.css(\?|$)/i.test(u) && okUrl(u)) { const more = await getText(u).catch(() => ''); if (more) await fileSet('theme:css', (await fileGet('theme:css')) + '\n' + more); }
   }
@@ -233,7 +242,8 @@ function cardItems(kind, repo, list) {
   const [user, name] = repo.full.split('/');
   const out = [];
   for (const m of list) {
-    const branch = typeof m.branch === 'string' && m.branch.trim() ? m.branch.trim() : repo.branch;
+    const mb = typeof m.branch === 'string' ? m.branch.trim() : '';
+    const branch = mb && /^[\w.\/-]+$/.test(mb) && !mb.includes('..') ? mb : repo.branch;
     const authors = Array.isArray(m.authors) ? m.authors.filter((a) => a?.name).map((a) => ({ name: String(a.name), url: okUrl(a.url) ? a.url : `https://github.com/${encodeURIComponent(a.name)}` })) : [];
     const base = { kind, user, repo: name, branch, title: m.name.trim(), desc: m.description.trim(), stars: repo.stars, pushed: repo.pushed, html: repo.html, authors: authors.length ? authors : [{ name: user, url: `https://github.com/${user}` }], tags: (Array.isArray(m.tags) ? m.tags : m.tags ? [m.tags] : []).map(String).slice(0, 4), img: m.preview ? abs(m.preview, user, name, branch) : '', readme: m.readme ? abs(m.readme, user, name, branch) : '' };
     if (kind === 'ext' && m.main && okUrl(abs(m.main, user, name, branch))) out.push({ ...base, id: `${user}/${name}/${m.main}`, url: abs(m.main, user, name, branch) });
@@ -273,17 +283,17 @@ function md(src, baseUrl) {
     const t = String(s).replace(/\u0000/g, '')
       .replace(/<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>/gi, (_, u) => img(u, ''))
       .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => img(u, a))
-      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => { const x = url(u); const label = esc(clean(a.replace(/\u0000\d+\u0000/g, ''))); return okU(x) ? put(`<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" data-ext>${label}</a>`) : label; })
-      .replace(/<[^>]+>/g, '');
+      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => { const x = url(u); const label = esc(clean(a)); return okU(x) ? put(`<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" data-ext>${label}</a>`) : label; })
+      .replace(/`[^`]*`|<\/?[a-z][^>]*>/gi, (m) => (m[0] === '`' ? m : ''));
     return esc(clean(t))
       .replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<i>$2</i>')
-      .replace(/\u0000(\d+)\u0000/g, (_, i) => toks[Number(i)] || '');
+      .replace(/\u0000(\d+)\u0000/g, function fill(_, i) { return (toks[Number(i)] || '').replace(/\u0000(\d+)\u0000/g, fill); });
   };
   const out = [];
   let list = null, code = null, para = [];
   const flush = () => { if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`); para = []; if (list) { out.push(`<${list.t}>${list.items.map((i) => `<li>${inline(i)}</li>`).join('')}</${list.t}>`); list = null; } };
   for (const line of String(src).replace(/<!--[\s\S]*?-->/g, '').split('\n')) {
-    if (code) { if (/^\s*```/.test(line)) { out.push(`<pre><code>${esc(clean(code.join('\n')))}</code></pre>`); code = null; } else code.push(line); continue; }
+    if (code) { if (/^\s*```/.test(line)) { out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); code = null; } else code.push(line); continue; }
     if (/^\s*```/.test(line)) { flush(); code = []; continue; }
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
     if (h) { flush(); out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`); continue; }
@@ -293,7 +303,7 @@ function md(src, baseUrl) {
     if (list) flush();
     para.push(line.trim());
   }
-  if (code) out.push(`<pre><code>${esc(clean(code.join('\n')))}</code></pre>`);
+  if (code) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
   flush();
   return out.join('');
 }

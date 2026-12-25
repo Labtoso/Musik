@@ -994,15 +994,21 @@ let wasActive = false;
 /** Spicetify switched on or off (theme, switch): page changes, styles and timers follow; extensions sleep while off. */
 export function refreshActive() {
   const on = active();
+  navLinks();
+  if (on === wasActive) return;
+  wasActive = on;
   document.querySelectorAll('style.spice-app-css').forEach((n) => (n.disabled = !on));
   clearInterval(progT);
   if (on) {
     aliasOn();
     progT = setInterval(() => { const p = B.player; if (p.playing && listeners.onprogress?.length) fire('onprogress', Math.round((p.position || 0) * 1000)); }, 100);
-    if (!wasActive) sync();
-  } else aliasOff();
-  navLinks();
-  wasActive = on;
+    sync();
+    routeChanged();
+  } else {
+    aliasOff();
+    unmountApp();
+    if (/^#\/spice\//.test(location.hash)) B.go('#/home');
+  }
 }
 
 // ---------- custom apps ----------
@@ -1071,9 +1077,9 @@ export function unmountApp() { if (appRoot) { try { appRoot.unmount(); } catch {
 let Boundary = null;
 
 // ---------- extensions ----------
-function loadScript(src, mod = false) {
+function loadScript(src, mod = false, el = null) {
   return new Promise((res, rej) => {
-    const s = document.createElement('script');
+    const s = el || document.createElement('script');
     s.src = src;
     if (mod) s.type = 'module';
     s.onload = () => res();
@@ -1092,20 +1098,28 @@ export function runExtension(name, code) {
 async function runOne(name, code) {
   const mod = /\.mjs$/i.test(name);
   const url = URL.createObjectURL(new Blob([code + `\n//# sourceURL=spicetify-ext/${encodeURIComponent(name)}`], { type: 'text/javascript' }));
-  const real = realS;
-  real.Config.extensions.push(name);
+  realS.Config.extensions.push(name);
   // In the original an extension's first lines run while Spicetify is still starting: only the player object and a few
-  // empty namespaces exist, so extensions wait (setTimeout) and declare their classes first. The same shell is shown
-  // here while the script's first pass runs, then the full object again.
-  window.Spicetify = early(real);
+  // empty namespaces exist, so extensions wait (setTimeout) and declare their classes first. Only this script, and only
+  // during its first pass (document.currentScript is it), sees that shell; everything else always sees the full object.
+  const el = document.createElement('script');
+  firstPass = { el, shell: early(realS) };
   try {
-    await loadScript(url, mod);
+    await loadScript(url, mod, el);
   } catch (e) {
     console.error('[Spicetify] extension failed', name, e);
   } finally {
-    window.Spicetify = real;
+    firstPass = null;
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+}
+let firstPass = null;
+function exposeSpicetify() {
+  Object.defineProperty(window, 'Spicetify', {
+    configurable: true,
+    get: () => (firstPass && document.currentScript === firstPass.el ? firstPass.shell : realS),
+    set: () => {}
+  });
 }
 function early(r) {
   return { React: r.React, ReactDOM: r.ReactDOM, ReactDOMServer: r.ReactDOMServer, ReactJSX: r.ReactJSX, Player: r.Player, Events: r.Events, Config: r.Config, GraphQL: { Definitions: {} }, ReactComponent: {}, ReactHook: {}, ReactFlipToolkit: {}, Snackbar: {}, Platform: {}, Topbar: r.Topbar, Playbar: r.Playbar, Menu: r.Menu, ContextMenu: r.ContextMenu, ContextMenuV2: r.ContextMenuV2, PopupModal: r.PopupModal, SVGIcons: r.SVGIcons, showNotification: r.showNotification, test: () => {} };
@@ -1140,7 +1154,8 @@ export async function bootSpice(bridge, on, needReact = true) {
       render() { return this.state.err ? R.createElement('p', { className: 'muted empty' }, B.t('spiceAppCrash') + ' ' + (this.state.err?.message || '')) : this.props.children; }
     };
   }
-  window.Spicetify = realS = makeSpicetify();
+  realS = makeSpicetify();
+  exposeSpicetify();
   // apps that look into the original's webpack modules find an empty module list instead of crashing on a missing one
   if (!window.webpackChunkclient_web) {
     const req = () => ({});
@@ -1149,7 +1164,6 @@ export async function bootSpice(bridge, on, needReact = true) {
     window.webpackChunkclient_web = { push: (chunk) => (typeof chunk?.[2] === 'function' ? chunk[2](req) : undefined) };
   }
   started = true;
-  sync();
   const p = B.player;
   ['change', 'state'].forEach((ev) => p.addEventListener(ev, syncSoon));
   p.addEventListener('time', () => { if (data) { data.position = Math.round((p.position || 0) * 1000); data.timestamp = Date.now(); } });
