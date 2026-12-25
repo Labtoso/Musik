@@ -5523,6 +5523,10 @@ function fsButtons() {
   bar('queue', state.route === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
   bar('lyrics', state.route === 'lyrics' || (fsOpen && $('#fs-lyrics')?.classList.contains('open')));
   bar('viz', fsOpen && (prefs.viz || 'off') !== 'off');
+  // what used to be asked with body:has(...) in the CSS: a :has() on the body made the browser restyle the whole page on
+  // every change anywhere in it, so these two states sit on <html> as classes
+  document.documentElement.classList.toggle('fs-on', !!fsOpen);
+  document.documentElement.classList.toggle('fsq-on', !!(fsOpen && document.querySelector('#fs .fs-queue.open')));
 }
 // swipe left for the next song, right for the previous one (big cover and small player)
 function bindSwipe(sel, moving) {
@@ -6257,6 +6261,8 @@ function navDir(n, route, prevRoute, prevTab, tab) {
   }
   return 'next';
 }
+/** The setup tour fills the window and hides the app around it (style.css html.wz-on): a class instead of body:has(.wz2). */
+const wzFlag = (main) => document.documentElement.classList.toggle('wz-on', !!main.querySelector(':scope > .wz2'));
 let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
@@ -6303,6 +6309,7 @@ async function render() {
   main.classList.toggle('pg-in', skel);
   state.prevKey = key;
   if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
+  if (fresh) wzFlag(main);
   const placeholderAt = performance.now();
   state.prevRoute = state.route;
   if (state.route !== 'wrapped') closeWrapped();
@@ -6328,6 +6335,7 @@ async function render() {
     const late = skel ? performance.now() - placeholderAt : 0;
     spiceMod?.unmountApp();
     main.innerHTML = html;
+    wzFlag(main);
     if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
     if (moved) {
       if (!skel) main.classList.add('pg-in');
@@ -6358,6 +6366,7 @@ async function render() {
     main.classList.remove('pg-in');
     srDone('loadingPage');
     main.innerHTML = `<p class="muted empty">${esc(errorText(e))}</p>`;
+    wzFlag(main);
   }
 }
 // songs that come from YouTube are looked up as soon as they are on screen, and again the moment a finger or the mouse reaches one
@@ -6803,6 +6812,8 @@ const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '
 // once the room is likely to open (pointer, focus or touch on the room button): its modules (room.js → Babylon.js →
 // Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click; not on data saver
 let roomPreloaded = false;
+// a room built ahead of time but not on screen gives its graphics memory back after a few minutes (built again on use)
+let roomParkT = 0;
 function roomPreload() {
   if (roomPreloaded || navigator.connection?.saveData || !chillOn()) return;
   roomPreloaded = true;
@@ -6812,7 +6823,17 @@ function roomPreload() {
   // the chunks Babylon imports right away (written next to the build; missing after a rebuild, then they load on the click)
   fetch(new URL('../vendor/babylon/preload.json', import.meta.url)).then((r) => (r.ok ? r.json() : [])).then((l) => l.forEach((c) => add('../vendor/babylon/' + c))).catch(() => {});
 }
-const roomHint = (e) => { if (!roomPreloaded && e.target.closest?.('#fs-chill')) roomPreload(); };
+// pointer, focus or touch on the room button: modules come in, and the room itself is built off the page right then (on a
+// computer the click follows a moment later and finds it ready or nearly so)
+const roomHint = (e) => {
+  if (!e.target.closest?.('#fs-chill')) return;
+  roomPreload();
+  if (roomKept || chill || !roomKeepOk()) return;
+  const k = roomPrep();
+  // pointed at but never opened: freed again after a few minutes
+  clearTimeout(roomParkT);
+  roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, 3 * 60 * 1000);
+};
 document.addEventListener('pointerover', roomHint, { passive: true });
 document.addEventListener('touchstart', roomHint, { passive: true });
 document.addEventListener('focusin', roomHint);
@@ -6931,8 +6952,6 @@ const roomFine = () => matchMedia('(pointer: fine)').matches && !matchMedia('(po
 // parked after closing: not on data saver or with little memory (unknown memory counts as little on phones)
 const roomKeepOk = () => chillOn() && !navigator.connection?.saveData && !matchMedia('(prefers-reduced-data: reduce)').matches
   && (navigator.deviceMemory || (roomFine() ? 8 : 0)) >= 4;
-// built ahead of time only where it is likely used: desktops with a mouse, and touch devices whose owner opened the room before
-const roomPrebuildOk = () => roomKeepOk() && (roomFine() || !!prefs.roomUsed);
 // a kept room made for another language or motion setting is built again
 function roomStale() {
   const k = roomKept;
@@ -6985,15 +7004,11 @@ function roomLost(k, restored) {
   if (roomKept === k) roomKept = null;
   if (k.owner && k.owner === chill) chillLost(k.owner, restored);
 }
-// a song plays: build the room in idle time (a few seconds later, so the song's own start goes first)
-let roomIdleT = 0;
+// The room is no longer built in the background after a song starts: compiling its shaders (above all through ANGLE on
+// Windows) held up the graphics process for a second or more, and the whole app stuttered meanwhile. It is built when the
+// room button is pointed at or pressed (roomHint, chillBuild). Only a stale kept room is thrown away here.
 function roomIdle() {
   roomStale();
-  if (roomKept || roomIdleT || !player?.playing || document.hidden || !roomPrebuildOk()) return;
-  roomIdleT = setTimeout(() => {
-    const go = () => { roomIdleT = 0; if (!roomKept && player.playing && !document.hidden && roomPrebuildOk()) { roomPreload(); roomPrep(); } };
-    if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 6000 }); else go();
-  }, 3000);
 }
 // a parked room gives its graphics memory back after a while in the background
 let roomHiddenT = 0;
@@ -7002,6 +7017,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) roomHiddenT = setTimeout(roomDrop, 10 * 60 * 1000);
   else roomIdle();
 });
+
 /** Puts the kept room into the open chill screen `room` (built now if there is none yet, or again after a lost
  *  graphics context). The loader stays until the room has drawn; closing meanwhile leaves it to finish off the page. */
 async function chillBuild(room) {
@@ -7069,7 +7085,9 @@ function roomPark(c) {
   k.owner = null;
   k.canvas.remove();
   if (roomKept !== k) { k.ac.abort(); k.room?.dispose(); return; }
-  if (!roomKeepOk()) roomDrop();
+  if (!roomKeepOk()) return void roomDrop();
+  clearTimeout(roomParkT);
+  roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, 3 * 60 * 1000);
 }
 /** The screen stays on while the room is open: Android and the desktop app natively (the page is plain
  *  http there, where the browser's wake lock does not exist), a browser through its wake lock. */
@@ -10856,6 +10874,7 @@ function logout() {
 
 async function showLogin(errorMsg = '') {
   document.body.classList.add('auth');
+  document.documentElement.classList.remove('in-app', 'wz-on', 'fs-on', 'fsq-on');
   const app = $('#app');
   if (!conn.server && sameOrigin) conn.server = sameOrigin;
   let info = null;
@@ -11484,7 +11503,9 @@ function gStickyBind() {
   const c = $('#content');
   if (!c || c._gsticky) return;
   c._gsticky = true;
-  c.addEventListener('scroll', gSticky, { passive: true });
+  // at most once per frame: a scroll event can come several times per frame, and each one measured the page again
+  let q = 0;
+  c.addEventListener('scroll', () => { if (!q) q = requestAnimationFrame(() => { q = 0; gSticky(); }); }, { passive: true });
   // a new page: the bar starts hidden again
   new MutationObserver(() => setTimeout(() => (gSticky(), gFitTitle()), 30)).observe($('#view'), { childList: true });
 }
@@ -11514,15 +11535,28 @@ function gSticky() {
   const h1 = head.querySelector('h1');
   const edge = head.offsetTop + head.offsetHeight - 104 - 64 - 64;
   const show = c.scrollTop > edge;
-  const tint = getComputedStyle(head).getPropertyValue('--tint').trim();
-  bar.style.setProperty('--gs', tint || 'var(--dyn-bg, #404040)');
-  bar.querySelector('.gs-t').textContent = h1?.textContent || '';
+  // only what changed is written: every write restyles the bar, and this runs on every scrolled frame
+  const set = (k, v) => { if (bar._s?.[k] !== v) { (bar._s ||= {})[k] = v; bar.style.setProperty(k, v); } };
+  // the page's tint is read once per page (and again when the colour came in later), not on every scrolled frame
+  const tinted = head.classList.contains('tinted');
+  if (bar._head !== head || bar._tinted !== tinted || !bar._tint) {
+    bar._head = head;
+    bar._tinted = tinted;
+    bar._tint = getComputedStyle(head).getPropertyValue('--tint').trim();
+  }
+  set('--gs', bar._tint || 'var(--dyn-bg, #404040)');
+  const title = h1?.textContent || '';
+  const tt = bar.querySelector('.gs-t');
+  if (tt.textContent !== title) tt.textContent = title;
   bar.classList.toggle('on', show);
   // a little later it fades in, like the bar in Spotify that rises with the scroll
-  bar.style.setProperty('--gso', Math.min(1, Math.max(0, (c.scrollTop - edge) / 64)));
+  set('--gso', String(Math.round(Math.min(1, Math.max(0, (c.scrollTop - edge) / 64)) * 100) / 100));
   const pb = head.querySelector('.toolbar [data-playkey]');
-  const on = pb && player.playing && sourceActive(location.hash + '|' + pb.dataset.playkey);
-  bar.querySelector('.gs-play').innerHTML = icon(on ? 'pause' : 'play');
+  const on = !!(pb && player.playing && sourceActive(location.hash + '|' + pb.dataset.playkey));
+  if (bar._on !== on) {
+    bar._on = on;
+    bar.querySelector('.gs-play').innerHTML = icon(on ? 'pause' : 'play');
+  }
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('[data-gsplay]')) return;
@@ -11854,6 +11888,7 @@ function restoredSession(ok) {
 
 function startApp() {
   document.body.classList.remove('auth');
+  document.documentElement.classList.add('in-app');
   // the apps' own Tailscale connection: set up once in the background while the server is reachable
   if (!offlineMode) setTimeout(() => api('GET', '/api/info', undefined, { token: null, timeout: 6000 }).then(maybeEnroll).catch(() => {}), 6000);
   if (!player) {
@@ -12178,9 +12213,11 @@ addEventListener('pointerdown', () => document.documentElement.classList.remove(
   const FADE = '.setnav, .tabs, .smode, .sfilters, .sortrow, .relchips, .chips';
   const fade = (el) => {
     const m = maxX(el);
+    const fl = el.scrollLeft > 1 ? '36px' : '0px', fr = m - el.scrollLeft > 1 ? '36px' : '0px';
     el.classList.toggle('hfade', m > 1);
-    el.style.setProperty('--fl', el.scrollLeft > 1 ? '36px' : '0px');
-    el.style.setProperty('--fr', m - el.scrollLeft > 1 ? '36px' : '0px');
+    // the same value again is not written: it would restyle the row (this runs after every change on the page)
+    if (el._fl !== fl) el.style.setProperty('--fl', (el._fl = fl));
+    if (el._fr !== fr) el.style.setProperty('--fr', (el._fr = fr));
   };
   addEventListener('scroll', (e) => e.target.nodeType === 1 && e.target.matches?.(FADE) && fade(e.target), { capture: true, passive: true });
   let fq = 0;

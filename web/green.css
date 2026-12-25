@@ -767,7 +767,7 @@
 .gdesk .tracks .thead .dur { display: grid; justify-content: end; }
 .gdesk .tracks .thead .dur .ic { width: 16px; height: 16px; }
 .gdesk .tracks .thead .gix { display: grid; }
-.gdesk:has(.gsticky.on) .tracks .thead { background: var(--g-highlight); }
+.gdesk #gsticky.on ~ #view .tracks .thead { background: var(--g-highlight); }
 .gdesk .tracks.gtable .row .dur { text-align: right; padding-right: 0; }
 .gdesk .tracks.gtable .row .acts { opacity: 1; }
 .gdesk .tracks.gtable .row .like:not(.on) { opacity: 0; }

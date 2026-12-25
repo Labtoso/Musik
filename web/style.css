@@ -685,7 +685,7 @@ p.lead { position: static; width: auto; height: auto; display: block; max-width:
 .ext-stage.in-fs { z-index: 45; border-radius: calc(8px * var(--rk, 1)); box-shadow: none; }
 .ext-yt, .ext-sc, .ext-yt iframe, .ext-sc iframe { width: 100%; height: 100%; border: 0; display: block; }
 .ext-stage[data-kind='yt'] .ext-sc, .ext-stage[data-kind='sc'] .ext-yt { display: none; }
-body:has(.fs-queue.open) .ext-stage.in-fs { visibility: hidden; }
+html.fsq-on .ext-stage.in-fs { visibility: hidden; }
 /* the YouTube player plays the sound only: no little video window in the corner (the cover shows instead) */
 .ext-stage[data-kind='yt'] { opacity: 0 !important; pointer-events: none !important; width: 200px !important; height: 200px !important; left: auto !important; top: auto !important; right: 0; bottom: 0; box-shadow: none; z-index: -1 !important; }
 @media (max-width: 899px) {
@@ -722,7 +722,7 @@ body:has(.fs-queue.open) .ext-stage.in-fs { visibility: hidden; }
 @media (min-width: 900px) {
   .fs { padding-left: max(22px, calc(50vw - 360px)); padding-right: max(22px, calc(50vw - 360px)); }
 }
-body:has(.fs.open) .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
+html.fs-on .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 @media (max-width: 480px) { .fs-bottom .btn { padding: 0 4px; gap: 5px; font-size: 12.5px; letter-spacing: -0.01em; } .fs-bottom .btn svg { width: 16px; height: 16px; flex: none; } }
 
 /* updates */
@@ -1523,8 +1523,8 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
 [data-mode='light'] .wiz-end { background: #fff; }
 @media (max-width: 899px) {
   [data-theme='glass'] .wiz-nav { bottom: 0; }
-  body:has(.wiz) .bottomnav, body:has(.wiz) .player { display: none; }
-  body:has(.wiz) #view { padding-bottom: 16px !important; }
+  html.wz-on .bottomnav, html.wz-on .player { display: none; }
+  html.wz-on #view { padding-bottom: 16px !important; }
 }
 /* 1.9: device names in full, no volume slider in the big player, nothing stays lit after a tap */
 .np-dev span em { font-style: normal; display: inline-block; }
@@ -1659,7 +1659,7 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
   @supports not selector(::-webkit-scrollbar) {
     * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 25%, transparent) transparent; }
   }
-  html:has(body:not(.auth) .shell), body:not(.auth):has(.shell) { overflow: hidden; }
+  html.in-app, html.in-app body { overflow: hidden; }
 }
 
 /* chillscreen: the website's room fills the screen, the song sits small in a corner and fades away when untouched */
@@ -2033,7 +2033,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
   }
   :root .player { z-index: 5; }
   :root .player:not([style*='position']) { position: relative; }
-  body:has(.wiz) .shell::after { display: none; }
+  html.wz-on .shell::after { display: none; }
   /* Green (1.40.1): Spotify's fade, not a block. Clear above the mini player, black from its lower half down, so the
      black part is only as high as the tabs. Taps stay blocked like in every theme. */
   [data-theme='green'] .shell::after { height: var(--band-h, 94px); background: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.55) 22px, rgba(0, 0, 0, 0.92) 44px, #000 60px) !important; }
@@ -2580,17 +2580,17 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 @keyframes usSpin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .updscr { animation: none !important; } .updscr.wait .us-mark .r { animation: none; } .updscr.wait .pr { opacity: 0; } .us-mark .pr { transition: none; } }
 /* ---------- 2.2 setup tour: steps on the left (desktop), a thin bar on top (phone); the app around it steps aside ---------- */
-body:has(.wz2) .shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important; grid-template-areas: 'main' !important; }
-body:has(.wz2) :is(.side, .topbar, .player, .bottomnav, .navsearch, #gpanel, .tb-left, .tb-mid, .offbar) { display: none !important; }
-body:has(.wz2) .tb-right > :not(.tb-win) { display: none !important; }
-body:has(.wz2) .titlebar.tb-web { display: none !important; }
-:root:not(.frameless):has(.wz2) { --tb: 0px !important; }
-body:has(.wz2) .shell { height: calc(100dvh - var(--tb)) !important; }
-body:has(.wz2) .shell::after { display: none !important; }
-body:has(.wz2) #content { grid-area: main !important; grid-column: 1 / -1 !important; grid-row: 1 / -1 !important; overflow: hidden; }
-[data-theme='green'] body:has(.wz2) .shell { padding: 0 !important; gap: 0 !important; }
-[data-theme='green'] body:has(.wz2) #content { border-radius: 0; }
-body:has(.wz2) #view { max-width: none; height: 100%; padding: 0 !important; }
+html.wz-on body .shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important; grid-template-areas: 'main' !important; }
+html.wz-on body :is(.side, .topbar, .player, .bottomnav, .navsearch, #gpanel, .tb-left, .tb-mid, .offbar) { display: none !important; }
+html.wz-on body .tb-right > :not(.tb-win) { display: none !important; }
+html.wz-on body .titlebar.tb-web { display: none !important; }
+:root:not(.frameless).wz-on { --tb: 0px !important; }
+html.wz-on body .shell { height: calc(100dvh - var(--tb)) !important; }
+html.wz-on body .shell::after { display: none !important; }
+html.wz-on body #content { grid-area: main !important; grid-column: 1 / -1 !important; grid-row: 1 / -1 !important; overflow: hidden; }
+html[data-theme='green'].wz-on body .shell { padding: 0 !important; gap: 0 !important; }
+html[data-theme='green'].wz-on body #content { border-radius: 0; }
+html.wz-on body #view { max-width: none; height: 100%; padding: 0 !important; }
 .wiz.wz2 { max-width: none; margin: 0; height: 100%; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 0; padding: 0; }
 .wz-rail { display: flex; flex-direction: column; gap: 30px; padding: 26px 18px 22px; background: var(--bg2); border-right: 1px solid var(--line); overflow-y: auto; }
 .wz-brand { display: flex; align-items: center; gap: 10px; padding: 0 10px; font-size: 22px; color: var(--text); }
