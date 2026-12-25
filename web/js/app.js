@@ -98,7 +98,9 @@ const LIVE = [
 const LIVE_THEMES = ['default', 'glass'];
 /** The animated background shown now, or '' (only Standard and Liquid Glass have them). */
 const liveNow = () => (LIVE_THEMES.includes(curTheme()) && LIVE.some((x) => x.id === prefs.wallLive) ? prefs.wallLive : '');
-let liveMod = null, liveFail = false;
+let liveMod = null;
+// scenes this device could not draw (no WebGL, a shader that does not compile, a lost context): their still stand-in instead
+const liveFail = new Set();
 function wallBg(id = prefs.wall) {
   if (id === 'custom') {
     let d = '';
@@ -112,17 +114,20 @@ function wallBg(id = prefs.wall) {
 function applyWall() {
   const root = document.documentElement;
   const live = liveNow();
-  if (live && !liveFail) {
+  if (live && !liveFail.has(live)) {
     root.classList.add('has-wall');
     document.getElementById('wall')?.remove();
     root.style.setProperty('--wall-op', String(prefs.wallOp ?? 0.7));
     import('./live.js').then((m) => {
       liveMod = m;
       if (liveNow() !== live) return;
-      if (m.start(live, { speed: prefs.liveSpeed ?? 1 })) return liveCover();
-      // no WebGL here: the still stand-in of the scene instead
-      liveFail = true;
-      applyWall();
+      const fail = (id) => {
+        liveFail.add(id);
+        applyWall();
+        wallRefresh();
+      };
+      if (m.start(live, { speed: prefs.liveSpeed ?? 1, onFail: fail })) return liveCover();
+      fail(live);
     });
     return;
   }
@@ -8951,7 +8956,7 @@ function prngShow(inp) {
   const r = inp.parentElement.querySelector('[data-prefreset]');
   if (r) r.hidden = Number(inp.value) === Number(inp.dataset.d);
 }
-const PREF_FMT = { liveSpeed: (v) => Number(v).toFixed(2).replace(/0$/, '') + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { liveSpeed: (v) => +Number(v).toFixed(2) + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -9042,14 +9047,10 @@ function livePicker() {
 }
 /** The pickers' tiles get real still frames of the scenes, in the current colours, once live.js is here. */
 function liveThumbs() {
-  if (!document.querySelector('[data-live-thumb]')) return;
+  if (!liveNow() || !document.querySelector('.wall-anim:not([hidden]) [data-live-thumb]')) return;
   import('./live.js').then((m) => {
     liveMod = m;
-    const th = m.thumbs();
-    document.querySelectorAll('[data-live-thumb]').forEach((el) => {
-      const u = th[el.dataset.liveThumb];
-      if (u) el.style.background = `center / cover no-repeat url("${u}")`;
-    });
+    m.thumbs((id, u) => document.querySelectorAll(`[data-live-thumb="${id}"]`).forEach((el) => (el.style.background = `center / cover no-repeat url("${u}")`)));
   });
 }
 function wallRefresh() {
@@ -9061,7 +9062,7 @@ function wallRefresh() {
   document.querySelectorAll('.wall-still').forEach((x) => (x.hidden = live));
   document.querySelectorAll('.wall-anim').forEach((x) => (x.hidden = !live));
   document.querySelectorAll('.wall-only').forEach((x) => (x.hidden = !prefs.wall && !live));
-  document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = live));
+  document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = live && !liveFail.has(liveNow())));
   liveThumbs();
 }
 /** A picture of one's own: made smaller (at most 2560 px) and kept on this device. */
@@ -9123,7 +9124,10 @@ document.addEventListener('click', (e) => {
     prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
     savePrefs();
     applyWall();
-    return wallRefresh();
+    // only the mark moves: the tiles keep their pictures
+    document.querySelectorAll('[data-wall-live]').forEach((x) => x.classList.toggle('on', x === lv || x.dataset.wallLive === prefs.wallLive));
+    document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = !liveFail.has(prefs.wallLive)));
+    return;
   }
   const b = e.target.closest('[data-wall]');
   if (!b) return;
@@ -9158,7 +9162,7 @@ async function renderSettings() {
         `<div class="wall-kind" ${LIVE_THEMES.includes(curTheme()) ? '' : 'hidden'}>${setRow(t('wallKind'), wallKind(), { hint: t('wallKindHint'), keys: 'hintergrund background animiert animated bewegt live bewegung motion wallpaper' })}</div>` +
         `<div class="wall-still" ${liveNow() ? 'hidden' : ''}>${setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' })}</div>` +
         `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt drift borealis nordlicht tide gezeiten bloom blüte silk seide lagoon lagune dusk dämmerung orbit umlauf prism prisma nebula sternennebel', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
-        `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
+        `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() && !liveFail.has(liveNow()) ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +

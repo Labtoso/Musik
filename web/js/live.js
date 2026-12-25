@@ -21,7 +21,7 @@ uniform vec3 uA;
 uniform vec3 uB;
 uniform float uL;
 varying vec2 vUv;
-float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float vn(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
@@ -44,7 +44,7 @@ vec3 finish(vec3 c) {
     vec3 tint = mix(c / max(m, 0.001), vec3(1.0), 0.3);
     c = mix(vec3(0.955, 0.957, 0.968), tint, clamp(m * 0.9, 0.0, 0.5));
   }
-  return c + (h21(gl_FragCoord.xy + fract(uT) * 61.0) - 0.5) / 255.0;
+  return c + (h21(mod(gl_FragCoord.xy, 289.0) + fract(uT) * 61.0) - 0.5) / 255.0;
 }
 void main() {
   vec2 p = (vUv - 0.5) * vec2(uR.x / uR.y, 1.0);
@@ -173,7 +173,7 @@ vec3 scene(vec2 p, vec2 uv, float t) {
   c += mix(vec3(0.34, 0.14, 0.58), vec3(0.1, 0.32, 0.68), smoothstep(0.35, 0.75, n)) * smoothstep(0.25, 0.75, n) * 0.5;
   c += uA * smoothstep(0.62, 0.95, n) * 0.1;
   vec2 g = uv * uR / 3.0;
-  float h = h21(floor(g));
+  float h = h21(mod(floor(g), 289.0));
   if (h > 0.982) {
     float tw = 0.5 + 0.5 * sin(t * (0.8 + h * 2.0) + h * 50.0);
     c += vec3(0.8, 0.85, 1.0) * smoothstep(0.5, 0.0, length(fract(g) - 0.5)) * tw * 0.55;
@@ -187,7 +187,7 @@ const VERT = 'attribute vec2 a;varying vec2 vUv;void main(){vUv=a*0.5+0.5;gl_Pos
 
 /** A small renderer on one canvas: compiles scenes on first use and draws one frame on request. */
 function renderer(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: true, powerPreference: 'low-power' });
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
   if (!gl) return null;
   const progs = {};
   const sh = (type, src) => {
@@ -269,7 +269,8 @@ function palette() {
 }
 
 // ---------- the live background ----------
-let cv = null, r = null, cur = '', speed = 1, pal = null;
+let cv = null, r = null, cur = '', speed = 1, pal = null, onFail = null;
+let slow = false, pace = null; // pace: frame gaps measured while animating; slow = this device cannot keep up
 let raf = 0, last = 0, acc = 0, clock = 0, covered = false;
 let reducedMq = null, obs = null, resizeT = 0, palT = 0;
 const reduced = () => !!reducedMq?.matches;
@@ -288,17 +289,33 @@ function paint() {
 }
 function frame(now) {
   raf = requestAnimationFrame(frame);
-  acc += Math.min(now - last, 100);
+  const gap = now - last;
+  acc += Math.min(gap, 100);
   last = now;
+  if (pace && gap < 1000) checkPace(gap);
   if (acc < 1000 / (noGpu() ? FPS_CPU : FPS)) return;
   clock += (acc / 1000) * speed;
   acc = 0;
   paint();
 }
+// A device that draws the page without a fast GPU path (WebKitGTK on Linux without acceleration, weak phones) repaints
+// every glass pane over the moving picture. If the page plainly cannot keep up, the scene stands still as one frame,
+// like the Liquid Glass lights in wall.js. Measured a few seconds after start, once per page load.
+function checkPace(gap) {
+  if (pace.wait > 0) return void (pace.wait -= gap);
+  pace.gaps.push(gap);
+  if (pace.gaps.length < 90) return;
+  const g = pace.gaps.sort((a, b) => a - b);
+  pace = null;
+  if (g[g.length >> 1] > 33) {
+    slow = true;
+    loop();
+  }
+}
 function loop() {
   cancelAnimationFrame(raf);
   raf = 0;
-  if (!cv || document.hidden || covered || reduced()) return paint();
+  if (!cv || document.hidden || covered || reduced() || slow) return paint();
   last = performance.now();
   acc = 0;
   raf = requestAnimationFrame(frame);
@@ -308,6 +325,10 @@ function onLost(e) {
   e.preventDefault();
   cancelAnimationFrame(raf);
   raf = 0;
+  // a lost canvas is black; many WebViews never give it back, so the caller shows its still picture instead
+  const f = onFail, id = cur;
+  stop();
+  f?.(id);
 }
 function onRestored() {
   r = renderer(cv);
@@ -322,12 +343,16 @@ function onRestored() {
 export function start(id, opts = {}) {
   if (!SCENES[id]) return false;
   speed = Number(opts.speed) > 0 ? Number(opts.speed) : 1;
+  onFail = opts.onFail || null;
   if (!cv) {
     const c = document.createElement('canvas');
     c.id = 'wall-live';
     c.setAttribute('aria-hidden', 'true');
     const rr = renderer(c);
-    if (!rr || !rr.ok(id)) return false;
+    if (!rr || !rr.ok(id)) {
+      rr?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return false;
+    }
     cv = c;
     r = rr;
     if (!clock) clock = 40 + Math.random() * 200;
@@ -341,6 +366,8 @@ export function start(id, opts = {}) {
     addEventListener('resize', onResize, { passive: true });
     document.addEventListener('visibilitychange', loop);
     requestAnimationFrame(() => cv?.classList.add('in'));
+    setTimeout(() => cv?.classList.add('ready'), 900);
+    if (!slow) pace = { wait: 3000, gaps: [] };
   } else if (!r.ok(id)) return false;
   cur = id;
   pal = palette();
@@ -368,28 +395,38 @@ export function stop() {
   document.removeEventListener('visibilitychange', loop);
   reducedMq?.removeEventListener?.('change', loop);
   obs?.disconnect();
+  cv.removeEventListener('webglcontextlost', onLost);
+  cv.removeEventListener('webglcontextrestored', onRestored);
   r?.gl.getExtension('WEBGL_lose_context')?.loseContext();
   cv.remove();
-  cv = r = reducedMq = obs = pal = null;
+  cv = r = reducedMq = obs = pal = onFail = pace = null;
   cur = '';
 }
 
-/** Small still pictures of every scene in the current colours, for the picker. {id: dataURL}; empty without WebGL. */
-const thumbCache = new Map();
-export function thumbs() {
+/**
+ * Small still pictures of the scenes in the current colours, for the picker: one scene per frame so opening the
+ * settings never stalls, one context for all of them, kept per colour. Calls show(id, dataURL) for each.
+ */
+let thumbKey = '', thumbUrls = {}, thumbRun = 0;
+export function thumbs(show) {
   const p = palette();
-  const key = p.a.join() + p.light;
-  if (thumbCache.has(key)) return thumbCache.get(key);
-  const out = {};
+  const key = p.a.map((v) => Math.round(v * 32)).join() + p.light;
+  if (key === thumbKey) {
+    for (const id of IDS) if (thumbUrls[id]) show(id, thumbUrls[id]);
+    if (IDS.every((id) => thumbUrls[id])) return;
+  } else (thumbKey = key), (thumbUrls = {});
+  const run = ++thumbRun;
   const c = document.createElement('canvas');
   c.width = 192;
   c.height = 120;
   const rr = renderer(c);
-  if (rr) {
-    for (const id of IDS) if (rr.draw(id, SCENES[id].still, p)) out[id] = c.toDataURL('image/jpeg', 0.85);
-    rr.gl.getExtension('WEBGL_lose_context')?.loseContext();
-  }
-  thumbCache.clear();
-  thumbCache.set(key, out);
-  return out;
+  if (!rr) return;
+  const todo = IDS.filter((id) => !thumbUrls[id]);
+  const next = () => {
+    const id = todo.shift();
+    if (!id || run !== thumbRun || key !== thumbKey) return void rr.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (rr.draw(id, SCENES[id].still, p)) show(id, (thumbUrls[id] = c.toDataURL('image/jpeg', 0.85)));
+    requestAnimationFrame(next);
+  };
+  requestAnimationFrame(next);
 }
