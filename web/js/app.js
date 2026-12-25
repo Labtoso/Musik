@@ -222,7 +222,10 @@ document.addEventListener('click', (e) => {
   savePrefs();
   applyPrefs();
   applyDyn(player?.current, true);
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
 });
 // eye button next to a hidden field (client id, keys): show or hide what is typed
 document.addEventListener('click', (e) => {
@@ -1138,8 +1141,8 @@ const toastStyle = () => {
 function toastPicker() {
   const cur = toastPref();
   const tile = (v) =>
-    `<button type="button" class="wall-t tp-t ${cur === v ? 'on' : ''}" data-prefseg="toastStyle" data-v="${v}" title="${esc(t('toast_' + v))}"><i class="tp" data-tp="${v}" aria-hidden="true"><b class="tp-nav"></b><em class="tp-msg"><s></s><u></u></em></i><span>${esc(t('toast_' + v))}</span></button>`;
-  return `<div class="wall-grid toast-grid">${TOAST_STYLES.map(tile).join('')}</div>`;
+    `<button type="button" class="wall-t tp-t ${cur === v ? 'on' : ''}" data-prefseg="toastStyle" data-v="${v}" aria-pressed="${cur === v}"><i class="tp" data-tp="${v}" aria-hidden="true"><b class="tp-nav"></b><em class="tp-msg"><s></s><u></u></em></i><span>${esc(t('toast_' + v))}</span></button>`;
+  return `<div class="wall-grid toast-grid" role="group" aria-label="${esc(t('toastStyle'))}">${TOAST_STYLES.map(tile).join('')}</div>`;
 }
 const TOAST_ICON = { ok: 'check', err: 'alert', info: 'info', pod: 'mic' };
 let toastTimer, toastOutTimer, lastErrText = '';
@@ -9115,7 +9118,10 @@ document.addEventListener('click', (e) => {
   const k = b.dataset.prefseg;
   prefs[k] = b.dataset.v;
   savePrefs();
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
   prefChanged(k);
 });
 function wallPicker() {

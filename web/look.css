@@ -363,7 +363,7 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
 .toast.ghost { z-index: 79; }
 /* the parts only animate on the way in: the leaving copy must not replay them */
 html .toast.out .t-ic, html .toast.out .t-txt, html .toast.out .t-msg { animation: none; }
-html .toast.ghost .t-bar { display: none; }
+html .toast.ghost .t-bar, html .toast.ghost.show[data-style] .t-bar { display: none; }
 @keyframes t-bar { from { scale: 1 1; } to { scale: 0 1; } }
 @keyframes t-bar-v { from { scale: 1 1; } to { scale: 1 0; } }
 
@@ -379,7 +379,7 @@ html .toast.show.out[data-style='pop'] { animation: t-pop-out 0.2s cubic-bezier(
 html .toast[data-style='strip'] {
   width: min(640px, calc(100vw - 24px)); max-width: none; justify-content: flex-start; gap: 11px; padding: 12px 16px 12px 14px;
   border-radius: calc(10px * var(--rk, 1)) calc(10px * var(--rk, 1)) calc(4px * var(--rk, 1)) calc(4px * var(--rk, 1)); font-weight: 500;
-  bottom: calc(var(--bar) + 8px); transform-origin: 50% 100%;
+  bottom: calc(var(--bar) + 8px); transform-origin: 50% 100%; overflow: hidden;
 }
 html .toast.show[data-style='strip'] { animation: t-strip-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 html .toast.show[data-style='strip'] .t-txt { animation: t-strip-part 0.3s 0.08s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
@@ -396,7 +396,9 @@ html .toast[data-style='note'] {
   border-radius: calc(12px * var(--rk, 1)); font-weight: 500; overflow: hidden;
 }
 html .toast[data-style='note'] .t-ic { margin-top: 1px; }
-html .toast[data-style='note'] .t-head { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--t-tone); margin-bottom: 2px; }
+html .toast[data-style='note'][data-kind='ok'] .t-ic { margin-top: 0; }
+html .toast[data-style='note'][data-kind='ok'] { align-items: center; }
+html .toast[data-style='note']:not([data-kind='ok']) .t-head { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--t-tone); margin-bottom: 2px; }
 html .toast[data-style='note'][data-kind='info'] .t-head { color: inherit; opacity: 0.6; }
 html .toast[data-style='note'] .t-msg { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
 html .toast.show[data-style='note'] { animation: t-note-in 0.36s cubic-bezier(0.25, 1, 0.4, 1) backwards; }
@@ -409,7 +411,7 @@ html .toast.show.out[data-style='note'] { animation: t-note-out 0.2s cubic-bezie
 
 /* Edge: a tab out of the right edge of the screen */
 html .toast[data-style='edge'] {
-  left: auto; right: 0; transform: none; max-width: min(420px, calc(100vw - 40px)); gap: 12px; padding: 6px 18px 6px 6px;
+  left: auto; right: env(safe-area-inset-right, 0px); transform: none; max-width: min(420px, calc(100vw - 40px)); gap: 12px; padding: 6px 18px 6px 6px;
   border-radius: calc(12px * var(--rk, 1)) 0 0 calc(12px * var(--rk, 1)); font-weight: 500;
 }
 html .toast[data-style='edge'] .t-ic { width: 34px; height: 34px; border-radius: calc(8px * var(--rk, 1)); background: color-mix(in srgb, var(--t-tone) 22%, transparent); }
@@ -422,7 +424,7 @@ html .toast.show.out[data-style='edge'] { animation: t-edge-out 0.22s cubic-bezi
 @keyframes t-edge-out { to { translate: 100% 0; } }
 
 @media (max-width: 899px) {
-  html .toast[data-style='strip'] { bottom: calc(var(--bar) + 68px + var(--safe-b)); }
+  html .toast[data-style='strip'] { bottom: calc(var(--bar) + 76px + var(--safe-b)); }
   html .toast[data-style='note'] { left: 0; right: 0; margin-inline: auto; top: calc(12px + var(--safe-t)); }
 }
 /* with the big player open every message sits at the top (style.css); the tab and the strip follow */
@@ -432,16 +434,24 @@ body:has(.fs.open) .toast[data-style='edge'] { top: calc(64px + var(--safe-t)); 
 /* Settings: each preset as a small screen that keeps playing its message (a 3.6 s loop, stopped with reduced motion) */
 .sr-ctl > .toast-grid { flex: 1 1 100%; width: 100%; }
 .toast-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html .toast-grid { margin: 6px 0 4px; }
+@media (max-width: 560px) { html .toast-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Settings closed: the previews stand still (the page stays in the DOM) */
+.settings:not(.open) .tp .tp-msg, .settings:not(.open) .tp .tp-msg::before { animation-play-state: paused; }
+/* Green always shows its own plain message, so there is nothing to pick */
+[data-theme='green'] .set-row:has(> .sr-ctl > .toast-grid) { display: none; }
+/* Pixel: Note and Edge carry their own coloured side, the theme's stripe would double it */
+[data-theme='mc'] .toast:is([data-style='note'], [data-style='edge']) { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
 .tp { --tpi: var(--text); isolation: isolate; }
 .tp .tp-nav { position: absolute; left: 6%; right: 6%; bottom: 7%; height: 12%; border-radius: calc(4px * var(--rk, 1)); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .tp .tp-msg { position: absolute; display: flex; align-items: center; gap: 4px; padding: 0 6px; height: 14%; background: var(--tpi); border-radius: calc(5px * var(--rk, 1)); box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.5); animation: 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite both; }
 .tp .tp-msg s { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
-.tp .tp-msg u { width: 30px; max-width: 100%; height: 3px; border-radius: 2px; background: var(--bg); opacity: 0.7; }
+.tp .tp-msg u { width: 30px; max-width: 100%; height: 3px; border-radius: calc(2px * var(--rk, 1)); background: var(--bg); opacity: 0.7; }
 .tp[data-tp='pop'] .tp-msg { left: 50%; bottom: 25%; margin-left: -30px; width: 60px; animation-name: tp-pop; }
 .tp[data-tp='strip'] .tp-msg { left: 10%; right: 10%; bottom: 20%; height: 13%; border-radius: calc(4px * var(--rk, 1)) calc(4px * var(--rk, 1)) calc(1px * var(--rk, 1)) calc(1px * var(--rk, 1)); transform-origin: 50% 100%; animation-name: tp-strip; }
 .tp[data-tp='strip'] .tp-msg::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 1.5px; background: var(--accent); transform-origin: left; animation: tp-strip-bar 3.6s linear infinite; }
 .tp[data-tp='note'] .tp-msg { right: 7%; top: 9%; height: 26%; width: 50%; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; padding-left: 8px; overflow: hidden; animation-name: tp-note; }
-.tp[data-tp='note'] .tp-msg s { width: 16px; height: 2px; border-radius: 1px; }
+.tp[data-tp='note'] .tp-msg s { width: 16px; height: 2px; border-radius: calc(1px * var(--rk, 1)); }
 .tp[data-tp='note'] .tp-msg::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
 .tp[data-tp='edge'] .tp-msg { right: 0; bottom: 25%; height: 18%; width: 46%; padding-left: 3px; border-radius: calc(5px * var(--rk, 1)) 0 0 calc(5px * var(--rk, 1)); animation-name: tp-edge; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
 .tp[data-tp='strip'] .tp-msg, .tp[data-tp='strip'] .tp-msg::before { animation-delay: -0.9s; }
