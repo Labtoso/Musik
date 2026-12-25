@@ -238,18 +238,18 @@ p.subp { margin: 8px 0 0; color: var(--muted); font-size: 16px; max-width: 520px
 .cmp tfoot .rec { border-radius: 0 0 12px 12px; }
 .cmp .tag { display: block; margin-bottom: 10px; font: italic 400 17px/1 var(--serif); letter-spacing: 0; color: var(--accent); }
 .cmp .yes { color: #fff; }
-.cmp .no { color: var(--dim); }
+.cmp .no { color: var(--muted); }
 .cmp .sys { font: 13px/1.7 var(--mono); color: var(--muted); }
 .cmp .note { display: block; font-size: 14px; color: var(--muted); max-width: 230px; }
 .cmp .acts { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.cmp .qs { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 9px; background: var(--accent); color: var(--ink); font-size: 14.5px; font-weight: 600; transition: filter .2s; }
+.cmp .qs { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 9px; background: var(--accent); color: var(--ink); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: filter .2s; }
 .cmp .qs:hover { filter: brightness(1.1); }
 .cmp .man { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line2); }
 .cmp .man:hover { color: var(--paper); }
 .cmp .wd { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line2); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: background .2s, color .2s, border-color .2s; }
 .cmp .wd svg { width: 16px; height: 16px; flex: none; }
 .cmp .wd:hover { background: var(--paper); color: #0b0b0c; border-color: var(--paper); }
-@media (max-width: 640px) { .cmp { min-width: 760px; font-size: 15px; } .cmp tbody th, .cmp thead td, .cmp tfoot td:first-child { position: sticky; left: 0; z-index: 1; width: 140px; min-width: 140px; padding-left: 0; padding-right: 14px; background: var(--bg); font-size: 14px; } .cmp tfoot td:first-child .note { display: none; } }
+@media (max-width: 640px) { .cmp { min-width: 760px; font-size: 15px; } .cmp tbody th, .cmp thead td, .cmp tfoot td:first-child { position: sticky; left: 0; z-index: 1; width: 140px; min-width: 140px; padding-left: 0; padding-right: 14px; background: var(--bg); font-size: 14px; } }
 .dlh { margin: 0 0 18px; font: 500 clamp(24px, 2.4vw, 30px)/1.1 var(--serif); letter-spacing: -.015em; scroll-margin-top: 90px; }
 .dls { border-top: 1px solid var(--line2); }
 .dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 24px; align-items: center; padding: 28px 0; border-bottom: 1px solid var(--line2); }
@@ -613,7 +613,7 @@ footer .word .disc { width: 26px; height: 26px; background: var(--dim); }
     <div class="sh"><div class="lab rv"><span data-t="nav4"></span></div><h2 class="rv" data-h="b1h"></h2><p class="rv" data-t="b1p"></p></div>
     <div class="ways rv">
       <table class="cmp">
-        <thead><tr><td></td><th scope="col" class="rec"><span class="tag" data-t="wRec"></span><span data-t="wServer"></span></th><th scope="col" data-t="wLocal"></th><th scope="col" data-t="wApp"></th></tr></thead>
+        <thead><tr><td></td><th scope="col" class="rec"><span class="tag" data-t="wRec"></span> <span data-t="wServer"></span></th><th scope="col" data-t="wLocal"></th><th scope="col" data-t="wApp"></th></tr></thead>
         <tbody>
           <tr><th scope="row" data-t="wR1"></th><td class="rec" data-t="wS1"></td><td data-t="wL1"></td><td data-t="wA1"></td></tr>
           <tr><th scope="row" data-t="wR2"></th><td class="rec" data-t="wS2"></td><td data-t="wL2"></td><td data-t="wA2"></td></tr>
@@ -621,9 +621,9 @@ footer .word .disc { width: 26px; height: 26px; background: var(--dim); }
           <tr><th scope="row" data-t="wR4"></th><td class="rec yes" data-t="wS4"></td><td class="no" data-t="wL4"></td><td class="yes" data-t="wA4"></td></tr>
           <tr><th scope="row" data-t="wR5"></th><td class="rec" data-t="wS5"></td><td data-t="wL5"></td><td data-t="wA5"></td></tr>
           <tr><th scope="row" data-t="wR6"></th><td class="rec" data-t="wS6"></td><td data-t="wL6"></td><td data-t="wA6"></td></tr>
-          <tr><th scope="row" data-t="wR7"></th><td class="rec sys">Proxmox · Debian · ZimaOS · Docker · Windows · macOS</td><td class="sys">Android · Windows · Linux · macOS</td><td class="sys">Android · iPhone · Windows · Linux · macOS</td></tr>
+          <tr><th scope="row" data-t="wR7"></th><td class="rec sys">Proxmox · Debian · ZimaOS · Docker · Windows</td><td class="sys">Android · Windows · Linux · macOS</td><td class="sys">Android · iPhone · Windows · Linux · macOS</td></tr>
         </tbody>
-        <tfoot><tr><td><span class="note" data-t="wMove"></span></td><td class="rec"><span class="acts"><a class="qs" href="#server" data-t="wQuick"></a><a class="man" href="docs/#/install" data-t="wManual"></a></span></td><td><a class="wd" data-wd href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></td><td><a class="wd" data-wd href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></td></tr></tfoot>
+        <tfoot><tr><td><span class="note" data-t="wMove"></span></td><td class="rec"><span class="acts"><a class="qs" href="#server" data-t="wQuick"></a><a class="man" href="docs/#/install" data-t="wManual"></a></span></td><td><a class="wd" data-wd="local" href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></td><td><a class="wd" data-wd href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></td></tr></tfoot>
       </table>
     </div>
     <h3 class="dlh rv" id="dls" data-t="wPick"></h3>
@@ -744,7 +744,7 @@ const T = {
     wR3: 'Phone and desktop share likes, playlists, taste', wS3: 'Yes', wL3: 'No, one device', wA3: 'Yes',
     wR4: 'Control one device from another', wS4: 'Yes', wL4: 'No', wA4: 'Yes',
     wR5: 'Runs while the app is closed', wS5: 'Always, downloads and new episodes keep coming', wL5: 'Starts with the app, stops when you close it completely', wA5: 'Depends on that server',
-    wR6: 'Updates', wS6: 'Server updates itself', wL6: 'Come with the app', wA6: 'App updates itself',
+    wR6: 'Updates', wS6: 'Server updates itself', wL6: 'The server updates with the app', wA6: 'The server owner updates it',
     wR7: 'Works on', wMove: 'You can move from this device to a server later without losing anything.',
     wQuick: 'Quick setup', wManual: 'Manual install', wDl: 'Download', wPick: 'All downloads',
     android: 'Keeps playing in the background, with controls on the lock screen and in the notification.',
@@ -820,7 +820,7 @@ const T = {
     wR3: 'Handy und PC teilen Likes, Playlists, Geschmack', wS3: 'Ja', wL3: 'Nein, ein Gerät', wA3: 'Ja',
     wR4: 'Ein Gerät vom anderen steuern', wS4: 'Ja', wL4: 'Nein', wA4: 'Ja',
     wR5: 'Läuft, wenn die App zu ist', wS5: 'Immer, Downloads und neue Folgen kommen weiter', wL5: 'Startet mit der App, stoppt beim kompletten Schließen', wA5: 'Hängt von diesem Server ab',
-    wR6: 'Updates', wS6: 'Server aktualisiert sich selbst', wL6: 'Kommen mit der App', wA6: 'App aktualisiert sich selbst',
+    wR6: 'Updates', wS6: 'Server aktualisiert sich selbst', wL6: 'Der Server kommt mit jedem App-Update', wA6: 'Macht, wer den Server betreibt',
     wR7: 'Läuft auf', wMove: 'Du kannst später von diesem Gerät auf einen Server umziehen, ohne etwas zu verlieren.',
     wQuick: 'Quick setup', wManual: 'Manuell installieren', wDl: 'Herunterladen', wPick: 'Alle Downloads',
     android: 'Spielt im Hintergrund weiter, mit Steuerung im Sperrbildschirm und in der Benachrichtigung.',
@@ -1121,7 +1121,7 @@ function render() {
     main.href = 'https://github.com/Labtoso/Musik/releases/latest/download/' + files[os];
     $(`[data-os=${os}] .n`).insertAdjacentHTML('beforeend', `<span class="yours">${d.yours}</span>`);
   } else $('span', main).textContent = d.dlAll;
-  $$('[data-wd]').forEach((a) => { $('span', a).textContent = os ? d.dlFor.replace('{os}', names[os]) : d.wDl; a.href = os ? 'https://github.com/Labtoso/Musik/releases/latest/download/' + files[os] : '#dls'; });
+  $$('[data-wd]').forEach((a) => { const ok = os && !(os === 'ios' && a.dataset.wd === 'local'); $('span', a).textContent = d.wDl; a.href = ok ? 'https://github.com/Labtoso/Musik/releases/latest/download/' + files[os] : '#dls'; });
   const m = [`<span>${d.metaOs}</span>`, `<span>${d.metaFree}</span>`];
   if (release) m.unshift(`<a href="https://github.com/Labtoso/Musik/releases/tag/${encodeURIComponent(release.tag_name)}" target="_blank" rel="noopener">${d.metaVer} <b>${escHtml(String(release.tag_name).replace(/^v/, ''))}</b></a>`);
   $('#meta').innerHTML = m.join('');
