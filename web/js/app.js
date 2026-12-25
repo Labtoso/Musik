@@ -225,7 +225,10 @@ document.addEventListener('click', (e) => {
   savePrefs();
   applyPrefs();
   applyDyn(player?.current, true);
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
 });
 // eye button next to a hidden field (client id, keys): show or hide what is typed
 document.addEventListener('click', (e) => {
@@ -1137,14 +1140,27 @@ function songCount(n) {
   return n === 1 ? t('song') : t('songs', { n });
 }
 
-// ---------- in-app messages: three presets, each with its own entrance and exit (settings → General) ----------
-const TOAST_STYLES = ['pop', 'slide', 'island'];
+// ---------- in-app messages: four presets, each with its own place, shape, entrance and exit (settings → General) ----------
+const TOAST_STYLES = ['pop', 'strip', 'note', 'edge'];
+// the two presets before 2.4.6 carry on as their closest new one
+const TOAST_OLD = { slide: 'edge', island: 'note' };
+const toastPref = () => {
+  const v = TOAST_OLD[prefs.toastStyle] || prefs.toastStyle;
+  return TOAST_STYLES.includes(v) ? v : 'pop';
+};
 // Green stays plain (a short fade and rise, like the big streaming app); Liquid Glass turns Pop into a calm glass rise
 const toastStyle = () => {
   const theme = curTheme();
-  const st = TOAST_STYLES.includes(prefs.toastStyle) ? prefs.toastStyle : 'pop';
+  const st = toastPref();
   return theme === 'green' ? 'plain' : theme === 'glass' && st === 'pop' ? 'glass' : st;
 };
+/** Settings: every preset as a small screen that keeps playing its message, so they can be compared before one is picked. */
+function toastPicker() {
+  const cur = toastPref();
+  const tile = (v) =>
+    `<button type="button" class="wall-t tp-t ${cur === v ? 'on' : ''}" data-prefseg="toastStyle" data-v="${v}" aria-pressed="${cur === v}"><i class="tp" data-tp="${v}" aria-hidden="true"><b class="tp-nav"></b><em class="tp-msg"><s></s><u></u></em></i><span>${esc(t('toast_' + v))}</span></button>`;
+  return `<div class="wall-grid toast-grid" role="group" aria-label="${esc(t('toastStyle'))}">${TOAST_STYLES.map(tile).join('')}</div>`;
+}
 const TOAST_ICON = { ok: 'check', err: 'alert', info: 'info', pod: 'mic' };
 let toastTimer, toastOutTimer, lastErrText = '';
 /** The toast on screen leaves as a copy that fades out right where it is, while the new message comes in: no jump, no pop. */
@@ -1189,7 +1205,7 @@ function toast(msg, kind, tag) {
     el.dataset.kind = TOAST_ICON[kind] ? kind : 'ok';
     el.dataset.style = toastStyle();
     el.style.setProperty('--toast-ms', ms + 'ms');
-    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-msg">${esc(msg)}</span><i class="t-bar"></i>`;
+    el.innerHTML = `<span class="t-ic">${icon(TOAST_ICON[el.dataset.kind])}</span><span class="t-txt"><span class="t-head">${esc(t('toastK_' + el.dataset.kind))}</span><span class="t-msg">${esc(msg)}</span></span><i class="t-bar"></i>`;
     el.classList.remove('show', 'out');
     void el.offsetWidth; // restart the entrance when a second message follows right away
     el.classList.add('show');
@@ -8009,7 +8025,8 @@ function setUnmark(box) {
   box.normalize();
 }
 // a settings row that is not shown whatever the search: another theme's block, or one of Streyn's extras in plain Green
-const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')));
+// Green always shows its own plain message, so the message styles have nothing to pick there
+const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')) || (curTheme() === 'green' && r.querySelector('.toast-grid')));
 /** Search: every word has to appear in the row, its hint, its keywords or its category title. */
 function filterSettings(q) {
   q = q.trim();
@@ -9617,7 +9634,10 @@ document.addEventListener('click', (e) => {
   const k = b.dataset.prefseg;
   prefs[k] = b.dataset.v;
   savePrefs();
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  b.parentElement.querySelectorAll('button').forEach((x) => {
+    x.classList.toggle('on', x === b);
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', String(x === b));
+  });
   prefChanged(k);
 });
 function wallPicker() {
@@ -9785,7 +9805,7 @@ async function renderSettings() {
       setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
-      setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
+      setRow(t('toastStyle'), toastPicker(), { hint: t('toastStyleHint'), wide: true, cls: 'gx', keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast leiste strip notiz note kante edge vorschau preview' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     setCard('discord', 'radio', 'Discord',
       setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
