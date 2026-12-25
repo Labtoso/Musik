@@ -6185,6 +6185,26 @@ function go(hash) {
   else location.hash = hash;
 }
 const TABS = ['home', 'search', 'library'];
+// which way a new page comes in: deeper or the next tab from the right ('next'), back or the tab before from the left ('prev').
+// The trail holds the pages since the last tab, so going back to one of them reads as back, however it was reached
+let navTrail = [];
+function navDir(path, route) {
+  const at = navTrail.lastIndexOf(path);
+  if (TABS.includes(route)) {
+    const was = navTrail[0] ? TABS.indexOf(navTrail[0].split('/')[0]) : -1;
+    const deep = navTrail.length > 1;
+    navTrail = [path];
+    if (was < 0) return 'fade';
+    if (TABS.indexOf(route) === was) return deep ? 'prev' : 'fade';
+    return TABS.indexOf(route) >= was ? 'next' : 'prev';
+  }
+  if (at >= 0) {
+    navTrail.length = at + 1;
+    return 'prev';
+  }
+  navTrail.push(path);
+  return 'next';
+}
 let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
@@ -6215,6 +6235,18 @@ async function render() {
     srDone('searching');
   }
   const fresh = state.route !== state.prevRoute;
+  // another page (not the same one drawn again, nor only a changed search query) moves in from its side (style.css)
+  const moved = pathPart !== state.prevPath;
+  if (moved) {
+    if (state.prevPath === undefined) {
+      navTrail = [pathPart];
+      main.dataset.dir = 'fade';
+    } else main.dataset.dir = navDir(pathPart, state.route);
+    main.style.removeProperty('--pg-skip');
+  }
+  // the page on screen must not run the move again: it starts with the skeleton, or else with the new page itself
+  main.classList.toggle('pg-in', moved && fresh);
+  state.prevPath = pathPart;
   if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   const placeholderAt = performance.now();
   state.prevRoute = state.route;
@@ -6239,9 +6271,13 @@ async function render() {
     spiceMod?.unmountApp();
     main.innerHTML = html;
     if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
-    // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
-    // loader that was on screen (from it to an empty page and back would flash)
-    main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
+    // the page takes over the move where the skeleton or loader before it is: a page that came quickly runs it from the
+    // start, one that came later goes on from that point, one that came after the move was over just stands there
+    if (moved && fresh) {
+      const late = performance.now() - placeholderAt;
+      if (late >= 280) main.classList.remove('pg-in');
+      else if (late >= 60) main.style.setProperty('--pg-skip', `${-Math.round(late)}ms`);
+    } else main.classList.toggle('pg-in', moved);
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
     warmSoon(200);
@@ -8632,6 +8668,7 @@ function openSetSub(id) {
   if (!box || !sub) return;
   box.innerHTML = `<div class="set-top"><div class="set-head"><button class="icon-btn" data-setsubback title="${t('back')}">${icon('back')}</button><h2>${esc(sub.title)}</h2></div><p class="muted small set-sub-hint">${sub.hint}</p></div><div class="set-sub-body"><div class="set-cards">${sub.body}</div></div>`;
   box.hidden = false;
+  $('#settings').classList.remove('sub-back');
   $('#settings').classList.add('sub');
   sub.after?.(box);
   box.querySelector('[data-setsubback]')?.focus();
@@ -8641,7 +8678,12 @@ function closeSetSub() {
   if (!box || box.hidden) return false;
   box.hidden = true;
   box.innerHTML = '';
-  $('#settings').classList.remove('sub');
+  const set = $('#settings');
+  set.classList.remove('sub');
+  // back to the list: it comes in from the left, the way the sub page went out (style.css)
+  set.classList.remove('sub-back');
+  void set.offsetWidth;
+  set.classList.add('sub-back');
   $('[data-setsub]')?.focus();
   return true;
 }

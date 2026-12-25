@@ -2748,3 +2748,43 @@ html.nogpu .wz2 :is(.wiz-nav, .wz-top) { -webkit-backdrop-filter: none !importan
 .wz-where-now > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wz-way .wz-opt-h { align-self: stretch; }
 .wz-where-now > .btn { flex-shrink: 0; }
+
+/* ---------------------------------------------------------------- motion: pages move the way you go
+   Rules, so every move means one thing:
+   - deeper (album, artist, playlist …) or the next tab: the page comes 24px from the right (16px on a big screen)
+   - back, or the tab before: from the left
+   - first page after start, or a tab tapped again: only fades
+   - sections follow 30ms apart, rows and cards of a list fade in one after another (only the first 8, the rest with the 8th)
+   - drawn again in place (new search, refresh): no move
+   Green keeps the original's behaviour and gets none of this; Pixel steps instead of gliding; reduced motion: nothing moves.
+   :where() keeps it at no weight, so a row's own animation (removed from a playlist …) still wins. */
+:root { --pg-dx: 24px; --pg-dur: 0.28s; --pg-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (min-width: 900px) { :root { --pg-dx: 16px; } }
+:root[data-theme='mc'] { --pg-ease: steps(4, end); --pg-dur: 0.24s; }
+#view[data-dir='next'] { --pg-x: var(--pg-dx); }
+#view[data-dir='prev'] { --pg-x: calc(var(--pg-dx) * -1); }
+:where(:root:not([data-theme='green']) #view.pg-in) > :where(*) {
+  animation: pg-in var(--pg-dur) var(--pg-ease) backwards;
+  animation-delay: calc(var(--pg-d, 0ms) + var(--pg-skip, 0ms));
+}
+:where(:root:not([data-theme='green']) #view.pg-in) > :where(:nth-child(2)) { --pg-d: 30ms; }
+:where(:root:not([data-theme='green']) #view.pg-in) > :where(:nth-child(3)) { --pg-d: 60ms; }
+:where(:root:not([data-theme='green']) #view.pg-in) > :where(:nth-child(n + 4)) { --pg-d: 90ms; }
+:where(:root:not([data-theme='green']) #view.pg-in) :where([data-list], [data-cards]) > :where(.row, .card) {
+  animation: pg-fade calc(var(--pg-dur) - 0.04s) var(--pg-ease) backwards;
+  animation-delay: calc(var(--pg-i, 8) * 20ms + 40ms + var(--pg-skip, 0ms));
+}
+:where([data-list], [data-cards]) > :where(:nth-child(1)) { --pg-i: 1; }
+:where([data-list], [data-cards]) > :where(:nth-child(2)) { --pg-i: 2; }
+:where([data-list], [data-cards]) > :where(:nth-child(3)) { --pg-i: 3; }
+:where([data-list], [data-cards]) > :where(:nth-child(4)) { --pg-i: 4; }
+:where([data-list], [data-cards]) > :where(:nth-child(5)) { --pg-i: 5; }
+:where([data-list], [data-cards]) > :where(:nth-child(6)) { --pg-i: 6; }
+:where([data-list], [data-cards]) > :where(:nth-child(7)) { --pg-i: 7; }
+@keyframes pg-in { from { opacity: 0; translate: var(--pg-x, 0) 0; } }
+@keyframes pg-fade { from { opacity: 0; } }
+/* settings: the list comes back from the left, the way a sub page leaves */
+:where(:root:not([data-theme='green']) .settings.sub-back) > :where(.set-top, #settings-body) { animation: pg-in var(--pg-dur) var(--pg-ease) backwards; --pg-x: calc(var(--pg-dx) * -1); }
+@media (prefers-reduced-motion: reduce) {
+  #view.pg-in > *, #view.pg-in :is([data-list], [data-cards]) > :is(.row, .card):not(.gone), .settings.sub-back > * { animation: none !important; }
+}
