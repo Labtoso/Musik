@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds Streyn Craft, the pixel fonts of the Minecraft theme.
+"""Builds Streyn Craft, the pixel fonts of the Pixel theme.
 
 Source: Monocraft 4.2 by Idrees Hassan (SIL Open Font License 1.1, src/Monocraft.LICENSE), a font drawn after the
 block game's own lettering. Monocraft is monospaced; the game's lettering is not. This script reads Monocraft's pixel
