@@ -3175,7 +3175,7 @@ async fn store_status(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64
 }
 
 async fn store_start(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>) -> R {
-    let base = st.library.upload_dir.clone().or_else(|| st.library.roots().into_iter().next()).ok_or(ApiError::new(400, "no_upload_dir"))?;
+    let dir = st.library.store_dir().ok_or(ApiError::new(400, "no_upload_dir"))?;
     let items: Vec<(i64, String, String, String, f64, String)> = {
         let db = st.db.lock().unwrap();
         own_import(&db, u.id, id)?;
@@ -3201,7 +3201,6 @@ async fn store_start(State(st): State<St>, Auth(u, _): Auth, Path(id): Path<i64>
     }
     let uid = u.id;
     std::thread::spawn(move || {
-        let dir = base.join("Streyn");
         let mut failed = 0;
         for (i, (pos, title, artist, album, dur, cover)) in items.into_iter().enumerate() {
             crate::ytdl::yield_to_play();
