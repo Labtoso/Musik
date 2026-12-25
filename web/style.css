@@ -421,6 +421,8 @@ body.auth #app { height: 100%; }
 .fs-meta .sub { color: var(--muted); }
 .fs .timeline { flex-direction: column; gap: 2px; max-width: none; }
 .fs .timeline input { width: 100%; }
+/* the line sits a little closer to the title; the margin below keeps the buttons where they are */
+.fs .timeline { margin-top: -10px; margin-bottom: 10px; }
 .times { display: flex; justify-content: space-between; width: 100%; }
 .fs-buttons { display: flex; align-items: center; justify-content: space-between; }
 .fs-bottom { display: flex; justify-content: center; }
