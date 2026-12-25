@@ -883,6 +883,11 @@ applyVizTune();
 function applyLogos() {
   document.documentElement.classList.toggle('nologos', prefs.logos === false);
 }
+/** The Discord button next to the profile picture can be hidden in the settings. */
+function applyDiscordBtn() {
+  document.documentElement.classList.toggle('nodiscord', prefs.discordBtn === false);
+}
+applyDiscordBtn();
 applyLogos();
 let sameOrigin = null;
 // ---------- offline: the apps run a small server on the device that keeps copies of playlists ----------
@@ -1337,6 +1342,7 @@ function rowCtx(listEl, row, i) {
     playlistId: listEl.dataset.playlist ? Number(listEl.dataset.playlist) : null,
     importId: listEl.dataset.import ? Number(listEl.dataset.import) : null,
     likes: listEl.dataset.likes != null,
+    recent: RECENT_LISTS.has(listEl.dataset.list) || (state.route === 'recent' && !listEl.dataset.queue && !!listEl.closest('#view')),
     position: i,
     // a sorted playlist shows songs in another order than they are stored: the stored place
     plPos: tracks?.plPos?.[i],
@@ -1372,6 +1378,7 @@ function trackMenu(anchor, tr, ctx = {}) {
     },
     tr.album && tr.album_id && tr.ext?.source === 'spotify' && { label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
     ctx.queueIndex != null && { label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
+    ctx.recent && { label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
     !tr._off && { label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
     !tr.ext && !tr._off && Number.isInteger(Number(tr.id)) && conn.user?.admin && {
       label: t('deleteSong'),
@@ -2160,6 +2167,63 @@ function histTrack(x) {
   if (x.cover) extCovers.set(x.id, x.cover);
   return { id: x.id, title: x.title, artist: x.artist, album: x.album || '', duration: x.duration || 0, has_cover: !!x.cover, ext: x.ext, liked: false };
 }
+// ---------- taking a song out of "Recently played": platform songs leave the list on this device, own songs are hidden
+// account-wide until they are played again (the plays stay, so Wrapped and suggestions don't change) ----------
+const RECENT_LISTS = new Set(['recent', 'recentext', 'gnewrecent', 'grecent']);
+const recentHidden = () => (settings.recentHide && typeof settings.recentHide === 'object' && !Array.isArray(settings.recentHide) ? settings.recentHide : {});
+// own songs: hidden when the key is there; with a play time (full list), only plays from before the hiding stay away
+const recentShown = (tr, at = 0) => {
+  if (!tr || tr.ext) return true;
+  const h = recentHidden()['l:' + tr.id];
+  return h == null || (at > 0 && at > h);
+};
+async function hideRecent(tr, card) {
+  try {
+    if (tr.ext) {
+      const key = histKey();
+      localStorage.setItem(key, JSON.stringify(extHistory().filter((x) => x.id !== tr.id)));
+    } else {
+      // the newest 100 are kept (the settings blob has a size limit), older ones have long left the list anyway
+      const all = Object.entries({ ...recentHidden(), ['l:' + tr.id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100);
+      await saveSettings({ recentHide: Object.fromEntries(all) });
+    }
+  } catch (err) {
+    return toast(errorText(err));
+  }
+  dropHome();
+  if (card?.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    card.classList.add('rm-fade');
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  toast(t('clearedRecent'));
+  const gp = $('#gpanel');
+  if (gp?.querySelector('[data-list="grecent"]')) gRenderQueue(gp);
+  render();
+}
+// Delete or Backspace on the song under the mouse takes it out of "Recently played", like the menu entry
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || $('.menu, .modal-wrap')) return;
+  const el = [...document.querySelectorAll(':hover')].pop();
+  const card = el?.closest('[data-cards] > .card');
+  const row = !card && el?.closest('.tracks .row');
+  let tr = null;
+  if (card && RECENT_LISTS.has(card.parentElement.dataset.cards)) tr = state.lists?.[card.parentElement.dataset.cards]?.[Number(card.dataset.i)];
+  else if (row) {
+    const listEl = row.closest('.tracks');
+    if (RECENT_LISTS.has(listEl.dataset.list) || (state.route === 'recent' && !listEl.dataset.queue && listEl.closest('#view'))) tr = state.lists?.[listEl.dataset.list]?.[Number(row.dataset.i)];
+  }
+  if (!tr) return;
+  e.preventDefault();
+  hideRecent(tr, card || row);
+});
+/** An own song played again comes back into "Recently played". */
+function unhideRecent(tr) {
+  if (!tr || tr.ext || !recentHidden()['l:' + tr.id]) return;
+  const h = { ...recentHidden() };
+  delete h['l:' + tr.id];
+  saveSettings({ recentHide: h }).catch(() => {});
+}
 /** Songs played lately for the start page, without the ones left out of the taste profile (the full list at #/recent keeps them). */
 async function recentForHome() {
   const skip = await tasteSkip().catch(() => new Set());
@@ -2781,7 +2845,7 @@ async function buildHomeHtml(ctx) {
   html += ownMix
     ? `<section class="sec home-mix"><div class="sec-head m-only"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(h.mix, { reasons: true })}</section>`
     : mixPart;
-  const recentAll = [...h.recent, ...recentExt].slice(0, 14);
+  const recentAll = [...h.recent.filter((tr) => recentShown(tr)), ...recentExt].slice(0, 14);
   if (recentAll.length) html += section(t('recent'), trackCards(recentAll, 'recent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
   if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
   html += fyPart;
@@ -3620,12 +3684,14 @@ const LIB_TABS = ['overview', 'tracks', 'albums', 'artists', 'playlists', 'podca
 const plCard = (p) => `<a class="card" data-ref="playlist:${p.id}" href="#/playlist/${p.id}">${coverImg(artKey('playlist', p.id, p.art) || p.cover_id, 'lg')}<div class="c-title">${esc(p.name)}</div><div class="c-sub">${songCount(p.tracks)}</div></a>`;
 const keptCard = (im) => `<a class="card" data-ref="import:${im.id}" href="#/imported/${im.id}">${coverImg(artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), 'lg')}<div class="c-title">${esc(im.name)}</div><div class="c-sub">${songCount(im.total)}</div></a>`;
 const importCard = (im) => `<a class="card" data-ref="import:${im.id}" href="#/imported/${im.id}">${im.art ? coverImg(artKey('import', im.id, im.art), 'lg') : im.cover ? `<div class="cover lg"><img loading="lazy" alt="" src="${esc(im.cover)}"></div>` : coverImg(im.cover_id, 'lg')}<div class="c-title">${esc(im.name)}</div><div class="c-sub">${srcBadge(im.source)} ${t('importedOf', { local: im.matched, total: im.total })}</div></a>`;
+/** Songs downloaded from imported playlists stay out of "Recently added" when the setting says so. */
+const dlRecentQ = () => (settings.dlRecent === false ? '&stored=0' : '');
 const showAllLink = (tab, extra = '') => `<a class="link" href="#/library?tab=${tab}${extra}">${t('showAll')}</a>`;
 /** The first page of the library: everything at a glance, each kind in its own row with a link to the full list, like Spotify's start page. */
 async function libOverview() {
   const none = () => [];
   const [songs, albums, artists, fol, lists, imps, subs, cont, tops, , wrYears] = await Promise.all([
-    get('/api/tracks?limit=6&sort=added').catch(() => ({ items: [], total: 0 })),
+    get('/api/tracks?limit=6&sort=added' + dlRecentQ()).catch(() => ({ items: [], total: 0 })),
     get('/api/albums').catch(none),
     get('/api/artists').catch(none),
     loadFollows(true).catch(none),
@@ -3878,7 +3944,7 @@ document.addEventListener('click', (e) => {
 views.recent = async () => {
   const own = await get('/api/history?limit=500').catch(() => []);
   const seen = new Set();
-  const tracks = [...(Array.isArray(own) ? own : []).map((x) => ({ at: Number(x.ts) || 0, tr: x.track })), ...extHistory().map((x) => ({ at: Number(x.at) || 0, tr: histTrack(x) }))]
+  const tracks = [...(Array.isArray(own) ? own : []).filter((x) => recentShown(x.track, Number(x.ts) || 0)).map((x) => ({ at: Number(x.ts) || 0, tr: x.track })), ...extHistory().map((x) => ({ at: Number(x.at) || 0, tr: histTrack(x) }))]
     .sort((a, b) => b.at - a.at)
     .filter((x) => x.tr && x.tr.id != null && !seen.has(String(x.tr.id)) && seen.add(String(x.tr.id)))
     .slice(0, 300)
@@ -6074,6 +6140,7 @@ function bindPlayer() {
   podBindPlayer();
   // a song that only came back paused after a restart is not played yet: it counts once it starts
   player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && rememberPlay(player.current));
+  player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && unhideRecent(player.current));
   player.addEventListener('state', renderState);
   player.addEventListener('state', paintPlayButtons);
   player.addEventListener('change', paintPlayButtons);
@@ -7367,8 +7434,9 @@ function contextTarget(el) {
   };
   const tcard = el.closest('[data-cards] > .card');
   if (tcard) return () => {
-    const tr = state.lists?.[tcard.parentElement.dataset.cards]?.[Number(tcard.dataset.i)];
-    return tr ? (pt) => trackMenu(pt, tr, {}) : null;
+    const key = tcard.parentElement.dataset.cards;
+    const tr = state.lists?.[key]?.[Number(tcard.dataset.i)];
+    return tr ? (pt) => trackMenu(pt, tr, { recent: RECENT_LISTS.has(key), row: tcard }) : null;
   };
   if (el.closest('#mini, #fs-cover, .fs-meta') && player?.current) return () => (pt) => trackMenu(pt, player.current, {});
   const ref = el.closest('[data-ref]');
@@ -7569,9 +7637,11 @@ function setNavOn(id) {
     if (b.dataset.setjump === id) on = b;
   });
   if (on) {
+    // measured against the row itself (offsetLeft counts from the panel, which pushed the chip half out at the left edge)
     const nav = on.parentElement;
-    const x = on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2;
-    nav.scrollTo({ left: Math.max(0, x), behavior: setSmooth() });
+    const r = on.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    const x = nav.scrollLeft + (r.left - n.left) - (nav.clientWidth - r.width) / 2;
+    nav.scrollTo({ left: Math.min(Math.max(0, x), nav.scrollWidth - nav.clientWidth), behavior: setSmooth() });
   }
   if (id) setCatKeep(id);
 }
@@ -8845,7 +8915,7 @@ function glyphRows() {
   prefs.glyphSens = Number(o.sens ?? 1);
   prefs.glyphFlash = o.flash ?? true;
   if ((prefs.glyphOn ?? true) && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
-  return `<h4 class="set-sub">${icon('bolt')}${t('glyph')}</h4>` + (
+  return `<h4 class="set-subh">${icon('bolt')}${t('glyph')}</h4>` + (
     setRow(t('glyphOn'), psw('glyphOn', true), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
     `<div class="glyph-only" ${(prefs.glyphOn ?? true) ? '' : 'hidden'}>` +
     setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
@@ -8934,6 +9004,7 @@ function prefChanged(k) {
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
+  if (k === 'discordBtn') applyDiscordBtn();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'round') applyRound();
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
@@ -9101,8 +9172,9 @@ async function renderSettings() {
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
-    (discordReady() ? setCard('discord', 'radio', 'Discord',
-      setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' })) : '') +
+    setCard('discord', 'radio', 'Discord',
+      setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
+      (discordReady() ? setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' }) : '')) +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
@@ -9118,6 +9190,7 @@ async function renderSettings() {
     setCard('library', 'library', t('library'),
       setRow(t('libraryNow'), user.admin ? `<button class="btn" data-scan>${icon('refresh')}${t('scan')}</button>` : '', { hint: (lib ? t('stats', { tracks: lib.tracks, artists: lib.artists, albums: lib.albums }) : '') + '<span id="scaninfo"></span>', keys: 'scan einlesen' }) +
       setRow(t('upload'), `<button class="btn" data-upload>${icon('upload')}${t('upload')}</button>`, { hint: '<span id="upload-progress"></span>', keys: 'hochladen dateien files' }) +
+      setRow(t('dlRecent'), asw('dlRecent', true), { hint: t('dlRecentHint'), keys: 'herunterladen download playlist zuletzt hinzugefügt recently added bibliothek library server speichern store' }) +
       (user.admin && lib ? setRow(t('folders'), '', { hint: lib.dirs.map(esc).join(', '), keys: 'ordner folder' }) : '')),
     setCard('account', 'user', t('account'),
       setRow(esc(user.name || ''), `<button class="btn" data-logout>${t('logout')}</button>`, { hint: user.admin ? t('admin') : t('account'), keys: 'name abmelden logout' }) +
