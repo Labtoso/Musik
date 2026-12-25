@@ -84,6 +84,26 @@ const WALLS = [
   { id: 'streynpattern', de: 'Streyn Muster', en: 'Streyn pattern', css: `${logoUri('rgba(255,255,255,0.05)', false)} 0 0 / 74px 74px, radial-gradient(70% 60% at 20% 10%, color-mix(in srgb, var(--accent) 40%, transparent) 0%, transparent 70%), radial-gradient(70% 60% at 90% 100%, #ff5ca855 0%, transparent 70%), #0b0b10` },
   { id: 'streyncorner', de: 'Streyn Ecke', en: 'Streyn corner', css: `${logoUri('rgba(255,255,255,0.08)')} right -12vmin bottom -14vmin / 70vmin no-repeat, linear-gradient(135deg, color-mix(in srgb, var(--accent) 34%, #0a0a0f) 0%, #0a0a0f 65%)` }
 ];
+// animated backgrounds (Standard and Liquid Glass): the scenes live in live.js; `fb` is a still stand-in for the picker
+// and for devices without WebGL
+const LIVE = [
+  { id: 'drift', de: 'Treiben', en: 'Drift', fb: 'radial-gradient(60% 70% at 25% 35%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%), radial-gradient(55% 65% at 78% 65%, color-mix(in srgb, var(--accent) 30%, #7b5cff), transparent 70%), #08080c' },
+  { id: 'borealis', de: 'Nordlicht', en: 'Borealis', fb: 'radial-gradient(80% 35% at 45% 62%, #1fe39a55, transparent 70%), radial-gradient(70% 30% at 65% 48%, #7b52ff44, transparent 70%), linear-gradient(0deg, #02040a, #050b16)' },
+  { id: 'tide', de: 'Gezeiten', en: 'Tide', fb: 'linear-gradient(175deg, #02040a 0%, #04101f 45%, #0a2a45 70%, #0d4a55 100%)' },
+  { id: 'bloom', de: 'Blüte', en: 'Bloom', fb: 'radial-gradient(30% 40% at 50% 50%, #ff8aa055, transparent 70%), radial-gradient(45% 60% at 50% 50%, #a86bff33, transparent 72%), #0a060a' },
+  { id: 'silk', de: 'Seide', en: 'Silk', fb: 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, #050507), color-mix(in srgb, var(--accent) 36%, #050507) 50%, color-mix(in srgb, var(--accent) 10%, #050507))' },
+  { id: 'lagoon', de: 'Lagune', en: 'Lagoon', fb: 'radial-gradient(70% 60% at 50% 40%, #0f5a6044, transparent 70%), linear-gradient(0deg, #021012, #04181c)' },
+  { id: 'dusk', de: 'Dämmerung', en: 'Dusk', fb: 'radial-gradient(40% 35% at 50% 85%, #c0603399, transparent 70%), linear-gradient(0deg, #3a1610, #1d0812 45%, #07060f)' },
+  { id: 'orbit', de: 'Umlauf', en: 'Orbit', fb: 'radial-gradient(22% 30% at 30% 55%, color-mix(in srgb, var(--accent) 50%, transparent), transparent 70%), radial-gradient(18% 26% at 70% 42%, color-mix(in srgb, var(--accent) 30%, #ff5ca8), transparent 70%), #07070b' },
+  { id: 'prism', de: 'Prisma', en: 'Prism', fb: 'linear-gradient(120deg, #060608 20%, #ff5c7a22 35%, #ffd25c22 45%, #5cffb022 55%, #5c8dff22 65%, #060608 80%)' },
+  { id: 'nebula', de: 'Sternennebel', en: 'Nebula', fb: 'radial-gradient(55% 50% at 40% 45%, #5a249655, transparent 70%), radial-gradient(45% 45% at 68% 60%, #1a52aa44, transparent 70%), #030308' }
+];
+const LIVE_THEMES = ['default', 'glass'];
+/** The animated background shown now, or '' (only Standard and Liquid Glass have them). */
+const liveNow = () => (LIVE_THEMES.includes(curTheme()) && LIVE.some((x) => x.id === prefs.wallLive) ? prefs.wallLive : '');
+let liveMod = null;
+// scenes this device could not draw (no WebGL, a shader that does not compile, a lost context): their still stand-in instead
+const liveFail = new Set();
 function wallBg(id = prefs.wall) {
   if (id === 'custom') {
     let d = '';
@@ -96,7 +116,35 @@ function wallBg(id = prefs.wall) {
 }
 function applyWall() {
   const root = document.documentElement;
-  const bg = gPure() ? '' : wallBg();
+  const live = liveNow();
+  if (live && !liveFail.has(live)) {
+    root.classList.add('has-wall');
+    document.getElementById('wall')?.remove();
+    root.style.setProperty('--wall-op', String(prefs.wallOp ?? 0.7));
+    import('./live.js').then((m) => {
+      liveMod = m;
+      if (liveNow() !== live) return;
+      const fail = (id, lost) => {
+        liveFail.add(id);
+        // a lost GPU context is often only for a while (app sent to the background, GPU reset): try again on return
+        if (lost) {
+          const back = () => {
+            if (document.hidden) return;
+            document.removeEventListener('visibilitychange', back);
+            if (liveFail.delete(id)) applyWall();
+          };
+          document.addEventListener('visibilitychange', back);
+        }
+        applyWall();
+        wallRefresh();
+      };
+      if (m.start(live, { speed: prefs.liveSpeed ?? 1, onFail: fail })) return liveCover();
+      fail(live);
+    });
+    return;
+  }
+  liveMod?.stop();
+  const bg = gPure() ? '' : live ? LIVE.find((x) => x.id === live).fb : wallBg();
   root.classList.toggle('has-wall', !!bg);
   let el = document.getElementById('wall');
   if (!bg) return el?.remove();
@@ -107,7 +155,7 @@ function applyWall() {
     el.appendChild(document.createElement('i'));
     document.body.prepend(el);
   }
-  const key = prefs.wall + ':' + bg.length;
+  const key = (live || prefs.wall) + ':' + bg.length;
   if (el.dataset.k !== key) {
     el.dataset.k = key;
     el.firstChild.style.background = bg;
@@ -119,9 +167,10 @@ function applyPrefs() {
   setLang(prefs.lang);
   document.documentElement.dataset.accent = isHex(accentNow()) ? 'custom' : accentNow();
   document.documentElement.dataset.theme = curTheme();
+  // the marked row is a Green thing only
+  if (curTheme() !== 'green') document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
   document.documentElement.classList.toggle('gpure', gPure());
   document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
-  mcTextures();
   // Green is dark only
   const light = prefs.mode === 'light' && curTheme() !== 'green';
   document.documentElement.dataset.mode = light ? 'light' : 'dark';
@@ -131,36 +180,12 @@ function applyPrefs() {
   else delete document.documentElement.dataset.oled;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f5f5f7' : oled ? '#000000' : '#111214');
   customAccent();
+  applySpice();
   window.MusikAndroid?.setMode?.(light ? 'light' : 'dark');
   window.MusikAndroid?.setAccent?.(accentNow());
   if (document.getElementById('gpanel')) gSync();
   applyWall();
   applyRound();
-}
-/** Minecraft theme: small pixel textures drawn once in code (own noise, no game files), used by mc.css as tiles. */
-function mcTextures() {
-  const root = document.documentElement;
-  if (root.style.getPropertyValue('--mc-noise')) return;
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const tile = (pick) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 16;
-    const x = c.getContext('2d');
-    if (!x) return '';
-    for (let i = 0; i < 256; i++) {
-      x.fillStyle = pick(rnd(), i % 16, (i / 16) | 0);
-      x.fillRect(i % 16, (i / 16) | 0, 1, 1);
-    }
-    return `url(${c.toDataURL()})`;
-  };
-  const from = (list) => (r) => list[Math.floor(r * list.length)];
-  // grey noise, tinted by any colour with background-blend-mode: multiply
-  root.style.setProperty('--mc-noise', tile(from(['#ffffff', '#f2f2f2', '#e6e6e6', '#dadada', '#ececec', '#d2d2d2'])));
-  root.style.setProperty('--mc-dirt', tile(from(['#866043', '#79553a', '#593d29', '#966c4a', '#6c4a31', '#b9855c'])));
-  root.style.setProperty('--mc-slate', tile(from(['#4d4d50', '#3f3f43', '#36363a', '#58585c', '#454549', '#2f2f33'])));
-  // planks: rows of boards with a darker seam every fourth row
-  root.style.setProperty('--mc-plank', tile((r, _x, y) => (y % 4 === 3 ? '#6b5434' : ['#a2834f', '#9c7f4e', '#b8945f', '#8f7445'][Math.floor(r * 4)])));
 }
 /** Corner rounding of the Standard theme: 0 = sharp, 1 = normal, 2 = very round. CSS only reads it in Standard. */
 function applyRound() {
@@ -220,8 +245,8 @@ const curTheme = () => (themeList().includes(prefs.theme) ? prefs.theme : 'defau
 /** Green is plain Spotify: Streyn's extras (wallpaper, visualizers, room, Discord, source logos) stay away unless switched back on. Green only. */
 const gPure = () => curTheme() === 'green' && !prefs.greenExtras;
 // one accent for every theme, Green included; Green shows Spotify green while it is left on "From cover" (the default)
-const accentNow = () => (['green', 'mc'].includes(curTheme()) && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
-/** Themes whose corners follow the rounding slider (Minecraft: as pixel steps). */
+const accentNow = () => (curTheme() === 'green' && (!prefs.accent || prefs.accent === 'cover') ? 'green' : prefs.accent);
+/** Themes whose corners follow the rounding slider (Pixel: as pixel steps). */
 const roundTheme = () => ['default', 'mc'].includes(curTheme());
 const MC_FONTS = ['regular', 'bold', 'ten'];
 // the second accent only colours the marks of liked songs (heart, tick); left alone it is Spotify green like before
@@ -485,6 +510,7 @@ function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   document.querySelectorAll('.std-only').forEach((x) => (x.hidden = !roundTheme()));
   document.querySelectorAll('.mc-only').forEach((x) => (x.hidden = curTheme() !== 'mc'));
+  wallRefresh();
   chillSync();
   vizSync();
   miniVizSync();
@@ -576,7 +602,8 @@ const glassPanes = (() => {
   // [selector, key, frost blur]: bars stay almost clear so the bend at the rim is plainly visible, big sheets frost more for reading
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
-  const PANES = [['.bottomnav', 'nav', 5], ['.player', 'player', 5], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
+  // 2.1.1: frost measured against Apple's regular glass (HIG materials) side by side: bars 11px, sheets and menus deeper
+  const PANES = [['.bottomnav', 'nav', 11], ['.navsearch', 'nsearch', 11], ['.player', 'player', 11], ['.toast', 'toast', 11], ['.updbar', 'updbar', 11], ['.menu', 'menu', 12], ['.msheet', 'msheet', 16], ['.side', 'side', 11], ['.modal', 'modal', 14], ['.profile', 'profile', 14], ['.devsheet', 'devsheet', 14]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -585,31 +612,46 @@ const glassPanes = (() => {
     const w = el.offsetWidth, h = el.offsetHeight;
     if (!w || !h) return;
     const sig = `${w}x${h}`;
+    // the menu sheet changes height while it grows to full: its lens is drawn once it stands still, not on every frame
+    if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
+      clearTimeout(el._lensT);
+      // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
+      el.style.backdropFilter = `blur(${frost}px) saturate(1.15) brightness(1.03)`;
+      el._lensT = setTimeout(() => {
+        if (!el.isConnected) return;
+        el._lensNow = true;
+        try { fit(el, key, frost); } finally { el._lensNow = false; }
+      }, 340);
+      return;
+    }
     if (sizes.get(key) !== sig) {
       sizes.set(key, sig);
-      // a thick convex rim: the bezel grows with the pane, the bend is strongest right at the edge, colours split a little like real glass
-      const bezel = Math.max(14, Math.min(30, Math.min(w, h) * 0.34));
-      lensFilter('lg-' + key, w, h, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, bezel, bezel * 2.8, 0.07);
+      // a convex rim like Apple's: the bend sits in a narrow band at the edge and pulls what lies under it in by a few
+      // pixels, so the content stays recognisable (a stronger bend smeared covers across a whole capsule end)
+      const bezel = Math.max(10, Math.min(22, Math.min(w, h) * 0.28));
+      const rr = getComputedStyle(el).borderTopLeftRadius;
+      const rad = rr.endsWith('%') ? (parseFloat(rr) / 100) * Math.min(w, h) : parseFloat(rr) || 0;
+      lensFilter('lg-' + key, w, h, rad, bezel, bezel * 1.6, 0.035);
     }
     // frost first, then the lens: the rim bends the softened colours, so the bend stays sharp instead of being blurred away
-    el.style.backdropFilter = `blur(${frost}px) saturate(1.5) url(#lg-${key}) brightness(1.04)`;
+    el.style.backdropFilter = `blur(${frost}px) saturate(1.15) url(#lg-${key}) brightness(1.03)`;
     // a pane that just appeared materialises: its rim bends the light strongly at first and settles into clear glass
     if (!seen.has(el)) {
       seen.add(el);
-      if (['modal', 'devsheet', 'profile', 'toast'].includes(key)) lensSettle('lg-' + key, 3, 640);
+      if (['modal', 'devsheet', 'msheet', 'profile', 'toast'].includes(key)) lensSettle('lg-' + key, 3, 640);
     }
   };
   const scan = () => {
     ro ||= new ResizeObserver(scan);
     for (const [sel, key, frost] of PANES) {
-      const el = document.querySelector(sel === '.menu' ? '.menu:not(.lg-ghost)' : sel);
+      const el = document.querySelector(sel === '.menu' ? '.menu:not(.lg-ghost):not(.msheet)' : sel === '.msheet' ? '.menu.msheet:not(.lg-ghost)' : sel);
       if (!el) continue;
       ro.observe(el);
       fit(el, key, frost);
     }
   };
   new MutationObserver((list) => {
-    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
+    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'msheet-wrap', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
   }).observe(document.body, { childList: true, subtree: true });
   /** Switching to Liquid Glass: every bar materialises at once. */
   const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
@@ -619,7 +661,7 @@ const glassPanes = (() => {
 (() => {
   // Only the glass panes carry the angle: set on <html> it made the engine restyle every element of the page on every
   // mouse move (WebKitGTK on Linux dropped to a few frames per second). Whole degrees, and nothing when it did not change.
-  const RIMS = '.player, .bottomnav, .menu, .modal, .toast, .side, .navblob';
+  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, .navblob';
   let raf = 0, ang = 135, shown = '';
   const apply = () => {
     raf = 0;
@@ -645,7 +687,8 @@ const glassPanes = (() => {
 // ---------- tab bar with a glass blob that can be dragged from tab to tab ----------
 const navBlob = (() => {
   let watched = null, nav = null, blob = null, x = 0, v = 0, target = 0, w = 0, raf = 0, last = 0, drag = null, hover = -1;
-  const items = () => [...nav.querySelectorAll('a[data-nav]')];
+  // only the tabs the bar shows (Liquid Glass on the phone moves the search out into its own round button)
+  const items = () => [...nav.querySelectorAll('a[data-nav]')].filter((a) => a.offsetWidth);
   const slot = (i) => {
     const a = items()[i];
     return a ? a.offsetLeft + a.offsetWidth / 2 : 0;
@@ -695,12 +738,17 @@ const navBlob = (() => {
     }
     if (!blob || !nav.offsetWidth) return;
     const list = items();
+    if (!list.length) return;
     const nw = list[0].offsetWidth; // the marker fills its tab, so the gap to the bar is the same on every side
     if (nw !== w) {
       w = nw;
       blob.style.width = w + 'px';
       lens();
     }
+    // no tab of the bar open: the pill hides, and when a tab opens again it appears right there instead of sliding in
+    const none = !list.some((a) => a.classList.contains('on'));
+    if (none || nav.classList.contains('noblob')) animate = false;
+    nav.classList.toggle('noblob', none);
     target = slot(activeIndex());
     if (!animate || !x) {
       x = target; v = 0;
@@ -828,6 +876,11 @@ function snowSync() {
 /** The snow pauses while the chill room or the big player covers the screen. Called after either opens or closes. */
 function snowCover() {
   snowMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
+  liveCover();
+}
+/** The animated background rests while the chill room or the big player covers the screen. */
+function liveCover() {
+  liveMod?.cover?.(!!chill || !!$('#fs')?.classList.contains('open'));
 }
 snowSync();
 
@@ -881,6 +934,7 @@ const paintBars = (() => {
 })();
 
 let player = null;
+let spiceMod = null; // Spicetify (web/js/spice.js), loaded only in Green with the Spicetify switch on
 let viz = null;
 let miniViz = null;
 // visualizer tuning from the settings: sensitivity, lows / mids / highs, accent or rainbow colours
@@ -900,6 +954,11 @@ applyVizTune();
 function applyLogos() {
   document.documentElement.classList.toggle('nologos', prefs.logos === false);
 }
+/** The Discord button next to the profile picture can be hidden in the settings. */
+function applyDiscordBtn() {
+  document.documentElement.classList.toggle('nodiscord', prefs.discordBtn === false);
+}
+applyDiscordBtn();
 applyLogos();
 let sameOrigin = null;
 // ---------- offline: the apps run a small server on the device that keeps copies of playlists ----------
@@ -1198,7 +1257,11 @@ function dialog({ title, text = '', fields = [], ok = t('save'), danger = false 
 
 // ---------- context menu ----------
 let menuClosed = { el: null, at: 0 };
-function menu(anchor, items) {
+// on a phone every menu is a sheet that slides up from the bottom, like in the original phone app
+const sheetMode = () => matchMedia('(max-width: 899px) and (pointer: coarse)').matches;
+/** opts.head = { cover: html, title, sub } shows what the menu is about above the list (phone sheet only). */
+function menu(anchor, items, opts = {}) {
+  if (sheetMode()) return sheetMenu(items, opts);
   // a second press on the button of an open menu just closes it
   const el = anchor instanceof Element ? anchor : null;
   if (el && menuClosed.el === el && Date.now() - menuClosed.at < 500) return (menuClosed = { el: null, at: 0 });
@@ -1209,7 +1272,7 @@ function menu(anchor, items) {
   // no separator at the start, the end or twice in a row
   items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
   m.innerHTML = items
-    .map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`))
+    .map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.svg || (it.icon ? icon(it.icon) : '')}<span>${esc(it.label)}</span></button>`))
     .join('');
   document.body.appendChild(m);
   const list = items.filter(Boolean);
@@ -1239,8 +1302,111 @@ function menu(anchor, items) {
   }
   m._outside = outside;
 }
+/** The phone menu: grip, a head with cover, title and artist, then big rows; pulled down or tapped beside, it goes away. */
+let sheetAt = 0;
+function sheetMenu(items, opts) {
+  // a long press sends its own timer and the system's context menu event: the second one finds the fresh sheet and stays out
+  if ($('.menu.msheet:not(.lg-ghost)') && performance.now() - sheetAt < 700) return;
+  sheetAt = performance.now();
+  closeMenu();
+  // the sheet has no separators, rows follow each other like in the original
+  const list = items.filter((it) => it && it !== '-');
+  const h = opts.head;
+  const wrap = document.createElement('div');
+  wrap.className = 'msheet-wrap';
+  const head = h
+    ? `<div class="msh-head${h.cover ? '' : ' plain'}">${h.cover || ''}<div class="msh-text"><div class="msh-title">${esc(h.title || '')}</div>${h.sub ? `<div class="msh-sub">${esc(h.sub)}</div>` : ''}</div></div>`
+    : '';
+  wrap.innerHTML = `<div class="menu msheet" role="menu"${h?.title ? ` aria-label="${esc(h.title)}"` : ''}><i class="msh-grip"></i>${head}<div class="msh-list">${list
+    .map((it, i) => `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : '<i class="ic"></i>'}<span>${esc(it.label)}</span></button>`)
+    .join('')}</div></div>`;
+  document.body.appendChild(wrap);
+  const m = wrap.firstElementChild;
+  const box = m.querySelector('.msh-list');
+  // the cover copied for the head has no inline fallback: a picture that fails becomes the note placeholder
+  const img = m.querySelector('.msh-head img');
+  const noPic = () => img.parentNode && (img.parentNode.classList.add('ph'), (img.parentNode.innerHTML = icon('note')));
+  if (img) img.complete && !img.naturalWidth ? noPic() : img.addEventListener('error', noPic, { once: true });
+  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let closing = false;
+  m._close = () => {
+    if (closing) return;
+    closing = true;
+    clearTimeout(m._lensT);
+    m.classList.add('lg-ghost');
+    wrap.classList.add('closing');
+    if (reduce()) return wrap.remove();
+    // from where the finger left it (or from its place) down out of the screen
+    m.style.transition = 'transform 0.22s cubic-bezier(0.4, 0, 1, 1)';
+    m.style.transform = 'translateY(100%)';
+    setTimeout(() => wrap.remove(), 230);
+  };
+  let moved = false;
+  wrap.addEventListener('click', (e) => {
+    if (closing) return;
+    if (e.target === wrap) return closeMenu();
+    const b = e.target.closest('button[data-i]');
+    if (!b || moved) return;
+    closeMenu();
+    Promise.resolve().then(() => list[Number(b.dataset.i)]?.run?.()).catch((err) => toast(errorText(err)));
+  });
+  // dragging: up makes a long sheet tall, down follows the finger and lets it go past a quarter of its height or with a flick
+  let d = null;
+  m.addEventListener('touchstart', (e) => {
+    if (closing || e.touches.length > 1) return;
+    const y = e.touches[0].clientY;
+    d = { y0: y, y, t: performance.now(), v: 0, dy: 0, on: false, fromList: box.contains(e.target) };
+    moved = false;
+  }, { passive: true });
+  m.addEventListener('touchmove', (e) => {
+    if (!d) return;
+    const y = e.touches[0].clientY;
+    const now = performance.now();
+    d.v = (y - d.y) / Math.max(1, now - d.t);
+    d.y = y;
+    d.t = now;
+    const dy = y - d.y0;
+    if (Math.abs(dy) > 8) moved = true;
+    const tall = m.classList.contains('full') || box.scrollHeight <= box.clientHeight + 1;
+    if (!d.on) {
+      // decided on the first move: a list that can still scroll up, or a tall list scrolled by an upward finger, keeps the finger
+      if (d.fromList && (box.scrollTop > 0 || (dy < 0 && tall))) return void (d = null);
+      if (dy < 0 && !tall) {
+        if (e.cancelable) e.preventDefault();
+        if (dy < -8) {
+          m.classList.add('full');
+          d = null;
+        }
+        return;
+      }
+      if (dy <= 0) return;
+      // the sheet takes the finger before the page can start its own stretch; a touch in the list only once it is clearly a pull down
+      if (!d.fromList && e.cancelable) e.preventDefault();
+      if (dy < 8) return;
+      d.on = true;
+      m.style.transition = 'none';
+    }
+    if (e.cancelable) e.preventDefault();
+    d.dy = Math.max(0, dy);
+    m.style.transform = `translateY(${d.dy}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (!d) return;
+    const x = d;
+    d = null;
+    if (!x.on) return;
+    // a finger that stood still before letting go throws nothing
+    const v = performance.now() - x.t > 80 ? 0 : x.v;
+    if (x.dy > m.offsetHeight * 0.25 || v > 0.6) return closeMenu();
+    m.style.transition = reduce() ? 'none' : 'transform 0.28s cubic-bezier(0.2, 0.9, 0.25, 1)';
+    m.style.transform = '';
+  };
+  m.addEventListener('touchend', end);
+  m.addEventListener('touchcancel', end);
+}
 function closeMenu() {
-  const m = $('.menu:not(.lg-ghost)');
+  $('.menu.msheet:not(.lg-ghost)')?._close();
+  const m = $('.menu:not(.lg-ghost):not(.msheet)');
   if (m) {
     removeEventListener('mousedown', m._outside);
     // Liquid Glass: the menu melts back into its button, the rest of the app already sees it closed
@@ -1354,6 +1520,7 @@ function rowCtx(listEl, row, i) {
     playlistId: listEl.dataset.playlist ? Number(listEl.dataset.playlist) : null,
     importId: listEl.dataset.import ? Number(listEl.dataset.import) : null,
     likes: listEl.dataset.likes != null,
+    recent: RECENT_LISTS.has(listEl.dataset.list) || (state.route === 'recent' && !listEl.dataset.queue && !!listEl.closest('#view')),
     position: i,
     // a sorted playlist shows songs in another order than they are stored: the stored place
     plPos: tracks?.plPos?.[i],
@@ -1362,35 +1529,45 @@ function rowCtx(listEl, row, i) {
   };
 }
 
+/** The head of a song's phone sheet: cover, title, artists. */
+const trackHead = (tr) => ({ cover: coverImg(tr.id, 'msh-cover'), title: tr.title || '', sub: artistName(tr) });
+// order of a song's phone sheet, taken from the original phone app (share first, then playlist, taste, queue, radio, album, artist)
+const SHEET_ORDER = ['share', 'addpl', 'rmpl', 'taste', 'queue', 'next', 'like', 'radio', 'album', 'artist', 'open', 'rmqueue', 'rmrecent', 'delete'];
 function trackMenu(anchor, tr, ctx = {}) {
   const rm = removeItem(tr, ctx);
+  if (rm) rm.k = 'rmpl';
+  const head = { head: trackHead(tr) };
   // a song the app cannot play (imported, not found anywhere): only taking it out of the playlist makes sense
-  if (tr._off) return rm ? menu(anchor, [rm]) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
-  const items = [
-    { label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
-    !tr._off && { label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
-    { label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
+  if (tr._off) return rm ? menu(anchor, [rm], head) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
+  let items = [
+    { k: 'next', label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
+    !tr._off && { k: 'like', label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
+    { k: 'queue', label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
     {
+      k: 'addpl',
       label: t('addPlaylist'),
       icon: 'plus',
-      run: async () => menu(anchor, await pickPlaylist([tr]))
+      run: async () => menu(anchor, await pickPlaylist([tr]), { head: { title: t('addPlaylist') } })
     },
     // like Spotify: right under "Add to playlist"
     rm,
-    !tr.ext && { label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
-    { label: t('share'), icon: 'share', run: () => shareTrack(tr) },
-    tr.ext?.url && { label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
+    !tr.ext && { k: 'radio', label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
+    { k: 'share', label: t('share'), icon: 'share', run: () => shareTrack(tr) },
+    tr.ext?.url && { k: 'open', label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
     '-',
-    ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
+    ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ k: 'artist', label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
     tr.album && !tr.ext && {
+      k: 'album',
       label: t('goAlbum'),
       icon: 'album',
       run: () => go(`#/album?album=${encodeURIComponent(tr.album)}&artist=${encodeURIComponent(tr.album_artist || tr.artist)}`)
     },
-    tr.album && tr.album_id && tr.ext?.source === 'spotify' && { label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
-    ctx.queueIndex != null && { label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
-    !tr._off && { label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
+    tr.album && tr.album_id && tr.ext?.source === 'spotify' && { k: 'album', label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
+    ctx.queueIndex != null && { k: 'rmqueue', label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
+    ctx.recent && { k: 'rmrecent', label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
+    !tr._off && { k: 'taste', label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
     !tr.ext && !tr._off && Number.isInteger(Number(tr.id)) && conn.user?.admin && {
+      k: 'delete',
       label: t('deleteSong'),
       icon: 'trash',
       danger: true,
@@ -1407,7 +1584,11 @@ function trackMenu(anchor, tr, ctx = {}) {
       }
     }
   ];
-  menu(anchor, items);
+  if (sheetMode()) items = items.filter((it) => it && it !== '-' && !(gPure() && (it.k === 'next' || it.k === 'like'))).sort((a, b) => SHEET_ORDER.indexOf(a.k) - SHEET_ORDER.indexOf(b.k));
+  // Spicetify extensions add their own entries at the end, like in the original
+  const sx = spiceMod ? spiceMod.ctxMenuItems([spiceMod.uriOf(tr)], anchor, spiceCtxUri()) : [];
+  if (sx.length) items.push('-', ...sx);
+  menu(anchor, items, head);
 }
 
 // ---------- taste profile: songs left out of it (like Spotify's "exclude from your taste profile") ----------
@@ -1421,13 +1602,20 @@ async function setTasteExcluded(tr, on) {
   try {
     await saveSettings({ tasteExclude: list });
     toast(on ? t('tasteExcluded') : t('tasteIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
   document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+/** Left-out songs are gone from the start page, the library lists and the search tiles: their kept copies go, and a library or search page on screen is drawn again. */
+function tasteChanged() {
+  dropHome();
+  delete state.cache.albums;
+  delete state.cache.artists;
+  if (state.route === 'library' || (state.route === 'search' && !$('#q')?.value.trim())) render();
 }
 // whole playlists (own, shared, imported, liked songs): every song in them stops counting (settings: tastePlaylists)
 const tastePls = () => (Array.isArray(settings.tastePlaylists) ? settings.tastePlaylists.filter((x) => x && typeof x.ref === 'string') : []);
@@ -1441,7 +1629,7 @@ async function setTastePlExcluded(ref, name, on) {
   try {
     await saveSettings({ tastePlaylists: list });
     toast(on ? t('tastePlExcluded') : t('tastePlIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
@@ -1499,36 +1687,53 @@ document.addEventListener('click', (e) => {
   if (x) setTasteExcluded({ id: x.id, ext: x.id == null ? {} : null, title: x.title, artist: x.artist }, false);
 });
 // ---------- Discord: "Listening to Streyn" with the song and a button to the download page (desktop app) ----------
-let discordT = 0, discordLast = '';
+// Streyn's own app on Discord's developer portal; links.json on the website can set or change it without an app update
+const DISCORD_APP_ID = '';
+const discordIdOk = (v) => /^\d{17,20}$/.test(String(v || '').trim());
+let discordApp = DISCORD_APP_ID;
+let discordT = 0, discordLast = '', discordStart = 0;
+const discordClient = () => (discordIdOk(discordApp) ? discordApp : discordIdOk(prefs.discordId) ? String(prefs.discordId).trim() : '');
+/** true on the desktop app once Streyn's Discord app is known; settings and the setup tour only offer the switch then */
+function discordReady() {
+  return typeof window.musikDesktop?.discord === 'function' && !!discordClient();
+}
+window.streynDiscordReady = discordReady;
 function discordSync() {
   clearTimeout(discordT);
   discordT = setTimeout(() => {
     const D = window.musikDesktop;
-    if (!D?.discord) return;
-    const client = String(prefs.discordId || '').trim();
+    if (typeof D?.discord !== 'function') return;
+    const client = discordClient();
     const tr = player?.current;
     let msg;
     if (!prefs.discord || !client || !tr || !player.playing) msg = { client, clear: true };
     else {
       const cover = tr.ext ? extCovers.get(tr.id) || '' : '';
       const dur = player.duration || tr.duration || 0;
-      const start = Date.now() - Math.round((player.position || 0) * 1000);
-      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: /^https:\/\//.test(cover) ? cover : '', start, end: dur ? start + Math.round(dur * 1000) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
+      // Discord's bar runs in real time: a podcast at 1.5x ends sooner (songs always play at 1x), so both ends are scaled
+      const rate = tr.pod && player.speed > 0 ? player.speed : 1;
+      const start = Date.now() - Math.round(((player.position || 0) * 1000) / rate);
+      // Discord refuses the whole status for picture links over 256 characters
+      const pic = /^https:\/\//.test(cover) && cover.length <= 256 ? cover : 'https://musik.labtoso.de/icon-512.png';
+      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: pic, start, end: dur ? start + Math.round((dur * 1000) / rate) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
     }
-    const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: undefined });
+    // the clock moves on by itself: only a new song, pause, seek, speed or a changed length is sent again
+    const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: msg.end && Math.round((msg.end - msg.start) / 1000) });
+    discordStart = msg.start || 0;
     if (key === discordLast) return;
     discordLast = key;
     D.discord(JSON.stringify(msg));
   }, 800);
 }
-document.addEventListener('change', (e) => {
-  if (e.target.id !== 'discordid') return;
-  prefs.discordId = e.target.value.replace(/\D/g, '');
-  e.target.value = prefs.discordId;
-  savePrefs();
-  discordLast = '';
-  discordSync();
-});
+// a seek moves the start of the progress bar in Discord; checked on the player's time ticks without delaying the debounce
+function discordSeekCheck() {
+  if (!discordStart || !prefs.discord || !player?.playing) return;
+  const rate = player.current?.pod && player.speed > 0 ? player.speed : 1;
+  if (Math.abs(Date.now() - ((player.position || 0) * 1000) / rate - discordStart) > 3000) {
+    discordStart = 0;
+    discordSync();
+  }
+}
 // the slider reports every step of a drag: only the value it stops at goes to the server, so no late answer of an older step wins
 let tasteT = 0;
 function saveTaste() {
@@ -1689,19 +1894,27 @@ document.addEventListener('click', (e) => {
   if (!tracks) return;
   const i = Number(row.dataset.i);
   const tr = tracks[i];
+  const isTouch = touchLike(e);
+  const green = document.documentElement.dataset.theme === 'green';
+  // Green marks the row on every mouse click (also on its buttons), like the original
+  if (green && !isTouch) markRow(row);
   if (tr._off && e.target.closest('.more')) return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
   if (tr._off) return toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
   if (e.target.closest('.like')) return toggleLike(tr);
   if (e.target.closest('.addpl')) {
     const b = e.target.closest('.addpl');
-    return pickPlaylist([tr]).then((items) => menu(b, items));
+    return pickPlaylist([tr]).then((items) => menu(b, items, { head: { title: t('addPlaylist') } }));
   }
   if (e.target.closest('.more')) {
     return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
   }
   if (listEl.dataset.queue) return player.jump(Number(row.dataset.q));
-  const isTouch = matchMedia('(hover: none)').matches;
-  if (e.target.closest('.playbtn') || isTouch || e.detail >= 2) {
+  const onBtn = !!e.target.closest('.playbtn');
+  // Green is the original: one click marks the row, a double click plays it; every other theme plays on one click
+  if (!isTouch && !onBtn && green) {
+    if (e.detail < 2) return;
+  } else if (!isTouch && e.detail >= 2) return; // the first click of a double click already started it
+  {
     const ok = tracks.filter((x) => !x._off);
     player.playList(ok, ok.indexOf(tr), { shuffle: player.shuffled, pin: true });
     gCtx = { queue: player.queue, name: listEl.closest('#view') ? $('#view .detail-head h1')?.textContent || '' : '' };
@@ -1709,6 +1922,19 @@ document.addEventListener('click', (e) => {
     const key = listEl.closest('#view') && pageListKey(tracks, ok);
     if (key) markSource(location.hash + '|' + key);
   }
+});
+// a finger or pen on a PC with a touch screen counts as touch too (the pointer of the press: older WebKit has no pointerType on click)
+let lastPointer = '';
+addEventListener('pointerdown', (e) => (lastPointer = e.pointerType || ''), true);
+const touchLike = (e) => matchMedia('(hover: none)').matches || ['touch', 'pen'].includes(e.pointerType || lastPointer);
+/** Green: the row clicked once is marked (like the original), until another row or anything else is clicked. */
+function markRow(row) {
+  document.querySelectorAll('.tracks .row.sel').forEach((r) => r !== row && r.classList.remove('sel'));
+  row.classList.add('sel');
+}
+document.addEventListener('click', (e) => {
+  // a menu opened from the marked row keeps the mark
+  if (!e.target.closest?.('.tracks .row, .menu, .msheet-wrap')) document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
 });
 /**
  * The key of the page list (the one its big play button plays) that the clicked rows are: the same list, or the same
@@ -1940,6 +2166,8 @@ function openProfile() {
   const wrap = document.createElement('div');
   wrap.className = 'profile-wrap';
   const item = (attr, ic, label) => `<button ${attr}>${icon(ic)}<span>${label}</span></button>`;
+  // entries Spicetify extensions put into the profile menu (Spicetify.Menu)
+  const pfSpice = spiceMod && spiceOn() ? spiceMod.profileMenuItems($('[data-profile]') || document.body) : [];
   wrap.innerHTML = `<aside class="profile" role="dialog" aria-label="${t('profile')}">
     <div class="pf-head"><span class="avatar big">${initial}</span><div><b>${esc(name)}</b>${settings.bio ? `<p class="pf-bio">${esc(settings.bio)}</p>` : ''}<button class="pf-edit muted small" data-pfedit>${t('editProfile')}</button></div></div>
     <nav class="pf-nav">
@@ -1948,6 +2176,8 @@ function openProfile() {
       ${item('data-pfgo="#/likes"', 'heart', t('likes'))}
       ${item('data-pfgo="#/queue"', 'queue', t('queue'))}
       ${item('data-pfupd', 'download', t('updates'))}
+      ${spiceMod && spiceOn() && spiceMod.appNames().some((x) => x.name === 'marketplace') ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
+      ${pfSpice.map((it, i) => `<button data-pfsx="${i}" class="${it.on ? 'on' : ''}">${it.svg || icon('sparkle')}<span>${esc(it.label)}</span></button>`).join('')}
     </nav>
     <div class="pf-foot">${item('data-pfset', 'gear', t('settings'))}</div>
   </aside>`;
@@ -1958,6 +2188,7 @@ function openProfile() {
     const b = e.target.closest('button, a');
     if (!b) return;
     closeProfile();
+    if (b.dataset.pfsx) return Promise.resolve(pfSpice[Number(b.dataset.pfsx)]?.run?.()).catch(() => {});
     if (b.dataset.pfgo) go(b.dataset.pfgo);
     else if (b.hasAttribute('data-pfset')) openSettingsPage();
     else if (b.hasAttribute('data-pfupd')) openSettingsPage('updates');
@@ -1975,6 +2206,19 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-profile]')) openProfile();
 });
 
+/** Home in Green opens like the original: no greeting, the profile picture (phone) and the filter chips All / Music / Podcasts. */
+function homeHead() {
+  const f = state.homeFilter || 'all';
+  const chip = (k, label) => `<button type="button" class="chip ${f === k ? 'on' : ''}" data-ghf="${k}">${label}</button>`;
+  return `<div class="mhead ghome-head"><button class="avatar" data-profile title="${t('profile')}">${avatarInner()}</button><div class="ghchips">${chip('all', t('gAll'))}${chip('music', t('gMusic'))}<a class="chip" href="#/podcasts">${t('podcasts')}</a></div>${homeReloadBtn()}${discordBtn('m-only')}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-ghf]');
+  if (!b) return;
+  state.homeFilter = b.dataset.ghf;
+  // the start page holds music only, so Music shows the same page; the chip just stays chosen like in the original
+  b.parentElement.querySelectorAll('[data-ghf]').forEach((x) => x.classList.toggle('on', x === b));
+});
 function pageHead(title, extra = '') {
   const initial = avatarInner();
   return `<div class="mhead"><button class="avatar" data-profile title="${t('profile')}">${initial}</button><h1>${title}</h1>${extra}${discordBtn('m-only')}</div>`;
@@ -1986,9 +2230,14 @@ function discordBtn(cls = '') {
   return `<button type="button" class="discord-btn ${cls}" data-discord title="Discord" aria-label="Discord">${icon('discord')}<span>Discord</span></button>`;
 }
 fetch('https://musik.labtoso.de/links.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+  const a = String(j?.discordApp || '').trim();
+  if (discordIdOk(a) && a !== discordApp) {
+    discordApp = a;
+    discordLast = '';
+    discordSync();
+  }
   const u = String(j?.discord || '').trim();
-  if (!/^https:\/\//.test(u)) return;
-  discordUrl = u;
+  if (/^https:\/\//.test(u)) discordUrl = u;
 }).catch(() => {});
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-discord]') && discordUrl) openExt(discordUrl);
@@ -2120,6 +2369,63 @@ function rememberPlay(tr) {
 function histTrack(x) {
   if (x.cover) extCovers.set(x.id, x.cover);
   return { id: x.id, title: x.title, artist: x.artist, album: x.album || '', duration: x.duration || 0, has_cover: !!x.cover, ext: x.ext, liked: false };
+}
+// ---------- taking a song out of "Recently played": platform songs leave the list on this device, own songs are hidden
+// account-wide until they are played again (the plays stay, so Wrapped and suggestions don't change) ----------
+const RECENT_LISTS = new Set(['recent', 'recentext', 'gnewrecent', 'grecent']);
+const recentHidden = () => (settings.recentHide && typeof settings.recentHide === 'object' && !Array.isArray(settings.recentHide) ? settings.recentHide : {});
+// own songs: hidden when the key is there; with a play time (full list), only plays from before the hiding stay away
+const recentShown = (tr, at = 0) => {
+  if (!tr || tr.ext) return true;
+  const h = recentHidden()['l:' + tr.id];
+  return h == null || (at > 0 && at > h);
+};
+async function hideRecent(tr, card) {
+  try {
+    if (tr.ext) {
+      const key = histKey();
+      localStorage.setItem(key, JSON.stringify(extHistory().filter((x) => x.id !== tr.id)));
+    } else {
+      // the newest 100 are kept (the settings blob has a size limit), older ones have long left the list anyway
+      const all = Object.entries({ ...recentHidden(), ['l:' + tr.id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100);
+      await saveSettings({ recentHide: Object.fromEntries(all) });
+    }
+  } catch (err) {
+    return toast(errorText(err));
+  }
+  dropHome();
+  if (card?.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    card.classList.add('rm-fade');
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  toast(t('clearedRecent'));
+  const gp = $('#gpanel');
+  if (gp?.querySelector('[data-list="grecent"]')) gRenderQueue(gp);
+  render();
+}
+// Delete or Backspace on the song under the mouse takes it out of "Recently played", like the menu entry
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || $('.menu, .modal-wrap')) return;
+  const el = [...document.querySelectorAll(':hover')].pop();
+  const card = el?.closest('[data-cards] > .card');
+  const row = !card && el?.closest('.tracks .row');
+  let tr = null;
+  if (card && RECENT_LISTS.has(card.parentElement.dataset.cards)) tr = state.lists?.[card.parentElement.dataset.cards]?.[Number(card.dataset.i)];
+  else if (row) {
+    const listEl = row.closest('.tracks');
+    if (RECENT_LISTS.has(listEl.dataset.list) || (state.route === 'recent' && !listEl.dataset.queue && listEl.closest('#view'))) tr = state.lists?.[listEl.dataset.list]?.[Number(row.dataset.i)];
+  }
+  if (!tr) return;
+  e.preventDefault();
+  hideRecent(tr, card || row);
+});
+/** An own song played again comes back into "Recently played". */
+function unhideRecent(tr) {
+  if (!tr || tr.ext || !recentHidden()['l:' + tr.id]) return;
+  const h = { ...recentHidden() };
+  delete h['l:' + tr.id];
+  saveSettings({ recentHide: h }).catch(() => {});
 }
 /** Songs played lately for the start page, without the ones left out of the taste profile (the full list at #/recent keeps them). */
 async function recentForHome() {
@@ -2702,7 +3008,7 @@ async function buildHomeHtml(ctx) {
     // no own files yet: suggestions from Spotify / YouTube listening instead of an empty page
     const [pins, parts] = await Promise.all([pinsP, allOrLate([() => catalogMixSection(null, ctx), () => forYouSections(null)])]);
     const [mixPart, fy] = parts;
-    let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
+    let html = homeHead() + (await wrapP);
     html += `<div class="quick">${likedTile()}${pins}</div>`;
     html += mixPart;
     if (recentExt.length) html += section(t('recent'), trackCards(recentExt, 'recentext'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
@@ -2730,7 +3036,7 @@ async function buildHomeHtml(ctx) {
     seenAlb.add(k);
     quick.push(x);
   }
-  let html = pageHead(greeting(), homeReloadBtn()) + (await wrapP);
+  let html = homeHead() + (await wrapP);
   const nPins = (pinHtml.match(/class="qt pinned"/g) || []).length;
   html += `<div class="quick">${likedTile()}${pinHtml}<button class="qt" data-playmix><div class="cover accent">${icon('mix')}</div><span>${t('mixForYou')}</span></button>${quick
     .slice(0, Math.max(0, 6 - nPins))
@@ -2742,7 +3048,7 @@ async function buildHomeHtml(ctx) {
   html += ownMix
     ? `<section class="sec home-mix"><div class="sec-head m-only"><h2>${t('mixForYou')}</h2><button class="playcircle" data-playmix title="${t('playAll')}">${icon('play')}</button></div>${mixList(h.mix, { reasons: true })}</section>`
     : mixPart;
-  const recentAll = [...h.recent, ...recentExt].slice(0, 14);
+  const recentAll = [...h.recent.filter((tr) => recentShown(tr)), ...recentExt].slice(0, 14);
   if (recentAll.length) html += section(t('recent'), trackCards(recentAll, 'recent'), `<a class="link" href="#/recent">${t('showAll')}</a>`);
   if (fol.length) html += section(t('followedArtists'), artistCards(fol.map(followCard), true));
   html += fyPart;
@@ -2952,8 +3258,9 @@ async function runSearch(q) {
   if (mode === 'all') {
     const [tr, albums, artists, pls] = await Promise.all([
       get('/api/tracks?limit=50&q=' + encodeURIComponent(q)).catch(() => ({ items: [] })),
-      cached('albums', () => get('/api/albums')).catch(() => []),
-      cached('artists', () => get('/api/artists')).catch(() => []),
+      // a typed search still finds songs left out of the taste profile: the full lists
+      cached('albumsAll', () => get('/api/albums?all=1')).catch(() => []),
+      cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []),
       get('/api/playlists').catch(() => [])
     ]);
     if (seq !== searchSeq) return;
@@ -2968,7 +3275,7 @@ async function runSearch(q) {
   const later = [];
   const useSpotify = (mode === 'all' || mode === 'spotify') && spotify.connected();
   const deezer = () =>
-    get('/api/catalog/search?q=' + encodeURIComponent(q)).then((c) => {
+    get('/api/catalog/search?top=1&q=' + encodeURIComponent(q)).then((c) => {
       data.cat = { tracks: (c.tracks || []).map(extTrack), artists: (c.artists || []).map(catArtist), albums: (c.albums || []).map(catAlbum), playlists: [], src: 'deezer' };
     });
   // like the Msik bot: names, covers and everything else from Spotify, the sound later from YouTube Music
@@ -2979,12 +3286,11 @@ async function runSearch(q) {
           if (!r) throw new Error('none');
           data.cat = { tracks: r.tracks.map(extTrack), artists: r.artists.map(spArtist), albums: r.albums.map(spAlbum), playlists: r.playlists.map(spPlaylist), src: 'spotify' };
         })
-        .catch(() => (mode === 'all' ? deezer() : null))
+        .catch(() => deezer())
         .catch(() => {})
     );
-  else if (mode === 'spotify') data.note = 'spotifyConnectFirst';
-  // without Spotify the public Deezer catalog fills in names and covers
-  if (mode === 'all' && !useSpotify) later.push(deezer().catch(() => {}));
+  // without Spotify the public Deezer catalog fills in names and covers (also in the Catalog tab)
+  else if (mode !== 'ytmusic') later.push(deezer().catch(() => {}));
   // YouTube Music: only songs (the audio tracks), never videos
   if (mode === 'all' || mode === 'ytmusic') later.push(searchYouTubeMusic(q).then((l) => { data.ytm = l; }).catch(() => {}));
   // podcasts and episodes, like Spotify's search shows them below the music
@@ -3369,7 +3675,7 @@ views.findartist = async (params) => {
     const sp = await spotifyFindArtist(name).catch(() => null);
     if (sp) to = `#/spartist?id=${encodeURIComponent(sp.id)}`;
     if (!to) {
-      const mine = await cached('artists', () => get('/api/artists')).catch(() => []);
+      const mine = await cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []);
       const hit = mine.find((a) => same(a.name));
       if (hit) to = `#/artist?name=${encodeURIComponent(hit.name)}`;
     }
@@ -3581,12 +3887,14 @@ const LIB_TABS = ['overview', 'tracks', 'albums', 'artists', 'playlists', 'podca
 const plCard = (p) => `<a class="card" data-ref="playlist:${p.id}" href="#/playlist/${p.id}">${coverImg(artKey('playlist', p.id, p.art) || p.cover_id, 'lg')}<div class="c-title">${esc(p.name)}</div><div class="c-sub">${songCount(p.tracks)}</div></a>`;
 const keptCard = (im) => `<a class="card" data-ref="import:${im.id}" href="#/imported/${im.id}">${coverImg(artKey('import', im.id, im.art) || (im.cover ? 'impc:' + im.id : im.cover_id), 'lg')}<div class="c-title">${esc(im.name)}</div><div class="c-sub">${songCount(im.total)}</div></a>`;
 const importCard = (im) => `<a class="card" data-ref="import:${im.id}" href="#/imported/${im.id}">${im.art ? coverImg(artKey('import', im.id, im.art), 'lg') : im.cover ? `<div class="cover lg"><img loading="lazy" alt="" src="${esc(im.cover)}"></div>` : coverImg(im.cover_id, 'lg')}<div class="c-title">${esc(im.name)}</div><div class="c-sub">${srcBadge(im.source)} ${t('importedOf', { local: im.matched, total: im.total })}</div></a>`;
+/** Songs downloaded from imported playlists stay out of "Recently added" when the setting says so. */
+const dlRecentQ = () => (settings.dlRecent === false ? '&stored=0' : '');
 const showAllLink = (tab, extra = '') => `<a class="link" href="#/library?tab=${tab}${extra}">${t('showAll')}</a>`;
 /** The first page of the library: everything at a glance, each kind in its own row with a link to the full list, like Spotify's start page. */
 async function libOverview() {
   const none = () => [];
   const [songs, albums, artists, fol, lists, imps, subs, cont, tops, , wrYears] = await Promise.all([
-    get('/api/tracks?limit=6&sort=added').catch(() => ({ items: [], total: 0 })),
+    get('/api/tracks?limit=6&sort=added' + dlRecentQ()).catch(() => ({ items: [], total: 0 })),
     get('/api/albums').catch(none),
     get('/api/artists').catch(none),
     loadFollows(true).catch(none),
@@ -3788,7 +4096,10 @@ views.album = async (params) => {
       sub: gOn()
         ? `${gAvatar(r.tracks.find((x) => x.artist === r.artist)?.id)}<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' • ' + year : ''} • ${songCount(r.tracks.length)}, ${gDur(total)}`
         : `<a href="#/artist?name=${encodeURIComponent(r.artist)}">${esc(r.artist)}</a>${year ? ' · ' + year : ''} · ${songCount(r.tracks.length)} · ${fmtTime(total)}`,
-      actions: listActions('album') + shareBtn('album', { album: r.album, artist: r.artist }, r.album)
+      // Green: like the original, sharing sits in the "…" menu next to play and shuffle
+      actions: listActions('album') + (curTheme() === 'green'
+        ? `<button class="icon-btn" data-cmenu="${esc('album:' + (r.album || '') + '\u0001' + (r.artist || ''))}" title="${t('more')}" aria-label="${t('more')}">${icon('more')}</button>`
+        : shareBtn('album', { album: r.album, artist: r.artist }, r.album))
     }) + trackList(r.tracks, { album: false, albumPage: true })
   );
 };
@@ -3836,7 +4147,7 @@ document.addEventListener('click', (e) => {
 views.recent = async () => {
   const own = await get('/api/history?limit=500').catch(() => []);
   const seen = new Set();
-  const tracks = [...(Array.isArray(own) ? own : []).map((x) => ({ at: Number(x.ts) || 0, tr: x.track })), ...extHistory().map((x) => ({ at: Number(x.at) || 0, tr: histTrack(x) }))]
+  const tracks = [...(Array.isArray(own) ? own : []).filter((x) => recentShown(x.track, Number(x.ts) || 0)).map((x) => ({ at: Number(x.ts) || 0, tr: x.track })), ...extHistory().map((x) => ({ at: Number(x.at) || 0, tr: histTrack(x) }))]
     .sort((a, b) => b.at - a.at)
     .filter((x) => x.tr && x.tr.id != null && !seen.has(String(x.tr.id)) && seen.add(String(x.tr.id)))
     .slice(0, 300)
@@ -4100,6 +4411,7 @@ async function reorderDialog(ref) {
   const photoMenu = (anchor) =>
     menu(anchor, [
       { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) setArt(b); } },
+      touchCam() && { label: t('takePhoto'), icon: 'camera', run: async () => { const f = await pickImage(true); const b = f && (await cropImage(f)); if (b) setArt(b); } },
       { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(nameIn.value, coverChoices(info, kind)); if (b) setArt(b); } },
       own && {
         label: t('removePhoto'),
@@ -5126,6 +5438,9 @@ document.addEventListener('click', (e) => {
 });
 // drag & drop in queue
 let dragFrom = null;
+// a file let go where nothing takes it must not replace the app with that file
+document.addEventListener('dragover', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
+document.addEventListener('drop', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
 document.addEventListener('dragstart', (e) => {
   const row = e.target.closest?.('.queue-view .row');
   if (!row) return;
@@ -5688,6 +6003,7 @@ async function render() {
   document.querySelectorAll('.side-nav [data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === state.route));
   fsButtons();
   document.querySelectorAll('.bottomnav [data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === tab));
+  document.querySelectorAll('[data-navs]').forEach((a) => a.classList.toggle('on', tab === 'search'));
   navBlob.place();
   glassPanes.scan();
   const main = $('#view');
@@ -5719,7 +6035,9 @@ async function render() {
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
+    spiceMod?.unmountApp();
     main.innerHTML = html;
+    if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
     // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
     // loader that was on screen (from it to an empty page and back would flash)
     main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
@@ -6031,6 +6349,7 @@ function bindPlayer() {
   podBindPlayer();
   // a song that only came back paused after a restart is not played yet: it counts once it starts
   player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && rememberPlay(player.current));
+  player.addEventListener('change', () => !remoteEmitting && !ctl && !player.dormant && unhideRecent(player.current));
   player.addEventListener('state', renderState);
   player.addEventListener('state', paintPlayButtons);
   player.addEventListener('change', paintPlayButtons);
@@ -6042,6 +6361,7 @@ function bindPlayer() {
   player.addEventListener('change', () => !remoteEmitting && setTimeout(presenceTick, 800));
   player.addEventListener('change', discordSync);
   player.addEventListener('state', discordSync);
+  player.addEventListener('time', discordSeekCheck);
   player.addEventListener('state', () => { if (remoteEmitting) return; clearTimeout(window.__presT); window.__presT = setTimeout(presenceTick, 600); });
   player.addEventListener('state', () => {
     if (!chill) return;
@@ -6611,6 +6931,8 @@ addEventListener('popstate', () => {
 
 // Android back button
 window.musikBack = () => {
+  // a menu sheet lies above everything, also above a dialog it was opened from
+  if ($('.menu.msheet:not(.lg-ghost)')) return closeMenu(), true;
   // the dialog on top closes the way its own close button does (the crop dialog still answers and frees its picture)
   const wraps = document.querySelectorAll('.modal-wrap');
   const top = wraps[wraps.length - 1];
@@ -6807,16 +7129,21 @@ function artKey(kind, id, v) {
   extCovers.set(k, `${conn.server}/api/art/${kind}/${id}?t=${conn.token}&v=${v}`);
   return k;
 }
-function pickImage() {
+/** Phones and tablets can take the cover with the camera right away. */
+const touchCam = () => matchMedia('(pointer: coarse)').matches;
+function pickImage(camera = false) {
   return new Promise((res) => {
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'image/*';
+    if (camera) inp.capture = 'environment';
     inp.onchange = () => res(inp.files[0] || null);
+    inp.addEventListener('cancel', () => res(null));
     inp.click();
   });
 }
-/** Crop dialog: drag to move, wheel / slider / pinch to zoom. Resolves with a 640×640 JPEG blob or null. */
+/** Crop step: the whole photo with a square cut-out, the rest dimmed. Drag to move, wheel / slider / pinch to zoom.
+ *  Resolves with a 640×640 JPEG blob or null. */
 function cropImage(file) {
   return new Promise((res) => {
     const url = URL.createObjectURL(file);
@@ -6825,40 +7152,79 @@ function cropImage(file) {
     img.onload = () => {
       const wrap = document.createElement('div');
       wrap.className = 'modal-wrap';
-      wrap.innerHTML = `<div class="modal crop"><div class="modal-head"><h2>${t('changeCover')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
-        <div class="crop-box"><canvas width="640" height="640"></canvas><div class="crop-grid"></div></div>
-        <label class="crop-zoom">${icon('minus')}<input type="range" min="1" max="4" step="0.01" value="1">${icon('plus')}</label>
+      wrap.innerHTML = `<div class="modal crop"><div class="modal-head"><h2>${t('cropTitle')}</h2><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
+        <div class="crop-box wide"><canvas role="img" aria-label="${t('cropHint')}"></canvas></div>
+        <label class="crop-zoom">${icon('minus')}<input type="range" min="1" max="4" step="0.01" value="1" aria-label="${t('zoom')}">${icon('plus')}</label>
         <p class="muted small">${t('cropHint')}</p>
-        <div class="modal-actions"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${t('save')}</button></div></div>`;
+        <div class="modal-actions"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${t('usePhoto')}</button></div></div>`;
       document.body.appendChild(wrap);
       const cv = wrap.querySelector('canvas');
       const g = cv.getContext('2d');
       const zoomEl = wrap.querySelector('input');
-      const S = 640;
-      const base = S / Math.min(img.width, img.height); // fill the square at zoom 1
-      let z = 1, cx = img.width / 2, cy = img.height / 2; // centre of the view in image pixels
+      // the stage has the photo's shape, so at zoom 1 all of it is in view; the square spans its short side
+      const L = 760, ar = Math.min(2, Math.max(0.5, img.width / img.height));
+      const W = Math.round(ar >= 1 ? L : L * ar), H = Math.round(ar >= 1 ? L / ar : L);
+      const S = Math.min(W, H), OUT = 640;
+      cv.width = W;
+      cv.height = H;
+      cv.parentElement.style.aspectRatio = `${W} / ${H}`;
+      // never taller than the screen leaves room for: the buttons stay reachable on a landscape phone
+      cv.parentElement.style.width = `min(100%, calc((100dvh - 290px) * ${W / H}))`;
+      const base = S / Math.min(img.width, img.height); // the photo fills the square at zoom 1
+      let z = 1, cx = img.width / 2, cy = img.height / 2, dragging = false; // centre of the square in photo pixels
       const clamp = () => {
         const half = S / (base * z) / 2;
         cx = Math.min(Math.max(cx, half), img.width - half);
         cy = Math.min(Math.max(cy, half), img.height - half);
       };
+      const paint = (ctx, ox, oy, k = 1) => {
+        const sc = base * z * k;
+        ctx.drawImage(img, ox + (S * k) / 2 - cx * sc, oy + (S * k) / 2 - cy * sc, img.width * sc, img.height * sc);
+      };
       const draw = () => {
         clamp();
-        const sc = base * z;
         g.fillStyle = '#000';
-        g.fillRect(0, 0, S, S);
-        g.drawImage(img, S / 2 - cx * sc, S / 2 - cy * sc, img.width * sc, img.height * sc);
+        g.fillRect(0, 0, W, H);
+        // the photo stays put while it fits the stage and the square moves over it; zoomed in past the stage
+        // the photo follows so the square stays in view
+        const sc = base * z, pw = img.width * sc, ph = img.height * sc;
+        const px = pw <= W ? (W - pw) / 2 : Math.min(0, Math.max(W - pw, W / 2 - cx * sc));
+        const py = ph <= H ? (H - ph) / 2 : Math.min(0, Math.max(H - ph, H / 2 - cy * sc));
+        g.drawImage(img, px, py, pw, ph);
+        const MX = Math.round(px + cx * sc - S / 2), MY = Math.round(py + cy * sc - S / 2);
+        // outside the square: dimmed, the square itself bright with a thin frame
+        g.fillStyle = 'rgba(0,0,0,0.6)';
+        g.beginPath();
+        g.rect(0, 0, W, H);
+        g.rect(MX, MY + S, S, -S);
+        g.fill('evenodd');
+        g.strokeStyle = 'rgba(255,255,255,0.9)';
+        g.lineWidth = 2;
+        g.strokeRect(MX + 1, MY + 1, S - 2, S - 2);
+        if (dragging) {
+          g.strokeStyle = 'rgba(255,255,255,0.35)';
+          g.lineWidth = 1;
+          g.beginPath();
+          for (const f of [1 / 3, 2 / 3]) {
+            g.moveTo(MX + S * f, MY);
+            g.lineTo(MX + S * f, MY + S);
+            g.moveTo(MX, MY + S * f);
+            g.lineTo(MX + S, MY + S * f);
+          }
+          g.stroke();
+        }
       };
       const setZoom = (nz) => {
         z = Math.min(4, Math.max(1, nz));
         zoomEl.value = z;
+        zoomEl.style.setProperty('--p', ((z - 1) / 3) * 100 + '%');
         draw();
       };
       zoomEl.oninput = () => setZoom(Number(zoomEl.value));
       cv.addEventListener('wheel', (e) => (e.preventDefault(), setZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08))), { passive: false });
       const pts = new Map();
       let pinch = 0;
-      cv.addEventListener('pointerdown', (e) => (cv.setPointerCapture(e.pointerId), pts.set(e.pointerId, [e.clientX, e.clientY])));
+      cv.addEventListener('pointerdown', (e) => (cv.setPointerCapture(e.pointerId), pts.set(e.pointerId, [e.clientX, e.clientY]), (dragging = true), draw()));
       cv.addEventListener('pointermove', (e) => {
         if (!pts.has(e.pointerId)) return;
         const [px, py] = pts.get(e.pointerId);
@@ -6870,19 +7236,41 @@ function cropImage(file) {
           pinch = d;
           return;
         }
-        const k = (S / cv.clientWidth) / (base * z);
-        cx -= (e.clientX - px) * k;
-        cy -= (e.clientY - py) * k;
+        // the square follows the finger
+        const k = W / cv.clientWidth / (base * z);
+        cx += (e.clientX - px) * k;
+        cy += (e.clientY - py) * k;
         draw();
       });
-      const up = (e) => (pts.delete(e.pointerId), (pinch = 0));
+      const up = (e) => {
+        pts.delete(e.pointerId);
+        pinch = 0;
+        if (!pts.size) (dragging = false), draw();
+      };
       cv.addEventListener('pointerup', up);
       cv.addEventListener('pointercancel', up);
+      // arrow keys move the square, + and - zoom
+      cv.tabIndex = 0;
+      cv.addEventListener('keydown', (e) => {
+        const step = 24 / (base * z);
+        const mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+        if (mv) return (e.preventDefault(), (cx += mv[0]), (cy += mv[1]), draw());
+        if (e.key === '+' || e.key === '=') return (e.preventDefault(), setZoom(z * 1.1));
+        if (e.key === '-') return (e.preventDefault(), setZoom(z / 1.1));
+      });
       const close = (v) => (wrap.remove(), URL.revokeObjectURL(url), res(v));
       wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
       wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
-      wrap.querySelector('[data-ok]').onclick = () => cv.toBlob((b) => close(b), 'image/jpeg', 0.88);
-      draw();
+      wrap.querySelector('[data-ok]').onclick = () => {
+        const out = document.createElement('canvas');
+        out.width = out.height = OUT;
+        const o = out.getContext('2d');
+        o.fillStyle = '#000';
+        o.fillRect(0, 0, OUT, OUT);
+        paint(o, 0, 0, OUT / S);
+        out.toBlob((b) => close(b), 'image/jpeg', 0.88);
+      };
+      setZoom(1);
     };
     img.src = url;
   });
@@ -7135,31 +7523,41 @@ function playlistDialog(pl = null, kind = 'playlist') {
     const cur = pl?.art ? coverUrl(artKey(kind, pl.id, pl.art)) : std;
     let own = !!pl?.art;
     const desc = imp ? pl?.meta?.description || '' : pl?.description || '';
-    wrap.innerHTML = `<form class="modal pld" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x>${icon('close')}</button></div>
+    const field = (n, max, val, ph, ta) =>
+      `<div class="pld-f${ta ? ' ta' : ''}"><label for="pld-${n}">${t(n === 'name' ? 'playlistName' : 'description')}</label>${ta ? `<textarea id="pld-${n}" name="${n}" maxlength="${max}" placeholder="${ph}">${esc(val)}</textarea>` : `<input id="pld-${n}" name="${n}" maxlength="${max}" value="${esc(val)}" placeholder="${ph}" autocomplete="off">`}<span class="pld-count" aria-hidden="true"><b>0</b>/${max}</span></div>`;
+    wrap.innerHTML = `<form class="modal pld ped" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
+      <p class="pld-err" id="pld-err" role="alert" hidden>${icon('info')}<span>${t('nameRequired')}</span></p>
       <div class="pld-grid">
-        <div class="pld-cover" data-photo tabindex="0" role="button" title="${t('choosePhoto')}">${cur ? `<img alt="" src="${esc(cur)}">` : icon('note')}<span class="pld-over">${icon('edit')}${t('choosePhoto')}</span></div>
-        <div class="pld-fields">
-          <label class="field"><span>${t('playlistName')}</span><input name="name" maxlength="80" value="${esc(pl?.name || '')}" autocomplete="off"></label>
-          <label class="field"><span>${t('description')}</span><textarea name="description" maxlength="300" rows="4" placeholder="${t('descriptionHint')}">${esc(desc)}</textarea></label>
-        </div>
+        <div class="pld-cover"><div class="pld-img">${cur ? `<img alt="" src="${esc(cur)}">` : icon('note')}</div><button type="button" class="pld-over" data-photo>${icon('edit')}<span>${t('choosePhoto')}</span></button><button type="button" class="pld-more" data-more title="${t('editPhoto')}" aria-label="${t('editPhoto')}">${icon('more')}</button></div>
+        <div class="pld-fields">${field('name', 80, pl?.name || '', t('addName'))}${field('description', 300, desc, t('addOptDescription'), true)}</div>
       </div>
-      <div class="modal-actions pld-foot"><button class="btn primary">${t(pl ? 'save' : 'create')}</button></div></form>`;
+      <div class="pld-foot"><button class="btn primary pld-save">${t(pl ? 'save' : 'create')}</button></div>
+      <p class="pld-note">${t('imageRights')}</p></form>`;
     document.body.appendChild(wrap);
     const form = wrap.querySelector('form');
     const cover = wrap.querySelector('.pld-cover');
+    const imgBox = cover.querySelector('.pld-img');
+    const err = wrap.querySelector('.pld-err');
+    const setImg = (src) => (imgBox.innerHTML = src ? `<img alt="" src="${esc(src)}">` : icon('note'));
     const show = (b) => {
       blob = b;
       removeArt = false;
       if (preview) URL.revokeObjectURL(preview);
       preview = URL.createObjectURL(b);
-      cover.querySelector(':scope > img, :scope > svg')?.remove();
-      cover.insertAdjacentHTML('afterbegin', `<img alt="" src="${preview}">`);
+      setImg(preview);
       own = true;
+      cover.classList.add('own');
     };
-    // the picture is the one place to change it, like on Spotify: choose a photo, make a cover, remove it
+    cover.classList.toggle('own', own);
+    // the floating label sits on the border: its patch takes the dialog's colour (solid, also on see-through glass)
+    const mbg = getComputedStyle(form).backgroundColor.match(/[\d.]+/g) || [];
+    form.style.setProperty('--ped-bg', mbg.length >= 3 && (mbg[3] === undefined || Number(mbg[3]) > 0.9) ? `rgb(${mbg[0]}, ${mbg[1]}, ${mbg[2]})` : '#1e2029');
+    const choose = async (f) => { if (f === undefined) f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); };
+    // like the original: the picture itself chooses a photo, the "…" on it holds change and remove
     const photoMenu = (anchor) =>
       menu(anchor, [
-        { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); } },
+        { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: () => choose() },
+        touchCam() && { label: t('takePhoto'), icon: 'camera', run: async () => choose(await pickImage(true)) },
         { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(form.elements.name.value, coverChoices(pl, kind)); if (b) show(b); } },
         own && {
           label: t('removePhoto'),
@@ -7168,13 +7566,39 @@ function playlistDialog(pl = null, kind = 'playlist') {
             blob = null;
             removeArt = true;
             own = false;
-            cover.querySelector(':scope > img, :scope > svg')?.remove();
-            cover.insertAdjacentHTML('afterbegin', std ? `<img alt="" src="${esc(std)}">` : icon('note'));
+            cover.classList.remove('own');
+            setImg(std);
           }
         }
       ]);
-    cover.addEventListener('click', (e) => (e.stopPropagation(), photoMenu(e.target.closest('.pld-more') || cover)));
-    cover.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && e.target === cover && (e.preventDefault(), photoMenu(cover)));
+    cover.querySelector('[data-photo]').addEventListener('click', (e) => (e.stopPropagation(), choose()));
+    cover.querySelector('[data-more]').addEventListener('click', (e) => (e.stopPropagation(), photoMenu(e.currentTarget)));
+    // a picture dropped on the cover is taken like a chosen one
+    const isFile = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    // a file let go anywhere else on the dialog must not open in the window
+    wrap.addEventListener('dragover', (e) => isFile(e) && e.preventDefault());
+    wrap.addEventListener('drop', (e) => isFile(e) && e.preventDefault());
+    cover.addEventListener('dragover', (e) => isFile(e) && (e.preventDefault(), cover.classList.add('drop')));
+    cover.addEventListener('dragleave', (e) => !cover.contains(e.relatedTarget) && cover.classList.remove('drop'));
+    cover.addEventListener('drop', (e) => {
+      if (!isFile(e)) return;
+      e.preventDefault();
+      cover.classList.remove('drop');
+      const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'));
+      f ? choose(f) : toast(t('badImage'), 'err');
+    });
+    // counters show up near the limit, the label floats while a field is in use
+    form.querySelectorAll('.pld-f').forEach((box) => {
+      const el = box.querySelector('input, textarea');
+      const n = box.querySelector('.pld-count b');
+      const upd = () => {
+        n.textContent = el.value.length;
+        box.classList.toggle('near', el.value.length >= el.maxLength * 0.8);
+        if (el.name === 'name' && el.value.trim()) (err.hidden = true), el.removeAttribute('aria-invalid'), el.removeAttribute('aria-describedby');
+      };
+      el.addEventListener('input', upd);
+      upd();
+    });
     const close = (v) => (closeMenu(), wrap.remove(), preview && URL.revokeObjectURL(preview), res(v));
     wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
     wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
@@ -7183,8 +7607,14 @@ function playlistDialog(pl = null, kind = 'playlist') {
       e.preventDefault();
       const name = form.elements.name.value.trim();
       const description = form.elements.description.value.trim();
-      if (!name) return form.elements.name.focus();
-      const btn = form.querySelector('.btn.primary');
+      if (!name) {
+        err.hidden = true;
+        requestAnimationFrame(() => (err.hidden = false));
+        form.elements.name.setAttribute('aria-invalid', 'true');
+        form.elements.name.setAttribute('aria-describedby', 'pld-err');
+        return form.elements.name.focus();
+      }
+      const btn = form.querySelector('.pld-save');
       btn.disabled = true;
       try {
         let id = pl?.id ?? createdId;
@@ -7277,6 +7707,8 @@ async function collectionMenu(anchor, ref) {
   const i = ref.indexOf(':');
   const kind = ref.slice(0, i);
   const id = ref.slice(i + 1);
+  // the cover and name shown where the menu was opened, taken now: the page may change while the list's details load
+  const host = sheetMode() ? headHost(anchor) : null;
   const playWith = (fn) => async () => {
     try {
       const list = await refTracks(kind, id);
@@ -7293,9 +7725,11 @@ async function collectionMenu(anchor, ref) {
     { label: t('addQueue'), icon: 'queue', run: playWith((l) => (player.add(l), toast(t('addedQueue')))) }
   ];
   let items = [];
+  let headName = '';
   if (kind === 'playlist' || kind === 'import') {
     const info = kind === 'playlist' ? await get(`/api/playlists/${id}`).catch(() => ({})) : await get('/api/imports/' + id).catch(() => ({}));
     const name = info.name || '';
+    headName = name;
     const pinned = !(settings.unpinned || []).includes(ref);
     items = [
       ...common,
@@ -7381,7 +7815,8 @@ async function collectionMenu(anchor, ref) {
       '-',
       { label: t('goAlbum'), icon: 'album', run: () => go(`#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist)}`) },
       artist && { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(artist)}`) },
-      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id))) }
+      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id)), { head: { title: t('addPlaylist') } }) },
+      curTheme() === 'green' && { label: t('share'), icon: 'share', run: () => shareThing('album', { album, artist }, album) }
     ];
   } else if (kind === 'artist') {
     items = [
@@ -7392,7 +7827,39 @@ async function collectionMenu(anchor, ref) {
     ];
   } else if (kind === 'likes')
     items = [...common, '-', { label: tastePlExcluded('likes') ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded('likes', '', !tastePlExcluded('likes')) }];
-  menu(anchor, items);
+  // Spicetify extensions: their entries for playlists and the liked songs
+  if (spiceMod) {
+    const uri = kind === 'playlist' ? 'spotify:playlist:streyn-' + id : kind === 'likes' ? 'spotify:collection:tracks' : kind === 'spplaylist' ? 'spotify:playlist:' + id : '';
+    const sx = uri ? spiceMod.ctxMenuItems([uri], anchor, uri) : [];
+    if (sx.length) items = [...items, '-', ...sx];
+  }
+  menu(anchor, items, sheetMode() ? { head: collectionHead(host, kind, id, headName) } : {});
+}
+/** Where a playlist/album/artist menu was opened: the card or row, or the page head for the page's own "…" button. */
+function headHost(anchor) {
+  const at = anchor instanceof Element ? anchor : anchor?.clientX != null ? document.elementFromPoint(anchor.clientX, anchor.clientY) : null;
+  if (!at) return null;
+  const el = at.closest('.card, [data-ref], .side-pl, a.qt, .row') || ((at.closest('.detail-head') || at.matches('#view [data-cmenu]')) && $('#view .detail-head'));
+  if (!el) return null;
+  const cv = el.querySelector('.cover');
+  let cover = '';
+  if (cv) {
+    // a copy for 48 px: no ids, no inline handlers, no healing marks, the size classes swapped for the sheet's own
+    const c = cv.cloneNode(true);
+    for (const n of [c, ...c.querySelectorAll('*')]) for (const at2 of [...n.attributes]) if (at2.name === 'id' || at2.name.startsWith('on') || at2.name.startsWith('data-')) n.removeAttribute(at2.name);
+    c.classList.remove('xs', 'sm', 'md', 'lg', 'xl', 'huge');
+    c.classList.add('msh-cover');
+    cover = c.outerHTML;
+  }
+  const name = (el.querySelector('.c-title, h1, .title, .name')?.textContent || '').trim();
+  return { cover, name };
+}
+/** The head of a playlist/album/artist phone sheet: cover, name and kind. */
+function collectionHead(host, kind, id, name) {
+  const [album, artist] = kind === 'album' ? id.split('\u0001') : [];
+  const title = kind === 'album' ? album : kind === 'artist' ? id : kind === 'likes' ? settings.likesName || t('likes') : name || host?.name || '';
+  const sub = kind === 'album' ? [t('album'), artist].filter(Boolean).join(' • ') : kind === 'artist' ? t('artist') : t('playlist');
+  return { cover: host?.cover || '', title, sub };
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-cmenu]');
@@ -7412,8 +7879,9 @@ function contextTarget(el) {
   };
   const tcard = el.closest('[data-cards] > .card');
   if (tcard) return () => {
-    const tr = state.lists?.[tcard.parentElement.dataset.cards]?.[Number(tcard.dataset.i)];
-    return tr ? (pt) => trackMenu(pt, tr, {}) : null;
+    const key = tcard.parentElement.dataset.cards;
+    const tr = state.lists?.[key]?.[Number(tcard.dataset.i)];
+    return tr ? (pt) => trackMenu(pt, tr, { recent: RECENT_LISTS.has(key), row: tcard }) : null;
   };
   if (el.closest('#mini, #fs-cover, .fs-meta') && player?.current) return () => (pt) => trackMenu(pt, player.current, {});
   const ref = el.closest('[data-ref]');
@@ -7444,6 +7912,8 @@ function openContext(el, x, y) {
 }
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const row = e.target.closest('.tracks .row:not(.thead)');
+  if (row && document.documentElement.dataset.theme === 'green') markRow(row);
   if (openContext(e.target, e.clientX, e.clientY)) e.preventDefault();
 });
 {
@@ -7612,9 +8082,11 @@ function setNavOn(id) {
     if (b.dataset.setjump === id) on = b;
   });
   if (on) {
+    // measured against the row itself (offsetLeft counts from the panel, which pushed the chip half out at the left edge)
     const nav = on.parentElement;
-    const x = on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2;
-    nav.scrollTo({ left: Math.max(0, x), behavior: setSmooth() });
+    const r = on.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    const x = nav.scrollLeft + (r.left - n.left) - (nav.clientWidth - r.width) / 2;
+    nav.scrollTo({ left: Math.min(Math.max(0, x), nav.scrollWidth - nav.clientWidth), behavior: setSmooth() });
   }
   if (id) setCatKeep(id);
 }
@@ -7669,16 +8141,282 @@ function openSettings(section = '') {
   }));
 }
 const openSettingsPage = openSettings;
+// ---------- Spicetify in Green: colour schemes (color.ini) and own CSS, as if Spicetify were installed ----------
+// The schemes of the official Spicetify themes ship with the app (web/vendor/spicetify, MIT). A scheme fills the same
+// slots Spicetify fills in the original (main, sidebar, player, card, text, subtext, button …); the picked colours are
+// kept in prefs.spice.c, so the look is there at once on the next start without loading the list.
+// applyPrefs runs before this part of the file is reached: everything applySpice needs is a function declaration (hoisted)
+function spiceKeys() { return ['text', 'subtext', 'main', 'main-elevated', 'main-secondary', 'highlight', 'highlight-elevated', 'sidebar', 'player', 'card', 'shadow', 'selected-row', 'button', 'button-active', 'button-secondary', 'button-disabled', 'tab-active', 'notification', 'notification-error', 'misc']; }
+let spiceList = null;
+const spiceSchemes = () => (spiceList ||= fetch('vendor/spicetify/schemes.json').then((r) => (r.ok ? r.json() : [])).catch(() => []));
+function hexOk(v) { return /^[0-9a-f]{6}$/i.test(String(v || '')); }
+function hexRgb(h) { return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+function hexLum(h) { const [r, g, b] = hexRgb(h); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; }
+/** Reads a Spicetify color.ini: [Scheme] sections with key = hex lines, ; comments. Returns [{ s, c }]. */
+function parseColorIni(text) {
+  const out = [];
+  let cur = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').replace(/^\s*#.*$/, '').trim();
+    if (!line) continue;
+    const sec = /^\[(.+)\]$/.exec(line);
+    if (sec) { cur = { s: sec[1].trim().slice(0, 40), c: {} }; out.push(cur); continue; }
+    const kv = /^([a-z-]+)\s*=\s*#?([0-9a-f]{6})\b/i.exec(line);
+    if (cur && kv && spiceKeys().includes(kv[1].toLowerCase())) cur.c[kv[1].toLowerCase()] = kv[2].toLowerCase();
+  }
+  return out.filter((x) => x.c.main && x.c.text);
+}
+function applySpice() {
+  let st = document.getElementById('spice-vars');
+  const sp = prefs.spice || {};
+  const on = curTheme() === 'green' && sp.on && sp.c && hexOk(sp.c.main) && hexOk(sp.c.text);
+  document.documentElement.toggleAttribute('data-spice', !!on);
+  const userCss = curTheme() === 'green' && sp.on && sp.css ? String(sp.css) : '';
+  let us = document.getElementById('spice-user');
+  if (userCss || us) {
+    us ||= Object.assign(document.createElement('style'), { id: 'spice-user' });
+    // own CSS comes last, so it wins like Spicetify's user.css; a closing tag inside it cannot break out of the style element
+    us.textContent = userCss.replace(/<\/style/gi, '<\\/style');
+    document.head.appendChild(us);
+  }
+  // Spicetify on (Green + switch): theme CSS and snippets from the Marketplace, kept as one text so they are there at start
+  const spOn = curTheme() === 'green' && !!sp.on;
+  document.documentElement.toggleAttribute('data-spice-on', spOn);
+  let mk = document.getElementById('spice-mk');
+  const mkCss = spOn ? (() => { try { return localStorage.getItem('streyn.spice.css') || ''; } catch { return ''; } })() : '';
+  if (mkCss || mk) {
+    mk ||= Object.assign(document.createElement('style'), { id: 'spice-mk' });
+    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style');
+    document.head.appendChild(mk);
+    if (us) document.head.appendChild(us);
+  }
+  // later, not now: applyPrefs runs before the player exists (and before this file has defined it)
+  setTimeout(() => (spOn ? spiceBoot().then((m) => m?.refreshActive()) : spiceMod?.refreshActive()));
+  if (!on) { if (st) st.textContent = ''; return; }
+  const c = sp.c;
+  const h = (...ks) => { for (const k of ks) if (hexOk(c[k])) return '#' + c[k]; return null; };
+  const text = h('text'), main = h('main');
+  const rgba = (hex, a) => { const [r, g, b] = hexRgb(hex.slice(1)); return `rgba(${r}, ${g}, ${b}, ${a})`; };
+  const button = h('button', 'text');
+  const vars = {
+    '--g-frame': h('sidebar', 'main'), '--g-base': main, '--g-player': h('player', 'sidebar', 'main'),
+    '--g-highlight': h('highlight', 'card', 'main-elevated') || main, '--g-elevated': h('main-elevated', 'card') || main,
+    '--g-elevated-hi': h('highlight-elevated', 'highlight', 'card') || main, '--g-menu': h('main-elevated', 'card') || main,
+    '--g-tint': rgba(text, 0.07), '--g-tint-hi': rgba(text, 0.1), '--g-tint-press': rgba(text, 0.04),
+    '--g-text': text, '--g-sub': h('subtext') || text, '--g-ess': h('subtext') || text, '--g-deco': h('card', 'main-elevated') || main,
+    '--g-track': h('button-disabled', 'card') || main, '--g-green': button, '--g-green-hi': h('button-active', 'button') || button, '--g-green-press': button,
+    '--g-ink': main, '--accent': button, '--accent2': h('button-active', 'button') || button, '--accent-ink': hexLum(button.slice(1)) > 0.55 ? '#000' : '#fff',
+    '--bg': h('sidebar', 'main'), '--bg2': h('sidebar', 'main'), '--surface': h('card', 'main-elevated') || main, '--surface2': h('highlight', 'card') || main,
+    '--line': h('card', 'main-elevated') || main, '--text': text, '--muted': h('subtext') || text
+  };
+  // the variables of the original too, so CSS written for Spicetify (var(--spice-main) …) works in own CSS
+  for (const k of spiceKeys()) if (hexOk(c[k])) { vars['--spice-' + k] = '#' + c[k]; vars['--spice-rgb-' + k] = hexRgb(c[k]).join(','); }
+  const body = Object.entries(vars).filter(([, v]) => v).map(([k, v]) => `${k}: ${v} !important;`).join(' ');
+  st ||= Object.assign(document.createElement('style'), { id: 'spice-vars' });
+  st.textContent = `:root[data-theme='green'][data-spice] { ${body} color-scheme: ${hexLum(main.slice(1)) > 0.5 ? 'light' : 'dark'}; }`;
+  if (st.parentNode !== document.head || st.nextElementSibling?.tagName === 'LINK') document.head.appendChild(st);
+  if (mk) document.head.appendChild(mk);
+  if (us) document.head.appendChild(us);
+}
+/** Colour schemes of the Marketplace theme that is installed (its color.ini), shown with the theme's name. */
+function themeSchemes() {
+  const sp = prefs.spice || {};
+  return (sp.tsch || []).map((x) => ({ ...x, t: (sp.tname || '') + ' · Marketplace' }));
+}
+function spiceOn() { return curTheme() === 'green' && !!prefs.spice?.on; }
+let spiceBootP = null;
+/** Loads Spicetify (API, then the installed extensions and apps) the first time it is on in this session. */
+function spiceBoot() {
+  if (!spiceOn() || !player) return Promise.resolve(spiceMod);
+  return (spiceBootP ||= (async () => {
+    try {
+      const [core, store] = await Promise.all([import('./spice.js'), import('./spicestore.js')]);
+      const bridge = spiceBridge();
+      await core.bootSpice(bridge, spiceOn);
+      spiceMod = core;
+      // a store that cannot start (storage blocked) leaves the API running; booting again would start extensions twice
+      await store.startStore(bridge).catch((e) => console.error('[Spicetify] store', e));
+      core.reattach();
+    } catch (e) {
+      console.error('[Spicetify]', e);
+      if (!spiceMod) spiceBootP = null;
+    }
+    return spiceMod;
+  })());
+}
+/** The page a song is played from, as the original names it (the context of Spicetify.Player.data). */
+function spiceCtxUri() {
+  const k = String(playSrc.queue === player?.queue ? playSrc.key || '' : '');
+  const m = /^playlist:?(\d+)$/.exec(k) || /^pl(\d+)$/.exec(k);
+  if (m) return 'spotify:playlist:streyn-' + m[1];
+  if (k === 'likes') return 'spotify:collection:tracks';
+  return '';
+}
+async function spicePlayUri(uri, { skipTo } = {}) {
+  const u = String(uri || '');
+  const m = /^spotify:(track|album|playlist|artist|episode|show)[:/]([\w-]+)/.exec(u) || /open\.spotify\.com\/(track|album|playlist|artist|episode|show)\/([\w-]+)/.exec(u);
+  if (/^spotify:(collection|user:[^:]+:collection)/.test(u)) { const l = await spiceBridge().likes(); return l.length && player.playList(l, 0); }
+  if (!m) throw new Error('Unknown uri ' + u);
+  const [, kind, id] = m;
+  let tracks = [];
+  if (kind === 'playlist' && id.startsWith('streyn-')) tracks = (await get(`/api/playlists/${id.slice(7)}`)).tracks || [];
+  else if (kind === 'album') tracks = (await spotifyAlbum(id)).items.map(extTrack);
+  else if (kind === 'artist') tracks = (await spotifyArtist(id)).tracks.map(extTrack);
+  else tracks = ((await fetchLink(`https://open.spotify.com/${kind}/${id}`))?.items || []).map(extTrack);
+  if (!tracks.length) throw new Error('Nothing to play');
+  let start = 0;
+  if (skipTo?.uri) start = Math.max(0, tracks.findIndex((x) => spiceMod?.uriOf(x) === skipTo.uri));
+  else if (Number.isInteger(skipTo?.index)) start = Math.min(tracks.length - 1, Math.max(0, skipTo.index));
+  player.playList(tracks, start);
+}
+function spiceBridge() {
+  return {
+    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt,
+    lang: () => prefs.lang || 'en',
+    user: () => conn.user,
+    cover: (tr) => (tr ? coverUrl(tr.id) : '') || '',
+    setVolume: (v) => { player.setVolume(v); prefs.volume = v; savePrefs(); renderState(); },
+    mute: () => document.querySelector('#player [data-act="mute"]')?.click(),
+    colorOf: async (url) => {
+      const p = url ? await colorFromUrl(url) : null;
+      if (!p?.accent) return '';
+      const c = document.createElement('canvas').getContext('2d');
+      c.fillStyle = p.accent;
+      return c.fillStyle;
+    },
+    contextUri: spiceCtxUri,
+    themeName: () => prefs.spice?.tname || 'Green',
+    schemeName: () => String(prefs.spice?.key || '').split('/').pop(),
+    likes: async () => {
+      const [local] = await Promise.all([get('/api/likes'), loadExtLikes()]);
+      return [...[...extLikes.values()].map((x) => ({ ...histTrack(x), added: x.liked_at })), ...(local || [])];
+    },
+    playlists: async () => ((await get('/api/playlists').catch(() => [])) || []).map((p) => ({ id: p.id, name: p.name || '', canEdit: p.canEdit !== false, count: p.count ?? p.trackCount ?? 0, description: p.description || '', cover: '' })),
+    playlistTracks: async (id) => (await get(`/api/playlists/${encodeURIComponent(id)}`)).tracks || [],
+    addToPlaylist: async (id, tracks) => {
+      const ids = tracks.filter((x) => !x.ext && typeof x.id === 'number').map((x) => x.id);
+      if (!ids.length) throw new Error(t('error'));
+      await post(`/api/playlists/${encodeURIComponent(id)}/tracks`, { trackIds: ids });
+      state.cache.playlists = null;
+      renderSidebarPlaylists();
+    },
+    spotifyTrack: async (id) => { const it = (await fetchLink('https://open.spotify.com/track/' + id).catch(() => null))?.items?.[0]; return it ? extTrack(it) : null; },
+    playUri: spicePlayUri,
+    parseIni: parseColorIni,
+    setTheme: (name, schemes) => {
+      const sp = prefs.spice || {};
+      const wasTheme = String(sp.key || '').startsWith((sp.tname || '\u0000') + ' · Marketplace/');
+      const patch = { tname: name, tsch: schemes.slice(0, 40) };
+      if (schemes.length) Object.assign(patch, { on: true, key: name + ' · Marketplace/' + schemes[0].s, c: schemes[0].c });
+      else if (wasTheme) Object.assign(patch, { key: '', c: null });
+      saveSpice(patch);
+    }
+  };
+}
+function saveSpice(patch) {
+  prefs.spice = { ...(prefs.spice || {}), ...patch };
+  savePrefs();
+  applySpice();
+}
+const spiceKey = (x) => (x.t || '') + '/' + x.s;
+function spiceCard(x, curKey) {
+  const c = x.c, col = (k, f) => '#' + (hexOk(c[k]) ? c[k] : hexOk(c[f]) ? c[f] : hexOk(c.main) ? c.main : '121212');
+  const k = spiceKey(x);
+  return `<button type="button" class="spice-card ${k === curKey ? 'on' : ''}" data-spice-pick="${esc(k)}" style="--sp-main:${col('main')};--sp-side:${col('sidebar', 'main')};--sp-text:${col('text')};--sp-sub:${col('subtext', 'text')};--sp-btn:${col('button', 'text')};--sp-card:${col('card', 'main')}">
+    <span class="spice-prev"><i class="sp-side"></i><i class="sp-main"><b></b><b></b><s></s></i></span><span class="spice-name"><b>${esc(x.s)}</b><small>${esc(x.t || t('spiceOwn'))}</small></span></button>`;
+}
+async function spiceBody(q = '') {
+  const list = await spiceSchemes();
+  const sp = prefs.spice || {};
+  const cur = sp.on ? sp.key || '' : '';
+  const own = (sp.own || []).map((x) => ({ ...x, t: '' }));
+  const ql = q.trim().toLowerCase();
+  const all = [...own, ...themeSchemes(), ...list].filter((x) => !ql || (x.t + ' ' + x.s).toLowerCase().includes(ql));
+  return `<div class="spice-grid">${all.map((x) => spiceCard(x, cur)).join('') || `<p class="muted">${t('noResults')}</p>`}</div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-spice-pick]');
+  if (b) {
+    const k = b.dataset.spicePick;
+    const sp = prefs.spice || {};
+    const x = [...(sp.own || []).map((o) => ({ ...o, t: '' })), ...themeSchemes(), ...(await spiceSchemes())].find((y) => spiceKey(y) === k);
+    if (!x) return;
+    saveSpice({ on: true, key: k, c: x.c });
+    document.querySelectorAll('.spice-card').forEach((n) => n.classList.toggle('on', n === b));
+    const swc = document.getElementById('spicesw');
+    if (swc) swc.checked = true;
+    return;
+  }
+  if (e.target.closest('[data-spice-import]')) {
+    const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.ini,.txt,text/plain' });
+    inp.onchange = async () => {
+      const f = inp.files?.[0];
+      if (!f || f.size > 200000) return;
+      const found = parseColorIni(await f.text());
+      if (!found.length) return toast(t('spiceBadIni'));
+      const own = [...(prefs.spice?.own || []).filter((o) => !found.some((n) => n.s === o.s)), ...found].slice(-40);
+      saveSpice({ own, on: true, key: '/' + found[0].s, c: found[0].c });
+      toast(t('spiceImported', { n: found.length }));
+      const g = document.querySelector('.spice-grid');
+      if (g) g.outerHTML = await spiceBody(document.getElementById('spiceq')?.value || '');
+    };
+    inp.click();
+    return;
+  }
+  if (e.target.closest('[data-spice-css]')) {
+    const ta = document.getElementById('spicecss');
+    if (ta) { saveSpice({ css: ta.value.slice(0, 100000) }); toast(t('saved')); }
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'spicesw') {
+    const on = e.target.checked;
+    if (!on && spiceMod) toast(t('spiceReload'), 'info');
+    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l.find((y) => y.s === 'Original') || l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
+    saveSpice({ on });
+    if (!on) document.querySelectorAll('.spice-card.on').forEach((n) => n.classList.remove('on'));
+  }
+});
+let spiceQT = 0;
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'spiceq') return;
+  clearTimeout(spiceQT);
+  spiceQT = setTimeout(async () => { const g = document.querySelector('.spice-grid'); if (g) g.outerHTML = await spiceBody(e.target.value); }, 150);
+});
+
 // ---------- settings submenus: a page inside settings with its own back arrow (excluded songs) ----------
 const SET_SUBS = {
+  spice: () => ({
+    title: 'Spicetify',
+    hint: t('spiceHint'),
+    body: `<section class="set-card spice-top">${setRow('Spicetify', sw('spicesw', !!prefs.spice?.on, 'Spicetify'), { hint: t('spiceOnHint') })}
+      <div class="spice-tools"><div class="searchbar">${icon('search')}<input id="spiceq" type="search" placeholder="${t('spiceSearch')}" autocomplete="off"></div><button class="btn" data-spice-import>${icon('upload')}${t('spiceImport')}</button></div></section>
+      <section class="set-card"><h3 class="spice-h">Marketplace</h3><p class="muted small">${t('spiceMkHint')}</p><div class="spice-css-acts start"><button class="btn primary" data-spmk>${icon('sparkle')}Marketplace</button><span class="muted small">${spiceCounts()}</span></div></section>
+      <section class="set-card"><h3 class="spice-h">${t('spiceThemes')}</h3><div class="spice-slot">${'<div class="spice-grid"></div>'}</div></section>
+      <section class="set-card"><h3 class="spice-h">${t('spiceCss')}</h3><p class="muted small">${t('spiceCssHint')}</p><textarea id="spicecss" class="spice-css" spellcheck="false" rows="8" placeholder=":root { --spice-button: #ff5c8a; }">${esc(prefs.spice?.css || '')}</textarea><div class="spice-css-acts"><button class="btn primary" data-spice-css>${t('save')}</button></div></section>`,
+    after: async (box) => { const g = box.querySelector('.spice-grid'); if (g) g.outerHTML = await spiceBody(); }
+  }),
   taste: () => ({ title: t('tasteExcludedList'), hint: t('tasteExcludedHint'), body: `<div id="tastelist" class="tastelist">${tasteListHtml()}</div>` })
 };
+/** "3 extensions · 1 theme …": what the Marketplace installed on this device. */
+function spiceCounts() {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem('streyn.spice.inst')) || {}; } catch {}
+  const n = [[v.ext?.length, 'spiceExts'], [v.theme ? 1 : 0, 'spiceThemes'], [v.snips?.length, 'spiceSnips'], [v.apps?.length, 'spiceApps']].filter(([c]) => c);
+  return n.length ? esc(n.map(([c, k]) => `${c} ${t(k)}`).join(' · ')) : t('spiceNone');
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-spmk]')) return;
+  if (!prefs.spice?.on) return toast(t('spiceTurnOn'), 'info');
+  go('#/spice/marketplace');
+});
 function openSetSub(id) {
   const box = $('#setsub'), sub = SET_SUBS[id]?.();
   if (!box || !sub) return;
   box.innerHTML = `<div class="set-top"><div class="set-head"><button class="icon-btn" data-setsubback title="${t('back')}">${icon('back')}</button><h2>${esc(sub.title)}</h2></div><p class="muted small set-sub-hint">${sub.hint}</p></div><div class="set-sub-body"><div class="set-cards">${sub.body}</div></div>`;
   box.hidden = false;
   $('#settings').classList.add('sub');
+  sub.after?.(box);
   box.querySelector('[data-setsubback]')?.focus();
 }
 function closeSetSub() {
@@ -8745,7 +9483,7 @@ function glyphRows() {
   prefs.glyphSens = Number(o.sens ?? 1);
   prefs.glyphFlash = o.flash ?? true;
   if ((prefs.glyphOn ?? true) && !(g.ready && g.authorized)) setTimeout(glyphPoll, 800);
-  return `<h4 class="set-sub">${icon('bolt')}${t('glyph')}</h4>` + (
+  return `<h4 class="set-subh">${icon('bolt')}${t('glyph')}</h4>` + (
     setRow(t('glyphOn'), psw('glyphOn', true), { hint: `${t('glyphOnHint')}<br><span id="glyphst">${glyphStatus(g)}</span>`, keys: 'nothing glyph licht lights led rückseite back phone' }) +
     `<div class="glyph-only" ${(prefs.glyphOn ?? true) ? '' : 'hidden'}>` +
     setRow(t('glyphMode'), pseg('glyphMode', GLYPH_MODES, 'viz', (m) => t('gmode_' + m)), { hint: t('glyphModeHint'), keys: 'nothing glyph visualizer fortschritt progress bass puls pulse pegel level vu', wide: true }) +
@@ -8810,7 +9548,7 @@ function prngShow(inp) {
   const r = inp.parentElement.querySelector('[data-prefreset]');
   if (r) r.hidden = Number(inp.value) === Number(inp.dataset.d);
 }
-const PREF_FMT = { round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { liveSpeed: (v) => +Number(v).toFixed(2) + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -8834,7 +9572,9 @@ function prefChanged(k) {
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
+  if (k === 'discordBtn') applyDiscordBtn();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
+  if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
@@ -8890,10 +9630,33 @@ function wallPicker() {
     `<button type="button" class="wall-t ${cur === id ? 'on' : ''}" data-wall="${id}" title="${esc(label)}"><i style="${esc(style)}">${inner}</i><span>${esc(label)}</span></button>`;
   return `<div class="wall-grid">${tile('', t('wallNone'), '', icon('close'))}${tile('custom', t('wallOwn'), own ? `background:center/cover no-repeat url("${own}")` : '', own ? `<em class="wall-edit" data-wallpick title="${t('wallPick')}">${icon('upload')}</em>` : icon('upload'))}${WALLS.map((w) => tile(w.id, w[getLang()] || w.en, `background:${w.css.replace(/min\(46vmin, 420px\)|70vmin/g, '62%').replace(/-12vmin|-14vmin/g, '-14%')}`)).join('')}</div>`;
 }
+/** Picture or animated (Standard and Liquid Glass only). */
+const wallKind = () => `<div class="seg">${['still', 'live'].map((k) => `<button type="button" data-wallkind="${k}" class="${(liveNow() ? 'live' : 'still') === k ? 'on' : ''}">${t('wallKind_' + k)}</button>`).join('')}</div>`;
+function livePicker() {
+  const cur = liveNow();
+  const tile = (w) =>
+    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${esc(w[getLang()] || w.en)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}"></i><span>${esc(w[getLang()] || w.en)}</span></button>`;
+  return `<div class="wall-grid live-grid">${LIVE.map(tile).join('')}</div>`;
+}
+/** The pickers' tiles get real still frames of the scenes, in the current colours, once live.js is here. */
+function liveThumbs() {
+  if (!liveNow() || !document.querySelector('.wall-anim:not([hidden]) [data-live-thumb]')) return;
+  import('./live.js').then((m) => {
+    liveMod = m;
+    m.thumbs((id, u) => document.querySelectorAll(`[data-live-thumb="${id}"]`).forEach((el) => (el.style.background = `center / cover no-repeat url("${u}")`)));
+  });
+}
 function wallRefresh() {
-  document.querySelectorAll('.wall-grid').forEach((g) => (g.outerHTML = wallPicker()));
-  const o = $('.wall-only');
-  if (o) o.hidden = !prefs.wall;
+  const live = !!liveNow();
+  document.querySelectorAll('.wall-grid:not(.live-grid)').forEach((g) => (g.outerHTML = wallPicker()));
+  document.querySelectorAll('.live-grid').forEach((g) => (g.outerHTML = livePicker()));
+  document.querySelectorAll('[data-wallkind]').forEach((b) => b.classList.toggle('on', (b.dataset.wallkind === 'live') === live));
+  document.querySelectorAll('.wall-kind').forEach((x) => (x.hidden = !LIVE_THEMES.includes(curTheme())));
+  document.querySelectorAll('.wall-still').forEach((x) => (x.hidden = live));
+  document.querySelectorAll('.wall-anim').forEach((x) => (x.hidden = !live));
+  document.querySelectorAll('.wall-only').forEach((x) => (x.hidden = !prefs.wall && !live));
+  document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = live && !liveFail.has(liveNow())));
+  liveThumbs();
 }
 /** A picture of one's own: made smaller (at most 2560 px) and kept on this device. */
 function wallChoose() {
@@ -8939,6 +9702,27 @@ document.addEventListener('click', (e) => {
     e.stopPropagation();
     return wallChoose();
   }
+  const k = e.target.closest('[data-wallkind]');
+  if (k) {
+    const on = k.dataset.wallkind === 'live';
+    if (on === !!liveNow()) return;
+    if (on) prefs.wallLive = LIVE.some((x) => x.id === prefs.wallLiveLast) ? prefs.wallLiveLast : LIVE[0].id;
+    else (prefs.wallLiveLast = prefs.wallLive), (prefs.wallLive = '');
+    savePrefs();
+    applyWall();
+    return wallRefresh();
+  }
+  const lv = e.target.closest('[data-wall-live]');
+  if (lv) {
+    prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
+    liveFail.delete(prefs.wallLive); // a fresh try
+    savePrefs();
+    applyWall();
+    // only the mark moves: the tiles keep their pictures
+    document.querySelectorAll('[data-wall-live]').forEach((x) => x.classList.toggle('on', x.dataset.wallLive === prefs.wallLive));
+    document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = !liveFail.has(prefs.wallLive)));
+    return;
+  }
   const b = e.target.closest('[data-wall]');
   if (!b) return;
   const id = b.dataset.wall;
@@ -8958,10 +9742,10 @@ async function renderSettings() {
   const accents = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
   const cards = [
     setCard('look', 'palette', t('look'),
-      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas aussehen look', wide: true }) +
+      setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
-      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'minecraft schrift font pixel bold fett 10 ten schriftart' })}</div>` +
-      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}</div>` +
+      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}</div>` +
+      `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
         setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), keys: 'oled amoled schwarz black pure dark dunkel akku battery', cls: 'oledrow' }) +
@@ -8969,8 +9753,10 @@ async function renderSettings() {
         setRow(t('accent2'), accentPicker(ACCENT2, 2), { hint: t('accent2Hint'), keys: 'zweite second akzent accent farbe color herz heart like gefällt liked haken tick hex eigene custom', wide: true }) +
         setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('dynColorHint'), keys: 'dynamisch dynamic cover farbe color hintergrund background automatisch auto' })) +
       setGroup(t('sg_bg'),
-        setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' }) +
-        `<div class="wall-only gx" ${prefs.wall ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div>` +
+        `<div class="wall-kind" ${LIVE_THEMES.includes(curTheme()) ? '' : 'hidden'}>${setRow(t('wallKind'), wallKind(), { hint: t('wallKindHint'), keys: 'hintergrund background animiert animated bewegt live bewegung motion wallpaper' })}</div>` +
+        `<div class="wall-still" ${liveNow() ? 'hidden' : ''}>${setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' })}</div>` +
+        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt drift borealis nordlicht tide gezeiten bloom blüte silk seide lagoon lagune dusk dämmerung orbit umlauf prism prisma nebula sternennebel', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
+        `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() && !liveFail.has(liveNow()) ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
       setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('autoplay'), keys: 'autoplay radio' }) +
@@ -9001,9 +9787,9 @@ async function renderSettings() {
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
-    (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
-      setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity' }) +
-      setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
+    setCard('discord', 'radio', 'Discord',
+      setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
+      (discordReady() ? setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' }) : '')) +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
@@ -9019,6 +9805,7 @@ async function renderSettings() {
     setCard('library', 'library', t('library'),
       setRow(t('libraryNow'), user.admin ? `<button class="btn" data-scan>${icon('refresh')}${t('scan')}</button>` : '', { hint: (lib ? t('stats', { tracks: lib.tracks, artists: lib.artists, albums: lib.albums }) : '') + '<span id="scaninfo"></span>', keys: 'scan einlesen' }) +
       setRow(t('upload'), `<button class="btn" data-upload>${icon('upload')}${t('upload')}</button>`, { hint: '<span id="upload-progress"></span>', keys: 'hochladen dateien files' }) +
+      setRow(t('dlRecent'), asw('dlRecent', true), { hint: t('dlRecentHint'), keys: 'herunterladen download playlist zuletzt hinzugefügt recently added bibliothek library server speichern store' }) +
       (user.admin && lib ? setRow(t('folders'), '', { hint: lib.dirs.map(esc).join(', '), keys: 'ordner folder' }) : '')),
     setCard('account', 'user', t('account'),
       setRow(esc(user.name || ''), `<button class="btn" data-logout>${t('logout')}</button>`, { hint: user.admin ? t('admin') : t('account'), keys: 'name abmelden logout' }) +
@@ -9043,6 +9830,7 @@ async function renderSettings() {
   ].join('');
   const q = $('#setq')?.value || '';
   s.innerHTML = `<div class="set-cards">${cards}<p class="muted empty set-none" hidden>${t('noSettings')}</p><p class="set-legal"><a href="${IMPRESSUM_URL}" target="_blank" rel="noopener" data-ext>Impressum</a></p></div>`;
+  liveThumbs();
   if (offline.ok()) redrawOffline();
   $('#setnav').innerHTML = [...s.querySelectorAll('.set-card')].map((c) => `<button data-setjump="${c.id}">${esc(c.querySelector('h3 span').textContent)}</button>`).join('');
   filterSettings(q);
@@ -9106,43 +9894,136 @@ async function renderUpdates(force) {
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
+/** Full screen while the app or the server updates: the logo, whose circle fills with the progress. */
+const US_FULL = 389.56;
+const US_NOTE = 'M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z';
+let appUpd = null;
+let usTimer = 0;
+function updScreen(title, steps, withLog = false) {
+  clearTimeout(usTimer);
+  let el = $('#updscr');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'updscr';
+    document.body.append(el);
+  }
+  const back = document.activeElement;
+  // everything behind the screen is out of reach for keyboard and screen reader while it is up
+  for (const n of document.body.children) if (n !== el && !n.inert && n.id !== 'srlive') { n.inert = true; n.dataset.usInert = ''; }
+  el.className = 'updscr wait';
+  el.tabIndex = -1;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', title);
+  el.innerHTML = `<div><div class="us-mark" aria-hidden="true"><svg class="r" viewBox="0 0 132 132"><circle class="tr" cx="66" cy="66" r="62"/><circle class="pr" cx="66" cy="66" r="62"/></svg><svg viewBox="0 0 512 512"><path class="note" transform="translate(-4 16)" d="${US_NOTE}"/></svg></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
+  const ring = el.querySelector('.pr');
+  const st = el.querySelector('.us-st');
+  const acts = el.querySelector('.us-acts');
+  const logBtn = el.querySelector('.us-logbtn');
+  if (logBtn) logBtn.onclick = () => { const l = el.querySelector('.us-log'); l.hidden = !l.hidden; logBtn.setAttribute('aria-expanded', String(!l.hidden)); };
+  let at = -1;
+  const live = el.querySelector('[role="status"]');
+  const say = (text) => { live.textContent = ''; setTimeout(() => (live.textContent = text), 60); };
+  const ctl = {
+    el,
+    step(n) {
+      // read out once per step, not on every percent
+      if (n !== at) { at = n; say(steps[n] ? `${title}: ${steps[n]}` : title); }
+      return ctl;
+    },
+    pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
+    status(text) { st.textContent = text; return ctl; },
+    log(text) { const l = el.querySelector('.us-log'); if (l) { l.textContent = text; l.scrollTop = l.scrollHeight; } return ctl; },
+    /** Stops the spinner and says something that needs the person, with the way back; not an error. */
+    note(msg, primary = true) {
+      el.classList.remove('wait');
+      st.textContent = msg;
+      say(msg);
+      return ctl.closable(primary);
+    },
+    fail(msg) {
+      el.className = 'updscr fail';
+      ring.style.strokeDashoffset = '0';
+      el.querySelector('h2').textContent = t('usFail');
+      st.textContent = msg;
+      say(msg);
+      return ctl.closable();
+    },
+    button(label, fn, primary = false) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn${primary ? ' primary' : ''}`;
+      b.textContent = label;
+      b.onclick = fn;
+      acts.append(b);
+      return b;
+    },
+    closable(primary = true) {
+      if (!el.querySelector('[data-usback]')) {
+        const b = ctl.button(t('usBack'), () => ctl.close(), primary);
+        b.dataset.usback = '';
+        if (primary) b.focus();
+      }
+      return ctl;
+    },
+    close() {
+      el.classList.add('out');
+      clearTimeout(usTimer);
+      usTimer = setTimeout(() => { if (el.classList.contains('out')) el.remove(); }, 300);
+      document.querySelectorAll('[data-us-inert]').forEach((n) => { n.inert = false; delete n.dataset.usInert; });
+      if (back?.isConnected) back.focus?.();
+    },
+  };
+  el.onkeydown = (e) => { if (e.key === 'Escape' && el.querySelector('[data-usback]')) ctl.close(); };
+  ctl.step(0);
+  el.focus();
+  return ctl;
+}
 /** Server update with the server's own output mirrored in a small terminal. */
 async function updateServer() {
   const prog = $('#updprog');
   const before = (await api('GET', '/api/info', undefined, { token: null }).catch(() => ({}))).version;
   document.querySelectorAll('[data-updserver],[data-updall]').forEach((b) => (b.disabled = true));
   if (prog) prog.innerHTML = `<span>${t('updServerRunning')}</span><pre class="updlog" aria-live="polite"></pre>`;
+  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(t('updServerRunning'));
   const term = () => $('#updprog .updlog');
   let lines = [];
   const show = (extra = []) => {
     const el = term();
-    if (!el) return;
+    if (!el) return scr.log([...lines, ...extra].join('\n'));
     el.textContent = [...lines, ...extra].join('\n');
     el.scrollTop = el.scrollHeight;
+    scr.log(el.textContent);
   };
+  const lastLine = () => String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140);
   let polling = true;
   (async () => {
     while (polling) {
       const r = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
-      if (r?.lines?.length) { lines = r.lines; show(); }
+      if (r?.lines?.length) { lines = r.lines; show(); if (polling) scr.status(lastLine()); }
       await new Promise((res) => setTimeout(res, 600));
     }
   })();
   let r;
   try {
     r = await post('/api/update');
+  } catch (e) {
+    scr.fail(errorText(e));
+    throw e;
   } finally {
     polling = false;
   }
   const r2 = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
   if (r2?.lines?.length) lines = r2.lines;
   show([t('updWaitStart')]);
+  scr.step(1).status(t('updWaitStart'));
   // the server restarts; wait until it answers with the new version
   for (let i = 0; i < 60; i++) {
     await new Promise((res) => setTimeout(res, 2000));
     const v = (await api('GET', '/api/info', undefined, { token: null, timeout: 3000 }).catch(() => ({}))).version;
     if (v && v !== before) {
       show([t('updWaitStart'), t('updRunning', { v })]);
+      scr.step(2).pct(100).status(t('updDone', { v }));
       toast(t('updDone', { v }));
       setTimeout(() => location.reload(), 1800);
       return;
@@ -9150,6 +10031,8 @@ async function updateServer() {
     show([t('updWaitStart') + ' ' + '.'.repeat((i % 20) + 1)]);
   }
   if (prog) prog.insertAdjacentHTML('beforeend', `<span>${t('updSlow', { v: r?.to || '' })}</span>`);
+  scr.note(t('updSlow', { v: r?.to || '' }), false);
+  scr.button(t('usReload'), () => location.reload(), true).focus();
 }
 function updateApp(thenServer = false) {
   const app = appVersion();
@@ -9159,8 +10042,10 @@ function updateApp(thenServer = false) {
   } catch {}
   const prog = $('#updprog');
   if (prog) prog.textContent = t('updDownloading', { p: 0 });
-  if (app.kind === 'android') window.MusikAndroid.updateApp();
-  else window.musikDesktop.update();
+  if (app.kind === 'android') {
+    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(t('usWait'));
+    window.MusikAndroid.updateApp();
+  } else window.musikDesktop.update();
 }
 // progress from the Android app while it downloads and installs
 window.musikAppUpdate = (stateName, pct) => {
@@ -9168,6 +10053,21 @@ window.musikAppUpdate = (stateName, pct) => {
   const msg = stateName === 'download' ? t('updDownloading', { p: pct || 0 }) : t('updApp_' + stateName);
   if (prog) prog.textContent = msg;
   else if (stateName !== 'download') toast(msg);
+  const scr = appUpd?.el.isConnected ? appUpd : null;
+  if (!scr) return;
+  if (stateName === 'download') {
+    scr.step(0);
+    if (pct > 0) scr.pct(pct).status(t('updDownloading', { p: pct | 0 }));
+  } else if (stateName === 'install') {
+    // the system installer can be cancelled: the way back stays on screen
+    scr.pct(100).step(1).status(t('usInst')).closable();
+  } else if (stateName === 'permission') {
+    // a normal first step on a new phone, not an error
+    scr.note(msg);
+  } else {
+    // error, signature: said on the screen with the way back
+    scr.fail(msg);
+  }
 };
 /** Once a day after start: a short hint when something is out of date. */
 /** After the app updated itself as step one, the server follows on its own. An app older than its server is pointed to the update. */
@@ -10172,6 +11072,15 @@ document.addEventListener('click', (e) => {
 }
 
 // ---------- "What's New": the bell at the top ----------
+// a custom app of Spicetify (Marketplace included): its own page, drawn by the app after the page is on screen
+views.spice = async (params, id) => {
+  if (!spiceOn()) return { redirect: '#/home' };
+  await spiceBoot();
+  if (!spiceMod) return { redirect: '#/home' };
+  let name = '';
+  try { name = decodeURIComponent(id || ''); } catch {}
+  return `<section class="spice-app" data-app="${esc(name)}"></section>`;
+};
 views.gnew = async () => {
   const [lib, fol] = await Promise.all([get('/api/library').catch(() => ({})), loadFollows().catch(() => [])]);
   const albums = (lib.albums || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 24);
@@ -10387,6 +11296,7 @@ function buildShell() {
     </footer>
     <div class="gconnect gonly" hidden>${icon('speaker')}<span></span></div>
     <nav class="bottomnav"><i class="navblob"></i>${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}</nav>
+    <a class="navsearch" href="#/search" data-navs aria-label="${t('search')}" title="${t('search')}">${icon('search')}</a>
   </div>
   <div id="fs" class="fs">
     <div class="fs-top"><button class="icon-btn" data-act="close-fs">${icon('down')}</button><span class="muted small">${t('nowPlaying')}</span><span class="fs-topr"><button class="icon-btn" data-act="chill" id="fs-chill" title="${t('chill')}" ${chillOn() ? '' : 'hidden'}>${icon('expand')}</button><button class="icon-btn" data-act="menu">${icon('more')}</button></span></div>
@@ -10419,6 +11329,8 @@ function buildShell() {
   paintDevice();
   watchFsCover();
   gSync();
+  // Spicetify: buttons of extensions and the links of custom apps go back into the new shell
+  spiceMod?.reattach();
   // the full player was built anew (e.g. other language): the display opens it again
   if (player && isDisplay()) {
     dispSig = '';
@@ -10469,6 +11381,7 @@ function startApp() {
   renderPlayer();
   carAuth();
   dispSync();
+  spiceBoot();
   if (offlineMode) offlineEmptyNote();
   loadSettings()
     .then(async () => {

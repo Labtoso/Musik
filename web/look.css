@@ -666,6 +666,8 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'][data-mode='light'] .toast { box-shadow: var(--v-sh3); }
 [data-theme='default'] .auth-card { background: var(--v-pop); border: 0; box-shadow: inset 0 0 0 1px var(--v-hair2), var(--v-sh3); }
 [data-theme='default'] .profile { background: var(--v-pop); }
+/* PC: the profile drawer hangs right under the title bar and wears its colour, so bar and drawer read as one piece */
+.frameless:not([data-mode='light'])[data-theme='default'] .profile { background: var(--bg); box-shadow: inset -1px 0 0 var(--line), 10px 0 40px rgba(0, 0, 0, 0.5); }
 
 /* settings */
 [data-theme='default'] .set-card { background: var(--v-card); border: 0; border-radius: calc(16px * var(--rk, 1)); box-shadow: inset 0 0 0 1px var(--v-hair), var(--v-sh1); }
@@ -796,3 +798,184 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='glass'] .sk-cover { border-radius: calc(14px * var(--rk, 1)); }
 [data-theme='glass'] .sk-cover.round { border-radius: 50%; }
 @media (prefers-reduced-motion: reduce) { [data-theme='glass'] .card:hover .cover { transform: none; } }
+
+/* ==========================================================================
+   2.1: Liquid Glass like Apple's (iOS 26 / macOS 26, Apple Music)
+   - the rim bends only a narrow band (lens strength in app.js), the middle stays clear
+   - the glass reads what lies under it and turns light or dark like the original (liquid.js sets data-under)
+   - phone: tab capsule + a round search button beside it, a slim mini player capsule above both
+   - the open tab is a soft filled pill at rest; only while it moves or is dragged does it lift off as a lens
+   - sheets on the phone float inset and follow the curve of the screen
+   ========================================================================== */
+.navsearch { display: none; }
+@media (max-width: 899px) {
+  [data-theme='glass'] .bottomnav a[data-nav='search'] { display: none; }
+  [data-theme='glass'] .bottomnav { margin-right: calc(14px + 70px + 10px); }
+  [data-theme='glass'] .navsearch {
+    display: grid; place-items: center; grid-area: main; align-self: end; justify-self: end; z-index: 6;
+    width: 70px; height: 70px; margin: 0 14px calc(8px + var(--safe-b)); border-radius: 50%; position: relative;
+    color: var(--text); background: linear-gradient(180deg, rgba(14, 15, 21, 0.16), rgba(8, 9, 13, 0.26));
+    -webkit-backdrop-filter: blur(8px) saturate(1.5); backdrop-filter: blur(8px) saturate(1.5);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.55), inset 0 -0.5px 0 rgba(255, 255, 255, 0.16), inset 0 12px 20px -16px rgba(255, 255, 255, 0.24), var(--lg-shadow);
+    transition: color 0.25s, background-color 0.35s, scale 0.35s var(--lg-spring);
+  }
+  [data-theme='glass'] .navsearch .ic { width: 24px; height: 24px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4)); }
+  [data-theme='glass'] .navsearch.on { color: var(--accent); }
+  [data-theme='glass'] .navsearch::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 0.75px; pointer-events: none;
+    background: linear-gradient(var(--lg-a, 135deg), rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.14) 14%, rgba(255, 255, 255, 0) 34%, rgba(255, 255, 255, 0) 66%, rgba(255, 255, 255, 0.12) 86%, rgba(255, 255, 255, 0.42));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  [data-theme='glass'][data-mode='light'] .navsearch { background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(244, 246, 252, 0.28)); box-shadow: inset 0 1px 0.5px #fff, inset 0 -1px 0.5px rgba(255, 255, 255, 0.6), 0 14px 34px -16px rgba(40, 50, 90, 0.35); }
+  [data-theme='glass'][data-mode='light'] .navsearch .ic { filter: none; }
+
+  /* the open tab at rest: a soft filled pill like the original, no rim; lifting off it turns into the lens with its rim */
+  [data-theme='glass'] .bottomnav:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.13); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; z-index: 0; }
+  [data-theme='glass'] .bottomnav:not(.dragging):not(.moving) .navblob::after { opacity: 0; }
+  [data-theme='glass'] .navblob::after { transition: opacity 0.25s; }
+  [data-theme='glass'][data-mode='light'] .bottomnav:not(.dragging):not(.moving) .navblob { background: rgba(0, 0, 0, 0.07); }
+  [data-theme='glass'] .bottomnav.noblob .navblob { opacity: 0; transition: none; }
+
+  /* the mini player: a slim capsule (artwork, title, play, next) like Apple Music's, same width as tab bar + search */
+  [data-theme='glass'] .player { height: 58px; border-radius: calc(29px * var(--rk, 1)); padding: 0 8px 0 7px; margin-bottom: calc(88px + var(--safe-b)); }
+  [data-theme='glass'] .player .np .cover.md, [data-theme='glass'] .player #np-cover .cover { width: 42px; height: 42px; border-radius: calc(10px * var(--rk, 1)); }
+  [data-theme='glass'] .player .np > .like, [data-theme='glass'] .player .np > .devbtn { display: none; }
+  [data-theme='glass'] .player .np-text .title { font-size: 14px; font-weight: 600; }
+  [data-theme='glass'] .player .np-text .sub { font-size: 12.5px; }
+  [data-theme='glass'] #mini-progress { left: 26px; right: 26px; height: 2px; bottom: 3px; top: auto; border-radius: calc(2px * var(--rk, 1)); overflow: hidden; }
+
+  /* sheets float inset and their lower corners follow the curve of the screen (partial sheets of iOS 26) */
+  [data-theme='glass'] .devsheet-wrap { padding: 0 8px calc(8px + var(--safe-b)); }
+  [data-theme='glass'] .modal.devsheet { border-radius: calc(34px * var(--rk, 1)); padding-bottom: 20px; }
+
+  /* toolbar buttons in page heads are round glass, like the bar buttons of the original */
+  [data-theme='glass'] .mhead .icon-btn, [data-theme='glass'] .mhead .discord-btn.m-only, [data-theme='glass'] .detail-head .icon-btn.m-only {
+    width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; padding: 0;
+    background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.5), inset 0 -0.5px 0 rgba(255, 255, 255, 0.14), 0 6px 18px -10px rgba(0, 0, 0, 0.6);
+    -webkit-backdrop-filter: blur(8px) saturate(1.5); backdrop-filter: blur(8px) saturate(1.5);
+  }
+  [data-theme='glass'][data-mode='light'] .mhead .icon-btn, [data-theme='glass'][data-mode='light'] .mhead .discord-btn.m-only { background: rgba(255, 255, 255, 0.6); box-shadow: inset 0 1px 0.5px #fff, 0 6px 18px -10px rgba(40, 50, 90, 0.35); }
+}
+
+/* the bars read a little more frost, like Apple's regular glass: colours under them stay, edges and text under them melt */
+[data-theme='glass'] .player, [data-theme='glass'] .bottomnav { transition: background-color 0.35s, color 0.35s; }
+
+/* adaptive glass: over bright content the glass turns light and its symbols dark, over dark content it stays dark
+   (data-under from liquid.js, with hysteresis so it does not flicker) */
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='light'] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.58), rgba(246, 247, 251, 0.46)); color: #111; text-shadow: none;
+  --text: #111; --muted: rgba(0, 0, 0, 0.56);
+}
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='light'] .ic { filter: none; }
+[data-theme='glass'] :is(.player, .bottomnav)[data-under='light'] .navblob { background: rgba(0, 0, 0, 0.08); }
+[data-theme='glass'] :is(.player, .bottomnav)[data-under='light'] a:not(.on), [data-theme='glass'] .player[data-under='light'] .icon-btn { color: rgba(0, 0, 0, 0.72); }
+[data-theme='glass'] .player[data-under='light'] .playpause { background: #111; color: #fff; }
+[data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='dark'] {
+  background: linear-gradient(180deg, rgba(20, 21, 28, 0.5), rgba(12, 13, 18, 0.58)); color: #fff;
+  --text: #fff; --muted: rgba(255, 255, 255, 0.64);
+}
+[data-theme='glass'][data-mode='light'] :is(.player, .bottomnav)[data-under='dark'] a:not(.on), [data-theme='glass'][data-mode='light'] .player[data-under='dark'] .icon-btn { color: rgba(255, 255, 255, 0.82); }
+
+/* glass buttons with meaning (prominent): tinted glass, a bright rim on top, the light inside follows the accent */
+[data-theme='glass'] .btn.primary {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 78%, #fff 22%), var(--accent) 55%, color-mix(in srgb, var(--accent) 88%, #000));
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.7), inset 0 -1px 0.5px rgba(255, 255, 255, 0.22), inset 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 10px 24px -12px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+/* secondary buttons: clear glass */
+[data-theme='glass'] .btn:not(.primary):not(.sm) { background: rgba(255, 255, 255, 0.1); -webkit-backdrop-filter: blur(8px) saturate(1.5); backdrop-filter: blur(8px) saturate(1.5); }
+[data-theme='glass'][data-mode='light'] .btn:not(.primary):not(.sm) { background: rgba(255, 255, 255, 0.55); }
+@media (prefers-reduced-motion: reduce) { [data-theme='glass'] .navblob::after, [data-theme='glass'] .navsearch { transition: none; } }
+
+/* phone polish (2.3.3): the Streyn themes get the same care as Green on small screens (Green keeps its own rules) */
+@media (max-width: 899px) {
+  /* an editable playlist cover sits in a button: same place and size as album and artist covers */
+  :root:not([data-theme='green']) .detail-head > .dh-cover { align-self: center; }
+  :root:not([data-theme='green']) .detail-head > .dh-cover > .cover.xl { width: min(62vw, 250px); height: min(62vw, 250px); }
+  [data-theme='glass'][data-mode='dark'] .detail-head > .dh-cover { box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); }
+  [data-theme='glass'][data-mode='light'] .detail-head > .dh-cover { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18); }
+  [data-theme='default'] .detail-head > .dh-cover { box-shadow: var(--v-sh3); }
+  /* Liquid Glass: shuffle and radio on artist pages are plain symbols like on playlists, only Follow keeps its glass pill */
+  [data-theme='glass'] .detail-head .toolbar .btn:not(.primary):not(.follow) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* the back button and the song row symbols are easier to hit with a thumb; they look the same */
+  :root:not([data-theme='green']) .mback { position: relative; }
+  :root:not([data-theme='green']) .mback::before { content: ''; position: absolute; inset: -4px; }
+  :root:not([data-theme='green']) .tracks .row .acts .icon-btn, :root:not([data-theme='green']) .tracks .row > .more { height: 44px; margin-block: -4px; }
+  /* the time line under the mini player stays inside its rounded card */
+  [data-theme='default'] #mini-progress { left: 14px; right: 14px; width: auto; max-width: none; bottom: 3px; border-radius: calc(2px * var(--rk, 1)); }
+  /* typing on the phone: one clean ring around the search field, not a second outline around it (keyboard users keep theirs) */
+  html:not(.kbd) .searchbar:has(input:focus-visible) { outline: none; }
+}
+/* touch screens: a tapped row does not stay lit like a mouse hover, it only lights up while pressed */
+@media (hover: none) {
+  :root:not([data-theme='green']) .row:not(.sel):not(.current):not(:active):hover { background: none; }
+  [data-theme='default'] .row.current:not(.sel):not(:active):hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  [data-theme='mc'] .row.current:not(.sel):not(:active):hover { background: none; }
+  :root:not([data-theme='green']) .row:hover .playbtn:not(:focus-visible) { opacity: 0; }
+  :root:not([data-theme='green']) .row:not(.sel):not(.current):active:hover { background: rgba(128, 128, 128, 0.14); background: color-mix(in srgb, var(--text) 8%, transparent); }
+}
+/* browse tiles always sit on a deep colour: white names, also in light mode */
+.bt.hue, .bt.tinted { color: #fff; }
+/* phone menu sheet: Standard keeps its quiet surface, Liquid Glass floats it as a glass panel above the screen edge like its device sheet */
+[data-theme='default'] .menu.msheet { background: var(--v-pop); box-shadow: inset 0 1px 0 var(--v-hair2); border-radius: calc(16px * var(--rk, 1)) calc(16px * var(--rk, 1)) 0 0; }
+[data-theme='default'] .msh-head { border-bottom-color: var(--v-hair2); }
+[data-theme='default'] .menu.msheet .msh-list button:active { background: var(--v-press); }
+[data-theme='default'][data-oled] .menu.msheet { background: #0a0a0b; box-shadow: none; }
+[data-theme='glass'] .msheet-wrap { background: rgba(0, 0, 0, 0.28); padding: 0 8px calc(8px + var(--safe-b, 0px)); }
+[data-theme='glass'][data-mode='light'] .msheet-wrap { background: rgba(230, 233, 242, 0.25); }
+[data-theme='glass'][data-mode='light'] .menu.msheet { background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(246, 246, 250, 0.8)); }
+[data-theme='glass'][data-oled] .menu.msheet { background: linear-gradient(180deg, rgba(18, 18, 22, 0.74), rgba(6, 6, 8, 0.84)); }
+[data-theme='glass'] .menu.msheet { border-radius: calc(34px * var(--rk, 1)); padding-bottom: 10px; background: linear-gradient(180deg, rgba(30, 30, 38, 0.86), rgba(14, 14, 20, 0.92)); -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6); max-height: min(62vh, calc(100% - var(--safe-t, 0px) - var(--safe-b, 0px) - 32px)); }
+[data-theme='glass'] .menu.msheet.full { max-height: calc(100% - var(--safe-t, 0px) - var(--safe-b, 0px) - 32px); }
+[data-theme='glass'] .msh-head { margin: 0 12px; padding-left: 6px; padding-right: 6px; border-bottom-color: rgba(255, 255, 255, 0.1); }
+[data-theme='glass'][data-mode='light'] .msh-head { border-bottom-color: rgba(60, 60, 67, 0.16); }
+[data-theme='glass'] .msh-head .msh-cover { border-radius: calc(10px * var(--rk, 1)); }
+[data-theme='glass'] .msh-list { padding: 6px 8px 0; }
+[data-theme='glass'] .menu.msheet .msh-list button { height: 52px; padding: 0 14px; border-radius: calc(26px * var(--rk, 1)); font-weight: 500; }
+[data-theme='glass'] .menu.msheet .msh-list button:active { background: rgba(255, 255, 255, 0.11); }
+[data-theme='glass'][data-mode='light'] .menu.msheet .msh-list button:active { background: rgba(255, 255, 255, 0.75); }
+/* ==========================================================================
+   2.1.1: the material measured against Apple's own references (HIG "Materials": regular glass over dark,
+   over light, clear glass over bricks), side by side in the same browser
+   - bars are Apple's regular glass: a deep frost (what lies under them turns to soft colour), a tint taken from
+     the light or dark underneath, colours only slightly lifted
+   - the rim is a crisp hairline with light gathered at the top and bottom edge and a dark hairline just outside,
+     not a glowing wire
+   - labels sit on the frost without hard shadows, unselected ones in the full text colour like the original
+    ========================================================================== */
+/* resting tints: OLED, wallpaper and the cover colour keep their own; once the glass has read what lies under it,
+   light or dark wins everywhere (text and glass always turn together) */
+html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
+html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
+html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { background: rgba(255, 255, 255, 0.3); border-color: transparent; }
+html.dyn[data-theme='glass']:not(#_):not(#_) .player[data-under='light'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass'][data-mode='light']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); border-color: transparent; }
+html.dyn[data-theme='glass'][data-mode='light']:not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass']:not([data-mode='light']):not([data-oled]):not(.has-wall):not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35); }
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']), html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22); }
+html[data-theme='glass']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.55), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 18px 44px -14px rgba(0, 0, 0, 0.5);
+}
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.5), inset 0 1.5px 1px -1px #fff, inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.8), 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 18px 44px -14px rgba(30, 36, 60, 0.3);
+}
+/* the Linux app without a graphics card keeps its cheap rim (no blurred shadows) */
+html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .menu, .modal, .devsheet, .profile) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
+/* labels: no hard shadow any more; over dark glass a faint glow keeps white text readable over mid-bright content */
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='light'], [data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast):not([data-under='dark']) { text-shadow: none; }
+[data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='dark'] { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) .ic { filter: none; }
+[data-theme='glass'] .bottomnav a:not(.on) { color: var(--text); }
+/* the moving light on the rim stays (pointer / tilt), only softer: it rides on the hairline instead of drawing its own */
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side)::after { opacity: 0.5; }
+@media (max-width: 899px) {
+html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob, html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+  html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob,
+html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='light']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px -3px rgba(30, 36, 60, 0.2); }
+}
+/* engines without the lens (WebKit: the Linux app, Safari) get the same frost, only without the bend at the rim;
+   without a graphics card the bars keep their older light frost (drawn by the processor) */
+html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .updbar, .side) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }

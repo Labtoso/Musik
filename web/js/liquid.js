@@ -239,3 +239,127 @@ addEventListener('click', (e) => {
   };
   requestAnimationFrame(look);
 }, true);
+
+// ---------- adaptive glass: it reads what lies under it and turns light over bright content, dark over dark ----------
+// A few points along the middle of each bar are probed: a picture is averaged once (tiny canvas, cached per address),
+// anything else gives the first background colour that is not see-through. Light from 0.6, dark below 0.45, so a bar
+// over mixed content does not flicker. Runs after scrolling settles and after page changes, never per frame.
+const ADAPT = ['.bottomnav', '.navsearch', '.player', '.toast'];
+const imgLum = new Map();
+const lumOf = (r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+function parseRgb(s) {
+  const m = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[,/ ]+([\d.]+%?))?/.exec(s || '');
+  if (!m) return null;
+  const a = m[4] == null ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+  return { l: lumOf(+m[1], +m[2], +m[3]), a };
+}
+// a 16 x 16 thumbnail per picture, so the glass reads the part of the picture that lies under it, not its average
+const TH = 16;
+function thumbOf(img) {
+  const key = img.currentSrc || img.src;
+  if (!key || !img.complete || !img.naturalWidth) return null;
+  if (imgLum.has(key)) {
+    const hit = imgLum.get(key);
+    imgLum.delete(key); // the most used pictures stay longest
+    imgLum.set(key, hit);
+    return hit;
+  }
+  let t = null;
+  try {
+    // a fresh canvas per picture: one picture from another server taints its canvas for good
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = TH;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(img, 0, 0, TH, TH);
+    const d = cx.getImageData(0, 0, TH, TH).data;
+    t = new Float32Array(TH * TH);
+    for (let i = 0; i < t.length; i++) t[i] = lumOf(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+  } catch {} // a picture from another server without permission cannot be read: it does not count
+  if (imgLum.size > 400) imgLum.delete(imgLum.keys().next().value); // the oldest picture goes first
+  imgLum.set(key, t);
+  return t;
+}
+function lumOfImg(img, x, y) {
+  const t = thumbOf(img);
+  if (!t) return null;
+  // where the point falls in the picture, also for pictures cut to fill their box (object-fit: cover)
+  const r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  // where the point falls in the picture: cover cuts it to fill its box, contain / none leave a margin around it
+  const fit = getComputedStyle(img).objectFit;
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  const sc = fit === 'cover' ? Math.max(r.width / nw, r.height / nh) : fit === 'contain' ? Math.min(r.width / nw, r.height / nh) : fit === 'none' ? 1 : fit === 'scale-down' ? Math.min(1, r.width / nw, r.height / nh) : 0;
+  const dw = sc ? nw * sc : r.width, dh = sc ? nh * sc : r.height;
+  const u = (x - r.left - (r.width - dw) / 2) / dw, v = (y - r.top - (r.height - dh) / 2) / dh;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null; // in the margin: what lies behind the picture counts
+  const ix = Math.min(TH - 1, Math.floor(u * TH)), iy = Math.min(TH - 1, Math.floor(v * TH));
+  return t[iy * TH + ix];
+}
+function lumAt(x, y, skip) {
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (skip.some((s) => s === el || s.contains(el))) continue;
+    if (el.tagName === 'IMG') {
+      const l = lumOfImg(el, x, y);
+      if (l != null) return l;
+      continue;
+    }
+    const c = parseRgb(getComputedStyle(el).backgroundColor);
+    if (c && c.a > 0.5) return c.l;
+  }
+  return null;
+}
+let adaptT = 0;
+function adapt() {
+  adaptT = 0;
+  if (!on()) return;
+  const bars = ADAPT.map((s) => document.querySelector(s)).filter((b) => b && b.offsetWidth && (!b.matches('.toast') || b.matches('.show')) && getComputedStyle(b).display !== 'none');
+  const skip = [...bars, ...document.querySelectorAll('.menu, .modal-wrap, .devsheet-wrap, lg-glow')];
+  // the search button and the tab bar are one group of glass (like the original): measured together, turned together
+  const nav = bars.find((b) => b.matches('.bottomnav')), ns = bars.find((b) => b.matches('.navsearch'));
+  const sets = [];
+  for (const b of bars) {
+    if (b === ns && nav) continue;
+    const parts = b === nav && ns ? [nav, ns] : [b];
+    const ls = [];
+    for (const p of parts) {
+      const r = p.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      for (const f of [0.12, 0.3, 0.5, 0.7, 0.88]) for (const g of [0.3, 0.7]) {
+        const l = lumAt(r.left + r.width * f, r.top + r.height * g, skip);
+        if (l != null) ls.push(l);
+      }
+    }
+    if (!ls.length) continue;
+    const l = ls.reduce((a, v) => a + v, 0) / ls.length;
+    const was = b.dataset.under;
+    const next = l > 0.6 ? 'light' : l < 0.45 ? 'dark' : was || (root.dataset.mode === 'light' ? 'light' : 'dark');
+    for (const p of parts) sets.push([p, next]);
+  }
+  // all reads first, then the writes: one style pass instead of one per bar
+  for (const [p, next] of sets) if (p.dataset.under !== next) p.dataset.under = next;
+}
+let adaptAt = 0, adaptAt2 = 0;
+export function adaptSoon(ms = 120) {
+  // the earliest wish wins, and a later one never pushes it back; after a run, waiting wishes still get their own run
+  const at = performance.now() + ms;
+  if (adaptT && at >= adaptAt) return void (adaptAt2 = Math.max(adaptAt2, at));
+  clearTimeout(adaptT);
+  adaptAt = at;
+  adaptT = setTimeout(() => requestAnimationFrame(() => {
+    adapt();
+    if (adaptAt2 > performance.now()) { const w = adaptAt2 - performance.now(); adaptAt2 = 0; adaptSoon(w); } else adaptAt2 = 0;
+  }), ms);
+}
+addEventListener('scroll', () => adaptSoon(), { capture: true, passive: true });
+addEventListener('resize', () => adaptSoon(200), { passive: true });
+addEventListener('hashchange', () => adaptSoon(450));
+// pictures that arrive late (load does not bubble and never reaches window, so the document catches it on the way down)
+document.addEventListener('load', (e) => e.target?.tagName === 'IMG' && on() && adaptSoon(400), true);
+new MutationObserver(() => {
+  if (!on()) for (const s of ADAPT) document.querySelector(s)?.removeAttribute('data-under');
+  else adaptSoon(300);
+}).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-mode'] });
+// a message that pops up reads what lies under it right away
+const toastEl = document.getElementById('toast');
+// measured once its entrance has settled (the rect of a toast still flying in is moved and scaled)
+if (toastEl) new MutationObserver(() => on() && toastEl.classList.contains('show') && !toastEl.classList.contains('out') && adaptSoon(380)).observe(toastEl, { attributes: true, attributeFilter: ['class'] });

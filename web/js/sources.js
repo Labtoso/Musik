@@ -169,16 +169,15 @@ export function openExternal(url) {
 export function playableItems(items) {
   return items.map((it) => {
     if (it.local) return { ...it.local, _pos: it.pos };
-    // a platform switched off on purpose in the sources is greyed out and skipped, as the sources page says
-    // (one never switched on still plays its songs through YouTube, like on Home)
-    if (it.source !== 'files' && it.source !== 'local' && settings.sources?.[it.source] === false) return null;
+    // imported songs keep playing when their platform is switched off later: the sound comes from YouTube anyway,
+    // name and artist stay from the import (YouTube songs keep their exact video, the rest is found by title)
     // Spotify songs play through YouTube when a YouTube key is there (name and artist come from Spotify)
     if (it.source === 'spotify' && it.title) {
       const tr = extTrack(it);
       tr.ext = { ...tr.ext, player: 'ytfind' };
       return { ...tr, _pos: it.pos };
     }
-    const canPlay = PLAYABLE.includes(it.source) && enabled(it.source) && it.ext_id && !(it.source === 'spotify' && !spotify.connected());
+    const canPlay = PLAYABLE.includes(it.source) && (enabled(it.source) || it.source === 'youtube' || it.source === 'ytmusic') && it.ext_id && !(it.source === 'spotify' && !spotify.connected());
     if (canPlay) return { ...extTrack(it), _pos: it.pos };
     // every other song with a name (Deezer, Apple Music, Tidal, a source switched off ...) plays like on Home: found on YouTube by title and artist
     if (it.title) {
