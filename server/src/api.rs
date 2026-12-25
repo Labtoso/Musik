@@ -705,6 +705,15 @@ async fn tracks(
         }
     }
     let db = st.db.lock().unwrap();
+    // the library lists leave out the songs taken out of the taste profile; a typed search still finds them
+    if search.is_empty() {
+        let out = left_out_list(&db, u.id);
+        if out != "[]" {
+            let cond = "id NOT IN (SELECT value FROM json_each(?))";
+            wh = if wh.is_empty() { format!("WHERE {cond}") } else { format!("{wh} AND {cond}") };
+            args.push(out.into());
+        }
+    }
     let total: i64 = db
         .query_row(
             &format!("SELECT COUNT(*) FROM tracks {wh}"),
@@ -825,24 +834,131 @@ async fn lib_json(st: &St, headers: &HeaderMap, key: &'static str, build: impl F
     Ok(respond(plain, packed))
 }
 
-async fn albums(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
-    lib_json(&st, &headers, "albums", |db| {
-        let mut s = db.prepare(
-            "SELECT album, COALESCE(NULLIF(album_artist,''), artist) AS artist, COUNT(*), MIN(year),
-                    COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id)), MAX(added)
-             FROM tracks WHERE album <> '' GROUP BY album COLLATE NOCASE, COALESCE(NULLIF(album_artist,''), artist) COLLATE NOCASE
-             ORDER BY artist COLLATE NOCASE, MIN(year), album COLLATE NOCASE",
-        )?;
-        let rows: Vec<Value> = s
-            .query_map([], |r| {
-                Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?,
-                    "year": r.get::<_, Option<i64>>(3)?, "cover_id": r.get::<_, i64>(4)?, "added": r.get::<_, i64>(5)? }))
-            })?
-            .filter_map(Result::ok)
-            .collect();
-        Ok(json!(rows))
-    })
-    .await
+/// Albums of the whole library; `out` (a JSON list of ids) leaves those songs out, so counts,
+/// covers and dates come from the rest and an album made only of them is gone.
+fn albums_rows(db: &Connection, out: &str) -> rusqlite::Result<Value> {
+    let mut s = db.prepare_cached(
+        "SELECT album, COALESCE(NULLIF(album_artist,''), artist) AS artist, COUNT(*), MIN(year),
+                COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id)), MAX(added)
+         FROM tracks WHERE album <> '' AND id NOT IN (SELECT value FROM json_each(?1))
+         GROUP BY album COLLATE NOCASE, COALESCE(NULLIF(album_artist,''), artist) COLLATE NOCASE
+         ORDER BY artist COLLATE NOCASE, MIN(year), album COLLATE NOCASE",
+    )?;
+    let rows: Vec<Value> = s
+        .query_map([out], |r| {
+            Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?,
+                "year": r.get::<_, Option<i64>>(3)?, "cover_id": r.get::<_, i64>(4)?, "added": r.get::<_, i64>(5)? }))
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!(rows))
+}
+
+/// Artists of the whole library, without the songs in `out` (like albums_rows).
+fn artists_rows(db: &Connection, out: &str) -> rusqlite::Result<Value> {
+    let mut s = db.prepare_cached(
+        "SELECT artist, COUNT(*), COUNT(DISTINCT NULLIF(album,'')), COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id))
+         FROM tracks WHERE artist <> '' AND id NOT IN (SELECT value FROM json_each(?1))
+         GROUP BY artist COLLATE NOCASE ORDER BY artist COLLATE NOCASE",
+    )?;
+    let rows: Vec<Value> = s
+        .query_map([out], |r| {
+            Ok(json!({ "name": r.get::<_, String>(0)?, "tracks": r.get::<_, i64>(1)?, "albums": r.get::<_, i64>(2)?, "cover_id": r.get::<_, i64>(3)? }))
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!(rows))
+}
+
+/// Albums (lower-case album, artist, like NOCASE) made only of the songs in `out`: two grouped queries,
+/// one over the left-out songs and one over the rest of their albums.
+fn gone_albums(db: &Connection, out: &str) -> HashSet<(String, String)> {
+    if out == "[]" {
+        return HashSet::new();
+    }
+    let q = |sql: &str| -> HashSet<(String, String)> {
+        db.prepare_cached(sql)
+            .and_then(|mut s| Ok(s.query_map([out], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.filter_map(Result::ok).collect()))
+            .unwrap_or_default()
+    };
+    let hit = q("SELECT DISTINCT lower(album), lower(COALESCE(NULLIF(album_artist,''), artist)) FROM tracks
+                 WHERE album <> '' AND id IN (SELECT value FROM json_each(?1))");
+    let kept = q("SELECT DISTINCT lower(album), lower(COALESCE(NULLIF(album_artist,''), artist)) FROM tracks
+                  WHERE id NOT IN (SELECT value FROM json_each(?1))
+                  AND lower(album) IN (SELECT lower(album) FROM tracks WHERE album <> '' AND id IN (SELECT value FROM json_each(?1)))");
+    hit.difference(&kept).cloned().collect()
+}
+
+/// The own songs this user left out of the taste profile, as a sorted JSON id list ("[]" for none).
+fn left_out_list(db: &Connection, user_id: i64) -> String {
+    let mut v: Vec<i64> = crate::recommend::excluded(db, user_id).into_iter().collect();
+    v.sort_unstable();
+    id_list(&v)
+}
+
+/// A whole-library list for this user. Nothing left out: the shared cached form. Songs left out of
+/// the taste profile: built without them, kept (with its gzip form) per user until the song index,
+/// a setting, a like or a playlist changes. `?all=1` (typed search, finding an artist by name) gets
+/// the full list.
+async fn lib_list(st: St, user_id: i64, headers: HeaderMap, all: bool, key: &'static str, build: fn(&Connection, &str) -> rusqlite::Result<Value>) -> Result<Response, ApiError> {
+    use axum::body::Bytes;
+    type Entry = (i64, &'static str, (i64, i64, i64), Bytes, Option<Bytes>);
+    static OWN: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+    let wants = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
+    let respond = |plain: Bytes, packed: Option<Bytes>| match packed {
+        Some(p) if wants => {
+            ([(header::CONTENT_TYPE, "application/json"), (header::CONTENT_ENCODING, "gzip"), (header::VARY, "Accept-Encoding")], p).into_response()
+        }
+        _ => ([(header::CONTENT_TYPE, "application/json"), (header::VARY, "Accept-Encoding")], plain).into_response(),
+    };
+    if !all {
+        let st2 = st.clone();
+        let own = blocking(move || {
+            let db = st2.db.lock().unwrap();
+            let gen = if cfg!(test) { None } else { crate::db::excl_key(&db) };
+            if let Some(g) = gen {
+                if let Some(e) = OWN.lock().unwrap().iter().find(|e| e.0 == user_id && e.1 == key && e.2 == g) {
+                    return Ok(Some((None, Some((e.3.clone(), e.4.clone())))));
+                }
+            }
+            let out = left_out_list(&db, user_id);
+            if out == "[]" {
+                return Ok(None);
+            }
+            Ok(Some((Some((gen, build(&db, &out).map_err(db_err)?)), None)))
+        })
+        .await?;
+        match own {
+            Some((_, Some((plain, packed)))) => return Ok(respond(plain, packed)),
+            Some((Some((gen, value)), None)) => {
+                let (plain, packed) = tokio::task::spawn_blocking(move || {
+                    let plain = Bytes::from(serde_json::to_vec(&value).unwrap_or_default());
+                    let packed = (plain.len() >= GZIP_MIN).then(|| gzip_level(&plain, 6)).flatten().map(Bytes::from);
+                    (plain, packed)
+                })
+                .await
+                .map_err(|_| ApiError::new(500, "error"))?;
+                if let Some(g) = gen {
+                    let mut c = OWN.lock().unwrap();
+                    // a newer list stored meanwhile wins over this one
+                    if c.iter().any(|e| e.2 .0 == g.0 && (e.2 .1, e.2 .2) > (g.1, g.2)) {
+                        return Ok(respond(plain, packed));
+                    }
+                    c.retain(|e| e.2 == g && !(e.0 == user_id && e.1 == key));
+                    c.truncate(63);
+                    c.push((user_id, key, g, plain.clone(), packed.clone()));
+                }
+                return Ok(respond(plain, packed));
+            }
+            _ => {}
+        }
+    }
+    lib_json(&st, &headers, key, move |db| build(db, "[]")).await
+}
+
+async fn albums(State(st): State<St>, Auth(u, _): Auth, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
+    let all = q.get("all").map(String::as_str) == Some("1");
+    lib_list(st, u.id, headers, all, "albums", albums_rows).await
 }
 
 async fn album(
@@ -866,21 +982,9 @@ async fn album(
     ))
 }
 
-async fn artists(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
-    lib_json(&st, &headers, "artists", |db| {
-        let mut s = db.prepare(
-            "SELECT artist, COUNT(*), COUNT(DISTINCT NULLIF(album,'')), COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id))
-             FROM tracks WHERE artist <> '' GROUP BY artist COLLATE NOCASE ORDER BY artist COLLATE NOCASE",
-        )?;
-        let rows: Vec<Value> = s
-            .query_map([], |r| {
-                Ok(json!({ "name": r.get::<_, String>(0)?, "tracks": r.get::<_, i64>(1)?, "albums": r.get::<_, i64>(2)?, "cover_id": r.get::<_, i64>(3)? }))
-            })?
-            .filter_map(Result::ok)
-            .collect();
-        Ok(json!(rows))
-    })
-    .await
+async fn artists(State(st): State<St>, Auth(u, _): Auth, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
+    let all = q.get("all").map(String::as_str) == Some("1");
+    lib_list(st, u.id, headers, all, "artists", artists_rows).await
 }
 
 async fn artist(
@@ -1677,9 +1781,11 @@ fn home_now(st: &St, u: &User) -> R {
             v
         }
     };
+    let gone = gone_albums(&db, &left_out_list(&db, u.id));
     let new_albums: Vec<Value> = newest
         .iter()
         .filter(|a: &&Value| !a["cover_id"].as_i64().is_some_and(|id| skip.contains(&id)))
+        .filter(|a: &&Value| gone.is_empty() || !gone.contains(&(a["album"].as_str().unwrap_or("").to_ascii_lowercase(), a["artist"].as_str().unwrap_or("").to_ascii_lowercase())))
         .take(12)
         .cloned()
         .collect();
@@ -2013,4 +2119,41 @@ pub fn router(st: St) -> Router {
             },
         ))
         .with_state(st)
+}
+
+#[cfg(test)]
+mod lib_hidden_tests {
+    use super::*;
+
+    #[test]
+    fn library_lists_drop_left_out_albums_and_artists() {
+        let db = crate::db::open(None).unwrap();
+        db.execute_batch("INSERT INTO users (id, name, pass_hash, admin, created) VALUES (1,'a','x',1,0)").unwrap();
+        for (id, artist, album) in [(1, "Party Band", "Saufen"), (2, "Party Band", "Saufen"), (3, "Mixed", "Half"), (4, "Mixed", "Half")] {
+            db.execute(
+                "INSERT INTO tracks (id, path, title, artist, album, duration, added) VALUES (?,?,?,?,?,?,?)",
+                params![id, format!("/m/{id}.mp3"), format!("Song {id}"), artist, album, 200.0, 0],
+            )
+            .unwrap();
+        }
+        assert_eq!(left_out_list(&db, 1), "[]");
+        // the whole "Saufen" album as a playlist, one song of "Half" by itself
+        db.execute_batch("INSERT INTO playlists (id, user_id, name, created, updated) VALUES (1, 1, 'Party', 0, 0)").unwrap();
+        db.execute_batch("INSERT INTO playlist_tracks (playlist_id, track_id, pos) VALUES (1, 1, 0), (1, 2, 1)").unwrap();
+        let s = json!({ "tastePlaylists": [{ "ref": "playlist:1", "name": "Party" }], "tasteExclude": [{ "id": 3, "artist": "Mixed", "title": "Song 3" }, { "artist": "", "title": "Song 4" }] });
+        db.execute("INSERT INTO user_settings (user_id, data) VALUES (1, ?)", [s.to_string()]).unwrap();
+        let out = left_out_list(&db, 1);
+        assert_eq!(out, "[1,2,3]");
+        let albums = albums_rows(&db, &out).unwrap();
+        assert_eq!(albums.as_array().unwrap().len(), 1);
+        assert_eq!(albums[0]["album"], "Half");
+        assert_eq!(albums[0]["tracks"], 1);
+        assert_eq!(albums[0]["cover_id"], 4);
+        let artists = artists_rows(&db, &out).unwrap();
+        assert_eq!(artists.as_array().unwrap().len(), 1);
+        assert_eq!(artists[0]["name"], "Mixed");
+        let gone = gone_albums(&db, &out);
+        assert!(gone.contains(&("saufen".to_string(), "party band".to_string())) && gone.len() == 1);
+        assert_eq!(albums_rows(&db, "[]").unwrap().as_array().unwrap().len(), 2);
+    }
 }
