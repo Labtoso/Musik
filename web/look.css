@@ -336,7 +336,7 @@ html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data
    rules for artwork must never win over it, so it is pinned here with the highest priority) */
 .fs[data-viz='ring'] .fs-cover .cover.huge, .fs[data-viz='ring'] .fs-cover .cover.huge img { border-radius: 50% !important; }
 
-/* ---------------------------------------------------------------- in-app messages: four presets (1.38.0, redone in 2.3.4)
+/* ---------------------------------------------------------------- in-app messages: four presets (1.38.0, redone in 2.4.6)
    Only transform parts (translate, scale) and opacity move, so it all runs on the GPU. Entrances ease out in about 0.3 s,
    exits are quicker (about 0.2 s) and always play before the message is hidden. A message that replaces another one does not
    restart in place: the old one leaves as a copy (.ghost) while the new one comes in.
@@ -996,3 +996,67 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 }
 /* browse tiles always sit on a deep colour: white names, also in light mode */
 .bt.hue, .bt.tinted { color: #fff; }
+/* phone menu sheet: Standard keeps its quiet surface, Liquid Glass floats it as a glass panel above the screen edge like its device sheet */
+[data-theme='default'] .menu.msheet { background: var(--v-pop); box-shadow: inset 0 1px 0 var(--v-hair2); border-radius: calc(16px * var(--rk, 1)) calc(16px * var(--rk, 1)) 0 0; }
+[data-theme='default'] .msh-head { border-bottom-color: var(--v-hair2); }
+[data-theme='default'] .menu.msheet .msh-list button:active { background: var(--v-press); }
+[data-theme='default'][data-oled] .menu.msheet { background: #0a0a0b; box-shadow: none; }
+[data-theme='glass'] .msheet-wrap { background: rgba(0, 0, 0, 0.28); padding: 0 8px calc(8px + var(--safe-b, 0px)); }
+[data-theme='glass'][data-mode='light'] .msheet-wrap { background: rgba(230, 233, 242, 0.25); }
+[data-theme='glass'][data-mode='light'] .menu.msheet { background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(246, 246, 250, 0.8)); }
+[data-theme='glass'][data-oled] .menu.msheet { background: linear-gradient(180deg, rgba(18, 18, 22, 0.74), rgba(6, 6, 8, 0.84)); }
+[data-theme='glass'] .menu.msheet { border-radius: calc(34px * var(--rk, 1)); padding-bottom: 10px; background: linear-gradient(180deg, rgba(30, 30, 38, 0.86), rgba(14, 14, 20, 0.92)); -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6); max-height: min(62vh, calc(100% - var(--safe-t, 0px) - var(--safe-b, 0px) - 32px)); }
+[data-theme='glass'] .menu.msheet.full { max-height: calc(100% - var(--safe-t, 0px) - var(--safe-b, 0px) - 32px); }
+[data-theme='glass'] .msh-head { margin: 0 12px; padding-left: 6px; padding-right: 6px; border-bottom-color: rgba(255, 255, 255, 0.1); }
+[data-theme='glass'][data-mode='light'] .msh-head { border-bottom-color: rgba(60, 60, 67, 0.16); }
+[data-theme='glass'] .msh-head .msh-cover { border-radius: calc(10px * var(--rk, 1)); }
+[data-theme='glass'] .msh-list { padding: 6px 8px 0; }
+[data-theme='glass'] .menu.msheet .msh-list button { height: 52px; padding: 0 14px; border-radius: calc(26px * var(--rk, 1)); font-weight: 500; }
+[data-theme='glass'] .menu.msheet .msh-list button:active { background: rgba(255, 255, 255, 0.11); }
+[data-theme='glass'][data-mode='light'] .menu.msheet .msh-list button:active { background: rgba(255, 255, 255, 0.75); }
+/* ==========================================================================
+   2.1.1: the material measured against Apple's own references (HIG "Materials": regular glass over dark,
+   over light, clear glass over bricks), side by side in the same browser
+   - bars are Apple's regular glass: a deep frost (what lies under them turns to soft colour), a tint taken from
+     the light or dark underneath, colours only slightly lifted
+   - the rim is a crisp hairline with light gathered at the top and bottom edge and a dark hairline just outside,
+     not a glowing wire
+   - labels sit on the frost without hard shadows, unselected ones in the full text colour like the original
+    ========================================================================== */
+/* resting tints: OLED, wallpaper and the cover colour keep their own; once the glass has read what lies under it,
+   light or dark wins everywhere (text and glass always turn together) */
+html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
+html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
+html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { background: rgba(255, 255, 255, 0.3); border-color: transparent; }
+html.dyn[data-theme='glass']:not(#_):not(#_) .player[data-under='light'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass'][data-mode='light']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); border-color: transparent; }
+html.dyn[data-theme='glass'][data-mode='light']:not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass']:not([data-mode='light']):not([data-oled]):not(.has-wall):not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35); }
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']), html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22); }
+html[data-theme='glass']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.55), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 18px 44px -14px rgba(0, 0, 0, 0.5);
+}
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.5), inset 0 1.5px 1px -1px #fff, inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.8), 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 18px 44px -14px rgba(30, 36, 60, 0.3);
+}
+/* the Linux app without a graphics card keeps its cheap rim (no blurred shadows) */
+html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .menu, .modal, .devsheet, .profile) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
+/* labels: no hard shadow any more; over dark glass a faint glow keeps white text readable over mid-bright content */
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='light'], [data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast):not([data-under='dark']) { text-shadow: none; }
+[data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='dark'] { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) .ic { filter: none; }
+[data-theme='glass'] .bottomnav a:not(.on) { color: var(--text); }
+/* the moving light on the rim stays (pointer / tilt), only softer: it rides on the hairline instead of drawing its own */
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side)::after { opacity: 0.5; }
+@media (max-width: 899px) {
+html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob, html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+  html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob,
+html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='light']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px -3px rgba(30, 36, 60, 0.2); }
+}
+/* engines without the lens (WebKit: the Linux app, Safari) get the same frost, only without the bend at the rim;
+   without a graphics card the bars keep their older light frost (drawn by the processor) */
+html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .updbar, .side) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }

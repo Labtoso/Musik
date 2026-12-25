@@ -180,17 +180,35 @@ fn genre_matches(picked: &str, tag: &str) -> bool {
     words.iter().any(|w| tag.contains(w))
 }
 
-/// Local songs a user took out of the taste profile, kept in the user's settings.
+/// Local songs a user took out of the taste profile, kept in the user's settings: by id, the songs
+/// of whole playlists left out of it, and every own file that is the same song as one left out
+/// (by artist and title: other copies, catalog songs), so it is gone everywhere. Kept per user until the song
+/// index, a setting, a like or a playlist changes.
 pub fn excluded(db: &Connection, user_id: i64) -> HashSet<i64> {
-    db.query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("tasteExclude").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.get("id").and_then(|i| i.as_i64())).collect::<HashSet<i64>>()))
-        .unwrap_or_default()
-        .into_iter()
-        // and the songs of whole playlists left out of it
-        .chain(crate::taste::excluded_playlist_songs(db, user_id).0)
-        .collect()
+    type Kept = HashMap<i64, ((i64, i64, i64), std::sync::Arc<HashSet<i64>>)>;
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    // tests run side by side on their own databases with the same counters: nothing kept there
+    let gen = if cfg!(test) { None } else { crate::db::excl_key(db) };
+    if let Some(g) = gen {
+        if let Some((_, v)) = KEPT.lock().unwrap().as_ref().and_then(|m| m.get(&user_id)).filter(|(at, _)| *at == g) {
+            return (**v).clone();
+        }
+    }
+    let (mut ids, keys) = crate::taste::excluded_all(db, user_id);
+    if !keys.is_empty() {
+        for (id, a, t) in rows_or_log(db, "SELECT id, artist, title FROM tracks WHERE title <> '' AND artist <> ''", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+            if !ids.contains(&id) && keys.contains(&crate::taste::song_key(&a, &t)) {
+                ids.insert(id);
+            }
+        }
+    }
+    if let Some(g) = gen {
+        let mut k = KEPT.lock().unwrap();
+        let m = k.get_or_insert_with(HashMap::new);
+        m.retain(|_, (at, _)| *at == g);
+        m.insert(user_id, (g, std::sync::Arc::new(ids.clone())));
+    }
+    ids
 }
 
 /// `*m.entry(k).or_insert(0.0) += v` without copying the key when it is already there.
@@ -220,6 +238,8 @@ pub struct Profile {
     pub genre_aff_n: HashMap<String, f64>,
     pub last_played: HashMap<i64, i64>,
     pub cold: bool,
+    /// own songs left out of the taste profile: never suggested, not on the start page
+    pub left_out: HashSet<i64>,
 }
 
 struct Ctx {
@@ -429,6 +449,7 @@ impl Recommender {
             track_aff,
             artist_aff,
             last_played,
+            left_out,
         }
     }
 
@@ -561,7 +582,7 @@ impl Recommender {
         let mut rng = self.rng.lock().unwrap();
         for (i, t) in ctx.rows.iter().enumerate() {
             let aff = p.track_aff.get(&t.id).copied().unwrap_or(0.0);
-            if aff <= -1.5 || (aff <= 0.5 && skip.contains(&t.id)) {
+            if aff <= -1.5 || (aff <= 0.5 && skip.contains(&t.id)) || p.left_out.contains(&t.id) {
                 continue;
             }
             let (s, reason) = self.score(now, i, p, ctx, &collab);
@@ -583,7 +604,7 @@ impl Recommender {
         let mut cands = Vec::with_capacity(ctx.rows.len());
         let mut rng = self.rng.lock().unwrap();
         for (i, t) in ctx.rows.iter().enumerate() {
-            if t.id == seed_id || exclude.contains(&t.id) || p.track_aff.get(&t.id).copied().unwrap_or(0.0) <= -1.5 {
+            if t.id == seed_id || exclude.contains(&t.id) || p.left_out.contains(&t.id) || p.track_aff.get(&t.id).copied().unwrap_or(0.0) <= -1.5 {
                 continue;
             }
             let sim = similarity_k(seed, sk, t, &ctx.keys[i]);
@@ -654,7 +675,7 @@ impl Recommender {
         let mut seen = HashSet::new();
         // the start page shows what to go on with: songs left out of the taste profile stay off it
         // (the full history at #/recent still has them)
-        let left_out = excluded(db, user_id);
+        let left_out = &p.left_out;
         for id in rows_or_log(db, "SELECT track_id FROM plays WHERE user_id = ? ORDER BY ts DESC LIMIT 200", [user_id], |r| r.get::<_, i64>(0)) {
             if !ctx.by_id.contains_key(&id) || left_out.contains(&id) || !seen.insert(id) {
                 continue;
@@ -742,6 +763,28 @@ mod tests {
 
     fn rec(seed: u64) -> Recommender {
         Recommender::new(Some(seed), Some(Box::new(|| NOW)))
+    }
+
+    #[test]
+    fn left_out_songs_are_gone_everywhere() {
+        let db = fixture();
+        // one song by id, the whole "Shiny" album (13..=18) by artist and title like a catalog song
+        let shiny: Vec<serde_json::Value> = (0..6).map(|i| serde_json::json!({ "artist": "Popstar", "title": format!("Popstar {i}") })).collect();
+        let mut list = vec![serde_json::json!({ "id": 1, "artist": "Rocker", "title": "Rocker 0" })];
+        list.extend(shiny);
+        db.execute("INSERT INTO user_settings (user_id, data) VALUES (1, ?)", [serde_json::json!({ "tasteExclude": list }).to_string()]).unwrap();
+        for id in 1..=30 {
+            play(&db, 1, id, NOW - DAY, "play", 200.0);
+        }
+        let out = excluded(&db, 1);
+        assert!(out.contains(&1) && (13..=18).all(|id| out.contains(&id)) && out.len() == 7);
+        let r = rec(3);
+        assert!(r.mix(&db, 1, 30, &HashSet::new()).iter().all(|p| !out.contains(&p.id)));
+        assert!(r.radio(&db, 1, 14, 30, &HashSet::new()).iter().all(|p| !out.contains(&p.id)));
+        let (_, recent, mix, _, _) = r.home(&db, 1, &HashSet::new());
+        assert!(recent.iter().chain(mix.iter().map(|p| &p.id)).all(|id| !out.contains(id)));
+        // the other user keeps everything
+        assert!(excluded(&db, 2).is_empty());
     }
 
     fn artist(db: &Connection, id: i64) -> String {

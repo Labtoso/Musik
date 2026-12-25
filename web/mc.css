@@ -225,3 +225,8 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-prefseg='mcFont'][data-v='regular'] { font-family: 'Streyn Craft', ui-monospace, monospace !important; }
 [data-prefseg='mcFont'][data-v='bold'] { font-family: 'Streyn Craft Bold', ui-monospace, monospace !important; }
 [data-prefseg='mcFont'][data-v='ten'] { font-family: 'Streyn Craft Ten', ui-monospace, monospace !important; }
+
+/* phone menu sheet in Pixel: flat block, square grip and cover, no soft press */
+[data-theme='mc'] .msh-grip, [data-theme='mc'] .msh-head .msh-cover:not(.round) { border-radius: 0; }
+[data-theme='mc'] .menu.msheet { border-radius: 0; clip-path: none; }
+[data-theme='mc'] .menu.msheet .msh-list button:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
