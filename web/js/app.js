@@ -6506,6 +6506,8 @@ function openFs(open, fromHistory = false, animate = true) {
 // ---------- chillscreen: the room from the website, with its camera moves, around the song that plays ----------
 let chill = null;
 // on unless switched off in the settings (an old false only comes from the switch); Pure Green hides it
+const CHILL_SCENES = ['auto', 'golden', 'rain', 'blue', 'fire', 'snow'];
+const SCENE_ICON = { auto: 'clock', golden: 'sun', rain: 'rain', blue: 'dusk', fire: 'flame', snow: 'snow' };
 function chillOn() { return (prefs.chill ?? true) && !gPure(); }
 function chillSync() {
   const b = $('#fs-chill');
@@ -6586,7 +6588,7 @@ async function openChill() {
   if (!prefs.roomUsed) { prefs.roomUsed = 1; savePrefs(); }
   const el = document.createElement('div');
   el.className = 'chill';
-  el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button>
+  el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button><button class="icon-btn ch-scene" data-chill="scene" title="${t('chillScene')}" aria-label="${t('chillScene')}"></button><span class="ch-scene-name" aria-live="polite"></span>
     <div class="ch-np"><div class="ch-cover"></div><div class="ch-meta"><b class="ch-title"></b><span class="ch-artist"></span></div>
     <div class="ch-ctl"><button class="icon-btn" data-chill="prev">${icon('prev')}</button><button class="icon-btn ch-play" data-chill="toggle"></button><button class="icon-btn" data-chill="next">${icon('next')}</button></div></div></div>`;
   document.body.appendChild(el);
@@ -6595,6 +6597,9 @@ async function openChill() {
   const room = chill; // this room, taken before any await
   const pinSync = () => { const on = !!prefs.chillPin; el.classList.toggle('pinned', on); const b = el.querySelector('.ch-pin'); b.innerHTML = icon('pin'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
   pinSync();
+  // light scene: the button shows the current choice, a tap moves on to the next one and names it for a moment
+  const sceneBtn = () => { const b = el.querySelector('.ch-scene'); b.innerHTML = icon(SCENE_ICON[prefs.chillScene] || 'clock'); b.title = `${t('chillScene')}: ${t('scene_' + (prefs.chillScene || 'auto'))}`; };
+  sceneBtn();
   chillMeta();
   const wake = () => { el.classList.remove('calm'); clearTimeout(chill?.hide); if (chill) chill.hide = setTimeout(() => el.classList.add('calm'), 3500); };
   el.addEventListener('pointermove', wake);
@@ -6608,6 +6613,13 @@ async function openChill() {
     const k = b.dataset.chill;
     if (k === 'close') closeChill();
     else if (k === 'pin') { prefs.chillPin = !prefs.chillPin; savePrefs(); pinSync(); }
+    else if (k === 'scene') {
+      const i = CHILL_SCENES.indexOf(prefs.chillScene || 'auto');
+      prefs.chillScene = CHILL_SCENES[(i + 1) % CHILL_SCENES.length]; savePrefs(); sceneBtn();
+      chill.room?.setScene?.(prefs.chillScene);
+      const n = el.querySelector('.ch-scene-name'); n.textContent = t('scene_' + prefs.chillScene); n.classList.add('show');
+      clearTimeout(n._t); n._t = setTimeout(() => n.classList.remove('show'), 2200);
+    }
     else if (k === 'toggle') { if (chill.hold != null) { chill.hold = null; chillMeta(); } else player.toggle(); }
     else if (k === 'next') player.next();
     else if (k === 'prev') player.prev();
@@ -6655,7 +6667,7 @@ function roomPrep() {
     const { createTurntable } = await import('./room.js');
     if (k.ac.signal.aborted) return null;
     const r = await createTurntable(k.canvas, {
-      accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
+      accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', scene: prefs.chillScene || 'auto', labels: { nowPlaying: t('nowPlaying') },
       bands: (o) => player.spectrum(o), reduced: k.reduced, signal: k.ac.signal, onLost: (restored) => roomLost(k, restored),
       onTrack: (i) => { if (k.owner && k.owner === chill) { chillShow(chill.meta[i]); chillRelease(chill.meta[i]); } },
     });
@@ -6729,6 +6741,7 @@ async function chillBuild(room) {
   room.room = r;
   r.setAccent(chillAccent());
   r.setBeatSync?.(prefs.chillSync || 'beat');
+  r.setScene?.(prefs.chillScene || 'auto');
   // the song that plays now goes on the record right away (it may have changed since the room was built or parked;
   // the same cover again changes nothing)
   const now = player.current;
@@ -9737,6 +9750,7 @@ function prefChanged(k) {
     gPureSync();
   }
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
+  if (k === 'chillScene') chill?.room?.setScene?.(prefs.chillScene || 'auto');
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
   if (k === 'discordBtn') applyDiscordBtn();
@@ -9936,7 +9950,8 @@ async function renderSettings() {
       setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
       setGroup(t('sg_chill'),
         setRow(t('chill'), psw('chill', true), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
-        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
+        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }) +
+        setRow(t('chillScene'), pseg('chillScene', CHILL_SCENES, 'auto', (o) => t('scene_' + o)), { hint: t('chillSceneHint'), cls: 'gx', wide: true, keys: 'chillscreen licht light szene scene kamin fire schnee snow regen rain goldene stunde golden hour blaue stunde blue hour' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
       setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer bars ring wave' }) +
