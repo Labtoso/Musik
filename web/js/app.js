@@ -4637,15 +4637,17 @@ const WIZ_STEPS = [
   { id: 'artists' },
   { id: 'play' },
   { id: 'sound' },
-  { id: 'discord', when: () => discordReady() },
+  // desktop app only; the choice waits in prefs.discord until Streyn's Discord app is known
+  { id: 'discord', when: () => typeof window.musikDesktop?.discord === 'function' },
   { id: 'done' }
 ];
-const wizSteps = () => WIZ_STEPS.filter((s) => !s.when || s.when()).map((s) => s.id);
+// fixed when the tour starts, so the count does not jump while it runs
+const wizSteps = () => (wiz.steps ||= WIZ_STEPS.filter((s) => !s.when || s.when()).map((s) => s.id));
 // genres of the public catalog, so the picked ones give real artists right away
 const GENRES = { pop: 132, rap: 116, rock: 152, alt: 85, dance: 113, electro: 106, rnb: 165, soul: 169, metal: 464, jazz: 129, classic: 98, latin: 197, reggae: 144, folk: 466, country: 84, blues: 153, film: 173, asia: 16, africa: 2, kids: 95 };
 const WIZ_SEARCH_DEFAULT = 'ytmusic';
 const ACCENTS = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
-const wiz = { list: null, listFor: '', again: false, at: -1, dir: 1 };
+const wiz = { list: null, listFor: '', again: false, at: -1, dir: 1, steps: null, focus: false };
 /** The step in the address: its name (#/welcome?s=look), an old step number still works. */
 function wizIndex(params) {
   const ids = wizSteps();
@@ -4657,22 +4659,26 @@ function wizIndex(params) {
 const wizHash = (id) => `#/welcome?s=${id}${wiz.again ? '&again=1' : ''}`;
 function wizFrame(i, head, body, { next = true, skip = false } = {}) {
   const ids = wizSteps();
-  const rail = ids.map((id, n) => `<li class="${n < i ? 'done' : n === i ? 'on' : ''}"${n === i ? ' aria-current="step"' : ''}>${n < i ? `<button type="button" data-wizgo="${id}">` : '<span>'}<em>${n < i ? icon('check') : n + 1}</em><span>${t('wzN_' + id)}</span>${n < i ? '</button>' : '</span>'}</li>`).join('');
+  // done steps can be opened again; in a tour started again every step can
+  const rail = ids.map((id, n) => {
+    const link = n !== i && (n < i || wiz.again);
+    return `<li class="${n < i ? 'done' : n === i ? 'on' : ''}"${n === i ? ' aria-current="step"' : ''}>${link ? `<button type="button" data-wizgo="${id}">` : '<span>'}<em>${n < i ? icon('check') : n + 1}</em><span>${t('wzN_' + id)}</span>${link ? '</button>' : '</span>'}</li>`;
+  }).join('');
   const bar = ids.map((_, n) => `<i class="${n < i ? 'done' : n === i ? 'on' : ''}"></i>`).join('');
   const out = wiz.again ? `<button type="button" class="wz-out" data-wizquit title="${t('close')}" aria-label="${t('close')}">${icon('close')}</button>` : ids[i] !== 'done' ? `<button type="button" class="wz-skipall" data-wizquit>${t('wzSkipAll')}</button>` : '';
   const prev = ids[i - 1];
   const nextId = ids[i + 1];
   return `<div class="wiz wz2 ${wiz.dir < 0 ? 'back' : ''}" data-wiz="${ids[i]}">
-    <aside class="wz-rail"><span class="wz-brand"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></span><ol>${rail}</ol>${out}</aside>
+    <aside class="wz-rail"><div class="wz-brand"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span>${wiz.again ? out : ''}</div><nav aria-label="${esc(t('wzSteps'))}"><ol>${rail}</ol></nav>${wiz.again ? '' : out}</aside>
     <div class="wz-main">
       <div class="wz-top"><div class="wz-bar">${bar}</div><span class="wz-count">${t('wizStep', { n: i + 1, total: ids.length })}</span>${out}</div>
       <div class="wz-body" role="region" aria-label="${esc(t('wzN_' + ids[i]))}"><header class="wz-head">${head}</header>${body}</div>
       <div class="wiz-nav">${prev ? `<button class="btn ghost" data-wizgo="${prev}">${icon('back')}${t('wizBack')}</button>` : '<span></span>'}
-        <div class="stack">${skip && nextId ? `<button class="btn ghost" data-wizgo="${nextId}" data-wizskip>${t('wizSkipStep')}</button>` : ''}${next && nextId ? `<button class="btn primary" data-wizgo="${nextId}" data-wiznext>${t('wizNext')}</button>` : ''}</div></div>
+        <div class="stack">${skip && nextId ? `<button class="btn ghost" data-wizgo="${nextId}" data-wizskip>${t('wizSkipStep')}</button>` : ''}${next && nextId ? `<button class="btn primary" data-wizgo="${nextId}" data-wiznext${skip ? ' hidden' : ''}>${t('wizNext')}</button>` : ''}</div></div>
     </div>
   </div>`;
 }
-const wizHead = (title, text) => `<h1>${title}</h1>${text ? `<p class="lead">${text}</p>` : ''}`;
+const wizHead = (title, text) => `<h1 tabindex="-1">${title}</h1>${text ? `<p class="lead">${text}</p>` : ''}`;
 const wizCard = (rows) => `<div class="set-card wz-card">${rows}</div>`;
 function wizArtistCards(list) {
   if (!list?.length) return `<p class="muted small">${t('wizArtistNone')}</p>`;
@@ -4700,16 +4706,28 @@ function wizDiscordPreview() {
   const tr = typeof player !== 'undefined' ? player?.current : null;
   const title = tr ? esc(tr.title) : t('wzDcSong');
   const artist = tr ? esc(artistName(tr)) : t('wzDcArtist');
-  return `<div class="wz-dc" aria-hidden="true"><span class="wz-dc-k">${t('wzDcListening')}</span><div class="wz-dc-row"><span class="wz-dc-art"><span class="brandmark"></span></span><span class="wz-dc-txt"><b>${title}</b><span>${artist}</span><span class="wz-dc-bar"><i></i></span></span></div></div>`;
+  return `<span class="wz-dc" aria-hidden="true"><span class="wz-dc-k">${t('wzDcListening')}</span><span class="wz-dc-row"><span class="wz-dc-art"><span class="brandmark"></span></span><span class="wz-dc-txt"><b>${title}</b><span>${artist}</span><span class="wz-dc-bar"><i></i></span></span></span></span>`;
 }
 views.welcome = async (params) => {
-  if (params.get('again') === '1') wiz.again = true;
-  else if (!settings.setupDone) wiz.again = false;
+  // the tour on screen goes on; coming from another page (or a rebuilt shell) starts it fresh
+  const fresh = !document.querySelector('#view .wz2');
+  wiz.again = params.get('again') === '1' && !!settings.setupDone;
+  if (fresh) {
+    wiz.steps = null;
+    wiz.at = -1;
+  }
   const ids = wizSteps();
   const i = wizIndex(params);
   wiz.dir = wiz.at < 0 || i >= wiz.at ? 1 : -1;
   wiz.at = i;
   const step = ids[i];
+  const html = await wizStep(ids, i, step);
+  // the new step's heading takes the focus, so keyboard and screen reader users start there
+  const focus = wiz.focus;
+  wiz.focus = false;
+  return { html, apply: () => focus && setTimeout(() => $('.wz-head h1')?.focus({ preventScroll: true })) };
+};
+async function wizStep(ids, i, step) {
   if (step === 'hello') {
     return wizFrame(i, `<span class="brandmark wz-mark" aria-hidden="true"></span>${wizHead(t(wiz.again ? 'wzAgainTitle' : 'wizHello'), t(wiz.again ? 'wzAgainText' : 'wizHelloText'))}`,
       wizCard(
@@ -4756,7 +4774,7 @@ views.welcome = async (params) => {
   }
   if (step === 'sound') {
     const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
-    return wizFrame(i, wizHead(t('wzSoundTitle'), t('wzSoundText')),
+    return wizFrame(i, gPure() ? wizHead(t('equalizer'), t('wzSoundTextG')) : wizHead(t('wzSoundTitle'), t('wzSoundText')),
       wizCard(
         setRow(t('wizEqAsk'), wizSeg('weq', ['flat', 'bass', 'treble', 'vocal', 'night'], eq, (k) => t('eq_' + k)), { hint: t('eqHint'), wide: true }) +
         setRow(t('wizVizAsk'), wizSeg('wviz', VIZ_MODES, prefs.viz || 'off', (m) => t('viz_' + m)), { wide: true, cls: 'gx' }) +
@@ -4767,11 +4785,12 @@ views.welcome = async (params) => {
     const on = !!prefs.discord;
     return wizFrame(i, wizHead(t('wzDcTitle'), t('wzDcText')),
       `<div class="wz-opts" role="radiogroup" aria-label="${esc(t('wzDcTitle'))}">
-        <button type="button" class="wz-opt ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-wdiscord="1"><span class="wz-opt-h">${icon('discord')}<b>${t('wzDcOn')}</b></span><span class="muted small">${t('wzDcOnHint')}</span>${wizDiscordPreview()}</button>
-        <button type="button" class="wz-opt ${on ? '' : 'on'}" role="radio" aria-checked="${!on}" data-wdiscord="0"><span class="wz-opt-h">${icon('eye')}<b>${t('wzDcOff')}</b></span><span class="muted small">${t('wzDcOffHint')}</span><div class="wz-dc off" aria-hidden="true"><span class="wz-dc-k">${t('wzDcProfile')}</span><div class="wz-dc-row"><span class="wz-dc-art">${icon('user')}</span><span class="wz-dc-txt"><b>${esc(conn.user?.name || '')}</b><span>${t('wzDcNothing')}</span></span></div></div></button>
+        <button type="button" class="wz-opt ${on ? 'on' : ''}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-wdiscord="1"><span class="wz-opt-h">${icon('discord')}<b>${t('wzDcOn')}</b></span><span class="muted small">${t('wzDcOnHint')}</span>${wizDiscordPreview()}</button>
+        <button type="button" class="wz-opt ${on ? '' : 'on'}" role="radio" aria-checked="${!on}" tabindex="${on ? -1 : 0}" data-wdiscord="0"><span class="wz-opt-h">${icon('eyeoff')}<b>${t('wzDcOff')}</b></span><span class="muted small">${t('wzDcOffHint')}</span><span class="wz-dc off" aria-hidden="true"><span class="wz-dc-k">${t('wzDcProfile')}</span><span class="wz-dc-row"><span class="wz-dc-art">${icon('user')}</span><span class="wz-dc-txt"><b>${esc(conn.user?.name || '')}</b><span>${t('wzDcNothing')}</span></span></span></span></button>
       </div><p class="muted small wz-later">${t('wzDcLater')}</p>`);
   }
   // done: what was chosen, then where to start
+  await loadFollows(true).catch(() => {});
   const theme = t('theme_' + curTheme());
   const nGenres = (settings.genres || []).length;
   const nArtists = (follows || []).filter((f) => f.kind === 'deezer').length;
@@ -4790,11 +4809,11 @@ views.welcome = async (params) => {
        ${any ? `<button class="wiz-end" data-wizend="add">${icon('download')}<span>${t('wizStartImport')}</span></button>` : ''}
        <button class="wiz-end" data-wizend="search">${icon('search')}<span>${t('wizStartSearch')}</span></button>
        <button class="wiz-end" data-wizend="upload">${icon('upload')}<span>${t('wizStartUpload')}</span></button>`;
-  return wizFrame(i, `<span class="wz-tick" aria-hidden="true">${icon('check')}</span>${wizHead(t(wiz.again ? 'wzSaved' : 'wizDoneTitle'), t('wizDoneText'))}`,
+  return wizFrame(i, `<span class="wz-tick" aria-hidden="true">${icon('check')}</span>${wizHead(t(wiz.again ? 'wzSaved' : 'wizDoneTitle'), t(wiz.again ? 'wzSavedText' : 'wizDoneText'))}`,
     `<dl class="wz-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <div class="wiz-ends">${ends}</div>
     <p class="muted small wz-later">${t('wzRunAgainHint')}</p>`, { next: false });
-};
+}
 async function wizLeave(from) {
   // what was typed on a step is kept when it is left
   if (from === 'hello') {
@@ -4809,10 +4828,18 @@ async function wizLeave(from) {
 }
 async function wizFinish(where) {
   await wizLeave(wizSteps()[wiz.at]);
-  if (!settings.setupDone) await saveSettings({ setupDone: true }).catch(() => {});
+  if (!settings.setupDone) {
+    // skipping the tour still gets the suggested search
+    if (!SMODES.includes(prefs.searchIn)) {
+      prefs.searchIn = WIZ_SEARCH_DEFAULT;
+      savePrefs();
+    }
+    await saveSettings({ setupDone: true }).catch(() => {});
+  }
   const again = wiz.again;
   wiz.again = false;
   wiz.at = -1;
+  wiz.steps = null;
   dropHome();
   if (where === 'settings' || (where === 'quit' && again)) {
     // the page change closes the settings, so they open once it has happened
@@ -4830,11 +4857,13 @@ async function wizFinish(where) {
 function wizNextAllowed(n) {
   // a step that offers skipping shows "Skip" while nothing is picked, "Next" once something is
   document.querySelectorAll('.wiz-nav [data-wizskip]').forEach((b) => b.toggleAttribute('hidden', n > 0));
+  document.querySelectorAll('.wiz-nav [data-wiznext]').forEach((b) => b.toggleAttribute('hidden', n === 0 && !!$('.wiz-nav [data-wizskip]')));
 }
 document.addEventListener('click', async (e) => {
   const go_ = e.target.closest('[data-wizgo]');
   if (go_) {
     await wizLeave(wizSteps()[wiz.at]);
+    wiz.focus = true;
     return go(wizHash(go_.dataset.wizgo));
   }
   if (e.target.closest('[data-wizquit]')) return wizFinish('quit');
@@ -4888,6 +4917,7 @@ document.addEventListener('click', async (e) => {
     dc.parentElement.querySelectorAll('[data-wdiscord]').forEach((x) => {
       x.classList.toggle('on', x === dc);
       x.setAttribute('aria-checked', x === dc);
+      x.tabIndex = x === dc ? 0 : -1;
     });
     return;
   }
@@ -4916,14 +4946,23 @@ document.addEventListener('click', async (e) => {
   const end = e.target.closest('[data-wizend]');
   if (end) wizFinish(end.dataset.wizend);
 });
+// the two Discord answers behave like radio buttons: arrows move the choice
+document.addEventListener('keydown', (e) => {
+  const cur = e.target.closest?.('[data-wdiscord]');
+  if (!cur || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  e.preventDefault();
+  const other = [...cur.parentElement.querySelectorAll('[data-wdiscord]')].find((x) => x !== cur);
+  other?.focus();
+  other?.click();
+});
 // Enter moves on (not while typing a search or picking in a list), Escape leaves a tour that was started again
 document.addEventListener('keydown', (e) => {
   if (state.route !== 'welcome' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-  if (e.key === 'Escape' && wiz.again && !document.querySelector('.menu.open, #settings.open')) {
+  if (e.key === 'Escape' && wiz.again && !document.querySelector('.menu.open, #settings.open, .modal-wrap, .sheet-wrap')) {
     e.preventDefault();
     return wizFinish('quit');
   }
-  if (e.key !== 'Enter') return;
+  if (e.key !== 'Enter' || e.isComposing) return;
   const el = e.target;
   if (el.closest?.('button, a, select, textarea') || (el.tagName === 'INPUT' && el.id !== 'wizname')) return;
   const next = $('.wiz-nav [data-wiznext]:not([hidden])') || $('.wiz-nav [data-wizskip]:not([hidden])');
