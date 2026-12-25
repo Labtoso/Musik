@@ -270,7 +270,7 @@ function thumbOf(img) {
     t = new Float32Array(TH * TH);
     for (let i = 0; i < t.length; i++) t[i] = lumOf(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
   } catch {} // a picture from another server without permission cannot be read: it does not count
-  if (imgLum.size > 400) imgLum.clear();
+  if (imgLum.size > 400) imgLum.delete(imgLum.keys().next().value); // the oldest picture goes first
   imgLum.set(key, t);
   return t;
 }
@@ -280,11 +280,14 @@ function lumOfImg(img, x, y) {
   // where the point falls in the picture, also for pictures cut to fill their box (object-fit: cover)
   const r = img.getBoundingClientRect();
   if (!r.width || !r.height) return null;
-  const cover = getComputedStyle(img).objectFit === 'cover';
-  const sc = cover ? Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight) : 0;
-  const dw = cover ? img.naturalWidth * sc : r.width, dh = cover ? img.naturalHeight * sc : r.height;
+  // where the point falls in the picture: cover cuts it to fill its box, contain / none leave a margin around it
+  const fit = getComputedStyle(img).objectFit;
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  const sc = fit === 'cover' ? Math.max(r.width / nw, r.height / nh) : fit === 'contain' ? Math.min(r.width / nw, r.height / nh) : fit === 'none' ? 1 : fit === 'scale-down' ? Math.min(1, r.width / nw, r.height / nh) : 0;
+  const dw = sc ? nw * sc : r.width, dh = sc ? nh * sc : r.height;
   const u = (x - r.left - (r.width - dw) / 2) / dw, v = (y - r.top - (r.height - dh) / 2) / dh;
-  const ix = Math.max(0, Math.min(TH - 1, Math.floor(u * TH))), iy = Math.max(0, Math.min(TH - 1, Math.floor(v * TH)));
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null; // in the margin: what lies behind the picture counts
+  const ix = Math.min(TH - 1, Math.floor(u * TH)), iy = Math.min(TH - 1, Math.floor(v * TH));
   return t[iy * TH + ix];
 }
 function lumAt(x, y, skip) {
@@ -306,23 +309,29 @@ function adapt() {
   if (!on()) return;
   const bars = ADAPT.map((s) => document.querySelector(s)).filter((b) => b && b.offsetWidth && (!b.matches('.toast') || b.matches('.show')) && getComputedStyle(b).display !== 'none');
   const skip = [...bars, ...document.querySelectorAll('.menu, .modal-wrap, .devsheet-wrap, lg-glow')];
+  // the search button and the tab bar are one group of glass (like the original): measured together, turned together
+  const nav = bars.find((b) => b.matches('.bottomnav')), ns = bars.find((b) => b.matches('.navsearch'));
+  const sets = [];
   for (const b of bars) {
-    const r = b.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > innerHeight) continue;
+    if (b === ns && nav) continue;
+    const parts = b === nav && ns ? [nav, ns] : [b];
     const ls = [];
-    for (const f of [0.12, 0.3, 0.5, 0.7, 0.88]) for (const g of [0.3, 0.7]) {
-      const l = lumAt(r.left + r.width * f, r.top + r.height * g, skip);
-      if (l != null) ls.push(l);
+    for (const p of parts) {
+      const r = p.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      for (const f of [0.12, 0.3, 0.5, 0.7, 0.88]) for (const g of [0.3, 0.7]) {
+        const l = lumAt(r.left + r.width * f, r.top + r.height * g, skip);
+        if (l != null) ls.push(l);
+      }
     }
     if (!ls.length) continue;
     const l = ls.reduce((a, v) => a + v, 0) / ls.length;
     const was = b.dataset.under;
     const next = l > 0.6 ? 'light' : l < 0.45 ? 'dark' : was || (root.dataset.mode === 'light' ? 'light' : 'dark');
-    if (next !== was) b.dataset.under = next;
+    for (const p of parts) sets.push([p, next]);
   }
-  // the search button and the tab bar are one group of glass (like the original): they always turn together
-  const nav = document.querySelector('.bottomnav'), ns = document.querySelector('.navsearch');
-  if (nav?.dataset.under && ns && ns.dataset.under !== nav.dataset.under) ns.dataset.under = nav.dataset.under;
+  // all reads first, then the writes: one style pass instead of one per bar
+  for (const [p, next] of sets) if (p.dataset.under !== next) p.dataset.under = next;
 }
 export function adaptSoon(ms = 120) {
   clearTimeout(adaptT);
@@ -337,3 +346,6 @@ new MutationObserver(() => {
   if (!on()) for (const s of ADAPT) document.querySelector(s)?.removeAttribute('data-under');
   else adaptSoon(300);
 }).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-mode'] });
+// a message that pops up reads what lies under it right away
+const toastEl = document.getElementById('toast');
+if (toastEl) new MutationObserver(() => on() && toastEl.classList.contains('show') && adaptSoon(0)).observe(toastEl, { attributes: true, attributeFilter: ['class'] });
