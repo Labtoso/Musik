@@ -1469,13 +1469,20 @@ async function setTasteExcluded(tr, on) {
   try {
     await saveSettings({ tasteExclude: list });
     toast(on ? t('tasteExcluded') : t('tasteIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
   document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+/** Left-out songs are gone from the start page, the library lists and the search tiles: their kept copies go, and a library or search page on screen is drawn again. */
+function tasteChanged() {
+  dropHome();
+  delete state.cache.albums;
+  delete state.cache.artists;
+  if (state.route === 'library' || (state.route === 'search' && !$('#q')?.value.trim())) render();
 }
 // whole playlists (own, shared, imported, liked songs): every song in them stops counting (settings: tastePlaylists)
 const tastePls = () => (Array.isArray(settings.tastePlaylists) ? settings.tastePlaylists.filter((x) => x && typeof x.ref === 'string') : []);
@@ -1489,7 +1496,7 @@ async function setTastePlExcluded(ref, name, on) {
   try {
     await saveSettings({ tastePlaylists: list });
     toast(on ? t('tastePlExcluded') : t('tastePlIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
@@ -3118,8 +3125,9 @@ async function runSearch(q) {
   if (mode === 'all') {
     const [tr, albums, artists, pls] = await Promise.all([
       get('/api/tracks?limit=50&q=' + encodeURIComponent(q)).catch(() => ({ items: [] })),
-      cached('albums', () => get('/api/albums')).catch(() => []),
-      cached('artists', () => get('/api/artists')).catch(() => []),
+      // a typed search still finds songs left out of the taste profile: the full lists
+      cached('albumsAll', () => get('/api/albums?all=1')).catch(() => []),
+      cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []),
       get('/api/playlists').catch(() => [])
     ]);
     if (seq !== searchSeq) return;
@@ -3534,7 +3542,7 @@ views.findartist = async (params) => {
     const sp = await spotifyFindArtist(name).catch(() => null);
     if (sp) to = `#/spartist?id=${encodeURIComponent(sp.id)}`;
     if (!to) {
-      const mine = await cached('artists', () => get('/api/artists')).catch(() => []);
+      const mine = await cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []);
       const hit = mine.find((a) => same(a.name));
       if (hit) to = `#/artist?name=${encodeURIComponent(hit.name)}`;
     }
