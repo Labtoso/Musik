@@ -284,6 +284,11 @@ impl Library {
         Some(res)
     }
 
+    /// Where songs downloaded from imported playlists are stored (see ext::store_start).
+    pub fn store_dir(&self) -> Option<PathBuf> {
+        self.upload_dir.clone().or_else(|| self.roots().into_iter().next()).map(|b| b.join("Streyn"))
+    }
+
     /// Indexes a single file right away (after an upload).
     pub fn add_file(&self, db: &Connection, p: &Path) -> Option<i64> {
         let meta = std::fs::metadata(p).ok()?;

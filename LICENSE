@@ -11,8 +11,9 @@ You may download and run the official releases from
 https://github.com/Labtoso/Musik/releases for your own personal use.
 
 Third-party components keep their own licenses (for example Babylon.js under
-web/vendor/babylon/LICENSE.md, three.js (website only) under site/vendor, the Figtree font under web/vendor/figtree.LICENSE, and the Inter font under
-web/vendor/inter.LICENSE).
+web/vendor/babylon/LICENSE.md, three.js (website only) under site/vendor, the Figtree font under web/vendor/figtree.LICENSE, the Inter font under
+web/vendor/inter.LICENSE, and the Streyn Craft pixel font (made from Monocraft, SIL Open Font License 1.1)
+under web/vendor/streyn-craft.LICENSE).
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
