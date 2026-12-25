@@ -160,10 +160,10 @@ def build(pixels, kind, family, out):
     fb.setupHorizontalMetrics(metrics)
     # 7 pixel capitals, 1-2 pixel descenders; the line box is 9 pixels like the game's
     fb.setupHorizontalHeader(ascent=8 * PX, descent=-2 * PX, lineGap=0)
-    style = 'Bold' if kind == 'bold' else 'Regular'
+    style = 'Regular'  # each face is a family of its own, picked by name in CSS
     copyright_ = 'Copyright (c) 2022, Idrees Hassan (Monocraft). Proportional cut and Bold/Ten faces (c) Streyn.'
     fb.setupNameTable({
-        'familyName': family, 'styleName': style, 'copyright': copyright_, 'uniqueFontIdentifier': family + ' ' + style,
+        'familyName': family, 'styleName': style, 'copyright': copyright_, 'uniqueFontIdentifier': family + ' ' + style + ' 2.0', 'fullName': family, 'psName': family.replace(' ', '') + '-' + style,
         'version': 'Version 2.0', 'licenseDescription': 'SIL Open Font License 1.1', 'licenseInfoURL': 'https://openfontlicense.org',
     })
     fb.setupOS2(sTypoAscender=8 * PX, sTypoDescender=-2 * PX, sTypoLineGap=0, usWinAscent=8 * PX, usWinDescent=2 * PX,

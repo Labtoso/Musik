@@ -37,12 +37,12 @@
 /* light: Linen paper with ink */
 :root[data-theme='mc'][data-mode='light'] {
   --bg: #f2ede1; --bg2: #e8e1d0; --surface: #ddd5c2; --surface2: #cfc5ae; --line: #1d1c26;
-  --text: #1d1c26; --muted: #5d5a68; --px-ink: #1d1c26; --px-field: #fbf8f1;
+  --text: #1d1c26; --muted: #5d5a68; --px-ink: #1d1c26; --px-field: #fbf8f1; --danger: #c62f3a;
   --px-up: inset 0 2px 0 rgba(255, 255, 255, 0.5), inset 0 -4px 0 rgba(29, 28, 38, 0.22);
   --px-down: inset 0 2px 0 rgba(29, 28, 38, 0.28);
   --px-sunk: inset 0 2px 0 rgba(29, 28, 38, 0.16);
   --px-hover: rgba(29, 28, 38, 0.07);
-  --px-title-shadow: 0.125em 0.125em 0 color-mix(in srgb, var(--accent) 40%, transparent);
+  --px-title-shadow: none;
   color-scheme: light;
 }
 :root[data-theme='mc'][data-oled] { --bg: #000; --bg2: #08080b; --surface: #15161d; --surface2: #23252f; --px-field: #000; }
@@ -83,6 +83,7 @@
 [data-theme='mc'] .player { border-top: 2px solid var(--px-ink); }
 [data-theme='mc'] .topbar { border-bottom: 2px solid var(--px-ink); }
 [data-theme='mc'] .cover { background-color: var(--surface); box-shadow: none; }
+[data-theme='mc'] .cover.accent { background-color: var(--accent); color: var(--accent-ink); }
 [data-theme='mc'] :is(.settings, .profile) { background: var(--bg); }
 [data-theme='mc'].dyn #content { background: linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg) 30%, var(--bg)) 0, var(--bg) 280px); }
 
@@ -119,28 +120,36 @@
 [data-theme='mc'] .wordmark::before { content: 'Streyn'; }
 
 /* ---------- fields: sunk in, outlined while typing ---------- */
-[data-theme='mc'] :is(.seg, .field input, .field textarea, .tb-search, .select, .modal textarea, .searchbar) { background: var(--px-field); border: 2px solid var(--surface2); box-shadow: var(--px-sunk); color: var(--text); }
+/* no outlines on anything with pixel corners: the steps would cut them open. Fields are sunk, an accent line under them while typing */
+[data-theme='mc'] :is(.seg, .field input, .field textarea, .tb-search, .select, .modal textarea, .searchbar) { background: var(--px-field); border: 2px solid transparent; box-shadow: var(--px-sunk); color: var(--text); }
 [data-theme='mc'] .seg { padding: 2px; }
 [data-theme='mc'] .seg button:not(.on) { background: transparent; box-shadow: none; }
-[data-theme='mc'] :is(.field input:focus, .field textarea:focus, .tb-search:focus-within, .select:focus, .modal textarea:focus, .searchbar:focus-within) { border-color: var(--accent); outline: none; }
+[data-theme='mc'] :is(.field input:focus, .field textarea:focus, .tb-search:focus-within, .select:focus, .modal textarea:focus, .searchbar:focus-within) { border-color: transparent; box-shadow: var(--px-sunk), inset 0 -3px 0 var(--accent); outline: none; }
 [data-theme='mc'] :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
 [data-theme='mc'] :is(input, textarea) { caret-color: var(--accent); }
 /* tick boxes: a square field with a pixel tick */
 [data-theme='mc'] .check input {
   -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin: 0; background: var(--px-field) center / 14px no-repeat;
-  border: 2px solid var(--surface2); cursor: pointer; image-rendering: pixelated;
+  border: 2px solid var(--surface2); cursor: pointer; position: relative;
 }
 [data-theme='mc'] .check input:hover { border-color: var(--accent); }
-[data-theme='mc'] .check input:checked { background-color: var(--accent); border-color: var(--accent); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' fill='%2307070c'%3E%3Cpath d='M6 1h2v1H6zM5 2h2v1H5zM0 3h1v1H0zM4 3h2v1H4zM0 4h2v1H0zM3 4h2v1H3zM1 5h3v1H1zM2 6h1v1H2z'/%3E%3C/svg%3E"); }
+[data-theme='mc'] .check input:checked { background-color: var(--accent); border-color: var(--accent); }
+/* the tick in the ink colour of the accent, so it stays visible on any accent */
+[data-theme='mc'] .check input:checked::after {
+  content: ''; position: absolute; inset: 1px; background: var(--accent-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M6 1h2v1H6zM5 2h2v1H5zM0 3h1v1H0zM4 3h2v1H4zM0 4h2v1H0zM3 4h2v1H3zM1 5h3v1H1zM2 6h1v1H2z'/%3E%3C/svg%3E") center / 14px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M6 1h2v1H6zM5 2h2v1H5zM0 3h1v1H0zM4 3h2v1H4zM0 4h2v1H0zM3 4h2v1H3zM1 5h3v1H1zM2 6h1v1H2z'/%3E%3C/svg%3E") center / 14px no-repeat;
+}
 
 /* ---------- panels: menus, dialogs, settings cards, messages ---------- */
-[data-theme='mc'] :is(.modal, .set-card, .menu) { background: var(--bg2); border: 2px solid var(--px-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
+[data-theme='mc'] :is(.modal, .set-card, .menu) { background: var(--bg2); border: 0; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
 [data-theme='mc'] .set-card { background: var(--surface); }
 [data-theme='mc'] .menu { background: var(--surface); }
-[data-theme='mc'] .menu hr { border-top: 2px solid var(--px-ink); }
+[data-theme='mc'] .menu { background: var(--surface2); }
+[data-theme='mc'] .menu hr { border-top: 2px solid var(--bg2); }
 [data-theme='mc'] .modal-wrap { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--bg) 78%, transparent); }
-[data-theme='mc'] .toast { background: var(--surface2); color: var(--text); border: 2px solid var(--px-ink); box-shadow: inset 4px 0 0 var(--accent), inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
-[data-theme='mc'] .toast :is(b, strong) { color: var(--accent); }
+[data-theme='mc'] .toast { background: var(--surface2); color: var(--text); border: 0; box-shadow: inset 4px 0 0 var(--accent), inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
+[data-theme='mc'] .toast :is(b, strong) { color: var(--text); }
 
 /* liked: a pixel heart, an empty outline when not liked */
 [data-theme='mc'] .like { position: relative; }
@@ -175,7 +184,8 @@
 [data-theme='mc'] :is(.player, .fs) input.seek { height: 14px; }
 [data-theme='mc'] :is(.player, .fs) input.seek::-webkit-slider-runnable-track {
   height: 8px;
-  background: repeating-linear-gradient(90deg, transparent 0 6px, var(--bg2) 6px 8px), linear-gradient(90deg, var(--accent) var(--p), var(--surface2) var(--p));
+  background: linear-gradient(90deg, var(--accent) var(--p), var(--surface2) var(--p));
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
 }
 [data-theme='mc'] :is(.player, .fs) input.seek::-webkit-slider-thumb { width: 4px; height: 14px; margin-top: -3px; border-radius: 0; background: var(--text); box-shadow: 0 0 0 2px var(--px-ink); opacity: 0; transition: none; }
 [data-theme='mc'] :is(.player, .fs) input.seek:is(:hover, :focus-visible)::-webkit-slider-thumb { opacity: 1; }
@@ -186,6 +196,7 @@
 
 /* phones: the tab bar is a row of square tabs, the open one is an accent block */
 @media (max-width: 899px) {
+  [data-theme='mc'] .detail-head .toolbar .btn:not(.primary, .follow) { box-shadow: none; }
   [data-theme='mc'] .navblob { display: none; }
   [data-theme='mc'] .bottomnav { padding: 4px; gap: 4px; background: var(--bg2); border: 2px solid var(--px-ink); box-shadow: none; clip-path: none; }
   [data-theme='mc'] .bottomnav a[data-nav] { background: transparent; transition: none; }
@@ -206,9 +217,11 @@
 [data-theme='mc'] svg.ic { stroke-linecap: square; stroke-linejoin: miter; }
 /* the loading ring turns in steps */
 [data-theme='mc'] .loading::after { animation-timing-function: steps(8); }
-[data-theme='mc'] .themeopt.on { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+[data-theme='mc'] .themeopt { border-color: transparent; }
+[data-theme='mc'] .themeopt.on { border-color: transparent; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); box-shadow: inset 0 -4px 0 var(--accent); }
 
-/* ---------- theme preview tile and the font picker ---------- */
+/* ---------- theme preview tile and the font picker ----------
+   shown in every theme's settings: the tile previews the Pixel look, so its corners stay square on purpose */
 .themeprev.mc { background: #12131c; border-radius: 0; }
 .themeprev.mc i { left: 10px; border-radius: 0; background: #31354b; }
 .themeprev.mc i:nth-child(1) { top: 14px; background: #f3efe4; box-shadow: 2px 2px 0 #000; }
