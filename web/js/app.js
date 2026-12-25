@@ -42,6 +42,8 @@ const prefs = Object.assign({ lang: nativeLang || 'en', accent: 'cover', volume:
 // older versions stored the browser language without being asked: only a real choice counts
 if (!prefs.langChosen && !nativeLang) prefs.lang = 'en';
 if (nativeLang) prefs.lang = nativeLang;
+// 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
+if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
