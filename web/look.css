@@ -892,13 +892,18 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
    - the rim is a crisp hairline with light gathered at the top and bottom edge and a dark hairline just outside,
      not a glowing wire
    - labels sit on the frost without hard shadows, unselected ones in the full text colour like the original
-   OLED, wallpaper and the cover colour on the player keep their own tints (only the rim changes there)
-   ========================================================================== */
+    ========================================================================== */
+/* resting tints: OLED, wallpaper and the cover colour keep their own; once the glass has read what lies under it,
+   light or dark wins everywhere (text and glass always turn together) */
 html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
-html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side), html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { background: rgba(255, 255, 255, 0.3); }
-html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); }
-html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under='light']) { background: color-mix(in srgb, var(--dyn-bg) 16%, rgba(18, 19, 30, 0.38)); }
-html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under='dark']), html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .player[data-under='light'] { background: color-mix(in srgb, var(--dyn-bg) 12%, rgba(255, 255, 255, 0.3)); }
+html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
+html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { background: rgba(255, 255, 255, 0.3); border-color: transparent; }
+html.dyn[data-theme='glass']:not(#_):not(#_) .player[data-under='light'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass'][data-mode='light']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); border-color: transparent; }
+html.dyn[data-theme='glass'][data-mode='light']:not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass']:not([data-mode='light']):not([data-oled]):not(.has-wall):not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
 html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35); }
 html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']), html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22); }
 html[data-theme='glass']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
@@ -908,19 +913,20 @@ html[data-theme='glass'][data-mode='light']:not(#_) :is(.menu, .modal, .modal.de
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.5), inset 0 1.5px 1px -1px #fff, inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.8), 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 18px 44px -14px rgba(30, 36, 60, 0.3);
 }
 /* the Linux app without a graphics card keeps its cheap rim (no blurred shadows) */
-html.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .menu, .modal, .modal.devsheet, .profile) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); }
+html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .menu, .modal, .devsheet, .profile) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
 /* labels: no hard shadow any more; over dark glass a faint glow keeps white text readable over mid-bright content */
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='light'], [data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast):not([data-under='dark']) { text-shadow: none; }
+[data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='dark'] { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) .ic { filter: none; }
 [data-theme='glass'] .bottomnav a:not(.on) { color: var(--text); }
 /* the moving light on the rim stays (pointer / tilt), only softer: it rides on the hairline instead of drawing its own */
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side)::after { opacity: 0.5; }
 @media (max-width: 899px) {
-  html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); }
-  html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under='dark']):not(.dragging):not(.moving) .navblob,
-  html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .bottomnav[data-under='light']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px -3px rgba(30, 36, 60, 0.2); }
+html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob, html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+  html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob,
+html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='light']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px -3px rgba(30, 36, 60, 0.2); }
 }
 /* engines without the lens (WebKit: the Linux app, Safari) get the same frost, only without the bend at the rim;
-   without a graphics card only the tab bar and the player keep a blur, as before */
-html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .updbar) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }
+   without a graphics card the bars keep their older light frost (drawn by the processor) */
+html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .updbar, .side) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }

@@ -258,7 +258,12 @@ const TH = 16;
 function thumbOf(img) {
   const key = img.currentSrc || img.src;
   if (!key || !img.complete || !img.naturalWidth) return null;
-  if (imgLum.has(key)) return imgLum.get(key);
+  if (imgLum.has(key)) {
+    const hit = imgLum.get(key);
+    imgLum.delete(key); // the most used pictures stay longest
+    imgLum.set(key, hit);
+    return hit;
+  }
   let t = null;
   try {
     // a fresh canvas per picture: one picture from another server taints its canvas for good
@@ -333,9 +338,17 @@ function adapt() {
   // all reads first, then the writes: one style pass instead of one per bar
   for (const [p, next] of sets) if (p.dataset.under !== next) p.dataset.under = next;
 }
+let adaptAt = 0, adaptAt2 = 0;
 export function adaptSoon(ms = 120) {
+  // the earliest wish wins, and a later one never pushes it back; after a run, waiting wishes still get their own run
+  const at = performance.now() + ms;
+  if (adaptT && at >= adaptAt) return void (adaptAt2 = Math.max(adaptAt2, at));
   clearTimeout(adaptT);
-  adaptT = setTimeout(() => requestAnimationFrame(adapt), ms);
+  adaptAt = at;
+  adaptT = setTimeout(() => requestAnimationFrame(() => {
+    adapt();
+    if (adaptAt2 > performance.now()) { const w = adaptAt2 - performance.now(); adaptAt2 = 0; adaptSoon(w); } else adaptAt2 = 0;
+  }), ms);
 }
 addEventListener('scroll', () => adaptSoon(), { capture: true, passive: true });
 addEventListener('resize', () => adaptSoon(200), { passive: true });
@@ -348,4 +361,5 @@ new MutationObserver(() => {
 }).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-mode'] });
 // a message that pops up reads what lies under it right away
 const toastEl = document.getElementById('toast');
-if (toastEl) new MutationObserver(() => on() && toastEl.classList.contains('show') && adaptSoon(0)).observe(toastEl, { attributes: true, attributeFilter: ['class'] });
+// measured once its entrance has settled (the rect of a toast still flying in is moved and scaled)
+if (toastEl) new MutationObserver(() => on() && toastEl.classList.contains('show') && !toastEl.classList.contains('out') && adaptSoon(380)).observe(toastEl, { attributes: true, attributeFilter: ['class'] });
