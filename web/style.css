@@ -2746,3 +2746,5 @@ html.nogpu .wz2 :is(.wiz-nav, .wz-top) { -webkit-backdrop-filter: none !importan
 .wz-ways { grid-template-columns: minmax(0, 1fr); }
 .wz-where-now { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: calc(12px * var(--rk, 1)); }
 .wz-where-now > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wz-way .wz-opt-h { align-self: stretch; }
+.wz-where-now > .btn { flex-shrink: 0; }
