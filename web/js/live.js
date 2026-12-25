@@ -20,6 +20,10 @@ uniform float uT;
 uniform vec3 uA;
 uniform vec3 uB;
 uniform float uL;
+uniform vec3 uP0;
+uniform vec3 uP1;
+uniform vec3 uP2;
+uniform vec3 uP3;
 varying vec2 vUv;
 float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float vn(vec2 p) {
@@ -33,6 +37,10 @@ float fbm(vec2 p) {
   return s;
 }
 float blob(vec2 p, vec2 c, float r) { vec2 d = p - c; return exp(-dot(d, d) / (r * r)); }
+vec3 lay(vec3 c, vec3 col, float d, float sh) {
+  c *= 1.0 - sh * exp(-max(d, 0.0) * 30.0) * step(0.0, d);
+  return mix(c, col, 1.0 - smoothstep(-0.008, 0.008, d));
+}
 `;
 
 const TAIL = `
@@ -52,135 +60,139 @@ void main() {
 }
 `;
 
-// each body defines vec3 scene(vec2 p, vec2 uv, float t): p is centred, 1.0 = screen height, y up
+// each body defines vec3 scene(vec2 p, vec2 uv, float t): p is centred, 1.0 = screen height, y up.
+// Most are layered like cut paper: lay() puts one soft-edged layer over what is behind it (d < 0 is inside),
+// with a faint shadow along its edge.
 const SCENES = {
-  drift: { still: 23, src: `
-vec3 scene(vec2 p, vec2 uv, float t) {
-  vec3 c = vec3(0.03, 0.032, 0.045);
-  c += uA * blob(p, vec2(sin(t * 0.11) * 0.55, cos(t * 0.13) * 0.32), 0.55) * 0.5;
-  c += uB * blob(p, vec2(cos(t * 0.09 + 1.0) * 0.6, sin(t * 0.1 + 2.0) * 0.38), 0.5) * 0.42;
-  c += mix(uA, vec3(0.48, 0.36, 1.0), 0.55) * blob(p, vec2(sin(t * 0.07 + 4.0) * 0.5, sin(t * 0.12 + 0.5) * 0.42), 0.45) * 0.32;
-  c += mix(uB, vec3(0.07, 0.76, 0.69), 0.5) * blob(p, vec2(cos(t * 0.08 + 3.0) * 0.7, cos(t * 0.115 + 5.0) * 0.3), 0.42) * 0.28;
-  return c;
-}` },
-  borealis: { still: 40, src: `
-vec3 scene(vec2 p, vec2 uv, float t) {
-  vec3 c = mix(vec3(0.008, 0.016, 0.04), vec3(0.02, 0.04, 0.085), uv.y);
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float y0 = -0.18 + fi * 0.12 + 0.32 * (fbm(vec2(p.x * 0.8 + fi * 3.1, t * 0.035 + fi)) - 0.5);
-    float d = p.y - y0;
-    float curtain = smoothstep(-0.09, 0.03, d) * exp(-max(d, 0.0) * (3.2 + fi));
-    float rays = 0.45 + 0.55 * fbm(vec2(p.x * 9.0 + fi * 5.0, t * 0.07 + fi));
-    vec3 cc = mix(vec3(0.12, 0.95, 0.62), vec3(0.5, 0.32, 1.0), clamp(fi * 0.45 + 0.2 * sin(t * 0.05 + p.x), 0.0, 1.0));
-    c += cc * curtain * rays * 0.26;
-  }
-  return c;
-}` },
   tide: { still: 12, src: `
 vec3 scene(vec2 p, vec2 uv, float t) {
-  vec3 c = mix(vec3(0.015, 0.035, 0.075), vec3(0.008, 0.016, 0.035), uv.y);
+  vec3 c = mix(uP1, uP0, uv.y);
   for (int i = 0; i < 5; i++) {
     float fi = float(i);
     float y = 0.1 - fi * 0.12 + 0.045 * sin(p.x * (1.5 + fi * 0.35) + t * (0.22 + fi * 0.04) + fi * 1.7) + 0.025 * sin(p.x * 3.3 - t * 0.17 + fi * 2.3);
     float d = p.y - y;
-    vec3 wc = mix(vec3(0.05, 0.22, 0.45), vec3(0.08, 0.55, 0.6), fi / 4.0) * (0.42 + fi * 0.06);
-    c = mix(c, wc * (0.55 + 0.45 * smoothstep(-0.35, 0.0, d)), smoothstep(0.012, -0.012, d) * 0.6);
-    c += vec3(0.4, 0.8, 0.85) * exp(-abs(d) * 70.0) * 0.04;
+    vec3 wc = mix(uP2, uP3, fi / 4.0);
+    c = mix(c, wc * (0.55 + 0.45 * smoothstep(-0.35, 0.0, d)), (1.0 - smoothstep(-0.012, 0.012, d)) * 0.6);
+    c += mix(uP3, vec3(1.0), 0.5) * exp(-abs(d) * 70.0) * 0.045;
   }
   return c;
 }` },
-  bloom: { still: 30, src: `
+  dunes: { still: 30, src: `
 vec3 scene(vec2 p, vec2 uv, float t) {
-  vec3 c = vec3(0.035, 0.022, 0.035);
-  float r = length(p), a = atan(p.y, p.x);
-  for (int i = 0; i < 3; i++) {
+  vec3 c = mix(vec3(0.2, 0.1, 0.09), vec3(0.05, 0.035, 0.08), smoothstep(-0.1, 0.5, p.y));
+  c += vec3(1.0, 0.6, 0.35) * blob(p, vec2(0.38, 0.14), 0.28) * 0.18;
+  for (int i = 0; i < 4; i++) {
     float fi = float(i);
-    float k = 5.0 + fi;
-    float rot = t * (0.035 + fi * 0.012) * (fi == 1.0 ? -1.0 : 1.0) + fi;
-    float R = (0.17 + 0.1 * fi) * (1.0 + 0.13 * cos(k * (a + rot))) * (1.0 + 0.05 * sin(t * 0.35 + fi * 2.0));
-    vec3 pc = fi == 0.0 ? vec3(1.0, 0.45, 0.58) : fi == 1.0 ? vec3(1.0, 0.66, 0.46) : vec3(0.66, 0.42, 1.0);
-    c += pc * exp(-max(r - R, 0.0) * 4.5) * smoothstep(R + 0.35, R - 0.15, r) * (0.17 - fi * 0.035);
+    float x = p.x * (1.1 + fi * 0.35) + t * (0.012 + fi * 0.008) + fi * 3.0;
+    float y = 0.06 - fi * 0.13 + 0.06 * sin(x) + 0.03 * sin(x * 2.3 + 1.0) + 0.03 * abs(sin(x * 0.7 + fi));
+    vec3 col = mix(vec3(0.17, 0.08, 0.07), vec3(0.42, 0.22, 0.13), fi / 3.0);
+    col *= 0.85 + 0.25 * clamp(cos(x) * 1.5, -1.0, 1.0);
+    c = lay(c, col, p.y - y, 0.35);
   }
-  c += vec3(1.0, 0.8, 0.75) * blob(p, vec2(0.0), 0.12) * 0.12;
   return c;
 }` },
-  silk: { still: 18, src: `
+  ridge: { still: 20, src: `
 vec3 scene(vec2 p, vec2 uv, float t) {
-  vec2 q = p * 1.25;
-  vec2 w = vec2(fbm(q + vec2(0.0, t * 0.03)), fbm(q + vec2(5.2, 1.3) - t * 0.025));
-  float f = fbm(q + 1.7 * w + vec2(t * 0.02, 0.0));
-  float sheen = pow(0.5 + 0.5 * sin(f * 9.0 + t * 0.12), 3.0);
-  vec3 c = uA * 0.07 + vec3(0.018, 0.018, 0.024);
-  c += uA * smoothstep(0.25, 0.75, f) * 0.22;
-  c += mix(uA, vec3(1.0), 0.4) * sheen * 0.22 * smoothstep(0.2, 0.6, f);
-  c += uB * smoothstep(0.5, 0.9, w.x) * 0.14;
+  vec3 c = mix(vec3(0.09, 0.1, 0.17), vec3(0.02, 0.025, 0.06), uv.y);
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i), k = fi / 4.0;
+    float y = 0.26 - fi * 0.14 + (fbm(vec2(p.x * (1.3 + fi * 0.4) + fi * 7.0 + t * 0.008 * (fi + 1.0), fi)) - 0.5) * 0.34;
+    float d = p.y - y;
+    c = lay(c, mix(vec3(0.15, 0.18, 0.3), vec3(0.025, 0.03, 0.06), k), d, 0.0);
+    c += vec3(0.5, 0.55, 0.7) * exp(-max(d, 0.0) * 12.0) * step(0.0, d) * 0.05 * (1.0 - k) * (0.6 + 0.4 * sin(t * 0.1 + fi + p.x * 2.0));
+  }
   return c;
 }` },
-  lagoon: { still: 9, src: `
+  ribbons: { still: 16, src: `
 vec3 scene(vec2 p, vec2 uv, float t) {
-  vec2 w = p * 2.6;
-  for (int i = 0; i < 3; i++) {
+  vec2 q = vec2(p.x * 0.85 + p.y * 0.45, p.y - p.x * 0.3);
+  vec3 c = vec3(0.025, 0.025, 0.035);
+  for (int i = 0; i < 6; i++) {
     float fi = float(i);
-    w += vec2(sin(w.y * 1.7 + t * 0.21 + fi), cos(w.x * 1.5 - t * 0.17 + fi * 2.0)) * 0.42;
-  }
-  float f = sin(w.x * 3.0) + sin(w.y * 3.0);
-  float v = exp(-abs(f) * 4.0);
-  vec3 c = mix(vec3(0.006, 0.04, 0.055), vec3(0.014, 0.085, 0.1), uv.y);
-  return c + vec3(0.14, 0.66, 0.7) * v * 0.22;
-}` },
-  dusk: { still: 50, src: `
-vec3 scene(vec2 p, vec2 uv, float t) {
-  float s = 0.5 + 0.5 * sin(t * 0.03);
-  vec3 c = mix(vec3(0.42, 0.18, 0.12), vec3(0.22, 0.07, 0.17), smoothstep(0.0, 0.45, uv.y + 0.05 * s));
-  c = mix(c, vec3(0.035, 0.03, 0.09), smoothstep(0.35, 1.0, uv.y));
-  vec2 sun = vec2(sin(t * 0.02) * 0.3, -0.3 + 0.04 * sin(t * 0.05));
-  c += vec3(1.0, 0.58, 0.32) * exp(-length(p - sun) * 4.0) * 0.22;
-  c *= 0.8 + 0.3 * fbm(vec2(p.x * 1.4 + t * 0.02, p.y * 4.0 - t * 0.01));
-  return c * 0.75;
-}` },
-  orbit: { still: 14, src: `
-vec3 scene(vec2 p, vec2 uv, float t) {
-  vec3 c = vec3(0.028, 0.028, 0.042);
-  float ct = cos(0.28), st = sin(0.28);
-  vec2 rp = vec2(ct * p.x + st * p.y, -st * p.x + ct * p.y);
-  c += mix(uA, vec3(1.0), 0.5) * exp(-abs(length(rp * vec2(1.0, 2.6)) - 0.48) * 80.0) * 0.045;
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float a = t * (0.1 + fi * 0.03) + fi * 2.094;
-    vec2 o = vec2(cos(a) * 0.48, sin(a) * 0.185);
-    o = vec2(ct * o.x - st * o.y, st * o.x + ct * o.y);
-    float depth = 0.5 + 0.5 * sin(a);
-    vec3 oc = fi == 0.0 ? uA : fi == 1.0 ? uB : mix(uA, vec3(1.0), 0.45);
-    c += oc * blob(p, o, 0.13 + 0.09 * depth) * (0.22 + 0.22 * depth);
+    float y = 0.62 - fi * 0.2 + 0.08 * sin(q.x * 2.0 + t * 0.15 + fi * 1.3) + 0.04 * sin(q.x * 3.7 - t * 0.1 + fi);
+    vec3 col = mix(uA * 0.22, mix(uB, uA, 0.4) * 0.5, fi / 5.0) + 0.012;
+    c = lay(c, col, q.y - y, 0.4);
   }
   return c;
 }` },
-  prism: { still: 33, src: `
+  sunrise: { still: 10, src: `
 vec3 scene(vec2 p, vec2 uv, float t) {
-  vec2 d = normalize(vec2(1.0, 0.55));
-  float u = dot(p, d) * 0.85 + 0.14 * fbm(p * 1.2 + t * 0.03) - t * 0.014;
-  vec3 spec = mix(vec3(0.6), 0.5 + 0.5 * cos(6.2831 * (fract(u) + vec3(0.0, 0.33, 0.67))), 0.6);
-  float band = pow(0.5 + 0.5 * sin(u * 12.566), 3.0);
-  float fall = smoothstep(1.1, 0.0, abs(dot(p, vec2(-d.y, d.x)) + 0.15 * sin(t * 0.04)));
-  return vec3(0.026, 0.026, 0.034) + spec * (band * 0.11 + 0.03) * fall;
-}` },
-  nebula: { still: 27, src: `
-vec3 scene(vec2 p, vec2 uv, float t) {
-  vec2 q = p * 1.6;
-  float n = fbm(q + vec2(t * 0.01, -t * 0.007) + fbm(q * 1.5 - t * 0.01));
-  vec3 c = vec3(0.012, 0.012, 0.03);
-  c += mix(vec3(0.34, 0.14, 0.58), vec3(0.1, 0.32, 0.68), smoothstep(0.35, 0.75, n)) * smoothstep(0.25, 0.75, n) * 0.5;
-  c += uA * smoothstep(0.62, 0.95, n) * 0.1;
-  vec2 g = uv * uR / 3.0;
-  float h = h21(mod(floor(g), 289.0));
-  if (h > 0.982) {
-    float tw = 0.5 + 0.5 * sin(t * (0.8 + h * 2.0) + h * 50.0);
-    c += vec3(0.8, 0.85, 1.0) * smoothstep(0.5, 0.0, length(fract(g) - 0.5)) * tw * 0.55;
+  vec2 o = vec2(0.0, -0.78);
+  float r = length(p - o), a = atan(p.y - o.y, p.x - o.x);
+  vec3 c = mix(vec3(0.05, 0.025, 0.07), vec3(0.018, 0.016, 0.045), uv.y);
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float R = 1.3 - fi * 0.18 + 0.02 * sin(t * 0.2 + fi * 1.1) + 0.012 * sin(a * 6.0 + t * 0.1 + fi);
+    vec3 col = mix(vec3(0.14, 0.05, 0.12), vec3(0.62, 0.3, 0.18), fi / 5.0) * (0.6 + fi * 0.04);
+    c = lay(c, col, r - R, 0.3);
   }
+  return c;
+}` },
+  contour: { still: 24, src: `
+vec3 scene(vec2 p, vec2 uv, float t) {
+  float h = fbm(p * 1.2 + vec2(t * 0.012, -t * 0.008)) * 7.0;
+  float lv = (floor(h) - 1.0 + smoothstep(0.0, 0.08, fract(h))) / 7.0;
+  vec3 c = mix(vec3(0.018, 0.02, 0.03), uA * 0.42 + vec3(0.03), clamp(lv * 1.7, 0.0, 1.0));
+  return c * (0.78 + 0.22 * smoothstep(0.0, 0.25, fract(h)));
+}` },
+  stratus: { still: 18, src: `
+vec3 scene(vec2 p, vec2 uv, float t) {
+  vec3 c = mix(vec3(0.12, 0.11, 0.2), vec3(0.03, 0.03, 0.07), uv.y);
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float x = p.x * (2.0 + fi * 0.6) + t * (0.02 + fi * 0.012) + fi * 5.0;
+    float y = 0.3 - fi * 0.17 + 0.05 * sin(x * 0.5) + 0.04 * sqrt(abs(sin(x * 1.7))) + 0.02 * sqrt(abs(sin(x * 3.1 + 1.0)));
+    c = lay(c, mix(vec3(0.15, 0.15, 0.25), vec3(0.32, 0.3, 0.42), fi / 4.0), p.y - y, 0.25);
+  }
+  return c;
+}` },
+  current: { still: 14, src: `
+vec3 scene(vec2 p, vec2 uv, float t) {
+  vec3 c = vec3(0.01, 0.03, 0.04);
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float x = 0.95 - fi * 0.32 + 0.06 * sin(p.y * 2.2 + t * 0.18 + fi * 1.4) + 0.03 * sin(p.y * 4.1 - t * 0.12 + fi);
+    c = lay(c, mix(vec3(0.02, 0.09, 0.1), vec3(0.07, 0.28, 0.27), fi / 5.0), p.x - x, 0.3);
+  }
+  return c;
+}` },
+  glimmer: { still: 40, src: `
+vec3 scene(vec2 p, vec2 uv, float t) {
+  vec3 c = mix(vec3(0.02, 0.02, 0.035), vec3(0.035, 0.03, 0.05), uv.y);
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    float h1 = h21(vec2(fi, 1.0)), h2 = h21(vec2(fi, 2.0)), h3 = h21(vec2(fi, 3.0));
+    vec2 o = vec2((h1 - 0.5) * 1.9 + 0.05 * sin(t * 0.1 + fi), mod(h2 * 1.4 + t * (0.008 + 0.01 * h3), 1.4) - 0.7);
+    float r = 0.05 + 0.09 * h3;
+    c += mix(uA, uB, h1) * (1.0 - smoothstep(r * 0.7, r, length(p - o))) * 0.12 * (0.6 + 0.4 * sin(t * 0.3 + fi * 2.0));
+  }
+  return c;
+}` },
+  hush: { still: 8, src: `
+vec3 scene(vec2 p, vec2 uv, float t) {
+  float a = 0.5 + 0.5 * sin(t * 0.07);
+  vec3 c = vec3(0.03, 0.03, 0.04);
+  c += uA * blob(p, vec2(-0.4 + 0.15 * sin(t * 0.05), 0.2), 0.9) * 0.26 * (0.8 + 0.2 * a);
+  c += uB * blob(p, vec2(0.45, -0.25 + 0.1 * cos(t * 0.06)), 0.8) * 0.2 * (1.0 - 0.2 * a);
   return c;
 }` },
 };
+// Tide comes in five colours: ground top, ground bottom, back wave, front wave
+export const TIDE = [
+  [[0.008, 0.016, 0.035], [0.015, 0.035, 0.075], [0.021, 0.092, 0.189], [0.053, 0.363, 0.396]],
+  [[0.03, 0.012, 0.03], [0.07, 0.025, 0.05], [0.16, 0.05, 0.12], [0.55, 0.22, 0.2]],
+  [[0.01, 0.025, 0.018], [0.02, 0.05, 0.035], [0.04, 0.13, 0.09], [0.22, 0.42, 0.26]],
+  [[0.02, 0.015, 0.04], [0.045, 0.03, 0.08], [0.12, 0.08, 0.26], [0.42, 0.32, 0.62]],
+  [[0.025, 0.02, 0.01], [0.055, 0.04, 0.02], [0.16, 0.1, 0.04], [0.58, 0.4, 0.16]],
+];
+let tideIx = 0;
+/** Picks the colour of Tide (0–4). */
+export function setTide(i) {
+  tideIx = TIDE[i] ? i : 0;
+  pal = palette();
+  paint();
+  if (pv) pv.pal = palette();
+}
 export const IDS = Object.keys(SCENES);
 
 const VERT = 'attribute vec2 a;varying vec2 vUv;void main(){vUv=a*0.5+0.5;gl_Position=vec4(a,0.0,1.0);}';
@@ -211,7 +223,7 @@ function renderer(canvas) {
       gl.bindAttribLocation(p, 0, 'a');
       gl.linkProgram(p);
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) (gl.deleteProgram(p), (p = null));
-      else p.u = ['uR', 'uT', 'uA', 'uB', 'uL'].reduce((o, n) => ((o[n] = gl.getUniformLocation(p, n)), o), {});
+      else p.u = ['uR', 'uT', 'uA', 'uB', 'uL', 'uP0', 'uP1', 'uP2', 'uP3'].reduce((o, n) => ((o[n] = gl.getUniformLocation(p, n)), o), {});
     }
     return (progs[id] = p);
   }
@@ -231,6 +243,7 @@ function renderer(canvas) {
       gl.uniform3fv(p.u.uA, pal.a);
       gl.uniform3fv(p.u.uB, pal.b);
       gl.uniform1f(p.u.uL, pal.light ? 1 : 0);
+      pal.tide.forEach((v, i) => gl.uniform3fv(p.u['uP' + i], v));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return true;
     },
@@ -265,7 +278,7 @@ function shift([r, g, b], deg) {
 }
 function palette() {
   const a = rgb(getComputedStyle(root).getPropertyValue('--accent').trim());
-  return { a, b: shift(a, 42), light: root.dataset.mode === 'light' };
+  return { a, b: shift(a, 42), light: root.dataset.mode === 'light', tide: TIDE[tideIx] };
 }
 
 // ---------- the live background ----------
@@ -399,32 +412,59 @@ export function stop() {
 }
 
 /**
- * Small still pictures of the scenes in the current colours, for the picker: one scene per frame so opening the
- * settings never stalls, one context for all of them, kept per colour. Calls show(id, dataURL) for each.
+ * Live previews for the picker: every tile with [data-live-thumb] gets a small canvas, all drawn from one WebGL
+ * context at 15 frames a second while the picker is on screen. With reduced motion, a slow device or no GPU they
+ * stay still frames. Stops by itself once the picker is closed or hidden.
  */
-let thumbKey = '', thumbUrls = {}, thumbRun = 0;
-export function thumbs(show) {
-  const p = palette();
-  const key = p.a.map((v) => Math.round(v * 32)).join() + p.light;
-  if (key === thumbKey) {
-    for (const id of IDS) if (thumbUrls[id]) show(id, thumbUrls[id]);
-    if (IDS.every((id) => id in thumbUrls)) return;
-  } else (thumbKey = key), (thumbUrls = {});
-  const run = ++thumbRun;
+let pv = null;
+export function previews() {
+  if (pv) return;
   const c = document.createElement('canvas');
-  c.width = 192;
-  c.height = 120;
+  c.width = 160;
+  c.height = 100;
   const rr = renderer(c);
   if (!rr) return;
-  const todo = IDS.filter((id) => !(id in thumbUrls));
-  // stops once the picker is closed or hidden
-  const shown = () => [...document.querySelectorAll('[data-live-thumb]')].some((el) => el.offsetParent);
-  const next = () => {
-    const id = todo.shift();
-    if (!id || run !== thumbRun || key !== thumbKey || !shown()) return void rr.gl.getExtension('WEBGL_lose_context')?.loseContext();
-    if (rr.draw(id, SCENES[id].still, p)) show(id, (thumbUrls[id] = c.toDataURL('image/jpeg', 0.85)));
-    else thumbUrls[id] = '';
-    requestAnimationFrame(next);
+  pv = { rr, c, raf: 0, last: 0, clock: 20, pal: palette(), list: [], seen: 0 };
+  // the settings page only fades out when closed, so it has to be open too; looked up about once a second
+  const tiles = (now = 0) => {
+    if (now && now - pv.seen < 1000) return pv.list;
+    pv.seen = now;
+    const open = !!document.querySelector('#settings.open');
+    return (pv.list = open ? [...document.querySelectorAll('[data-live-thumb]')].filter((el) => el.offsetParent) : []);
   };
-  requestAnimationFrame(next);
+  const draw = (still, now) => {
+    const p = pv.pal;
+    for (const el of tiles(now)) {
+      const id = el.dataset.liveThumb;
+      let cv2 = el.querySelector('canvas');
+      if (!cv2) {
+        cv2 = document.createElement('canvas');
+        cv2.width = c.width;
+        cv2.height = c.height;
+        el.appendChild(cv2);
+      }
+      if (rr.draw(id, still ? SCENES[id].still : pv.clock + SCENES[id].still, p)) cv2.getContext('2d').drawImage(c, 0, 0);
+    }
+  };
+  const end = () => {
+    cancelAnimationFrame(pv.raf);
+    rr.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    pv = null;
+  };
+  const still = () => reduced2() || slow || noGpu();
+  const step = (now) => {
+    if (!pv) return;
+    if (!tiles(now).length) return end();
+    pv.raf = requestAnimationFrame(step);
+    if (document.hidden || now - pv.last < 66) return;
+    pv.clock += (Math.min(now - pv.last, 100) / 1000) * speed;
+    pv.last = now;
+    draw(false, now);
+  };
+  if (still()) {
+    draw(true);
+    return end();
+  }
+  pv.raf = requestAnimationFrame(step);
 }
+const reduced2 = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -2112,14 +2112,14 @@ html.has-wall body, html.has-wall .shell, html.has-wall #content, html.has-wall.
 html.has-wall[data-theme='glass'] body::before { display: none; }
 html.has-wall[data-oled] { background: #000; }
 @media (min-width: 900px) {
-  html.has-wall:not([data-theme='glass']) .side, html.has-wall:not([data-theme='glass']) .player {
+  html.has-wall:not(.live-wall):not([data-theme='glass']) .side, html.has-wall:not(.live-wall):not([data-theme='glass']) .player {
     background: color-mix(in srgb, var(--bg2) 68%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.2); backdrop-filter: blur(22px) saturate(1.2);
   }
-  html.has-wall.dyn:not([data-theme='glass']) .player { background: linear-gradient(90deg, color-mix(in srgb, var(--dyn-bg) 40%, transparent), color-mix(in srgb, var(--bg2) 68%, transparent) 60%); }
+  html.has-wall:not(.live-wall).dyn:not([data-theme='glass']) .player { background: linear-gradient(90deg, color-mix(in srgb, var(--dyn-bg) 40%, transparent), color-mix(in srgb, var(--bg2) 68%, transparent) 60%); }
 }
 html.has-wall:not([data-theme='glass']) .settings { background: color-mix(in srgb, var(--bg) 84%, transparent); -webkit-backdrop-filter: blur(30px) saturate(1.2); backdrop-filter: blur(30px) saturate(1.2); }
 @media (max-width: 899px) {
-  html.has-wall:not([data-theme='glass']) .topbar { background: color-mix(in srgb, var(--bg) 55%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+  html.has-wall:not(.live-wall):not([data-theme='glass']) .topbar { background: color-mix(in srgb, var(--bg) 55%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
 }
 /* Green: its dark panels let the background shine through a little, like Spotify's own canvas */
 html.has-wall[data-theme='green'] { --g-base: rgba(18, 18, 18, 0.66); }
@@ -2727,3 +2727,9 @@ html.nogpu .wz2 :is(.wiz-nav, .wz-top) { -webkit-backdrop-filter: none !importan
 .crop-box.wide canvas { cursor: move; }
 .crop-box.wide { margin: 0 auto; border-radius: calc(8px * var(--rk, 1)); }
 .crop-box canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* live previews of the animated backgrounds, and the colour dots of Tide on its tile */
+.live-grid .wall-t i canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tide-cols { position: absolute; left: 6px; bottom: 6px; z-index: 1; display: flex; gap: 5px; font-style: normal; }
+.tide-cols b { width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.35); cursor: pointer; transition: transform 0.2s; }
+.tide-cols b:hover { transform: scale(1.15); }
+.tide-cols b.on { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(0, 0, 0, 0.35); }
