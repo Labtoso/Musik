@@ -2541,3 +2541,46 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 @keyframes usOut { to { opacity: 0; } }
 @keyframes usSpin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .updscr { animation: none !important; } .updscr.wait .us-mark .r { animation: none; } .updscr.wait .pr { opacity: 0; } .us-mark .pr { transition: none; } }
+
+/* 2.4.0: "Edit details" like the original: picture = choose photo, "…" for change/remove, floating labels, counters */
+.modal.ped { max-width: 524px; }
+.ped .pld-grid { grid-template-columns: 180px minmax(0, 1fr); gap: 16px; }
+.ped .pld-cover { display: block; cursor: default; }
+.ped .pld-cover:active { filter: none; }
+.ped .pld-img { width: 100%; height: 100%; display: grid; place-items: center; }
+.ped .pld-img > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ped .pld-img > .ic { width: 64px; height: 64px; }
+.ped .pld-over { border: 0; padding: 0; cursor: pointer; font: inherit; font-size: 16px; font-weight: 400; gap: 4px; background: rgba(0, 0, 0, 0.7); }
+.ped .pld-over .ic { width: 40px; height: 40px; }
+.ped .pld-over:focus-visible { opacity: 1; }
+.ped .pld-cover.drop .pld-over { opacity: 1; }
+.ped .pld-more { z-index: 1; border: 0; padding: 0; cursor: pointer; background: rgba(0, 0, 0, 0.3); color: #b3b3b3; }
+.ped .pld-more .ic { width: 16px; height: 16px; }
+.ped .pld-more:hover { color: #fff; transform: scale(1.04); }
+.ped .pld-cover:not(.own) .pld-more { display: none; }
+.pld-f { position: relative; margin-bottom: 16px; }
+.pld-f:last-child { margin-bottom: 0; }
+.pld-f label { position: absolute; left: 10px; top: -8px; z-index: 1; padding: 0 2px; font-size: 12px; font-weight: 700; line-height: 17px; color: var(--muted); opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+.pld-f:focus-within label { opacity: 1; }
+.pld-f input, .pld-f textarea { width: 100%; border: 1px solid transparent; border-radius: calc(4px * var(--rk, 1)); background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font: inherit; font-size: 14px; outline: none; }
+.pld-f input { height: 40px; padding: 0 12px; }
+.pld-f textarea { display: block; height: 124px; padding: 8px 8px 28px; resize: none; line-height: 1.4; }
+.pld-f input:focus, .pld-f textarea:focus { border-color: color-mix(in srgb, var(--text) 30%, transparent); background: color-mix(in srgb, var(--text) 14%, transparent); }
+.pld-count { position: absolute; right: 8px; top: -11px; padding: 0 4px; border-radius: 2px; background: var(--surface); color: var(--text); font-size: 12px; line-height: 22px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+.pld-f.ta .pld-count { top: auto; bottom: 4px; background: none; color: var(--muted); }
+.pld-f.near:focus-within .pld-count { opacity: 1; }
+.pld-err { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; padding: 4px 10px; border-radius: calc(4px * var(--rk, 1)); background: #e91429; color: #fff; font-size: 12px; font-weight: 700; }
+.pld-err[hidden] { display: none; }
+.pld-err .ic { width: 16px; height: 16px; flex: none; }
+.ped .pld-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.ped .pld-save { min-height: 48px; padding: 8px 32px; border-radius: 999px; font-size: 16px; font-weight: 700; }
+.pld-note { margin: 8px 0 0; font-size: 12px; font-weight: 700; line-height: 1.4; color: var(--text); }
+@media (max-width: 599px) {
+  .ped .pld-grid { grid-template-columns: 1fr; }
+  .ped .pld-cover { width: 180px; justify-self: center; }
+  .ped .pld-more { display: grid; opacity: 1; }
+}
+@media (hover: none) { .ped .pld-over { opacity: 0; } .ped .pld-over:active { opacity: 1; } }
+/* the crop step shows the whole photo, the part outside the square stays dim */
+.crop-box.wide { aspect-ratio: 1; border-radius: calc(8px * var(--rk, 1)); }
+.crop-box.wide .crop-grid { display: none; }
