@@ -1,11 +1,13 @@
 /* ---------- Pixel theme (data-theme='mc', the id stays so saved choices keep working) ----------
    The pixel font carries it: Streyn Craft (tools/pixelfont), a proportional cut of Monocraft (SIL OFL 1.1,
    vendor/streyn-craft.LICENSE). Around it flat colour, a chunky lower lip on things you can press
-   and corners in pixel steps; the rounding slider (--round) sets how big the steps are, 0 % is square.
-   No textures and no pictures yet. Loaded after look.css. */
-@font-face { font-family: 'Streyn Craft'; src: url('vendor/streyn-craft.woff2') format('woff2'); font-display: swap; }
-@font-face { font-family: 'Streyn Craft Bold'; src: url('vendor/streyn-craft-bold.woff2') format('woff2'); font-display: swap; }
-@font-face { font-family: 'Streyn Craft Ten'; src: url('vendor/streyn-craft-ten.woff2') format('woff2'); font-display: swap; }
+   and corners in pixel steps; the rounding slider sets how many 2 px steps a corner has, 0 % is square.
+   No textures and no pictures yet. Loaded after look.css.
+   size-adjust 80 % brings the pixel letters (x-height 0.625 em, caps 0.875 em) down to the x-height and caps of
+   the Standard font, so every font-size of style.css reads as large here as there. */
+@font-face { font-family: 'Streyn Craft'; src: url('vendor/streyn-craft.woff2') format('woff2'); font-display: swap; size-adjust: 80%; }
+@font-face { font-family: 'Streyn Craft Bold'; src: url('vendor/streyn-craft-bold.woff2') format('woff2'); font-display: swap; size-adjust: 80%; }
+@font-face { font-family: 'Streyn Craft Ten'; src: url('vendor/streyn-craft-ten.woff2') format('woff2'); font-display: swap; size-adjust: 80%; }
 
 /* dark: Inkwell night, Slate dusk, Graphite, Paper white */
 :root[data-theme='mc'] {
@@ -50,31 +52,32 @@
 /* ---------- type: pixel font everywhere ---------- */
 [data-theme='mc'] body { font-family: var(--px-font), ui-monospace, monospace; letter-spacing: 0; font-weight: 400; -webkit-font-smoothing: none; font-synthesis: none; }
 [data-theme='mc'] :is(button, input, select, textarea, h1, h2, h3, b, strong, .btn, .themename) { font-family: inherit; font-weight: 400; letter-spacing: 0; }
-[data-theme='mc'] h1 { font-size: 32px; line-height: 1.15; text-shadow: var(--px-title-shadow); }
-[data-theme='mc'] h2 { font-size: 16px; }
+[data-theme='mc'] h1 { text-shadow: var(--px-title-shadow); }
 [data-theme='mc'] ::selection { background: var(--accent); color: var(--accent-ink); }
 [data-theme='mc'] *, [data-theme='mc'] *::before, [data-theme='mc'] *::after { border-radius: 0 !important; }
 /* blocky motion: no soft scaling or sliding */
 [data-theme='mc'] :is(.btn, .chip, .playround, .themeopt, .row, .qt, .card) { transition: none; }
 
-/* ---------- pixel corners: two steps per corner, step size from the rounding slider ---------- */
-[data-theme='mc'] :is(.btn, .chip, .seg, .seg button, .field input, .field textarea, .tb-search, .switch span, .side-pl, .side-nav a, .menu button, .bottomnav a, .swatch, .icon-btn:hover, .searchbar, .setnav button, .row .cover, .cover.xs, .cover.sm, .side-pl .cover) { --s: calc(2px * var(--mk)); }
-[data-theme='mc'] :is(.cover, .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .qt, .hero) { --s: calc(3px * var(--mk)); }
-[data-theme='mc'] :is(.modal, .fs-cover, .pld-cover, .detail-head .cover) { --s: calc(5px * var(--mk)); }
-[data-theme='mc'] :is(.btn, .chip, .seg, .seg button, .field input, .field textarea, .tb-search, .switch span, .side-pl, .side-nav a, .menu button, .bottomnav a, .swatch, .icon-btn:hover,
-  .cover:not(.round), .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover, .qt, .hero, .searchbar, .setnav button) {
-  clip-path: polygon(
-    0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s), calc(var(--s) * 2) 0,
-    calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s), calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2),
-    100% calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s)), calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%,
-    calc(var(--s) * 2) 100%, calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2), 0 calc(100% - var(--s) * 2));
+/* ---------- pixel corners: one radius for everything, built from 2 px blocks ----------
+   The rounding slider only changes how many blocks a corner has, never how big they are.
+   The polygon comes from pixelCorners() in app.js (--px-clip); 0 % leaves the corners square. */
+[data-theme='mc'] :is(.btn, .chip, .tab, .pill, .defbadge, .sf, .smode button, .sortbtn, .off-folder, .ce-chip, .ds-viz button, .podfollow, .discord-btn, .playbtn,
+  .seg, .seg button, .field input, .field textarea, .pld-f input, .pld-f textarea, .pld-f.ta, .pld-err, .tb-search, .searchbar, .switch span, input[type='checkbox'],
+  .side-pl, .side-nav a, .menu button, .pf-nav button, .pf-foot button, .bottomnav a, .swatch, .icon-btn:hover, .setnav button, .set-card h3 .ic, .set-legal a, .src.logo, .mk-sym,
+  .cover:not(.round), .msh-head .msh-cover, .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover, .dh-cover, .qt, .hero, .bt,
+  .sk, .sk-cover, .as-row, .ro-row, .tl-row, .upd-row, .updlog, code.addr, .impprog, .impstatus, .fs-dev, #elsewhere, a.home-logo, .ce-up, .ce-th, .ce-font, .crop-box, .wall-t,
+  .wz-rail li > *, .wz-skipall, .wz-dc, .wz-opt, .wz-facts, .wz-where-now, .wiz-artist, .wiz-hero .ic.big) {
+  clip-path: var(--px-clip, none);
 }
 /* what is a circle elsewhere (artists, round play buttons, the profile picture) becomes a pixel circle */
-[data-theme='mc'] :is(.cover.round, .playround, .playpause, .avatar, .playcircle) {
+[data-theme='mc'] :is(.cover.round, .playround, .playpause, .avatar, .playcircle, .wz-rail li em) {
   clip-path: polygon(25% 0, 75% 0, 75% 12.5%, 87.5% 12.5%, 87.5% 25%, 100% 25%, 100% 75%, 87.5% 75%, 87.5% 87.5%, 75% 87.5%, 75% 100%, 25% 100%, 25% 87.5%, 12.5% 87.5%, 12.5% 75%, 0 75%, 0 25%, 12.5% 25%, 12.5% 12.5%, 25% 12.5%);
 }
+/* the setup steps are rings elsewhere: a filled pixel circle here, a thin ring would be cut open */
+[data-theme='mc'] .wz-rail li em { border: 0; }
+[data-theme='mc'] .wz-rail li:not(.on, .done) em { background: var(--surface2); }
 /* clipped corners would cut an outside focus ring: draw it inside */
-[data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: calc(var(--s, 0px) * -2 - 2px); }
+[data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ---------- surfaces: flat colour, ink edges ---------- */
 [data-theme='mc'] body { background: var(--bg); }
@@ -190,7 +193,8 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 @media (max-width: 899px) {
   [data-theme='mc'] .detail-head .toolbar .btn:not(.primary, .follow) { box-shadow: none; }
   [data-theme='mc'] .navblob { display: none; }
-  [data-theme='mc'] .bottomnav { padding: 4px; gap: 4px; background: var(--bg2); border: 2px solid var(--px-ink); box-shadow: none; clip-path: none; }
+  /* same pixel corners as everything else; a lip instead of an outline, which the clipped corners would cut open */
+  [data-theme='mc'] .bottomnav { padding: 4px 4px 8px; gap: 4px; background: var(--surface); border: 0; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
   [data-theme='mc'] .bottomnav a[data-nav] { background: transparent; transition: none; }
   [data-theme='mc'] .bottomnav a .ic { transition: none; }
   [data-theme='mc'] .bottomnav:not(.dragging) a.on, [data-theme='mc'] .bottomnav a.peek { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.28); }

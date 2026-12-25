@@ -212,6 +212,37 @@ function applyRound() {
   root.setProperty('--round', String(v));
   // pills (chips, pill buttons, search field) are fully round from 100 % up and get sharper below, like everything else
   root.setProperty('--round-pill', v >= 1 ? '999px' : Math.round(18 * v * 10) / 10 + 'px');
+  root.setProperty('--px-clip', pixelCorners(v));
+}
+/** Pixel theme corners: every step stays one 2 px block, the slider only changes how many there are.
+ *  100 % is an 8 px radius (4 blocks), 200 % 16 px. Each coordinate is capped at 50 % so small things become pixel pills. */
+const PX_STEP = 2;
+function pixelCorners(v) {
+  const n = Math.round((8 * v) / PX_STEP);
+  if (!n) return 'none';
+  // blocks cut off per row of the corner square, top row first: a cell goes when its centre lies outside the circle
+  const cut = [];
+  for (let j = 0; j < n; j++) {
+    const dy = n - j - 0.5;
+    let k = 0;
+    for (let i = 0; i < n; i++) if ((n - i - 0.5) ** 2 + dy * dy > n * n) k++;
+    cut.push(k);
+  }
+  if (!cut[0]) cut[0] = 1; // one block is the smallest visible corner
+  let last = n - 1;
+  while (!cut[last]) last--;
+  // top-left corner from the left edge up to the top edge, in px
+  const tl = [[0, (last + 1) * PX_STEP]];
+  for (let j = last; j >= 0; j--) tl.push([cut[j] * PX_STEP, (j + 1) * PX_STEP], [cut[j] * PX_STEP, j * PX_STEP]);
+  const near = (p) => (p ? `min(${p}px, 50%)` : '0');
+  const far = (p) => (p ? `calc(100% - min(${p}px, 50%))` : '100%');
+  const pts = [
+    ...tl.map(([x, y]) => `${near(x)} ${near(y)}`),
+    ...[...tl].reverse().map(([x, y]) => `${far(x)} ${near(y)}`),
+    ...tl.map(([x, y]) => `${far(x)} ${far(y)}`),
+    ...[...tl].reverse().map(([x, y]) => `${near(x)} ${far(y)}`),
+  ];
+  return `polygon(${pts.join(', ')})`;
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-savepublic]')) return;
