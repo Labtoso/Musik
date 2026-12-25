@@ -224,32 +224,30 @@ p.subp { margin: 8px 0 0; color: var(--muted); font-size: 16px; max-width: 520px
 .keys svg { width: 14px; height: 14px; }
 
 /* 04 downloads */
-.ways { overflow-x: auto; margin: 0 calc(-1 * var(--gut)) clamp(56px, 7vw, 88px); padding: 0 var(--gut); scrollbar-width: thin; }
-.cmp { width: 100%; min-width: 820px; border-collapse: separate; border-spacing: 0; font-size: 15.5px; line-height: 1.5; }
-.cmp th, .cmp td { text-align: left; vertical-align: top; padding: 16px 20px; border-bottom: 1px solid var(--line); }
-.cmp thead th, .cmp thead td { vertical-align: bottom; padding: 26px 20px 22px; border-bottom-color: var(--line2); font: 500 clamp(28px, 2.8vw, 38px)/1 var(--serif); letter-spacing: -.02em; }
-.cmp thead td { width: 25%; }
-.cmp thead th { width: 24%; }
-.cmp thead .rec { width: 27%; }
-.cmp tbody th { font-weight: 500; color: var(--muted); }
-.cmp .rec { background: var(--bg2); }
-.cmp thead .rec { border-top: 2px solid var(--accent); border-radius: 12px 12px 0 0; }
-.cmp tfoot td { border-bottom: 0; padding-top: 26px; padding-bottom: 26px; }
-.cmp tfoot .rec { border-radius: 0 0 12px 12px; }
-.cmp .tag { display: block; margin-bottom: 10px; font: italic 400 17px/1 var(--serif); letter-spacing: 0; color: var(--accent); }
-.cmp .yes { color: #fff; }
-.cmp .no { color: var(--muted); }
-.cmp .sys { font: 13px/1.7 var(--mono); color: var(--muted); }
-.cmp .note { display: block; font-size: 14px; color: var(--muted); max-width: 230px; }
-.cmp .acts { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.cmp .qs { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 9px; background: var(--accent); color: var(--ink); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: filter .2s; }
-.cmp .qs:hover { filter: brightness(1.1); }
-.cmp .man { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line2); }
-.cmp .man:hover { color: var(--paper); }
-.cmp .wd { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line2); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: background .2s, color .2s, border-color .2s; }
-.cmp .wd svg { width: 16px; height: 16px; flex: none; }
-.cmp .wd:hover { background: var(--paper); color: #0b0b0c; border-color: var(--paper); }
-@media (max-width: 640px) { .cmp { min-width: 760px; font-size: 15px; } .cmp tbody th, .cmp thead td, .cmp tfoot td:first-child { position: sticky; left: 0; z-index: 1; width: 140px; min-width: 140px; padding-left: 0; padding-right: 14px; background: var(--bg); font-size: 14px; } }
+.ways { border-top: 1px solid var(--line2); margin-bottom: clamp(56px, 7vw, 88px); }
+.way { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 24px; align-items: center; padding: 30px 0; border-bottom: 1px solid var(--line2); }
+.way .n { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; font: 500 clamp(32px, 3.6vw, 46px)/1 var(--serif); letter-spacing: -.02em; }
+.way .tag { font: italic 400 clamp(17px, 1.5vw, 19px)/1 var(--serif); letter-spacing: 0; color: var(--accent); }
+.way .need { font: 500 13px/1 var(--sans); letter-spacing: 0; color: var(--muted); }
+.way .d p { margin: 0; color: var(--muted); font-size: 16px; max-width: 460px; }
+.way .d small { display: block; margin-top: 6px; font: 12.5px var(--mono); color: var(--muted); }
+.way .acts { display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
+.way .qs { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 9px; background: var(--accent); color: var(--ink); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: filter .2s; }
+.way .qs:hover { filter: brightness(1.1); }
+.way .man { font-size: 14.5px; color: var(--muted); }
+.way .man:hover { color: var(--paper); }
+.way .wd { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line2); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: background .2s, color .2s, border-color .2s; }
+.way .wd svg { width: 16px; height: 16px; flex: none; }
+.way:hover .wd, .way .wd:focus-visible { background: var(--paper); color: #0b0b0c; border-color: var(--paper); }
+.way.srv { border-bottom: 0; padding-bottom: 22px; }
+.qsp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); gap: 24px; padding: 0 0 30px; border-bottom: 1px solid var(--line2); }
+.qsp > p { margin: 0; padding-top: 12px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+@media (max-width: 760px) {
+  .way { grid-template-columns: 1fr; gap: 14px; padding: 26px 0; }
+  .way.srv { padding-bottom: 18px; }
+  .qsp { grid-template-columns: 1fr; gap: 12px; }
+  .qsp > p { padding-top: 0; }
+}
 .dlh { margin: 0 0 18px; font: 500 clamp(24px, 2.4vw, 30px)/1.1 var(--serif); letter-spacing: -.015em; scroll-margin-top: 90px; }
 .dls { border-top: 1px solid var(--line2); }
 .dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 24px; align-items: center; padding: 28px 0; border-bottom: 1px solid var(--line2); }
@@ -612,19 +610,26 @@ footer .word .disc { width: 26px; height: 26px; background: var(--dim); }
   <div class="wrap">
     <div class="sh"><div class="lab rv"><span data-t="nav4"></span></div><h2 class="rv" data-h="b1h"></h2><p class="rv" data-t="b1p"></p></div>
     <div class="ways rv">
-      <table class="cmp">
-        <thead><tr><td></td><th scope="col" class="rec"><span class="tag" data-t="wRec"></span> <span data-t="wServer"></span></th><th scope="col" data-t="wLocal"></th><th scope="col" data-t="wApp"></th></tr></thead>
-        <tbody>
-          <tr><th scope="row" data-t="wR1"></th><td class="rec" data-t="wS1"></td><td data-t="wL1"></td><td data-t="wA1"></td></tr>
-          <tr><th scope="row" data-t="wR2"></th><td class="rec" data-t="wS2"></td><td data-t="wL2"></td><td data-t="wA2"></td></tr>
-          <tr><th scope="row" data-t="wR3"></th><td class="rec yes" data-t="wS3"></td><td class="no" data-t="wL3"></td><td class="yes" data-t="wA3"></td></tr>
-          <tr><th scope="row" data-t="wR4"></th><td class="rec yes" data-t="wS4"></td><td class="no" data-t="wL4"></td><td class="yes" data-t="wA4"></td></tr>
-          <tr><th scope="row" data-t="wR5"></th><td class="rec" data-t="wS5"></td><td data-t="wL5"></td><td data-t="wA5"></td></tr>
-          <tr><th scope="row" data-t="wR6"></th><td class="rec" data-t="wS6"></td><td data-t="wL6"></td><td data-t="wA6"></td></tr>
-          <tr><th scope="row" data-t="wR7"></th><td class="rec sys">Proxmox · Debian · ZimaOS · Docker · Windows</td><td class="sys">Android · Windows · Linux · macOS</td><td class="sys">Android · iPhone · Windows · Linux · macOS</td></tr>
-        </tbody>
-        <tfoot><tr><td><span class="note" data-t="wMove"></span></td><td class="rec"><span class="acts"><a class="qs" href="#server" data-t="wQuick"></a><a class="man" href="docs/#/install" data-t="wManual"></a></span></td><td><a class="wd" data-wd="local" href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></td><td><a class="wd" data-wd href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></td></tr></tfoot>
-      </table>
+      <div class="way srv">
+        <div class="n"><span data-t="wServer"></span><span class="tag" data-t="wRec"></span><span class="need" data-t="wNeed"></span></div>
+        <div class="d"><p data-t="wSd"></p><small>Proxmox · Debian · ZimaOS · Docker · Windows</small></div>
+        <div class="acts"><a class="qs" href="#server" data-t="wQuick"></a><a class="man" href="docs/#/install" data-t="wManual"></a></div>
+      </div>
+      <div class="qsp">
+        <p data-t="wQd"></p>
+        <div class="term"><div class="term-h">root@pve<button data-copy="qs" data-t="copy"></button></div>
+<pre><span class="p">#</span> <span data-cmd="qs">bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</span></pre></div>
+      </div>
+      <div class="way">
+        <div class="n" data-t="wLocal"></div>
+        <div class="d"><p data-t="wLd"></p><small>Android · Windows · Linux · macOS</small></div>
+        <div class="acts"><a class="wd" data-wd="local" href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></div>
+      </div>
+      <div class="way">
+        <div class="n" data-t="wApp"></div>
+        <div class="d"><p data-t="wAd"></p><small>Android · iPhone · Windows · Linux · macOS</small></div>
+        <div class="acts"><a class="wd" data-wd href="#dls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a></div>
+      </div>
     </div>
     <h3 class="dlh rv" id="dls" data-t="wPick"></h3>
     <div class="dls rv">
@@ -738,14 +743,11 @@ const T = {
     demoH: 'Try it', reset: 'Reset', hint: 'Like a song, play it to the end or skip it. The list re-sorts the way the server would.', kLike: 'Like +3', kFull: 'Played +1', kSkip: 'Skipped −1',
     whyStart: 'Popular on the server', whyLike: 'You like this song', whyArtist: 'You like {a}', whyGenre: 'Because you play {g}', whySkip: 'Often skipped', whyFull: 'Fits your taste',
     b1h: 'Three ways to run Streyn.', b1p: 'Same app, same look. What changes is where your songs live and which devices share them.',
-    wRec: 'Recommended', wServer: 'Server', wLocal: 'On this device', wApp: 'App only',
-    wR1: 'Your library lives', wS1: 'On a home server, NAS or always-on PC', wL1: 'Inside the app on this device', wA1: 'On a Streyn server you already use',
-    wR2: 'Setup', wS2: 'One command on Proxmox', wL2: 'Nothing, open the app', wA2: 'Enter the server address once',
-    wR3: 'Phone and desktop share likes, playlists, taste', wS3: 'Yes', wL3: 'No, one device', wA3: 'Yes',
-    wR4: 'Control one device from another', wS4: 'Yes', wL4: 'No', wA4: 'Yes',
-    wR5: 'Runs while the app is closed', wS5: 'Always, downloads and new episodes keep coming', wL5: 'Starts with the app, stops when you close it completely', wA5: 'Depends on that server',
-    wR6: 'Updates', wS6: 'Server updates itself', wL6: 'The server updates with the app', wA6: 'The server owner updates it',
-    wR7: 'Works on', wMove: 'You can move from this device to a server later without losing anything.',
+    wRec: 'Recommended', wServer: 'Server', wLocal: 'On this device', wApp: 'App only', wNeed: 'Needs the app',
+    wSd: 'Runs on a home server, NAS or always-on PC. Phone, desktop and TV share one library, one taste profile and remote control, even when your laptop is off.',
+    wQd: 'One command on your Proxmox node. It creates the container, installs Streyn and keeps it updated. Then open the app and enter the address it shows.',
+    wLd: 'No server to set up. The app starts its own server in the background when you open it and stops it when you close the app completely. Updates come with the app.',
+    wAd: 'Someone already runs a Streyn server, you or a friend. Install the app and enter its address once.',
     wQuick: 'Quick setup', wManual: 'Manual install', wDl: 'Download', wPick: 'All downloads',
     android: 'Keeps playing in the background, with controls on the lock screen and in the notification.',
     windows: 'Installs without admin rights. The media keys on your keyboard work.',
@@ -814,14 +816,11 @@ const T = {
     demoH: 'Probier es aus', reset: 'Zurücksetzen', hint: 'Like einen Song, hör ihn bis zum Ende oder überspring ihn. Die Liste sortiert sich so, wie der Server es tun würde.', kLike: 'Like +3', kFull: 'Gehört +1', kSkip: 'Übersprungen −1',
     whyStart: 'Beliebt auf dem Server', whyLike: 'Du magst diesen Song', whyArtist: 'Du hörst gern {a}', whyGenre: 'Weil du {g} hörst', whySkip: 'Oft übersprungen', whyFull: 'Passt zu dir',
     b1h: 'Drei Wege, Streyn zu nutzen.', b1p: 'Gleiche App, gleicher Look. Anders ist nur, wo deine Songs liegen und welche Geräte sie teilen.',
-    wRec: 'Empfohlen', wServer: 'Server', wLocal: 'Auf diesem Gerät', wApp: 'Nur die App',
-    wR1: 'Deine Bibliothek liegt', wS1: 'Auf einem Homeserver, NAS oder PC, der immer läuft', wL1: 'In der App auf diesem Gerät', wA1: 'Auf einem Streyn-Server, den du schon nutzt',
-    wR2: 'Einrichtung', wS2: 'Ein Befehl auf Proxmox', wL2: 'Keine, App öffnen', wA2: 'Einmal die Server-Adresse eintragen',
-    wR3: 'Handy und PC teilen Likes, Playlists, Geschmack', wS3: 'Ja', wL3: 'Nein, ein Gerät', wA3: 'Ja',
-    wR4: 'Ein Gerät vom anderen steuern', wS4: 'Ja', wL4: 'Nein', wA4: 'Ja',
-    wR5: 'Läuft, wenn die App zu ist', wS5: 'Immer, Downloads und neue Folgen kommen weiter', wL5: 'Startet mit der App, stoppt beim kompletten Schließen', wA5: 'Hängt von diesem Server ab',
-    wR6: 'Updates', wS6: 'Server aktualisiert sich selbst', wL6: 'Der Server kommt mit jedem App-Update', wA6: 'Macht, wer den Server betreibt',
-    wR7: 'Läuft auf', wMove: 'Du kannst später von diesem Gerät auf einen Server umziehen, ohne etwas zu verlieren.',
+    wRec: 'Empfohlen', wServer: 'Server', wLocal: 'Auf diesem Gerät', wApp: 'Nur die App', wNeed: 'Braucht die App',
+    wSd: 'Läuft auf einem Homeserver, NAS oder PC, der immer an ist. Handy, PC und TV teilen eine Bibliothek, einen Geschmack und die Fernsteuerung, auch wenn dein Laptop aus ist.',
+    wQd: 'Ein Befehl auf deinem Proxmox-Node. Er legt den Container an, installiert Streyn und hält es aktuell. Danach die App öffnen und die angezeigte Adresse eintragen.',
+    wLd: 'Kein Server einzurichten. Die App startet ihren eigenen Server im Hintergrund, sobald du sie öffnest, und beendet ihn, wenn du sie komplett schließt. Updates kommen mit der App.',
+    wAd: 'Jemand betreibt schon einen Streyn-Server, du oder ein Freund. App installieren und einmal die Adresse eintragen.',
     wQuick: 'Quick setup', wManual: 'Manuell installieren', wDl: 'Herunterladen', wPick: 'Alle Downloads',
     android: 'Spielt im Hintergrund weiter, mit Steuerung im Sperrbildschirm und in der Benachrichtigung.',
     windows: 'Installation ohne Admin-Rechte. Die Medientasten der Tastatur funktionieren.',
