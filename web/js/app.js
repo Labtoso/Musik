@@ -1511,23 +1511,33 @@ const DISCORD_APP_ID = '';
 const discordIdOk = (v) => /^\d{17,20}$/.test(String(v || '').trim());
 let discordApp = DISCORD_APP_ID;
 let discordT = 0, discordLast = '', discordStart = 0;
+const discordClient = () => (discordIdOk(discordApp) ? discordApp : discordIdOk(prefs.discordId) ? String(prefs.discordId).trim() : '');
+/** true on the desktop app once Streyn's Discord app is known; settings and the setup tour only offer the switch then */
+function discordReady() {
+  return typeof window.musikDesktop?.discord === 'function' && !!discordClient();
+}
+window.streynDiscordReady = discordReady;
 function discordSync() {
   clearTimeout(discordT);
   discordT = setTimeout(() => {
     const D = window.musikDesktop;
     if (typeof D?.discord !== 'function') return;
-    const client = discordIdOk(discordApp) ? discordApp : discordIdOk(prefs.discordId) ? String(prefs.discordId).trim() : '';
+    const client = discordClient();
     const tr = player?.current;
     let msg;
     if (!prefs.discord || !client || !tr || !player.playing) msg = { client, clear: true };
     else {
       const cover = tr.ext ? extCovers.get(tr.id) || '' : '';
       const dur = player.duration || tr.duration || 0;
-      const start = Date.now() - Math.round((player.position || 0) * 1000);
-      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: /^https:\/\//.test(cover) ? cover : 'https://musik.labtoso.de/icon-512.png', start, end: dur ? start + Math.round(dur * 1000) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
+      // Discord's bar runs in real time: at 1.5x speed a podcast ends sooner, so both ends are scaled
+      const rate = player.speed > 0 ? player.speed : 1;
+      const start = Date.now() - Math.round(((player.position || 0) * 1000) / rate);
+      // Discord refuses the whole status for picture links over 256 characters
+      const pic = /^https:\/\//.test(cover) && cover.length <= 256 ? cover : 'https://musik.labtoso.de/icon-512.png';
+      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: pic, start, end: dur ? start + Math.round((dur * 1000) / rate) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
     }
-    // the clock moves on by itself: only a new song, pause, seek or a duration that is known now is sent again
-    const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: !!msg.end });
+    // the clock moves on by itself: only a new song, pause, seek, speed or a changed length is sent again
+    const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: msg.end && Math.round((msg.end - msg.start) / 1000) });
     discordStart = msg.start || 0;
     if (key === discordLast) return;
     discordLast = key;
@@ -1537,7 +1547,8 @@ function discordSync() {
 // a seek moves the start of the progress bar in Discord; checked on the player's time ticks without delaying the debounce
 function discordSeekCheck() {
   if (!discordStart || !prefs.discord || !player?.playing) return;
-  if (Math.abs(Date.now() - (player.position || 0) * 1000 - discordStart) > 3000) {
+  const rate = player.speed > 0 ? player.speed : 1;
+  if (Math.abs(Date.now() - ((player.position || 0) * 1000) / rate - discordStart) > 3000) {
     discordStart = 0;
     discordSync();
   }
@@ -9091,7 +9102,7 @@ async function renderSettings() {
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
-    (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
+    (discordReady() ? setCard('discord', 'radio', 'Discord',
       setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' })) : '') +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
