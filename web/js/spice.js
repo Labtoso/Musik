@@ -16,6 +16,8 @@ const refuse = (what) => {
   p.catch(() => {});
   return p;
 };
+const escH = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const brandless = (s) => String(s ?? '').replace(/\bspotify\b/gi, 'Streyn');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- files of installed extensions and apps: IndexedDB (also works on plain http addresses, unlike the Cache API) ----------
@@ -221,6 +223,7 @@ function fire(type, payload) {
 }
 let syncT = 0;
 function sync() {
+  if (!active()) return;
   data = stateObj();
   Player.data = data;
   PlayerAPI._events.emit('update', data);
@@ -622,7 +625,7 @@ export function reattach() {
   for (const b of topBtns) placeTop(b);
   for (const b of barBtns) document.querySelector('#player .extra')?.prepend(b.element);
   for (const w of widgets) w.register();
-  aliasAll(document.getElementById('app'));
+  if (active()) aliasAll(document.getElementById('app'));
   navLinks();
 }
 
@@ -647,6 +650,7 @@ const PopupModal = {
     if (window.React?.isValidElement?.(content)) { popRoot = window.ReactDOM.createRoot(main); popRoot.render(content); }
     else if (content instanceof Node) main.appendChild(content);
     else main.innerHTML = String(content ?? '');
+    wrap.querySelector('.spicetify-popup-closeBtn').setAttribute('aria-label', B.t('close'));
     wrap.querySelector('.spicetify-popup-closeBtn').onclick = PopupModal.hide;
     wrap.querySelector('.GenericModal__overlay').addEventListener('mousedown', (e) => { if (!e.target.closest('.GenericModal')) PopupModal.hide(); });
     wrap.querySelector('.GenericModal').focus();
@@ -787,9 +791,9 @@ function buildComponents() {
       if (!pos) return;
       const out = (e) => { if (!box.current?.contains(e.target)) setPos(null); };
       const esc = (e) => e.key === 'Escape' && setPos(null);
-      setTimeout(() => addEventListener('mousedown', out));
+      const tm = setTimeout(() => addEventListener('mousedown', out));
       addEventListener('keydown', esc);
-      return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc); };
+      return () => { clearTimeout(tm); removeEventListener('mousedown', out); removeEventListener('keydown', esc); };
     }, [pos]);
     const open = (e) => { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setPos(e.type === 'contextmenu' ? { x: e.clientX, y: e.clientY } : { x: r.left, y: r.bottom + 4 }); };
     const child = typeof children === 'function' ? children(!!pos, (e) => open(e), box) : children;
@@ -803,7 +807,7 @@ function buildComponents() {
   };
   const Text = ({ as = 'span', children, semanticColor, variant, className, paddingBottom, weight, ...rest }) => { void semanticColor; void paddingBottom; void weight; return h(as, { className: cx('encore-text', variant && 'encore-text-' + variant, className), ...rest }, children); };
   const IconC = ({ iconSize = 16, semanticColor, children, className, viewBox = '0 0 16 16', ...rest }) => { void semanticColor; return h('svg', { role: 'img', width: iconSize, height: iconSize, viewBox, fill: 'currentColor', className: cx('Svg-sc', className), ...rest }, children); };
-  function ConfirmDialog({ isOpen = true, titleText, descriptionText, confirmText = 'OK', cancelText = 'Cancel', onConfirm, onClose, onOutside, allowHTML, confirmLabel, ...rest }) {
+  function ConfirmDialog({ isOpen = true, titleText, descriptionText, confirmText = B.t('ok'), cancelText = B.t('cancel'), onConfirm, onClose, onOutside, allowHTML, confirmLabel, ...rest }) {
     void confirmLabel; void rest;
     if (!isOpen) return null;
     return RD.createPortal(h('div', { className: 'modal-wrap spice-confirm', onMouseDown: (e) => e.target === e.currentTarget && (onOutside || onClose)?.(e) },
@@ -978,6 +982,29 @@ function aliasOn() {
   aliasObs.observe(document.body, { childList: true, subtree: true });
 }
 
+function aliasOff() {
+  aliasObs?.disconnect();
+  aliasObs = null;
+  document.body.classList.remove('encore-dark-theme', 'spotify__container--is-desktop', 'spotify__os--is-' + osName);
+  const w = document.querySelector('#player .spice-seek');
+  if (w) { const sk = w.querySelector('.seek'); if (sk) w.before(sk); w.remove(); }
+  document.querySelectorAll('#content > .spice-size, #content > .spice-topwrap').forEach((n) => n.remove());
+}
+let wasActive = false;
+/** Spicetify switched on or off (theme, switch): page changes, styles and timers follow; extensions sleep while off. */
+export function refreshActive() {
+  const on = active();
+  document.querySelectorAll('style.spice-app-css').forEach((n) => (n.disabled = !on));
+  clearInterval(progT);
+  if (on) {
+    aliasOn();
+    progT = setInterval(() => { const p = B.player; if (p.playing && listeners.onprogress?.length) fire('onprogress', Math.round((p.position || 0) * 1000)); }, 100);
+    if (!wasActive) sync();
+  } else aliasOff();
+  navLinks();
+  wasActive = on;
+}
+
 // ---------- custom apps ----------
 const apps = new Map(); // name -> { name, title, icon, activeIcon, render }
 let appRoot = null;
@@ -1001,7 +1028,7 @@ function navLinks() {
 export function addApp(name, meta, code, css) {
   const fn = runApp(name, code);
   if (css) { const st = document.createElement('style'); st.className = 'spice-app-css'; st.dataset.app = name; st.textContent = css; document.head.appendChild(st); }
-  apps.set(name, { name, title: meta.title || name, icon: meta.icon || '', activeIcon: meta.activeIcon || meta.icon || '', render: fn });
+  apps.set(name, { name, title: brandless(meta.title || name), icon: meta.icon || '', activeIcon: meta.activeIcon || meta.icon || '', render: fn });
   S().Config.custom_apps.push(name);
   navLinks();
 }
@@ -1028,16 +1055,16 @@ export function appNames() { return [...apps.values()]; }
 export function mountApp(box, name) {
   unmountApp();
   const a = apps.get(name);
-  if (!a) { box.innerHTML = '<p class="muted empty">This app is not installed.</p>'; return; }
+  if (!a) { box.innerHTML = `<p class="muted empty">${escH(B.t('spiceAppMissing'))}</p>`; return; }
   box.classList.add('spice-approot');
   if (a.builtin) { a.render(box); appRoot = { unmount: () => (box.innerHTML = '') }; return; }
-  if (!a.render || !window.ReactDOM) { box.innerHTML = '<p class="muted empty">This app could not be started.</p>'; return; }
+  if (!a.render || !window.ReactDOM) { box.innerHTML = `<p class="muted empty">${escH(B.t('spiceAppFail'))}</p>`; return; }
   try {
     appRoot = window.ReactDOM.createRoot(box);
     appRoot.render(window.React.createElement(Boundary, { name }, window.React.createElement(a.render)));
   } catch (e) {
     console.error(e);
-    box.textContent = 'This app could not be started: ' + e.message;
+    box.textContent = B.t('spiceAppFail') + ' ' + e.message;
   }
 }
 export function unmountApp() { if (appRoot) { try { appRoot.unmount(); } catch {} appRoot = null; } }
@@ -1055,10 +1082,17 @@ function loadScript(src, mod = false) {
   });
 }
 /** Runs the code of an installed extension the way Spicetify does: as a script of its own in the page. */
-export async function runExtension(name, code) {
+let realS = null; // the full Spicetify object; window.Spicetify is only swapped for the shell while a script's first pass runs
+let extChain = Promise.resolve();
+export function runExtension(name, code) {
+  const job = extChain.then(() => runOne(name, code));
+  extChain = job.catch(() => {});
+  return job;
+}
+async function runOne(name, code) {
   const mod = /\.mjs$/i.test(name);
   const url = URL.createObjectURL(new Blob([code + `\n//# sourceURL=spicetify-ext/${encodeURIComponent(name)}`], { type: 'text/javascript' }));
-  const real = window.Spicetify;
+  const real = realS;
   real.Config.extensions.push(name);
   // In the original an extension's first lines run while Spicetify is still starting: only the player object and a few
   // empty namespaces exist, so extensions wait (setTimeout) and declare their classes first. The same shell is shown
@@ -1103,10 +1137,10 @@ export async function bootSpice(bridge, on, needReact = true) {
       constructor(p) { super(p); this.state = { err: null }; }
       static getDerivedStateFromError(err) { return { err }; }
       componentDidCatch(e) { console.error('[Spicetify] app crashed', this.props.name, e); }
-      render() { return this.state.err ? R.createElement('p', { className: 'muted empty' }, 'This app stopped with an error: ' + (this.state.err?.message || '')) : this.props.children; }
+      render() { return this.state.err ? R.createElement('p', { className: 'muted empty' }, B.t('spiceAppCrash') + ' ' + (this.state.err?.message || '')) : this.props.children; }
     };
   }
-  window.Spicetify = makeSpicetify();
+  window.Spicetify = realS = makeSpicetify();
   // apps that look into the original's webpack modules find an empty module list instead of crashing on a missing one
   if (!window.webpackChunkclient_web) {
     const req = () => ({});
@@ -1119,11 +1153,9 @@ export async function bootSpice(bridge, on, needReact = true) {
   const p = B.player;
   ['change', 'state'].forEach((ev) => p.addEventListener(ev, syncSoon));
   p.addEventListener('time', () => { if (data) { data.position = Math.round((p.position || 0) * 1000); data.timestamp = Date.now(); } });
-  clearInterval(progT);
-  progT = setInterval(() => { if (active() && p.playing && listeners.onprogress?.length) fire('onprogress', Math.round((p.position || 0) * 1000)); }, 100);
-  addEventListener('hashchange', () => setTimeout(() => { routeChanged(); navLinks(); }));
+  addEventListener('hashchange', () => setTimeout(() => { if (active()) { routeChanged(); navLinks(); } }));
   appPath = locNow().pathname;
-  aliasOn();
+  refreshActive();
   return window.Spicetify;
 }
 export const spiceStarted = () => started;

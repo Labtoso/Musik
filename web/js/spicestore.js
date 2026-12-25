@@ -30,12 +30,18 @@ export const installed = inst;
 /** Snippets and the theme's CSS, kept as one text app.js puts in the page at start (no flash of the plain look). */
 async function writeCss(v = inst()) {
   const parts = [];
-  if (v.theme?.on !== false && v.theme) { const css = await fileGet('theme:css'); if (css) parts.push(`/* theme: ${v.theme.name} */\n${css}`); }
-  for (const s of v.snips) if (s.on !== false) parts.push(`/* snippet: ${s.title} */\n${s.code}`);
+  if (v.theme?.on !== false && v.theme) { const css = await fileGet('theme:css'); if (css) parts.push(`/* theme: ${String(v.theme.name).replace(/\*\//g, '')} */\n${css}`); }
+  for (const s of v.snips) if (s.on !== false) parts.push(`/* snippet: ${String(s.title).replace(/\*\//g, '')} */\n${s.code}`);
   try { localStorage.setItem(CSS_KEY, parts.join('\n\n')); } catch { localStorage.removeItem(CSS_KEY); B.toast(T('spiceCssFull'), 'err'); }
   B.applySpice();
 }
 let needReload = false;
+const ran = new Set(); // extensions started in this session: a script cannot be taken out of a page, only not started again
+function runExt(id, name, code) {
+  if (ran.has(id)) return markReload();
+  ran.add(id);
+  return runExtension(name, code);
+}
 function markReload() { needReload = true; document.querySelectorAll('.mk-reload').forEach((n) => (n.hidden = false)); }
 
 async function getText(url) {
@@ -48,7 +54,8 @@ async function getText(url) {
   return s;
 }
 const okUrl = (u) => /^https:\/\//i.test(String(u || ''));
-const abs = (u, user, repo, branch) => (!u ? '' : /^https?:\/\//i.test(u) ? u : `${RAW}/${user}/${repo}/${branch}/${String(u).replace(/^\.?\//, '')}`);
+// only https, and relative paths stay inside the repo
+const abs = (u, user, repo, branch) => (!u ? '' : /^https:\/\//i.test(u) ? u : /^[a-z][a-z0-9+.-]*:|^\/\//i.test(u) ? '' : `${RAW}/${user}/${repo}/${branch}/${String(u).replace(/^\.?\//, '')}`);
 
 // ---------- first install: say plainly what an extension can do ----------
 function confirmOnce() {
@@ -77,7 +84,7 @@ export async function installExtension({ id, name, url, code, src = 'market', th
   v.ext.push({ id, name: name || (url || '').split('/').pop() || 'extension.js', url: url || '', src, theme, on: true, at: Date.now() });
   saveInst(v);
   if (was) markReload();
-  else await runExtension(name || id, code);
+  else await runExt(id, name || id, code);
   return true;
 }
 export async function removeExtension(id) {
@@ -93,7 +100,7 @@ export function toggleExtension(id, on) {
   if (!x) return;
   x.on = !!on;
   saveInst(v);
-  if (on) fileGet('ext:' + id).then((c) => c && runExtension(x.name, c));
+  if (on) fileGet('ext:' + id).then((c) => c && runExt(id, x.name, c));
   else markReload();
 }
 export async function installTheme(it) {
@@ -107,8 +114,11 @@ export async function installTheme(it) {
   saveInst(v);
   const schemes = ini ? B.parseIni(ini) : [];
   B.setTheme(it.title, schemes);
+  // a theme's extra files: only from its own repo, never from another host
+  const mine = `${RAW}/${it.user}/${it.repo}/`.toLowerCase();
   for (const inc of it.include || []) {
     const u = abs(inc, it.user, it.repo, it.branch);
+    if (!u.toLowerCase().startsWith(mine) || u.includes('..')) continue;
     if (/\.m?js(\?|$)/i.test(u) && okUrl(u)) await installExtension({ url: u, name: u.split('/').pop(), theme: it.id }).catch((e) => B.toast(e.message, 'err'));
     else if (/\.css(\?|$)/i.test(u) && okUrl(u)) { const more = await getText(u).catch(() => ''); if (more) await fileSet('theme:css', (await fileGet('theme:css')) + '\n' + more); }
   }
@@ -226,7 +236,7 @@ function cardItems(kind, repo, list) {
     const branch = typeof m.branch === 'string' && m.branch.trim() ? m.branch.trim() : repo.branch;
     const authors = Array.isArray(m.authors) ? m.authors.filter((a) => a?.name).map((a) => ({ name: String(a.name), url: okUrl(a.url) ? a.url : `https://github.com/${encodeURIComponent(a.name)}` })) : [];
     const base = { kind, user, repo: name, branch, title: m.name.trim(), desc: m.description.trim(), stars: repo.stars, pushed: repo.pushed, html: repo.html, authors: authors.length ? authors : [{ name: user, url: `https://github.com/${user}` }], tags: (Array.isArray(m.tags) ? m.tags : m.tags ? [m.tags] : []).map(String).slice(0, 4), img: m.preview ? abs(m.preview, user, name, branch) : '', readme: m.readme ? abs(m.readme, user, name, branch) : '' };
-    if (kind === 'ext' && m.main) out.push({ ...base, id: `${user}/${name}/${m.main}`, url: abs(m.main, user, name, branch) });
+    if (kind === 'ext' && m.main && okUrl(abs(m.main, user, name, branch))) out.push({ ...base, id: `${user}/${name}/${m.main}`, url: abs(m.main, user, name, branch) });
     else if (kind === 'theme' && m.usercss) out.push({ ...base, id: `${user}/${name}/${m.usercss}`, cssURL: abs(m.usercss, user, name, branch), schemesURL: m.schemes ? abs(m.schemes, user, name, branch) : '', include: Array.isArray(m.include) ? m.include.filter((x) => typeof x === 'string') : [] });
     else if (kind === 'app' && !m.main && !m.usercss) {
       // several apps can share one repo: each lives in its own folder, the one its readme or preview sits in
@@ -245,30 +255,45 @@ async function snippetList() {
   return out;
 }
 
-// ---------- tiny markdown for READMEs (escaped first, only http(s) links and pictures) ----------
+// ---------- tiny markdown for READMEs: pictures and links are cut out first and built as tags afterwards, everything else
+// is escaped text, so nothing in a README can open or end an attribute ----------
 function md(src, baseUrl) {
   const base = baseUrl.replace(/[^/]*$/, '');
-  const url = (u) => { u = String(u).trim().replace(/^<|>$/g, ''); if (/^https?:\/\//i.test(u)) return u; if (/^(#|mailto:|javascript:|data:)/i.test(u)) return ''; return base + u.replace(/^\.?\//, ''); };
-  const inline = (s) => esc(s)
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => { const x = url(u.replace(/&amp;/g, '&')); return x ? `<img src="${esc(x)}" alt="${a}" loading="lazy">` : ''; })
-    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => { const x = url(u.replace(/&amp;/g, '&')); return x && !x.startsWith('#') ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" data-ext>${a}</a>` : a; })
-    .replace(/&lt;img[^&]*?src=(?:&quot;|&#39;)(https?:\/\/[^&]+?)(?:&quot;|&#39;)[\s\S]*?&gt;/gi, (_, u) => `<img src="${u}" alt="" loading="lazy">`)
-    .replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<i>$2</i>');
+  const url = (u) => {
+    u = String(u).trim().replace(/^<|>$/g, '');
+    if (/^https:\/\//i.test(u)) return u;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith('#') || u.startsWith('//')) return '';
+    return base + u.replace(/^\.?\//, '');
+  };
+  const okU = (x) => /^https:\/\/[^\s"'<>`]+$/i.test(x);
+  const inline = (s) => {
+    const toks = [];
+    const put = (html) => `\u0000${toks.push(html) - 1}\u0000`;
+    const img = (u, alt) => { const x = url(u); return okU(x) ? put(`<img src="${esc(x)}" alt="${esc(clean(alt))}" loading="lazy" referrerpolicy="no-referrer">`) : ''; };
+    const t = String(s).replace(/\u0000/g, '')
+      .replace(/<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>/gi, (_, u) => img(u, ''))
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => img(u, a))
+      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, a, u) => { const x = url(u); const label = esc(clean(a.replace(/\u0000\d+\u0000/g, ''))); return okU(x) ? put(`<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" data-ext>${label}</a>`) : label; })
+      .replace(/<[^>]+>/g, '');
+    return esc(clean(t))
+      .replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<i>$2</i>')
+      .replace(/\u0000(\d+)\u0000/g, (_, i) => toks[Number(i)] || '');
+  };
   const out = [];
   let list = null, code = null, para = [];
   const flush = () => { if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`); para = []; if (list) { out.push(`<${list.t}>${list.items.map((i) => `<li>${inline(i)}</li>`).join('')}</${list.t}>`); list = null; } };
   for (const line of String(src).replace(/<!--[\s\S]*?-->/g, '').split('\n')) {
-    if (code) { if (/^\s*```/.test(line)) { out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); code = null; } else code.push(line); continue; }
+    if (code) { if (/^\s*```/.test(line)) { out.push(`<pre><code>${esc(clean(code.join('\n')))}</code></pre>`); code = null; } else code.push(line); continue; }
     if (/^\s*```/.test(line)) { flush(); code = []; continue; }
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
     if (h) { flush(); out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`); continue; }
     const li = /^\s*(?:[-*+]|(\d+)\.)\s+(.*)$/.exec(line);
-    if (li) { if (para.length) { const p = para; para = []; out.push(`<p>${inline(p.join(' '))}</p>`); } const t = li[1] ? 'ol' : 'ul'; if (!list || list.t !== t) { flush(); list = { t, items: [] }; } list.items.push(li[2]); continue; }
+    if (li) { if (para.length) { const p = para; para = []; out.push(`<p>${inline(p.join(' '))}</p>`); } const tt = li[1] ? 'ol' : 'ul'; if (!list || list.t !== tt) { flush(); list = { t: tt, items: [] }; } list.items.push(li[2]); continue; }
     if (!line.trim()) { flush(); continue; }
     if (list) flush();
     para.push(line.trim());
   }
-  if (code) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+  if (code) out.push(`<pre><code>${esc(clean(code.join('\n')))}</code></pre>`);
   flush();
   return out.join('');
 }
@@ -285,11 +310,11 @@ const isInst = (it) => {
 };
 function cardHtml(it, i) {
   const on = isInst(it);
-  const by = it.authors?.length ? `<span class="mk-by">${esc(T('spiceBy'))} ${it.authors.map((a) => esc(a.name)).join(', ')}</span>` : '';
+  const by = it.authors?.length ? `<span class="mk-by">${esc(T('spiceBy'))} ${it.authors.map((a) => esc(clean(a.name))).join(', ')}</span>` : '';
   const tags = [...(it.tags || []).map((x) => `<span class="mk-tag">${esc(clean(x))}</span>`), on ? `<span class="mk-tag on">${esc(T('spiceInstalled'))}</span>` : ''].join('');
   return `<article class="mk-card${on ? ' inst' : ''}" data-mk="${i}" tabindex="0">
     <div class="mk-img">${it.img ? `<img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="mk-ph">${icon(it.kind === 'theme' ? 'palette' : it.kind === 'snip' ? 'abc' : it.kind === 'app' ? 'columns' : 'sparkle')}</span></div>
-    <div class="mk-body"><h3 class="mk-title">${esc(clean(it.title))}</h3>${by}<p class="mk-desc">${esc(clean(it.desc))}</p><div class="mk-foot"><div class="mk-tags">${tags}</div>${it.stars != null ? `<span class="mk-stars" title="GitHub stars">★ ${Number(it.stars).toLocaleString()}</span>` : ''}</div></div>
+    <div class="mk-body"><h3 class="mk-title">${esc(clean(it.title))}</h3>${by}<p class="mk-desc">${esc(clean(it.desc))}</p><div class="mk-foot"><div class="mk-tags">${tags}</div>${it.stars != null ? `<span class="mk-stars">★ ${Number(it.stars).toLocaleString()}</span>` : ''}</div></div>
     <button class="mk-inst${on ? ' on' : ''}" data-mkinst="${i}" title="${esc(on ? T('spiceRemove') : T('spiceInstall'))}" aria-label="${esc(on ? T('spiceRemove') : T('spiceInstall'))}">${icon(on ? 'trash' : 'download')}</button>
   </article>`;
 }
@@ -316,10 +341,10 @@ function paintInstalled(box) {
   box.querySelector('.mk-load').hidden = true;
   const row = (kind, id, title, sub, on, canToggle = true) => `<div class="mk-row"><div class="mk-rt"><b>${esc(clean(title))}</b><small class="muted">${esc(sub)}</small></div>${canToggle ? `<label class="switch"><input type="checkbox" data-mktog="${kind}:${esc(id)}" ${on ? 'checked' : ''}><span class="slider"></span></label>` : ''}<button class="icon-btn" data-mkdel="${kind}:${esc(id)}" title="${esc(T('spiceRemove'))}">${icon('trash')}</button></div>`;
   grid.innerHTML = `<div class="mk-inst-list">
-    <section><h3>${esc(T('spiceExts'))}</h3>${v.ext.map((x) => row('ext', x.id, x.name, x.url ? x.url.replace(/^https:\/\/raw\.githubusercontent\.com\//, '') : T('spiceFromFile'), x.on !== false)).join('') || `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
-    <section><h3>${esc(T('spiceThemes'))}</h3>${v.theme ? row('theme', v.theme.id, v.theme.name, `${v.theme.user}/${v.theme.repo}`, true, false) : `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
+    <section><h3>${esc(T('spiceExts'))}</h3>${v.ext.map((x) => row('ext', x.id, x.name, x.url ? clean(x.url.replace(/^https:\/\/raw\.githubusercontent\.com\//, '')) : T('spiceFromFile'), x.on !== false)).join('') || `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
+    <section><h3>${esc(T('spiceThemes'))}</h3>${v.theme ? row('theme', v.theme.id, v.theme.name, clean(`${v.theme.user}/${v.theme.repo}`), true, false) : `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
     <section><h3>${esc(T('spiceSnips'))}</h3>${v.snips.map((x) => row('snip', x.id, x.title, x.src === 'own' ? T('spiceOwnSnip') : 'Marketplace', x.on !== false)).join('') || `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
-    <section><h3>${esc(T('spiceApps'))}</h3>${v.apps.map((x) => row('app', x.name, x.title, `${x.user}/${x.repo}`, true, false)).join('') || `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
+    <section><h3>${esc(T('spiceApps'))}</h3>${v.apps.map((x) => row('app', x.name, x.title, clean(`${x.user}/${x.repo}`), true, false)).join('') || `<p class="muted small">${esc(T('spiceNone'))}</p>`}</section>
     <section class="mk-add"><h3>${esc(T('spiceAddOwn'))}</h3>
       <div class="mk-addrow"><input id="mkurl" class="mk-in" type="url" placeholder="${esc(T('spiceUrlPh'))}" autocomplete="off" spellcheck="false"><button class="btn" data-mkurl>${icon('download')}${esc(T('spiceInstall'))}</button><button class="btn ghost" data-mkfile>${icon('upload')}${esc(T('spiceFile'))}</button></div>
       <div class="mk-addsnip"><input id="mksnt" class="mk-in" type="text" maxlength="120" placeholder="${esc(T('spiceSnipName'))}"><textarea id="mksnc" class="spice-css" rows="5" spellcheck="false" placeholder=".main-trackInfo-name { letter-spacing: .02em; }"></textarea><div class="spice-css-acts"><button class="btn primary" data-mksnip>${esc(T('spiceSnipAdd'))}</button></div></div>
@@ -373,7 +398,7 @@ function readme(it) {
   w.addEventListener('mousedown', (e) => e.target === w && close());
   w.querySelector('[data-rx]').onclick = close;
   w.querySelector('[data-rinst]').onclick = async () => { close(); await toggleInstall(it); };
-  if (it.kind !== 'snip' && it.readme) getText(it.readme).then((s) => { const m = w.querySelector('.mk-md'); if (m) m.innerHTML = md(clean(s), it.readme) || `<p class="muted">${esc(T('noResults'))}</p>`; }).catch(() => { const m = w.querySelector('.mk-md'); if (m) m.innerHTML = `<p class="muted">${esc(T('spiceNoReadme'))}</p>`; });
+  if (it.kind !== 'snip' && it.readme) getText(it.readme).then((s) => { const m = w.querySelector('.mk-md'); if (m) m.innerHTML = md(s, it.readme) || `<p class="muted">${esc(T('noResults'))}</p>`; }).catch(() => { const m = w.querySelector('.mk-md'); if (m) m.innerHTML = `<p class="muted">${esc(T('spiceNoReadme'))}</p>`; });
   else if (it.kind !== 'snip') w.querySelector('.mk-md').innerHTML = `<p class="muted">${esc(T('spiceNoReadme'))}</p>`;
 }
 async function toggleInstall(it) {
@@ -485,8 +510,8 @@ export async function startStore(bridge) {
   for (const x of v.ext) {
     if (x.on === false) continue;
     const code = await fileGet('ext:' + x.id);
-    if (code) await runExtension(x.name, code);
-    else if (x.url) getText(x.url).then(async (c) => { await fileSet('ext:' + x.id, c); runExtension(x.name, c); }).catch(() => {});
+    if (code) await runExt(x.id, x.name, code);
+    else if (x.url) getText(x.url).then(async (c) => { await fileSet('ext:' + x.id, c); runExt(x.id, x.name, c); }).catch(() => {});
   }
   // the CSS text may be missing on a new start of the same device (storage was full or cleared): write it again
   if (!localStorage.getItem(CSS_KEY) && (v.theme || v.snips.length)) writeCss(v);

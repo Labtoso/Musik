@@ -1952,7 +1952,7 @@ function openProfile() {
   wrap.className = 'profile-wrap';
   const item = (attr, ic, label) => `<button ${attr}>${icon(ic)}<span>${label}</span></button>`;
   // entries Spicetify extensions put into the profile menu (Spicetify.Menu)
-  const pfSpice = spiceMod ? spiceMod.profileMenuItems($('[data-profile]') || document.body) : [];
+  const pfSpice = spiceMod && spiceOn() ? spiceMod.profileMenuItems($('[data-profile]') || document.body) : [];
   wrap.innerHTML = `<aside class="profile" role="dialog" aria-label="${t('profile')}">
     <div class="pf-head"><span class="avatar big">${initial}</span><div><b>${esc(name)}</b>${settings.bio ? `<p class="pf-bio">${esc(settings.bio)}</p>` : ''}<button class="pf-edit muted small" data-pfedit>${t('editProfile')}</button></div></div>
     <nav class="pf-nav">
@@ -1961,7 +1961,7 @@ function openProfile() {
       ${item('data-pfgo="#/likes"', 'heart', t('likes'))}
       ${item('data-pfgo="#/queue"', 'queue', t('queue'))}
       ${item('data-pfupd', 'download', t('updates'))}
-      ${spiceMod?.appNames().filter((a) => a.name === 'marketplace').length ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
+      ${spiceMod && spiceOn() ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
       ${pfSpice.map((it, i) => `<button data-pfsx="${i}" class="${it.on ? 'on' : ''}">${it.svg || icon('sparkle')}<span>${esc(it.label)}</span></button>`).join('')}
     </nav>
     <div class="pf-foot">${item('data-pfset', 'gear', t('settings'))}</div>
@@ -5705,7 +5705,6 @@ let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
   closeMenu();
-  spiceMod?.unmountApp();
   const hash = location.hash || '#/home';
   const [pathPart, query = ''] = hash.slice(2).split('?');
   const [name, id] = pathPart.split('/');
@@ -5753,8 +5752,9 @@ async function render() {
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
+    spiceMod?.unmountApp();
     main.innerHTML = html;
-    if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), decodeURIComponent(id || ''));
+    if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
     // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
     // loader that was on screen (from it to an empty page and back would flash)
     main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
@@ -7671,7 +7671,7 @@ function applySpice() {
     if (us) document.head.appendChild(us);
   }
   // later, not now: applyPrefs runs before the player exists (and before this file has defined it)
-  if (spOn) setTimeout(spiceBoot);
+  setTimeout(() => (spOn ? spiceBoot().then((m) => m?.refreshActive()) : spiceMod?.refreshActive()));
   if (!on) { if (st) st.textContent = ''; return; }
   const c = sp.c;
   const h = (...ks) => { for (const k of ks) if (hexOk(c[k])) return '#' + c[k]; return null; };
@@ -7701,7 +7701,7 @@ function applySpice() {
 /** Colour schemes of the Marketplace theme that is installed (its color.ini), shown with the theme's name. */
 function themeSchemes() {
   const sp = prefs.spice || {};
-  return (sp.tsch || []).map((x) => ({ ...x, t: sp.tname || '' }));
+  return (sp.tsch || []).map((x) => ({ ...x, t: (sp.tname || '') + ' · Marketplace' }));
 }
 function spiceOn() { return curTheme() === 'green' && !!prefs.spice?.on; }
 let spiceBootP = null;
@@ -7714,11 +7714,12 @@ function spiceBoot() {
       const bridge = spiceBridge();
       await core.bootSpice(bridge, spiceOn);
       spiceMod = core;
-      await store.startStore(bridge);
+      // a store that cannot start (storage blocked) leaves the API running; booting again would start extensions twice
+      await store.startStore(bridge).catch((e) => console.error('[Spicetify] store', e));
       core.reattach();
     } catch (e) {
       console.error('[Spicetify]', e);
-      spiceBootP = null;
+      if (!spiceMod) spiceBootP = null;
     }
     return spiceMod;
   })());
@@ -7784,9 +7785,9 @@ function spiceBridge() {
     parseIni: parseColorIni,
     setTheme: (name, schemes) => {
       const sp = prefs.spice || {};
-      const wasTheme = String(sp.key || '').startsWith((sp.tname || '\u0000') + '/');
+      const wasTheme = String(sp.key || '').startsWith((sp.tname || '\u0000') + ' · Marketplace/');
       const patch = { tname: name, tsch: schemes.slice(0, 40) };
-      if (schemes.length) Object.assign(patch, { on: true, key: name + '/' + schemes[0].s, c: schemes[0].c });
+      if (schemes.length) Object.assign(patch, { on: true, key: name + ' · Marketplace/' + schemes[0].s, c: schemes[0].c });
       else if (wasTheme) Object.assign(patch, { key: '', c: null });
       saveSpice(patch);
     }
@@ -10506,7 +10507,9 @@ views.spice = async (params, id) => {
   if (!spiceOn()) return { redirect: '#/home' };
   await spiceBoot();
   if (!spiceMod) return { redirect: '#/home' };
-  return `<section class="spice-app" data-app="${esc(decodeURIComponent(id || ''))}"></section>`;
+  let name = '';
+  try { name = decodeURIComponent(id || ''); } catch {}
+  return `<section class="spice-app" data-app="${esc(name)}"></section>`;
 };
 views.gnew = async () => {
   const [lib, fol] = await Promise.all([get('/api/library').catch(() => ({})), loadFollows().catch(() => [])]);
