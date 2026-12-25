@@ -6033,6 +6033,7 @@ function bindPlayer() {
   player.addEventListener('change', paintPlayButtons);
   player.addEventListener('state', miniVizSync);
   player.addEventListener('change', () => chill && chillMeta());
+  player.addEventListener('state', roomIdle);
   // a speaker display follows its own player: big player or room while a song is there, standby without
   player.addEventListener('change', () => !remoteEmitting && dispSync());
   player.addEventListener('change', () => !remoteEmitting && setTimeout(presenceTick, 800));
@@ -6165,18 +6166,22 @@ function openFs(open, fromHistory = false, animate = true) {
 }
 // ---------- chillscreen: the room from the website, with its camera moves, around the song that plays ----------
 let chill = null;
+// on unless switched off in the settings (an old false only comes from the switch); Pure Green hides it
+function chillOn() { return (prefs.chill ?? true) && !gPure(); }
 function chillSync() {
   const b = $('#fs-chill');
-  const on = !!prefs.chill && !gPure();
+  const on = chillOn();
   if (b) b.hidden = !on;
   if (!on && chill) closeChill();
+  if (!on) roomDrop();
+  else roomIdle();
 }
 const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '';
 // once the room is likely to open (pointer, focus or touch on the room button): its modules (room.js → Babylon.js →
 // Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click; not on data saver
 let roomPreloaded = false;
 function roomPreload() {
-  if (roomPreloaded || navigator.connection?.saveData || !prefs.chill || gPure()) return;
+  if (roomPreloaded || navigator.connection?.saveData || !chillOn()) return;
   roomPreloaded = true;
   const add = (u) => { const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = new URL(u, import.meta.url).href; document.head.appendChild(l); };
   add('./room.js');
@@ -6269,7 +6274,8 @@ async function openChill() {
   wake();
   requestAnimationFrame(() => el.classList.add('open'));
   history.pushState({ chill: 1 }, '');
-  try { await el.requestFullscreen?.({ navigationUI: 'hide' }); } catch {}
+  // full screen comes on by itself; the room does not wait for it (the canvas follows its size)
+  try { el.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch {}
   if (chill === room) chillAwake(true);
   // the real sound drives the dots, the beat, the speakers and the needles (Android: copied from the player)
   if (chill === room) player.startViz();
@@ -6282,54 +6288,111 @@ async function openChill() {
   }, 100);
   await chillBuild(room);
 }
-/** Builds the 3D room into the open chill screen `room` (again after a lost graphics context). The build runs in steps
- *  and keeps the loader until it is done; closing meanwhile aborts it and frees what was built. */
+// ---------- the room ahead of time: one room is kept off the page. It is built in idle time once a song plays (chillscreen
+// on, not on data saver, enough memory) and parked again when the chillscreen closes, so opening it is instant.
+let roomKept = null; // { canvas, ac, ready: Promise<room|null>, room, owner: the open chill screen or null, id, lost, failed }
+const roomKeepOk = () => chillOn() && !navigator.connection?.saveData && (navigator.deviceMemory || 8) >= 4;
+const chillAccent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
+/** The kept room, started now if there is none. */
+function roomPrep() {
+  if (roomKept) return roomKept;
+  const k = { canvas: document.createElement('canvas'), ac: new AbortController(), room: null, owner: null, id: player.current?.id };
+  roomKept = k;
+  k.ready = (async () => {
+    const { createTurntable } = await import('./room.js');
+    if (k.ac.signal.aborted) return null;
+    const r = await createTurntable(k.canvas, {
+      accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
+      bands: (o) => player.spectrum(o), reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, signal: k.ac.signal, onLost: (restored) => roomLost(k, restored),
+      onTrack: (i) => { if (k.owner && k.owner === chill) { chillShow(chill.meta[i]); chillRelease(chill.meta[i]); } },
+    });
+    if (!r) return null;
+    if (k.ac.signal.aborted) { r.dispose(); return null; }
+    k.room = r;
+    // built ahead of time: its shaders are compiled now, off the page, instead of on the first frame
+    if (!k.owner) await r.warm();
+    return r;
+  })().catch((err) => {
+    console.warn('chill', err);
+    k.failed = true;
+    if (roomKept === k) roomKept = null;
+    return null;
+  });
+  return k;
+}
+function roomDrop() {
+  const k = roomKept;
+  if (!k || k.owner) return;
+  roomKept = null;
+  k.ac.abort();
+  k.room?.dispose();
+  k.canvas.remove();
+}
+/** The kept room lost its graphics context and has freed itself; an open chill screen builds a new one or closes. */
+function roomLost(k, restored) {
+  k.lost = true;
+  k.room = null;
+  if (roomKept === k) roomKept = null;
+  if (k.owner && k.owner === chill) chillLost(k.owner, restored);
+}
+// a song plays: build the room in idle time (a few seconds later, so the song's own start goes first)
+let roomIdleT = 0;
+function roomIdle() {
+  if (roomKept || roomIdleT || !player?.playing || document.hidden || !roomKeepOk()) return;
+  roomIdleT = setTimeout(() => {
+    const go = () => { roomIdleT = 0; if (!roomKept && player.playing && !document.hidden && roomKeepOk()) { roomPreload(); roomPrep(); } };
+    if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 6000 }); else go();
+  }, 3000);
+}
+// a parked room gives its graphics memory back after a while in the background
+let roomHiddenT = 0;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(roomHiddenT);
+  if (document.hidden) roomHiddenT = setTimeout(roomDrop, 10 * 60 * 1000);
+  else roomIdle();
+});
+/** Puts the kept room into the open chill screen `room` (built now if there is none yet, or again after a lost
+ *  graphics context). The loader stays until the room has drawn; closing meanwhile leaves it to finish off the page. */
 async function chillBuild(room) {
   const el = room.el;
-  room.ac?.abort();
-  const ac = (room.ac = new AbortController());
-  try {
-    const { createTurntable } = await import('./room.js');
-    if (chill !== room || ac.signal.aborted) return;
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
-    let first = room.last || room.first;
-    room.meta = [first];
-    const r = await createTurntable(el.querySelector('canvas'), {
-      accent, tracks: [{ cover: first?.src || chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
-      bands: (o) => player.spectrum(o), onTrack: (i) => { chillShow(chill?.meta[i]); chillRelease(chill?.meta[i]); }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-      signal: ac.signal, onLost: (restored) => chillLost(room, restored),
-    });
-    if (!r) return;
-    if (chill !== room || ac.signal.aborted) return r.dispose();
-    room.room = r;
-    // the song changed while the room was built (it plays already): its record goes on before the first frame instead of
-    // the one the build started with, so the room never stays on the old song (the build waits for its shaders first)
-    const now = player.current;
-    if (now && now.id !== first?.id) {
-      const m = chillNow(now);
-      if (m.src) { r.setCover(m.src, 0); room.meta[0] = first = m; }
-    }
-    if (first) r.setSong?.({ title: first.title, artist: first.artist, cover: first.src });
-    // what the room shows; a song that differs (no cover yet above) goes through next() in chillMeta like any change
-    room.id = first?.id ?? room.id;
-    chillMeta();
-    chillDecor();
-    el.classList.add('ready');
-  } catch (err) {
-    console.warn('chill', err);
-    if (chill !== room) return;
+  const k = roomPrep();
+  k.owner = room;
+  room.kept = k;
+  el.querySelector('canvas').replaceWith(k.canvas);
+  const r = await k.ready;
+  if (chill !== room || k.owner !== room) return;
+  if (!r) {
+    // a lost context is handled by roomLost; anything else means the room cannot be shown here
+    if (k.lost) return;
     toast(t('error'));
     closeChill();
+    return;
   }
+  room.room = r;
+  r.setAccent(chillAccent());
+  r.setBeatSync?.(prefs.chillSync || 'beat');
+  // the song that plays now goes on the record right away (it may have changed since the room was built)
+  const now = player.current;
+  const m = now ? chillNow(now) : room.last || room.first;
+  if (m) {
+    if (m.id !== k.id && m.src) r.setCover(m.src);
+    k.id = m.id;
+    room.meta = [];
+    room.meta[r.track] = m;
+    r.setSong?.({ title: m.title, artist: m.artist, cover: m.src });
+    room.id = m.id;
+  }
+  chillMeta();
+  chillDecor();
+  el.classList.add('ready');
 }
-/** The graphics context of the room was lost (the room has freed itself): back → build it again on a new canvas, else close. */
+/** The graphics context of the room was lost (the room has freed itself): back → build it again, else close. */
 function chillLost(room, restored) {
   if (chill !== room) return;
   room.room = null;
   chillRelease(); // a song waiting for its record plays now
   if (!restored) { toast(t('chillLost')); closeChill(); return; }
   room.el.classList.remove('ready');
-  room.el.querySelector('canvas').replaceWith(document.createElement('canvas'));
   chillBuild(room);
 }
 function closeChill(fromHistory) {
@@ -6338,14 +6401,22 @@ function closeChill(fromHistory) {
   chillRelease();
   if (!viz?.running && !miniViz?.running) player.stopViz();
   chill = null;
-  c.ac?.abort();
   snowCover();
   clearInterval(c.tick); clearTimeout(c.hide);
   chillAwake(false, c);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   c.el.classList.remove('open');
-  setTimeout(() => { c.room?.dispose(); c.el.remove(); }, 380);
+  setTimeout(() => { roomPark(c); c.el.remove(); }, 380);
   if (!fromHistory && history.state?.chill) history.back();
+}
+/** After the chill screen `c` closed: its room waits off the page for the next time (or is freed when that is not wanted). */
+function roomPark(c) {
+  const k = c.kept;
+  if (!k || k.owner !== c) return;
+  k.owner = null;
+  k.canvas.remove();
+  if (roomKept !== k) { k.ac.abort(); k.room?.dispose(); return; }
+  if (!roomKeepOk()) roomDrop();
 }
 /** The screen stays on while the room is open: Android and the desktop app natively (the page is plain
  *  http there, where the browser's wake lock does not exist), a browser through its wake lock. */
@@ -8886,7 +8957,7 @@ async function renderSettings() {
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
       setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
       setGroup(t('sg_chill'),
-        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
+        setRow(t('chill'), psw('chill', true), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
         setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
@@ -10295,7 +10366,7 @@ function buildShell() {
     <nav class="bottomnav"><i class="navblob"></i>${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}</nav>
   </div>
   <div id="fs" class="fs">
-    <div class="fs-top"><button class="icon-btn" data-act="close-fs">${icon('down')}</button><span class="muted small">${t('nowPlaying')}</span><span class="fs-topr"><button class="icon-btn" data-act="chill" id="fs-chill" title="${t('chill')}" ${prefs.chill ? '' : 'hidden'}>${icon('expand')}</button><button class="icon-btn" data-act="menu">${icon('more')}</button></span></div>
+    <div class="fs-top"><button class="icon-btn" data-act="close-fs">${icon('down')}</button><span class="muted small">${t('nowPlaying')}</span><span class="fs-topr"><button class="icon-btn" data-act="chill" id="fs-chill" title="${t('chill')}" ${chillOn() ? '' : 'hidden'}>${icon('expand')}</button><button class="icon-btn" data-act="menu">${icon('more')}</button></span></div>
     <div id="fs-cover" class="fs-cover"></div>
     <div class="fs-meta"><div><div id="fs-title" class="title"></div><div id="fs-artist" class="sub"></div></div><span class="fs-acts"><button class="icon-btn" data-act="share" title="${t('share')}" aria-label="${t('share')}">${icon('share')}</button><button class="icon-btn like" data-act="like">${icon('heart')}</button></span></div>
     <div class="timeline"><input class="seek" type="range" min="0" max="1" step="0.1" value="0"><div class="times"><span class="t-pos">0:00</span><span class="t-dur">0:00</span></div></div>

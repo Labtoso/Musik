@@ -3,9 +3,9 @@
 import * as B from '../vendor/babylon/babylon.js';
 
 const { Engine, Scene, TargetCamera, Vector3, Quaternion, Matrix, Color3, Color4, DirectionalLight, HemisphericLight, SpotLight, PointLight,
-  ShadowGenerator, TransformNode, Mesh, VertexData, SubMesh, PBRMaterial, StandardMaterial, ShaderMaterial, MultiMaterial, Effect, Texture,
-  DynamicTexture, RawCubeTexture, CubeMapToSphericalPolynomialTools, ToHalfFloat, DefaultRenderingPipeline, SSAO2RenderingPipeline, PostProcess,
-  PassPostProcess, ImageProcessingConfiguration, GlowLayer, Constants } = B;
+  ShadowGenerator, TransformNode, Mesh, VertexData, SubMesh, PBRMaterial, ShaderMaterial, MultiMaterial, Effect, Texture,
+  DynamicTexture, RawCubeTexture, CubeMapToSphericalPolynomialTools, ToHalfFloat, DefaultRenderingPipeline, PostProcess,
+  PassPostProcess, ImageProcessingConfiguration, Constants } = B;
 
 const TAU = Math.PI * 2;
 const clamp01 = (k) => Math.min(1, Math.max(0, k));
@@ -337,21 +337,32 @@ function anisoCanvas(radial, S = 256) {
   g.putImageData(d, 0, 0); return c;
 }
 
-// quality tier: 0 phones / weak or software GPUs, 1 mid, 2 strong desktops. ?room-q=0|1|2 forces one.
-function qualityTier(gpu, touch) {
+// quality tier: 0 phones, integrated and software GPUs, 1 mid, 2 clearly strong desktop GPUs. Picked pessimistically:
+// an unknown GPU is mid at best, a slow tier only loses extras. ?room-q=0|1|2 forces one.
+function qualityTier(gpu, touch, webgl2) {
   const forced = roomParam('q');
   if (forced !== null && /^[012]$/.test(forced)) return +forced;
-  if (/swiftshader|llvmpipe|software|mali-4|adreno \(tm\) [1-5]\d\d\b/i.test(gpu)) return 0;
-  const mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
-  if (touch) return mem <= 4 || cores <= 4 ? 0 : 1;
-  return mem <= 4 || cores <= 4 || /intel.*(hd|uhd) graphics [2-6]\d\d\b/i.test(gpu) ? 1 : 2;
+  const g = gpu.toLowerCase(), mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
+  if (!webgl2 || /swiftshader|llvmpipe|lavapipe|softpipe|software|basic render|microsoft basic/.test(g)) return 0;
+  // phones and tablets: only a recent Adreno (7xx and up) on a well equipped device gets the middle
+  if (touch || /mali|powervr|adreno|apple a\d|videocore|immortalis|xclipse|maleoon/.test(g)) {
+    const adreno = +(g.match(/adreno[^\d]*(\d{3})/)?.[1] || 0);
+    return adreno >= 700 && mem >= 6 && cores >= 8 ? 1 : 0;
+  }
+  if (mem <= 4 || cores <= 4) return 0;
+  // integrated graphics: Intel HD/UHD/Iris, AMD APUs ("Radeon Graphics", Vega in a Ryzen), Intel Arc in a laptop chip
+  if (/intel/.test(g) && !/arc\(tm\) a\d|arc a\d|arc b\d/.test(g)) return 0;
+  if (/radeon(\(tm\))? graphics|radeon vega|vega \d+ graphics|radeon \d{3}m\b|amd custom gpu/.test(g)) return 0;
+  // discrete desktop GPUs: GeForce GTX/RTX, Radeon RX, Intel Arc A/B, Apple M Pro/Max/Ultra
+  if (/geforce (gtx|rtx)|nvidia rtx|quadro rtx|rtx a\d|radeon rx|radeon pro w|arc\(tm\) a\d|arc a\d|arc b\d|apple m\d (pro|max|ultra)/.test(g)) return 2;
+  return 1;
 }
 
 // light moods by local time (sRGB colours). lamps: how bright the room's own lights are.
 const MOODS = {
-  day: { exposure: 0.95, key: 0xfff0dc, keyI: 3.4, keyPos: [-7, 13, 10], hemiSky: 0xbfd4f2, hemiGround: 0x6b4c33, hemiI: 1.15, env: 0.75, lamps: 0.12, fog: 0x2a231d, sky0: 0x6f9fd8, sky1: 0xbfd8f2, moon: 0, city: 0.05, rain: 0.25, bloom: 0.22 },
-  evening: { exposure: 1.05, key: 0xff9a52, keyI: 2.6, keyPos: [-15, 6, 9], hemiSky: 0x8a6a8a, hemiGround: 0x3a2418, hemiI: 0.6, env: 0.5, lamps: 0.85, fog: 0x1c120e, sky0: 0x3a2350, sky1: 0xf09050, moon: 0.25, city: 0.6, rain: 0.5, bloom: 0.38 },
-  night: { exposure: 1.1, key: 0x9fb2ff, keyI: 0.55, keyPos: [-5, 10, 6], hemiSky: 0x283250, hemiGround: 0x1e140d, hemiI: 0.45, env: 0.4, lamps: 1, fog: 0x0c0a0d, sky0: 0x02030a, sky1: 0x0b1028, moon: 1, city: 1, rain: 1, bloom: 0.45 },
+  day: { exposure: 0.95, key: 0xfff0dc, keyI: 3.4, keyPos: [-7, 13, 10], hemiSky: 0xbfd4f2, hemiGround: 0x6b4c33, hemiI: 1.15, env: 0.75, lamps: 0.12, fog: 0x2a231d, sky0: 0x6f9fd8, sky1: 0xbfd8f2, moon: 0, city: 0.05, rain: 0.25, bloom: 0.1 },
+  evening: { exposure: 1.05, key: 0xff9a52, keyI: 2.6, keyPos: [-15, 6, 9], hemiSky: 0x8a6a8a, hemiGround: 0x3a2418, hemiI: 0.6, env: 0.5, lamps: 0.85, fog: 0x1c120e, sky0: 0x3a2350, sky1: 0xf09050, moon: 0.25, city: 0.6, rain: 0.5, bloom: 0.16 },
+  night: { exposure: 1.1, key: 0x9fb2ff, keyI: 0.55, keyPos: [-5, 10, 6], hemiSky: 0x283250, hemiGround: 0x1e140d, hemiI: 0.45, env: 0.4, lamps: 1, fog: 0x0c0a0d, sky0: 0x02030a, sky1: 0x0b1028, moon: 1, city: 1, rain: 1, bloom: 0.2 },
 };
 const MOOD_COLS = ['key', 'hemiSky', 'hemiGround', 'fog', 'sky0', 'sky1'];
 const moodFor = (h) => (h >= 7 && h < 17 ? 'day' : h >= 17 && h < 21 ? 'evening' : 'night');
@@ -444,13 +455,14 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   try {
   const touch = matchMedia('(pointer: coarse)').matches;
   const gpu = (() => { try { return engine.getGlInfo().renderer || ''; } catch { return ''; } })();
-  const tier = qualityTier(gpu, touch);
   const webgl2 = engine.webGLVersion >= 2;
-  // pixel ratio adapts while running (see pace): starts at the tier's cap, drops when frames get slow
-  const dprCap = [1.25, 1.6, 2][tier];
-  const maxDpr = Math.min(devicePixelRatio || 1, dprCap), minDpr = Math.min(maxDpr, (devicePixelRatio || 1) >= 2 ? 1 : 0.85);
-  const pixCap = [1.3e6, 2.4e6, 3.8e6][tier];
-  let dpr = maxDpr;
+  const tier = qualityTier(gpu, touch, webgl2);
+  // drawn pixels: the tier's pixel ratio and pixel budget, times a render scale that adapts while running (see load):
+  // it starts below full, goes up only once frames prove fast and drops when they get slow
+  const maxDpr = Math.min(devicePixelRatio || 1, [1, 1.25, 1.5][tier]);
+  const pixCap = [1.2e6, 1.8e6, 3e6][tier];
+  const minK = 0.6;
+  let dpr = 0.85;
   const det = tier ? 1 : 0.5; // resolution of the generated detail maps
   const maxLights = tier ? 8 : 6;
 
@@ -501,16 +513,17 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (o.map) m.albedoTexture = o.map;
     if (o.normal) m.bumpTexture = levelOf(o.normal, o.nl);
     if (o.roughMap) { m.metallicTexture = o.roughMap; m.useRoughnessFromMetallicTextureGreen = true; m.useRoughnessFromMetallicTextureAlpha = false; m.useMetallnessFromMetallicTextureBlue = false; m.roughness = 1; }
-    if (o.cc) { m.clearCoat.isEnabled = true; m.clearCoat.intensity = o.cc; m.clearCoat.roughness = o.ccRough ?? 0.15; if (o.ccMap) { m.clearCoat.texture = o.ccMap; m.clearCoat.useRoughnessFromMainTexture = false; } }
-    if (o.aniso && tier) { m.anisotropy.isEnabled = true; m.anisotropy.intensity = o.aniso; if (o.anisoMap) m.anisotropy.texture = o.anisoMap; }
-    if (o.sheen && tier) { m.sheen.isEnabled = true; m.sheen.intensity = o.sheen; m.sheen.color = lin(o.sheenColor ?? 0xffffff); m.sheen.roughness = o.sheenRough ?? 0.5; }
+    // the extra lobes (coat, brushed highlights, cloth sheen) cost shader time and variants: strong GPUs only, the record keeps its coat
+    if (o.cc && (tier === 2 || o.ccMap)) { m.clearCoat.isEnabled = true; m.clearCoat.intensity = o.cc; m.clearCoat.roughness = o.ccRough ?? 0.15; if (o.ccMap) { m.clearCoat.texture = o.ccMap; m.clearCoat.useRoughnessFromMainTexture = false; } }
+    if (o.aniso && tier === 2) { m.anisotropy.isEnabled = true; m.anisotropy.intensity = o.aniso; if (o.anisoMap) m.anisotropy.texture = o.anisoMap; }
+    if (o.sheen && tier === 2) { m.sheen.isEnabled = true; m.sheen.intensity = o.sheen; m.sheen.color = lin(o.sheenColor ?? 0xffffff); m.sheen.roughness = o.sheenRough ?? 0.5; }
     if (o.emissive != null) { m.emissiveColor = lin(o.emissive).scale(o.ei ?? 1); if (o.emissiveMap) m.emissiveTexture = o.emissiveMap; }
     if (o.alphaTest) { m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST; m.alphaCutOff = 0.5; if (m.albedoTexture) m.albedoTexture.hasAlpha = true; m.useAlphaFromAlbedoTexture = true; }
     if (o.alpha != null) { m.alpha = o.alpha; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND; if (o.map) { m.albedoTexture.hasAlpha = true; m.useAlphaFromAlbedoTexture = true; } }
     if (o.double) { m.backFaceCulling = false; m.twoSidedLighting = true; }
     if (o.noDepth) m.disableDepthWrite = true;
     // metals live off their reflections: they see a bit more of the room
-    if (m.metallic > 0.5) m.environmentIntensity = 1.8;
+    if (m.metallic > 0.5) m.environmentIntensity = o.env ?? 1.4;
     m.maxSimultaneousLights = maxLights;
     m.useRadianceOverAlpha = m.useSpecularOverAlpha = false;
     return m;
@@ -578,7 +591,9 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   key.orthoLeft = -28; key.orthoRight = 30; key.orthoTop = 20; key.orthoBottom = -18;
   const hemi = new HemisphericLight('hemi', V(0, 1, 0), scene); hemi.specular = Color3.Black();
   const deckSpot = new SpotLight('deck', V(1.8, 11, 4.2), V(0.6 - 1.8, -0.2 - 11, 0 - 4.2).normalize(), 0.72, 2, scene);
-  deckSpot.innerAngle = 0.72 * 0.25; deckSpot.diffuse = lin(0xffc48a); deckSpot.range = 30; deckSpot.shadowMinZ = 4; deckSpot.shadowMaxZ = 18;
+  deckSpot.innerAngle = 0.72 * 0.25; deckSpot.diffuse = lin(0xffc48a);
+  // a small light right above a glossy record mirrors as a hard white dot: its highlight stays soft and weak
+  deckSpot.specular = lin(0xffc48a).scale(0.07); deckSpot.range = 30; deckSpot.shadowMinZ = 4; deckSpot.shadowMaxZ = 18;
   // accent glow on the wall behind the deck: follows the lows of the music
   const rim = new PointLight('rim', V(-3.2, 3.4, -1.8), scene); rim.diffuse = accentCol.clone(); rim.range = 18; rim.specular = Color3.Black();
   const root = grp(null, { name: 'root' });
@@ -640,7 +655,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   mk(rbox(6.3, 0.04, 4.6, 4, 0.1), pbr({ color: 0x1d1f25, rough: 0.36, metal: 0.9, aniso: 0.75, anisoMap: brushedT }), root, { p: [0.5, -0.07, -0.05] });
 
   // ── platter + vinyl
-  const metal = pbr({ color: 0xc4c7cf, rough: 0.26, metal: 1, aniso: 0.6, anisoMap: brushedT });
+  // the platter rim under the record: satin aluminium that takes a soft highlight, not a white band of reflected room
+  const metal = pbr({ color: 0x9a9da5, rough: 0.42, metal: 1, env: 0.9, aniso: 0.6, anisoMap: brushedT });
   const platter = grp(root, { name: 'platter', dyn: true });
   mk(cyl(1.84, 1.84, 0.13, 128), metal, platter, { cast: true });
   const dotMat = pbr({ color: 0x2a2c33, rough: 0.4, metal: 0.8 });
@@ -648,10 +664,12 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   mk(cyl(1.74, 1.74, 0.012, 128), pbr({ color: 0x15161d, rough: 0.95 }), platter, { p: [0, 0.071, 0] });
   mk(cyl(0.035, 0.035, 0.18, 24), metal, platter, { p: [0, 0.15, 0] });
   // the grooves catch the light as a radial streak: anisotropy along the radius, a glossy coat; the paper label stays matte
-  const vSurf = canvasTex(256, 256, (g, S) => { g.fillStyle = 'rgb(255,82,0)'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgb(0,200,0)'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.167, 0, TAU); g.fill(); }, null, { linear: true, mips: false });
+  const vSurf = canvasTex(256, 256, (g, S) => { g.fillStyle = tier === 2 ? 'rgb(255,82,0)' : 'rgb(255,120,0)'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgb(0,200,0)'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.167, 0, TAU); g.fill(); }, null, { linear: true, mips: false });
   const VS = tier ? 1536 : 1024;
   const plainVinyl = canvasTex(vinylCanvas(accentHex, false, null, VS));
-  const vinylMat = pbr({ map: plainVinyl, roughMap: vSurf, cc: 0.6, ccRough: 0.12, ccMap: vSurf, aniso: 0.9, anisoMap: canvasTex(anisoCanvas(true, tier ? 256 : 128), 0, null, null, { linear: true, mips: false }) });
+  const vinylMat = pbr({ map: plainVinyl, roughMap: vSurf, cc: tier === 2 ? 0.35 : 0.22, ccRough: 0.32, ccMap: vSurf, aniso: 0.9, anisoMap: canvasTex(anisoCanvas(true, tier ? 256 : 128), 0, null, null, { linear: true, mips: false }) });
+  // without the groove streak (anisotropy, strong GPUs) a glossy record mirrors the bright window as a grey veil: less of it
+  if (tier < 2) vinylMat.environmentIntensity = 0.5;
   const vinylSide = pbr({ color: 0x050506, rough: 0.3 });
   const vinyl = grp(root, { name: 'vinyl', dyn: true });
   mk(cyl(1.72, 1.72, 0.03, 160), [vinylSide, vinylMat, vinylMat], vinyl, { cast: true, dyn: true });
@@ -1596,20 +1614,21 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   scene.meshes.forEach((m) => { m.isPickable = false; });
 
   if (await step()) return null;
-  // ── shadows: the key light (soft, contact hardening on strong GPUs) and the deck spot (sharper, deck only)
-  const keySG = new ShadowGenerator([1024, 2048, 2048][tier], key);
+  // ── shadows: the key light (soft) and the deck spot (sharper, deck only). Both maps are drawn only when something that
+  // casts has moved (see frame), not every frame
+  // (drawn rarely, so a sharp map costs memory, not frame time)
+  const keySG = new ShadowGenerator(2048, key);
   keySG.bias = 0.0008; keySG.normalBias = 0.03;
-  if (tier === 2 && webgl2) { keySG.useContactHardeningShadow = true; keySG.contactHardeningLightSizeUVRatio = 0.03; keySG.filteringQuality = ShadowGenerator.QUALITY_MEDIUM; }
-  else if (webgl2) { keySG.usePercentageCloserFiltering = true; keySG.filteringQuality = tier ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW; }
+  if (webgl2) { keySG.usePercentageCloserFiltering = true; keySG.filteringQuality = tier ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW; }
   else keySG.usePoissonSampling = true;
   keySG.darkness = 0;
   casters.forEach((m) => keySG.addShadowCaster(m, false));
   keySG.getShadowMap().refreshRate = 0;
   let deckSG = null;
   if (tier > 0) {
-    deckSG = new ShadowGenerator(1024, deckSpot);
+    deckSG = new ShadowGenerator(tier === 2 ? 1024 : 512, deckSpot);
     deckSG.bias = 0.0006; deckSG.normalBias = 0.02;
-    if (webgl2) { deckSG.usePercentageCloserFiltering = true; deckSG.filteringQuality = ShadowGenerator.QUALITY_MEDIUM; }
+    if (webgl2) { deckSG.usePercentageCloserFiltering = true; deckSG.filteringQuality = ShadowGenerator.QUALITY_LOW; }
     casters.filter((m) => m.name.startsWith('deck')).forEach((m) => deckSG.addShadowCaster(m, false));
     for (const n of [platter, vinyl, yaw]) n.getChildMeshes().forEach((m) => deckSG.addShadowCaster(m, false));
     deckSG.addShadowCaster(sleeve, false);
@@ -1621,30 +1640,18 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const shadowsNow = () => { keySG.getShadowMap().resetRefreshCounter(); deckSG?.getShadowMap().resetRefreshCounter(); };
 
   if (await step()) return null;
-  // ── glow on lamps, LEDs, flames, the neon and the fairy lights
-  const glow = new GlowLayer('glow', scene, { mainTextureRatio: tier ? 0.5 : 0.25, blurKernelSize: tier ? 48 : 32 });
-  glow.intensity = 0.75;
-  glow.addExcludedMesh(npScreen);
-
-  if (await step()) return null;
-  // ── post: (SSAO) → bloom, depth of field, ACES tone mapping, vignette, grain → the shot mix
-  let ssao = null;
-  if (tier === 2 && webgl2) {
-    try {
-      ssao = new SSAO2RenderingPipeline('ssao', scene, { ssaoRatio: 0.5, blurRatio: 0.5 }, [camera], false, Constants.TEXTURETYPE_HALF_FLOAT);
-      ssao.radius = 1.4; ssao.totalStrength = 1.1; ssao.base = 0.15; ssao.samples = 12; ssao.maxZ = 70; ssao.minZAspect = 0.4; ssao.expensiveBlur = true; ssao.bilateralSamples = 12;
-    } catch (e) { console.warn('ssao', e); ssao = null; }
-  }
+  // ── post: bloom, depth of field, ACES tone mapping, vignette, grain → the shot mix. No glow layer and no SSAO: both drew
+  // the whole room again every frame (the glow layer doubled the draw calls), the lamps and LEDs bloom on their own
   const fx = new DefaultRenderingPipeline('fx', true, scene, [camera]);
-  fx.samples = webgl2 && tier ? 4 : 1;
-  fx.fxaaEnabled = !tier;
+  fx.samples = webgl2 && tier === 2 ? 4 : 1;
+  fx.fxaaEnabled = tier < 2;
   fx.imageProcessingEnabled = true;
   const ip = fx.imageProcessing;
   ip.toneMappingEnabled = true; ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
   ip.contrast = 1.08; ip.vignetteEnabled = true; ip.vignetteWeight = 1.6; ip.vignetteStretch = 0.15; ip.vignetteColor = new Color4(0, 0, 0, 0); ip.vignetteCameraFov = 0.6;
-  // bloom only on what is really bright: lamp shades, flames, fairy lights, the neon, the screen
-  fx.bloomEnabled = tier > 0; fx.bloomThreshold = 0.95; fx.bloomKernel = 64; fx.bloomScale = 0.5; fx.bloomWeight = mood.bloom;
-  fx.grainEnabled = tier > 0; if (tier > 0) { fx.grain.intensity = 5; fx.grain.animated = !reduced; }
+  // bloom only on what is really bright (lamp shades, flames, fairy lights, the neon, LEDs) and only a soft halo, no haze
+  fx.bloomEnabled = tier > 0; fx.bloomThreshold = 1.15; fx.bloomKernel = 48; fx.bloomScale = 0.5; fx.bloomWeight = mood.bloom;
+  fx.grainEnabled = tier === 2; if (tier === 2) { fx.grain.intensity = 4; fx.grain.animated = !reduced; }
   fx.chromaticAberrationEnabled = tier === 2; if (tier === 2) { fx.chromaticAberration.aberrationAmount = 12; fx.chromaticAberration.radialIntensity = 1.4; }
   fx.sharpenEnabled = tier === 2; if (tier === 2) { fx.sharpen.edgeAmount = 0.12; fx.sharpen.colorAmount = 1; }
   // depth of field: only the close shots get a shallow focus (strong GPUs)
@@ -1677,7 +1684,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // layout size, not the rendered one: a scale() animation on the way in must not shrink the drawing buffer
     const r = canvas.getBoundingClientRect();
     W = Math.max(1, canvas.offsetWidth || r.width); H = Math.max(1, canvas.offsetHeight || r.height);
-    const eff = Math.max(0.5, Math.min(dpr, Math.sqrt(pixCap / (W * H))));
+    const eff = Math.max(0.4, Math.min(maxDpr, Math.sqrt(pixCap / (W * H))) * dpr);
     canvas.width = Math.round(W * eff); canvas.height = Math.round(H * eff);
     engine.setHardwareScalingLevel(1 / eff);
     engine.resize(true);
@@ -1688,6 +1695,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const onMove = (e) => { tx = (e.clientX / innerWidth) * 2 - 1; ty = (e.clientY / innerHeight) * 2 - 1; };
   const onScroll = () => { scrollT = Math.min(1, scrollY / innerHeight); };
   addEventListener('resize', resize);
+  // also when the canvas itself changes size, e.g. a room built ahead of time is put on the page
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (canvas.offsetWidth !== W || canvas.offsetHeight !== H) resize(); }) : null;
+  ro?.observe(canvas);
+  offs.push(() => ro?.disconnect());
   resize();
   addEventListener('pointermove', onMove, { passive: true });
   if (follow) addEventListener('scroll', onScroll, { passive: true });
@@ -1983,7 +1994,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // the share of drawn frames that came later than the screen allows, and the real interval between drawn frames.
   const gaps = [];
   let lastTick = 0, dispInt = 16.7, dispBest = Infinity, every = 1, tickN = 0, lastFrame = 0;
-  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowTick = 0, compileT = 0;
+  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowKey = [], compileT = 0;
   // a frame that compiled shaders (a pipeline change, a new material) says nothing about the steady load
   const onCompile = engine.onBeforeShaderCompilationObservable?.add(() => { compileT = performance.now(); });
   offs.push(() => engine.onBeforeShaderCompilationObservable?.remove(onCompile));
@@ -2017,16 +2028,17 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     lastFrame = now; dirty = false;
     return true;
   }
-  // what is given up when the room stays slow at the lowest resolution, in this order. Gone for the session: each one
-  // rebuilds the post-process pipeline (shaders, a visible hitch), so bringing it back and cutting it again would stutter.
-  const cuts = [
-    ssao && (() => { ssao?.dispose(); ssao = null; }),
+  // what is given up when the room stays slow, in this order: the costly lens effects before any resolution, bloom only
+  // at the lowest resolution. Gone for the session: each one rebuilds the post-process pipeline (shaders, a visible
+  // hitch), so bringing it back and cutting it again would stutter.
+  const preCuts = [
     tier === 2 && (() => { fx.depthOfFieldEnabled = false; }),
-    tier > 0 && (() => { fx.bloomEnabled = false; }),
+    tier === 2 && (() => { fx.chromaticAberrationEnabled = fx.sharpenEnabled = fx.grainEnabled = false; }),
   ].filter(Boolean);
+  const cuts = [tier > 0 && (() => { fx.bloomEnabled = false; })].filter(Boolean);
   let cutN = 0;
-  // after a drawn frame: steadily slow → a bit less resolution, then the expensive extras; smooth for a while → the
-  // resolution back up (only when frames really come as often as the screen refreshes, not just a light main thread)
+  // after a drawn frame: steadily slow → the lens effects, then a bit less resolution, then bloom; smooth for a while →
+  // the resolution back up (only when frames really come as often as the screen refreshes, not just a light main thread)
   function load(now, spent) {
     if (now - compileT < 400) return;
     cpuT += (spent - cpuT) * 0.05;
@@ -2034,19 +2046,20 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     const budget = dispInt * every;
     const relax = () => { miss = 0; cpuT = budget * 0.4; frameInt = budget; };
     if (cpuT > budget * 0.7 || miss > 0.25 || frameInt > budget * 1.45) {
-      if (dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); resize(); }
+      if (preCuts.length) { preCuts.shift()(); fixOrder(); }
+      else if (dpr > minK) { dpr = Math.max(minK, dpr - 0.1); resize(); }
       else if (cutN < cuts.length) { cuts[cutN++](); fixOrder(); }
       else return;
       paceHold = now + 2500; relax();
-    } else if (cpuT < budget * 0.35 && miss < 0.04 && frameInt < budget * 1.12 && dpr < maxDpr) {
+    } else if (cpuT < budget * 0.35 && miss < 0.04 && frameInt < budget * 1.12 && dpr < 1) {
       // back up after 8 s without trouble
-      dpr = Math.min(maxDpr, dpr + 0.15); resize();
+      dpr = Math.min(1, dpr + 0.075); resize();
       paceHold = now + 8000; relax();
     }
   }
   function frame(ts) {
     raf = 0;
-    if (disposed) return;
+    if (disposed || !canvas.isConnected) return;
     dropHeld();
     // nothing is drawn until the shaders are compiled (no half built room, at most 4 s); the intro starts then
     if (!sceneReady) { tickGap(ts || performance.now()); sceneReady = performance.now() - tStart > 4000 || scene.isReady(false); if (!sceneReady) { schedule(); return; } tStart = performance.now(); shadowsNow(); }
@@ -2167,11 +2180,12 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     mx += (tx - mx) * 0.02; my += (ty - my) * 0.02;
     rim.intensity = (8 + eS * 30) * KP * (0.5 + 0.5 * mood.lamps);
     stripMat.emissiveColor = accentCol.scale((0.3 + eS * 0.9) * lampF * 1.6);
-    if (fx.bloomEnabled) fx.bloomWeight = mood.bloom + eS * 0.12;
+    if (fx.bloomEnabled) fx.bloomWeight = mood.bloom + eS * 0.04;
     moodTick(t);
     if (testTr !== null && testShot && ++testFrames > 30) { const m = +testTr; trn = { m: TRN[m][3], t0: t - (+roomParam('trp') || 0.5) * TRN[m][1], d: TRN[m][1], name: roomParam('from') || 'roomL', s: 0, e: 1 }; }
-    // shadows: every frame while something big moves (record change, arm), otherwise every fourth
-    if (changing || up > 0.005 || ++shadowTick % 4 === 0) shadowsNow();
+    // shadows: drawn again only when a caster moved (arm, record, sleeve); the turning platter and record are round
+    const sk = [armY, up, vinyl.position.x, vinyl.position.y, vinyl.position.z, sleeve.position.x, sleeve.position.y, sleeve.position.z, recVis ? 1 : 0];
+    if (changing || sk.some((v, i) => Math.abs(v - shadowKey[i]) > 0.002)) { shadowKey = sk; shadowsNow(); }
     // transitions: a dip to black keeps the old shot moving into the dark; fades mix in the kept last frame
     let expK = 1, wantMix = false;
     if (trn && t - trn.t0 < trn.d && t >= trn.t0) {
@@ -2186,8 +2200,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (fixed === null) load(performance.now(), performance.now() - c0);
     schedule();
   }
-  // frames run only while the room is on screen and the page is visible
-  const running = () => visible && !document.hidden && !disposed;
+  // frames run only while the room is on screen and the page is visible (a room built ahead of time waits off the page)
+  const running = () => visible && !document.hidden && !disposed && canvas.isConnected;
   function schedule() { if (!raf) raf = running() ? requestAnimationFrame(frame) : 0; }
   const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) raf = requestAnimationFrame(frame); });
   io.observe(canvas);
@@ -2238,8 +2252,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     setPlaying(on) { if (playOn !== !!on) dirty = true; playOn = !!on; },
     // shot changes wait for the beat of the music
     setBeatSync(v) { beatMode = syncMode(v); },
-    // swap the record (label and sleeve) for another cover
-    setCover(url, i = 0) {
+    // the record that is on the platter (or on its way there)
+    get track() { return cur; },
+    // swap the record (label and sleeve) for another cover; without an index the one on the platter
+    setCover(url, i = cur) {
       if (!url || !tracks[i] || tracks[i].cover === url) return;
       tracks[i].cover = url;
       const t = loadTex(url);
@@ -2292,6 +2308,22 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
       const sec = Math.floor(p);
       if (!jump && Math.abs(sec - np.sec) < (tier ? 1 : 2)) return;
       np.sec = sec; drawNp();
+    },
+    // a room built ahead of time: compiles every shader and draws one tiny frame off the page, so the first frame on screen
+    // comes at once. Resolves true once done (false: freed meanwhile)
+    async warm() {
+      const t0 = performance.now();
+      // mesh by mesh with breaks in between: where shaders compile synchronously, the page never stalls for long
+      let sl = performance.now();
+      for (const m of scene.meshes.slice()) {
+        if (disposed) return false;
+        if (!m.isDisposed() && m.isEnabled()) m.isReady(true);
+        if (performance.now() - sl > 12) { await yieldNow(); sl = performance.now(); }
+      }
+      while (!disposed && !scene.isReady(false) && performance.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 40));
+      if (disposed) return false;
+      if (!canvas.isConnected) { shadowsNow(); engine.beginFrame(); scene.render(); engine.endFrame(); }
+      return !disposed;
     },
     // frees every mesh, material, texture, shadow map and post process, then the WebGL context; also stops waiting for a
     // lost context to come back (no onLost after this)

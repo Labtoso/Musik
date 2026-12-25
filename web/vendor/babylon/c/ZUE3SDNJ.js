@@ -1,4 +1,4 @@
-import{a as m,b as S,c as f,d as M,e as u,f as x,g as v,h as V,i as D,j as A,k as E}from"./Z6ZQJ7XI.js";import{a as h}from"./TSPTLGEQ.js";import{a as p}from"./ZCHKL3XZ.js";import{a as c}from"./SPPUGOXY.js";import{a as e}from"./XRNNLIHG.js";var r="sceneVertexDeclaration",T=`uniform mat4 viewProjection;
+import{a as m,b as S,c as f,d as M,e as u,f as x,g as v,h as V,i as D,j as A,k as E}from"./Z6ZQJ7XI.js";import{a as p,b as h}from"./OIYMQUC6.js";import{a as c}from"./SPPUGOXY.js";import{a as e}from"./XRNNLIHG.js";var r="sceneVertexDeclaration",T=`uniform mat4 viewProjection;
 #ifdef MULTIVIEW
 uniform mat4 viewProjectionR;
 #endif

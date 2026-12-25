@@ -1,4 +1,7 @@
-import{a as M}from"./2FLRPRGN.js";import{a as v}from"./DF7MBFGR.js";import{a as S}from"./TMLFYCY4.js";import{a as R,b as T,c as C,d as V,e as D,f as x,g as O,h as F,i as L,j as h,k as P,l as G,m as Y,n as g,o as B}from"./AISUXTCC.js";import{a as X}from"./EJAANEXH.js";import{a as p}from"./BEHS6TAP.js";import{a as u,b as U}from"./IAZH6SDQ.js";import{a as t,b as o,c as a,d as f,e as N,f as I,g as c,h as A,i as d,j as m,k as s}from"./Z6ZQJ7XI.js";import{a as l}from"./TSPTLGEQ.js";import{a as _}from"./ZCHKL3XZ.js";import{a as E}from"./SPPUGOXY.js";import{a as e}from"./XRNNLIHG.js";var n="pbrVertexDeclaration",y=`uniform mat4 view;uniform mat4 viewProjection;uniform vec4 vEyePosition;
+import{a as G}from"./BEHS6TAP.js";import{a as F,b as X,c as g,d as Y,e as H}from"./L6GX44G7.js";import{a as M,b as u,c as T,d as p,e as D,f as h,g as x,h as O,i as U,j as L,k as P}from"./Z6ZQJ7XI.js";import{a as C,b as V}from"./OIYMQUC6.js";import{a as R}from"./SPPUGOXY.js";import{a as e}from"./XRNNLIHG.js";var n="decalVertexDeclaration",B=`#ifdef DECAL
+uniform vec4 vDecalInfos;uniform mat4 decalMatrix;
+#endif
+`;e.IncludesShadersStore[n]||(e.IncludesShadersStore[n]=B);var y={name:n,shader:B};var r="pbrVertexDeclaration",b=`uniform mat4 view;uniform mat4 viewProjection;uniform vec4 vEyePosition;
 #ifdef MULTIVIEW
 mat4 viewProjectionR;
 #endif
@@ -126,7 +129,198 @@ uniform vec4 vDetailInfos;uniform mat4 detailMatrix;
 #endif
 #include<decalVertexDeclaration>
 #define ADDITIONAL_VERTEX_DECLARATION
-`;e.IncludesShadersStore[n]||(e.IncludesShadersStore[n]=y);var b={name:n,shader:y};var r="pbrVertexShader",H=`#define PBR_VERTEX_SHADER
+`;e.IncludesShadersStore[r]||(e.IncludesShadersStore[r]=b);var W={name:r,shader:b};var t="uvAttributeDeclaration",w=`#ifdef UV{X}
+attribute vec2 uv{X};
+#endif
+`;e.IncludesShadersStore[t]||(e.IncludesShadersStore[t]=w);var z={name:t,shader:w};var o="prePassVertexDeclaration",k=`#ifdef PREPASS
+#ifdef PREPASS_LOCAL_POSITION
+varying vec3 vPosition;
+#endif
+#ifdef PREPASS_DEPTH
+varying vec3 vViewPos;
+#endif
+#ifdef PREPASS_NORMALIZED_VIEW_DEPTH
+varying float vNormViewDepth;
+#endif
+#if defined(PREPASS_VELOCITY) || defined(PREPASS_VELOCITY_LINEAR)
+uniform mat4 previousViewProjection;varying vec4 vCurrentPosition;varying vec4 vPreviousPosition;
+#endif
+#endif
+`;e.IncludesShadersStore[o]||(e.IncludesShadersStore[o]=k);var K={name:o,shader:k};var a="samplerVertexDeclaration",Z=`#if defined(_DEFINENAME_) && _DEFINENAME_DIRECTUV==0
+varying vec2 v_VARYINGNAME_UV;
+#endif
+`;e.IncludesShadersStore[a]||(e.IncludesShadersStore[a]=Z);var j={name:a,shader:Z};var E="bumpVertexDeclaration",Q=`#if defined(BUMP) || defined(BENTNORMAL) || defined(PARALLAX) || defined(CLEARCOAT_BUMP) || defined(ANISOTROPIC)
+#if defined(TANGENT) && defined(NORMAL) 
+varying mat3 vTBN;
+#endif
+#endif
+`;e.IncludesShadersStore[E]||(e.IncludesShadersStore[E]=Q);var q={name:E,shader:Q};var f="fogVertexDeclaration",J=`#ifdef FOG
+varying vec3 vFogDistance;
+#endif
+`;e.IncludesShadersStore[f]||(e.IncludesShadersStore[f]=J);var $={name:f,shader:J};var d="lightVxFragmentDeclaration",ee=`#ifdef LIGHT{X}
+uniform vec4 vLightData{X};uniform vec4 vLightDiffuse{X};
+#ifdef SPECULARTERM
+uniform vec4 vLightSpecular{X};
+#else
+vec4 vLightSpecular{X}=vec4(0.);
+#endif
+#ifdef SHADOW{X}
+#ifdef SHADOWCSM{X}
+uniform mat4 lightMatrix{X}[SHADOWCSMNUM_CASCADES{X}];varying vec4 vPositionFromLight{X}[SHADOWCSMNUM_CASCADES{X}];varying float vDepthMetric{X}[SHADOWCSMNUM_CASCADES{X}];varying vec4 vPositionFromCamera{X};
+#elif defined(SHADOWCUBE{X})
+#else
+varying vec4 vPositionFromLight{X};varying float vDepthMetric{X};uniform mat4 lightMatrix{X};
+#endif
+uniform vec4 shadowsInfo{X};uniform vec2 depthValues{X};
+#endif
+#ifdef SPOTLIGHT{X}
+uniform vec4 vLightDirection{X};uniform vec4 vLightFalloff{X};
+#elif defined(POINTLIGHT{X})
+uniform vec4 vLightFalloff{X};
+#elif defined(HEMILIGHT{X})
+uniform vec3 vLightGround{X};
+#endif
+#if defined(AREALIGHT{X}) && defined(AREALIGHTUSED) && defined(AREALIGHTSUPPORTED)
+uniform vec4 vLightWidth{X};uniform vec4 vLightHeight{X};
+#endif
+#endif
+`;e.IncludesShadersStore[d]||(e.IncludesShadersStore[d]=ee);var ie={name:d,shader:ee};var c="lightVxUboDeclaration",ne=`#ifdef LIGHT{X}
+uniform Light{X}
+{vec4 vLightData;vec4 vLightDiffuse;vec4 vLightSpecular;
+#ifdef SPOTLIGHT{X}
+vec4 vLightDirection;vec4 vLightFalloff;
+#elif defined(POINTLIGHT{X})
+vec4 vLightFalloff;
+#elif defined(HEMILIGHT{X})
+vec3 vLightGround;
+#elif defined(CLUSTLIGHT{X})
+vec2 vSliceData;vec2 vSliceRanges[CLUSTLIGHT_SLICES];
+#endif
+#if defined(AREALIGHT{X}) && defined(AREALIGHTUSED) && defined(AREALIGHTSUPPORTED)
+vec4 vLightWidth;vec4 vLightHeight;
+#endif
+vec4 shadowsInfo;vec2 depthValues;} light{X};
+#ifdef SHADOW{X}
+#ifdef SHADOWCSM{X}
+uniform mat4 lightMatrix{X}[SHADOWCSMNUM_CASCADES{X}];varying vec4 vPositionFromLight{X}[SHADOWCSMNUM_CASCADES{X}];varying float vDepthMetric{X}[SHADOWCSMNUM_CASCADES{X}];varying vec4 vPositionFromCamera{X};
+#elif defined(SHADOWCUBE{X})
+#else
+varying vec4 vPositionFromLight{X};varying float vDepthMetric{X};uniform mat4 lightMatrix{X};
+#endif
+#endif
+#endif
+`;e.IncludesShadersStore[c]||(e.IncludesShadersStore[c]=ne);var re={name:c,shader:ne};var l="prePassVertex",te=`#ifdef PREPASS_DEPTH
+vViewPos=(view*worldPos).rgb;
+#endif
+#ifdef PREPASS_NORMALIZED_VIEW_DEPTH
+vNormViewDepth=((view*worldPos).z-cameraInfo.x)/(cameraInfo.y-cameraInfo.x);
+#endif
+#ifdef PREPASS_LOCAL_POSITION
+vPosition=positionUpdated.xyz;
+#endif
+#if (defined(PREPASS_VELOCITY) || defined(PREPASS_VELOCITY_LINEAR)) && defined(BONES_VELOCITY_ENABLED)
+vCurrentPosition=viewProjection*worldPos;
+#if NUM_BONE_INFLUENCERS>0
+mat4 previousInfluence;previousInfluence=mPreviousBones[int(matricesIndices[0])]*matricesWeights[0];
+#if NUM_BONE_INFLUENCERS>1
+previousInfluence+=mPreviousBones[int(matricesIndices[1])]*matricesWeights[1];
+#endif 
+#if NUM_BONE_INFLUENCERS>2
+previousInfluence+=mPreviousBones[int(matricesIndices[2])]*matricesWeights[2];
+#endif 
+#if NUM_BONE_INFLUENCERS>3
+previousInfluence+=mPreviousBones[int(matricesIndices[3])]*matricesWeights[3];
+#endif
+#if NUM_BONE_INFLUENCERS>4
+previousInfluence+=mPreviousBones[int(matricesIndicesExtra[0])]*matricesWeightsExtra[0];
+#endif 
+#if NUM_BONE_INFLUENCERS>5
+previousInfluence+=mPreviousBones[int(matricesIndicesExtra[1])]*matricesWeightsExtra[1];
+#endif 
+#if NUM_BONE_INFLUENCERS>6
+previousInfluence+=mPreviousBones[int(matricesIndicesExtra[2])]*matricesWeightsExtra[2];
+#endif 
+#if NUM_BONE_INFLUENCERS>7
+previousInfluence+=mPreviousBones[int(matricesIndicesExtra[3])]*matricesWeightsExtra[3];
+#endif
+vPreviousPosition=previousViewProjection*finalPreviousWorld*previousInfluence*vec4(positionUpdated,1.0);
+#else
+vPreviousPosition=previousViewProjection*finalPreviousWorld*vec4(positionUpdated,1.0);
+#endif
+#endif
+`;e.IncludesShadersStore[l]||(e.IncludesShadersStore[l]=te);var oe={name:l,shader:te};var s="uvVariableDeclaration",ae=`#if !defined(UV{X}) && defined(MAINUV{X})
+vec2 uv{X}=vec2(0.,0.);
+#endif
+#ifdef MAINUV{X}
+vMainUV{X}=uv{X};
+#endif
+`;e.IncludesShadersStore[s]||(e.IncludesShadersStore[s]=ae);var Ee={name:s,shader:ae};var _="samplerVertexImplementation",fe=`#if defined(_DEFINENAME_) && _DEFINENAME_DIRECTUV==0
+if (v_INFONAME_==0.)
+{v_VARYINGNAME_UV=vec2(_MATRIXNAME_Matrix*vec4(uvUpdated,1.0,0.0));}
+#ifdef UV2
+else if (v_INFONAME_==1.)
+{v_VARYINGNAME_UV=vec2(_MATRIXNAME_Matrix*vec4(uv2Updated,1.0,0.0));}
+#endif
+#ifdef UV3
+else if (v_INFONAME_==2.)
+{v_VARYINGNAME_UV=vec2(_MATRIXNAME_Matrix*vec4(uv3,1.0,0.0));}
+#endif
+#ifdef UV4
+else if (v_INFONAME_==3.)
+{v_VARYINGNAME_UV=vec2(_MATRIXNAME_Matrix*vec4(uv4,1.0,0.0));}
+#endif
+#ifdef UV5
+else if (v_INFONAME_==4.)
+{v_VARYINGNAME_UV=vec2(_MATRIXNAME_Matrix*vec4(uv5,1.0,0.0));}
+#endif
+#ifdef UV6
+else if (v_INFONAME_==5.)
+{v_VARYINGNAME_UV=vec2(_MATRIXNAME_Matrix*vec4(uv6,1.0,0.0));}
+#endif
+#endif
+`;e.IncludesShadersStore[_]||(e.IncludesShadersStore[_]=fe);var de={name:_,shader:fe};var N="bumpVertex",ce=`#if defined(BUMP) || defined(BENTNORMAL) || defined(PARALLAX) || defined(CLEARCOAT_BUMP) || defined(ANISOTROPIC)
+#if defined(TANGENT) && defined(NORMAL)
+vec3 tbnNormal=normalize(normalUpdated);vec3 tbnTangent=normalize(tangentUpdated.xyz);vec3 tbnBitangent=cross(tbnNormal,tbnTangent)*tangentUpdated.w;vTBN=mat3(finalWorld)*mat3(tbnTangent,tbnBitangent,tbnNormal);
+#endif
+#endif
+`;e.IncludesShadersStore[N]||(e.IncludesShadersStore[N]=ce);var le={name:N,shader:ce};var I="fogVertex",se=`#ifdef FOG
+vFogDistance=(view*worldPos).xyz;
+#endif
+`;e.IncludesShadersStore[I]||(e.IncludesShadersStore[I]=se);var _e={name:I,shader:se};var A="shadowsVertex",Ne=`#ifdef SHADOWS
+#if defined(SHADOWCSM{X})
+vPositionFromCamera{X}=view*worldPos;for (int i=0; i<SHADOWCSMNUM_CASCADES{X}; i++) {vPositionFromLight{X}[i]=lightMatrix{X}[i]*worldPos;
+#ifdef USE_REVERSE_DEPTHBUFFER
+vDepthMetric{X}[i]=(-vPositionFromLight{X}[i].z+light{X}.depthValues.x)/light{X}.depthValues.y;
+#else
+vDepthMetric{X}[i]=(vPositionFromLight{X}[i].z+light{X}.depthValues.x)/light{X}.depthValues.y;
+#endif
+}
+#elif defined(SHADOW{X}) && !defined(SHADOWCUBE{X})
+vPositionFromLight{X}=lightMatrix{X}*worldPos;
+#ifdef USE_REVERSE_DEPTHBUFFER
+vDepthMetric{X}=(-vPositionFromLight{X}.z+light{X}.depthValues.x)/light{X}.depthValues.y;
+#else
+vDepthMetric{X}=(vPositionFromLight{X}.z+light{X}.depthValues.x)/light{X}.depthValues.y;
+#endif
+#endif
+#endif
+`;e.IncludesShadersStore[A]||(e.IncludesShadersStore[A]=Ne);var Ie={name:A,shader:Ne};var m="vertexColorMixing",Ae=`#if defined(VERTEXCOLOR) || defined(INSTANCESCOLOR) && defined(INSTANCES)
+vColor=vec4(1.0);
+#ifdef VERTEXCOLOR
+#ifdef VERTEXALPHA
+vColor*=colorUpdated;
+#else
+vColor.rgb*=colorUpdated.rgb;
+#endif
+#endif
+#ifdef INSTANCESCOLOR
+vColor*=instanceColor;
+#endif
+#endif
+`;e.IncludesShadersStore[m]||(e.IncludesShadersStore[m]=Ae);var me={name:m,shader:Ae};var S="logDepthVertex",Se=`#ifdef LOGARITHMICDEPTH
+vFragmentDepth=1.0+gl_Position.w;gl_Position.z=log2(max(0.000001,vFragmentDepth))*logarithmicDepthConstant;
+#endif
+`;e.IncludesShadersStore[S]||(e.IncludesShadersStore[S]=Se);var ve={name:S,shader:Se};var v="pbrVertexShader",Re=`#define PBR_VERTEX_SHADER
 #define CUSTOM_VERTEX_EXTENSION
 precision highp float;
 #include<__decl__pbrVertex>
@@ -365,4 +559,4 @@ gl_PointSize=pointSize;
 #include<logDepthVertex>
 #define CUSTOM_VERTEX_MAIN_END
 }
-`;e.ShadersStore[r]||(e.ShadersStore[r]=H);var W=[R,b,_,l,M,T,u,E,S,t,o,p,C,V,v,D,N,x,O,F,a,f,U,I,c,A,d,m,L,h,P,X,s,G,Y,g,B];for(let i of W)e.IncludesShadersStore[i.name]||(e.IncludesShadersStore[i.name]=i.shader);var Ue={name:r,shader:H};export{Ue as pbrVertexShader};
+`;e.ShadersStore[v]||(e.ShadersStore[v]=Re);var Me=[y,W,C,V,F,z,X,R,g,M,u,G,K,j,Y,q,D,$,ie,re,T,p,H,h,x,O,U,L,oe,Ee,de,le,P,_e,Ie,me,ve];for(let i of Me)e.IncludesShadersStore[i.name]||(e.IncludesShadersStore[i.name]=i.shader);var yi={name:v,shader:Re};export{yi as pbrVertexShader};

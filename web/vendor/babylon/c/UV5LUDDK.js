@@ -1,7 +1,10 @@
-import{a as v}from"./GUYPNA6D.js";import{a as V}from"./BEHS6TAP.js";import{a as o,b as n,c as a,d,e as l,f,g as c,h as s,i as m,j as p,k as u}from"./Z6ZQJ7XI.js";import{a as e}from"./XRNNLIHG.js";var t="pointCloudVertexDeclaration",x=`#ifdef POINTSIZE
+import{a as S}from"./BEHS6TAP.js";import{a as n,b as a,c as d,d as l,e as f,f as c,g as s,h as m,i as p,j as u,k as V}from"./Z6ZQJ7XI.js";import{a as e}from"./XRNNLIHG.js";var t="pointCloudVertexDeclaration",v=`#ifdef POINTSIZE
 uniform float pointSize;
 #endif
-`;e.IncludesShadersStore[t]||(e.IncludesShadersStore[t]=x);var h={name:t,shader:x};var r="depthVertexShader",S=`attribute vec3 position;
+`;e.IncludesShadersStore[t]||(e.IncludesShadersStore[t]=v);var x={name:t,shader:v};var o="pointCloudVertex",h=`#if defined(POINTSIZE) && !defined(WEBGPU)
+gl_PointSize=pointSize;
+#endif
+`;e.IncludesShadersStore[o]||(e.IncludesShadersStore[o]=h);var E={name:o,shader:h};var r="depthVertexShader",D=`attribute vec3 position;
 #include<bonesDeclaration>
 #include<bakedVertexAnimationDeclaration>
 #include<morphTargetsVertexGlobalDeclaration>
@@ -59,4 +62,4 @@ vUV=vec2(diffuseMatrix*vec4(uv2Updated,1.0,0.0));
 #endif
 #include<pointCloudVertex>
 }
-`;e.ShadersStore[r]||(e.ShadersStore[r]=S);var D=[o,n,a,d,l,V,h,f,c,s,m,p,u,v];for(let i of D)e.IncludesShadersStore[i.name]||(e.IncludesShadersStore[i.name]=i.shader);var G={name:r,shader:S};export{G as depthVertexShader};
+`;e.ShadersStore[r]||(e.ShadersStore[r]=D);var P=[n,a,d,l,f,S,x,c,s,m,p,u,V,E];for(let i of P)e.IncludesShadersStore[i.name]||(e.IncludesShadersStore[i.name]=i.shader);var F={name:r,shader:D};export{F as depthVertexShader};
