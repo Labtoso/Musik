@@ -8,6 +8,9 @@ The full guide (install, apps, on the go, sharing, offline, themes, help) lives 
 
 ## Install the server
 
+**No home server?** Pick **Run on this device** on the connect page of the Android, Windows, Linux or macOS app. The app then starts its own Streyn server in the background (only reachable from that device), shows "Starting local server" while it comes up, stops it when you close the app completely and updates it together with the app. Its data stays on the device (Android: app storage, Windows: `%LOCALAPPDATA%\Streyn\Server`). Other devices can't connect to it; for several devices use a server below.
+
+
 **Proxmox** (node shell): creates a Debian container, installs everything and prints the address.
 
 ```bash
@@ -45,7 +48,7 @@ Open `http://<server>:8484` and create the first account. It is the admin and ca
 | macOS (Apple silicon) | `Streyn-macOS.dmg` | Drag into Applications, first start via System Settings → Privacy & Security → Open Anyway |
 | iPhone / iPad | `Streyn.ipa` | Sideload with AltStore, SideStore or Sideloadly; AltStore source: `https://musik.labtoso.de/altstore.json` |
 
-Each app asks for the server address once (for example `http://192.168.1.50:8484`).
+Each app asks for the server address once (for example `http://192.168.1.50:8484`), or runs the server itself with **Run on this device** (not on iPhone).
 
 ## Recommendations
 

@@ -54,13 +54,20 @@
   .upd.fail .acts { display: flex; }
   .upd.fail .st { display: none; }
   .upd .acts button { margin: 0; width: auto; min-width: 112px; height: 36px; padding: 0 16px; }
+  /* "Starting local server": the same logo with the turning circle, shown only when the start takes a moment */
+  body.starting { padding: 0; overflow: hidden; }
+  body.starting form, body.starting .lang { display: none; }
+  body.starting .upd { display: grid; justify-items: center; text-align: center; width: min(360px, 100% - 48px); margin-top: 24px; animation: uin .2s ease both; }
+  body.pending form, body.pending .lang { visibility: hidden; }
+  .or { display: flex; align-items: center; gap: 10px; color: #6b6e76; font-size: 12px; margin: 18px 0 2px; }
+  .or::before, .or::after { content: ''; flex: 1; height: 1px; background: #2c2f35; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @keyframes uin { from { opacity: 0; } }
   @keyframes uspin { to { transform: rotate(270deg); } }
   @media (prefers-reduced-motion: reduce) { .upd { animation: none !important; } .upd.wait .upd-mark .r { animation: none; } .upd.wait .pr { opacity: 0; } .upd-mark .pr { transition: none; } }
 </style>
 </head>
-<body>
+<body class="pending">
 <div class="tb" id="tb"><button type="button" data-w="min"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button><button type="button" data-w="max"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button><button type="button" class="x" data-w="close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></div>
 <button type="button" class="lang" id="lang"></button>
 <div class="upd" id="upd">
@@ -83,6 +90,9 @@
   <button id="b"></button>
   <button type="button" class="ghost" id="off" hidden></button>
   <p id="offhelp" hidden></p>
+  <div class="or" id="or"></div>
+  <button type="button" class="ghost" id="loc"></button>
+  <p id="lochelp"></p>
 </form>
 <script>
   // own title bar: the window has no system frame
@@ -104,10 +114,10 @@
     location.reload();
   };
   const T = de
-    ? { h: 'Mit Server verbinden', l: 'Server-Adresse', help: 'Die Adresse zeigt der Server beim Start an, z. B. http://192.168.1.50:8484', b: 'Verbinden', off: 'Offline verwenden', offhelp: 'Spielt die Playlists, die du auf diesen Computer heruntergeladen hast.', connecting: 'Verbinde …', offline: 'Server nicht erreichbar. Adresse prüfen.', notmusik: 'Unter dieser Adresse läuft kein Streyn-Server.', upd: 'Streyn wird aktualisiert', updP: 'Lade … {p} %', updFail: 'Update fehlgeschlagen. Prüfe die Internetverbindung.', updUnsupported: 'Diese Version kann sich nicht selbst aktualisieren. Lade die neue Version von der Download-Seite.', back: 'Zurück', retry: 'Nochmal', s1: 'Laden', s2: 'Installieren', s3: 'Neustart', updWait: 'Verbinde mit dem Download …', updInst: 'Wird installiert …', updRestart: 'Streyn startet neu …', updFailH: 'Update hat nicht geklappt' }
-    : { h: 'Connect to server', l: 'Server address', help: 'The server prints its address on start, e.g. http://192.168.1.50:8484', b: 'Connect', off: 'Use offline', offhelp: 'Plays the playlists you downloaded to this computer.', connecting: 'Connecting …', offline: 'Server not reachable. Check the address.', notmusik: 'No Streyn server at this address.', upd: 'Updating Streyn', updP: 'Downloading … {p} %', updFail: 'Update failed. Check the internet connection.', updUnsupported: 'This version cannot update itself. Get the new version from the download page.', back: 'Back', retry: 'Try again', s1: 'Download', s2: 'Install', s3: 'Restart', updWait: 'Connecting to the download …', updInst: 'Installing …', updRestart: 'Streyn is restarting …', updFailH: 'The update did not work' };
+    ? { h: 'Mit Server verbinden', l: 'Server-Adresse', help: 'Die Adresse zeigt der Server beim Start an, z. B. http://192.168.1.50:8484', b: 'Verbinden', off: 'Offline verwenden', offhelp: 'Spielt die Playlists, die du auf diesen Computer heruntergeladen hast.', connecting: 'Verbinde …', offline: 'Server nicht erreichbar. Adresse prüfen.', notmusik: 'Unter dieser Adresse läuft kein Streyn-Server.', upd: 'Streyn wird aktualisiert', updP: 'Lade … {p} %', updFail: 'Update fehlgeschlagen. Prüfe die Internetverbindung.', updUnsupported: 'Diese Version kann sich nicht selbst aktualisieren. Lade die neue Version von der Download-Seite.', back: 'Zurück', retry: 'Nochmal', s1: 'Laden', s2: 'Installieren', s3: 'Neustart', updWait: 'Verbinde mit dem Download …', updInst: 'Wird installiert …', updRestart: 'Streyn startet neu …', updFailH: 'Update hat nicht geklappt', or: 'oder', loc: 'Auf diesem Gerät starten', lochelp: 'Ohne Heimserver: Streyn startet seinen eigenen Server im Hintergrund, solange die App offen ist.', start: 'Lokaler Server startet', startSub: 'Beim ersten Mal dauert es einen Moment.', local: 'Der lokale Server ließ sich nicht starten.', write: 'Die Einstellung ließ sich nicht speichern.' }
+    : { h: 'Connect to server', l: 'Server address', help: 'The server prints its address on start, e.g. http://192.168.1.50:8484', b: 'Connect', off: 'Use offline', offhelp: 'Plays the playlists you downloaded to this computer.', connecting: 'Connecting …', offline: 'Server not reachable. Check the address.', notmusik: 'No Streyn server at this address.', upd: 'Updating Streyn', updP: 'Downloading … {p} %', updFail: 'Update failed. Check the internet connection.', updUnsupported: 'This version cannot update itself. Get the new version from the download page.', back: 'Back', retry: 'Try again', s1: 'Download', s2: 'Install', s3: 'Restart', updWait: 'Connecting to the download …', updInst: 'Installing …', updRestart: 'Streyn is restarting …', updFailH: 'The update did not work', or: 'or', loc: 'Run on this device', lochelp: 'No home server needed: Streyn runs its own server in the background while the app is open.', start: 'Starting local server', startSub: 'The first start takes a moment.', local: 'The local server could not start.', write: 'The setting could not be saved.' };
   document.documentElement.lang = de ? 'de' : 'en';
-  for (const k of ['h', 'l', 'help', 'b']) document.getElementById(k).textContent = T[k];
+  for (const k of ['h', 'l', 'help', 'b', 'or', 'loc', 'lochelp']) document.getElementById(k).textContent = T[k];
   const q = new URLSearchParams(location.search);
   const s = document.getElementById('s');
   const e = document.getElementById('e');
@@ -124,12 +134,39 @@
     offBtn = off;
     off.onclick = () => { off.disabled = true; invoke('use_offline'); };
   }).catch(() => {});
+  const locBtn = document.getElementById('loc');
+  let startTimer = 0;
+  // the server on this computer: the loading screen only when it does not answer at once
+  const starting = (on) => {
+    clearTimeout(startTimer);
+    if (!on) { document.body.classList.remove('starting'); return; }
+    startTimer = setTimeout(() => {
+      document.body.classList.add('starting');
+      const U = document.getElementById('upd');
+      U.className = 'upd wait';
+      document.title = T.start;
+      document.getElementById('uh').textContent = T.start;
+      document.getElementById('ust').textContent = T.startSub;
+      document.getElementById('usr').textContent = T.start;
+    }, 250);
+  };
   window.showError = (code) => {
+    starting(false);
+    document.body.classList.remove('pending');
+    document.title = 'Streyn';
     e.textContent = T[code] || T.offline;
     b.disabled = false;
+    locBtn.disabled = false;
     if (offBtn) offBtn.disabled = false;
   };
+  locBtn.onclick = () => {
+    locBtn.disabled = true;
+    e.textContent = '';
+    starting(true);
+    invoke('use_local').catch((err) => window.showError(err === 'write' ? 'write' : 'local'));
+  };
   if (q.has('update')) {
+    document.body.classList.remove('pending');
     // update screen: the logo's circle fills with the download
     document.body.classList.add('updating');
     document.querySelector('label').style.display = 'none';
@@ -186,7 +223,10 @@
     document.getElementById('uback').onclick = () => invoke('open_saved');
     document.getElementById('uretry').onclick = run;
     run();
-  } else invoke('saved_server').then((saved) => {
+  } else Promise.all([invoke('saved_server'), invoke('saved_mode').catch(() => 'server')]).then(([saved, mode]) => {
+    document.body.classList.remove('pending');
+    // the app starts the server on this computer by itself
+    if (mode === 'local' && !q.has('change')) { locBtn.disabled = true; starting(true); return; }
     s.value = saved || '';
     if (saved && !q.has('change')) {
       // The app opens the saved server by itself; show progress meanwhile.

@@ -264,7 +264,9 @@ class MainActivity : ComponentActivity() {
         if (!restored) {
             when {
                 before == LOCAL -> openLocal()
+                before == DeviceServer.ORIGIN -> openDevice()
                 before != null -> web.loadUrl("$before/")
+                DeviceServer.isOn(this) -> openDevice()
                 server == null -> showConnect("")
                 else -> openBest()
             }
@@ -316,7 +318,7 @@ class MainActivity : ComponentActivity() {
             val b = Uri.parse(base)
             return b.scheme.equals(u.scheme, true) && b.host.equals(u.host, true) && portOf(b) == portOf(u)
         }
-        return same(LOCAL) || same(prefs.getString("server", null)) || same(prefs.getString("remote", null))
+        return same(LOCAL) || (DeviceServer.isOn(this) && same(DeviceServer.ORIGIN)) || same(prefs.getString("server", null)) || same(prefs.getString("remote", null))
     }
     private fun portOf(u: Uri): Int = if (u.port != -1) u.port else if (u.scheme.equals("https", true)) 443 else 80
 
@@ -325,6 +327,7 @@ class MainActivity : ComponentActivity() {
     /** Raised by every choice of a page (offline, connect page): a probe started before it does not navigate any more. */
     private val selection = java.util.concurrent.atomic.AtomicInteger()
     private fun openBest() {
+        if (DeviceServer.isOn(this)) return openDevice()
         val now = System.currentTimeMillis()
         if (now - lastOpen < 8000) return showConnect("offline")
         val first = lastOpen == 0L
@@ -418,6 +421,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** "On this device": starts the server on the phone (see DeviceServer) and opens it. If that takes a moment,
+     *  the loading screen says "Starting local server". */
+    private fun openDevice() {
+        val gen = selection.incrementAndGet()
+        var opened = false
+        // the loading screen only when the start takes a moment
+        main.postDelayed({ if (!opened && gen == selection.get() && !pageGone) web.loadUrl("file:///android_asset/loading.html?local=1") }, 250)
+        thread {
+            val ok = DeviceServer.ensure(applicationContext)
+            main.post {
+                opened = true
+                if (gen != selection.get() || pageGone) return@post
+                if (ok) web.loadUrl("${DeviceServer.ORIGIN}/") else showConnect("local")
+            }
+        }
+    }
+
     /** A call to the server on the phone; the app adds the key and looks up the server's address (the server has no DNS on Android). */
     private fun localCall(method: String, path: String, body: String): String {
         // only the offline API: no "." or ".." segments or backslashes that could lead to another endpoint
@@ -448,7 +468,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showConnect(error: String) {
         if (pageGone) return
-        val server = Uri.encode(prefs.getString("server", "") ?: "")
+        val server = Uri.encode(if (DeviceServer.isOn(this)) "" else prefs.getString("server", "") ?: "")
         web.loadUrl("file:///android_asset/connect.html?server=$server&error=$error")
     }
 
@@ -1051,6 +1071,16 @@ class MainActivity : ComponentActivity() {
         }
         @JavascriptInterface fun offlineCall(method: String, path: String, body: String): String = if (trustedPage) localCall(method, path, body) else ""
         @JavascriptInterface fun useOffline() { if (trustedPage) main.post { openLocal() } }
+        /** Connect page → "Run on this device": from now on the app starts its own server. */
+        @JavascriptInterface fun useLocal() {
+            if (!trustedPage) return
+            main.post {
+                if (pageGone) return@post
+                prefs.edit().putBoolean("local", true).putString("server", DeviceServer.ORIGIN).remove("remote").remove("lastTarget").apply()
+                openDevice()
+            }
+        }
+        @JavascriptInterface fun canLocal(): Boolean = DeviceServer.available(this@MainActivity)
         @JavascriptInterface fun goOnline() = main.post { lastOpen = 0; openBest() }
         /** The address for on the go was changed in the settings: use it from now on (not only after the next full check). */
         @JavascriptInterface fun setRemote(url: String) {
@@ -1070,7 +1100,7 @@ class MainActivity : ComponentActivity() {
         }
         // like the desktop app: only when something was downloaded, otherwise "offline" opens an empty app
         @JavascriptInterface fun canOffline(): Boolean = hasOffline()
-        @JavascriptInterface fun getServer(): String = prefs.getString("server", "") ?: ""
+        @JavascriptInterface fun getServer(): String = if (DeviceServer.isOn(this@MainActivity)) "" else prefs.getString("server", "") ?: ""
         @JavascriptInterface fun changeServer() = main.post { selection.incrementAndGet(); showConnect("") }
         @JavascriptInterface fun connect(input: String) {
             if (!trustedPage) return
@@ -1081,11 +1111,13 @@ class MainActivity : ComponentActivity() {
                     if (pageGone) return@post
                     if (state == "ok" && origin != null) {
                         // server and address for on the go change together, and only after a working connection
-                        val e = prefs.edit().putString("server", origin)
+                        val e = prefs.edit().putString("server", origin).putBoolean("local", false)
                         if (rem != null && rem != origin) e.putString("remote", rem)
                         else if (origin != prefs.getString("server", null) || rem == origin) e.remove("remote")
                         e.apply()
                         selection.incrementAndGet()
+                        // a server elsewhere was picked: the one on the phone is not needed any more
+                        if (origin != DeviceServer.ORIGIN) thread { DeviceServer.stop() }
                         web.loadUrl("$origin/")
                     } else {
                         web.evaluateJavascript("window.onConnectResult && window.onConnectResult(${JSONObject.quote(state)})", null)

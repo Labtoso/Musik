@@ -769,7 +769,11 @@ class PlaybackService : MediaLibraryService() {
         saveSpot()
         val p = session?.player
         // paused for an assistant or a call and about to carry on by itself: the service must stay
-        if (p == null || p.mediaItemCount == 0 || (!p.playWhenReady && focus?.waiting != true)) stopSelf()
+        if (p == null || p.mediaItemCount == 0 || (!p.playWhenReady && focus?.waiting != true)) {
+            stopSelf()
+            // the app was closed for good and nothing plays: the server on the phone ("On this device") ends too
+            Thread { DeviceServer.stop() }.start()
+        }
     }
 
     companion object {

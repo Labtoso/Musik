@@ -23,6 +23,15 @@ static TMP: OnceLock<PathBuf> = OnceLock::new();
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
 /// How much the song cache may use on disk; the oldest songs go first.
 const CACHE_MAX: u64 = 3 * 1024 * 1024 * 1024;
+/// On a phone or laptop (server on the device) the cache stays smaller.
+const CACHE_MAX_LOCAL: u64 = 1024 * 1024 * 1024;
+fn cache_max() -> u64 {
+    if crate::local::enabled() {
+        CACHE_MAX_LOCAL
+    } else {
+        CACHE_MAX
+    }
+}
 
 #[derive(Clone)]
 pub struct Stream {
@@ -243,15 +252,21 @@ pub fn init(data_dir: &Path) {
         #[cfg(not(windows))]
         let local = bin.join("yt-dlp");
         let user_set = std::env::var_os("YTDLP_PATH").map(PathBuf::from).filter(|p| p.is_file());
+        // the server on the device (inside the apps) never downloads or runs programs of its own:
+        // only a yt-dlp the user installed himself, else the light way alone
+        let fetch = !crate::local::enabled();
         #[cfg(windows)]
         let ytdlp = user_set
-            .or_else(|| (local.is_file() || on_path("yt-dlp").is_none()).then(|| win_ytdlp::ensure(&bin)).flatten())
+            .or_else(|| (fetch && (local.is_file() || on_path("yt-dlp").is_none())).then(|| win_ytdlp::ensure(&bin)).flatten())
             .or_else(|| on_path("yt-dlp"));
         #[cfg(not(windows))]
         let ytdlp = user_set
-            .or_else(|| local.is_file().then(|| local.clone()))
+            .or_else(|| (fetch && local.is_file()).then(|| local.clone()))
             .or_else(|| on_path("yt-dlp"))
             .or_else(|| {
+                if !fetch {
+                    return None;
+                }
                 println!("Downloading yt-dlp ...");
                 let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{}", ytdlp_asset());
                 match download(&url, &local) {
@@ -269,7 +284,7 @@ pub fn init(data_dir: &Path) {
             }
         }
         let deno_local = bin.join(if cfg!(windows) { "deno.exe" } else { "deno" });
-        let js = if deno_local.is_file() {
+        let js = if fetch && deno_local.is_file() {
             Some(format!("deno:{}", deno_local.display()))
         } else if let Some(p) = on_path("deno") {
             Some(format!("deno:{}", p.display()))
@@ -277,7 +292,7 @@ pub fn init(data_dir: &Path) {
             Some(format!("node:{}", p.display()))
         } else if let Some(p) = on_path("bun") {
             Some(format!("bun:{}", p.display()))
-        } else if let Some(asset) = deno_asset() {
+        } else if let Some(asset) = deno_asset().filter(|_| fetch) {
             println!("Downloading deno for yt-dlp ...");
             let zip = bin.join("deno.zip");
             let ok = download(&format!("https://github.com/denoland/deno/releases/latest/download/{asset}"), &zip)
@@ -970,7 +985,7 @@ fn trim_cache(dir: &Path) {
     let mut sum: u64 = files.iter().map(|f| f.1).sum();
     files.sort_by_key(|f| f.0);
     for (_, len, p) in files {
-        if sum <= CACHE_MAX {
+        if sum <= cache_max() {
             break;
         }
         // only what was really deleted counts; the type file goes after its audio file

@@ -22,6 +22,9 @@ struct Config {
     /// key for the server this app starts for offline mode
     #[serde(default)]
     off_key: Option<String>,
+    /// the whole server runs on this computer while the app is open (no home server), see `ensure_device`
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    local: bool,
     /// Linux: draw with the graphics card (Settings > Hardware acceleration); None = decided by the app
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gpu: Option<bool>,
@@ -203,7 +206,12 @@ async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> Strin
             let _ = update_config(&app, |c| {
                 c.server = Some(o.clone());
                 c.remote = remote;
+                c.local = false;
             });
+            // a server elsewhere was picked: the one on this computer is not needed any more
+            if o != DEVICE {
+                stop_device();
+            }
         }
         state
     })
@@ -217,7 +225,42 @@ async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> Strin
 
 #[tauri::command]
 fn saved_server(app: AppHandle) -> String {
-    load_config(&app).server.unwrap_or_default()
+    let cfg = load_config(&app);
+    // the server on this computer has no address to show or type
+    if cfg.local {
+        return String::new();
+    }
+    cfg.server.unwrap_or_default()
+}
+
+/// "local" when the server runs on this computer: the start page then shows "Starting local server".
+#[tauri::command]
+fn saved_mode(app: AppHandle) -> &'static str {
+    if load_config(&app).local {
+        "local"
+    } else {
+        "server"
+    }
+}
+
+/// Connect page → "Run on this device": from now on the app starts its own server and opens it.
+#[tauri::command]
+async fn use_local(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let a = app.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        update_config(&a, |c| {
+            c.local = true;
+            c.server = Some(DEVICE.to_string());
+            c.remote = None;
+        })
+    })
+    .await
+    .map_err(|_| "write".to_string())?;
+    if saved.is_err() {
+        return Err("write".into());
+    }
+    open_device(window);
+    Ok(())
 }
 
 // ---- self-update: download the latest build from the release page and swap it in
@@ -268,6 +311,12 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
         std::fs::create_dir_all(&dir).map_err(|_| "write".to_string())?;
         let installer = dir.join("Streyn-setup.exe");
         download("https://github.com/Labtoso/Musik/releases/latest/download/Streyn.exe", &installer, win)?;
+        // the setup replaces streyn-server.exe too: the servers of this app let go of it first
+        stop_device();
+        if let Some(mut c) = LOCAL_PROC.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         // /S works without questions, /R opens Streyn again when it is done. The setup does not
         // touch this running app: it renames the in-use file and this app closes itself below.
         std::process::Command::new(&installer).args(["/S", "/R"]).spawn().map_err(|_| "write".to_string())?;
@@ -540,6 +589,9 @@ fn open_local(app: AppHandle, win: WebviewWindow) {
 /// Home address, then the address for on the go, then the playlists kept on this computer.
 fn open_best(app: AppHandle, win: WebviewWindow) {
     let cfg = load_config(&app);
+    if cfg.local {
+        return open_device(win);
+    }
     let Some(server) = cfg.server.clone() else {
         if has_offline(&app) {
             return open_local(app, win);
@@ -568,6 +620,105 @@ fn open_best(app: AppHandle, win: WebviewWindow) {
             open_local(app, win);
         } else {
             let _ = win.eval("window.showError && window.showError('offline')");
+        }
+    });
+}
+
+// ---- on this device: the whole Streyn server runs on this computer while the app is open (no home server).
+// Same file as the offline server (streyn-server next to the app), started in its own mode: only on
+// 127.0.0.1, no downloads of other programs, updated with the app, ends with the app.
+const DEVICE: &str = "http://127.0.0.1:8486";
+static DEVICE_PROC: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+/// Database, covers and song cache of the server on this computer (next to the offline storage).
+fn device_dir() -> PathBuf {
+    let s = &dirs::get().storage;
+    s.parent().map(|p| p.join("Server")).unwrap_or_else(|| s.join("Server"))
+}
+fn device_up() -> bool {
+    ureq::get(&format!("{DEVICE}/api/info"))
+        .timeout(Duration::from_millis(800))
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<serde_json::Value>().ok())
+        .map(|v| v.get("local").and_then(|o| o.as_bool()) == Some(true))
+        .unwrap_or(false)
+}
+/// Starts the server on this computer unless it already answers. It reads its standard input: when this
+/// app ends in any way (closed, crashed, killed), the pipe closes and the server stops by itself.
+fn ensure_device() -> bool {
+    let mut guard = DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner());
+    if device_up() {
+        return true;
+    }
+    let bin = server_bin();
+    if !bin.is_file() {
+        return false;
+    }
+    let dir = device_dir();
+    if std::fs::create_dir_all(dir.join("data")).is_err() {
+        return false;
+    }
+    if let Some(mut c) = guard.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    let log = std::fs::File::create(dir.join("server.log")).ok();
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.current_dir(&dir)
+        .env("STREYN_LOCAL", "1")
+        .env("HOST", "127.0.0.1")
+        .env("PORT", "8486")
+        .env("PUBLIC_PORT", "0")
+        .env("DATA_DIR", dir.join("data"))
+        .env_remove("STREYN_OFFLINE")
+        .stdin(std::process::Stdio::piped());
+    match log.as_ref().and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?))) {
+        Some((o, e)) => {
+            cmd.stdout(o).stderr(e);
+        }
+        None => {
+            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let Ok(mut child) = cmd.spawn() else { return false };
+    #[cfg(windows)]
+    if !win::tie_to_app(&child) {
+        eprintln!("local server could not be tied to the app; it ends when the app closes its input");
+    }
+    // the first start creates the database: up to half a minute
+    for _ in 0..200 {
+        if device_up() {
+            *guard = Some(child);
+            return true;
+        }
+        // ended right away (port taken by another program, damaged file): no point in waiting
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+fn stop_device() {
+    if let Some(mut c) = DEVICE_PROC.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+fn open_device(win: WebviewWindow) {
+    std::thread::spawn(move || {
+        if ensure_device() {
+            open_server(&win, DEVICE);
+        } else {
+            let _ = win.eval("window.showError && window.showError('local')");
         }
     });
 }
@@ -610,7 +761,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     mac::clean_leftovers();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![connect, saved_server, self_update, open_saved, use_offline, can_offline])
+        .invoke_handler(tauri::generate_handler![connect, saved_server, saved_mode, use_local, self_update, open_saved, use_offline, can_offline])
         .setup(|app| {
             // folders like Spotify's, files of earlier versions moved over before anything reads them
             dirs::init(app.handle());
@@ -788,7 +939,7 @@ fn main() {
                 })
                 .initialization_script(&init)
                 .build()?;
-            if load_config(&handle).server.is_some() || has_offline(&handle) {
+            if load_config(&handle).server.is_some() || load_config(&handle).local || has_offline(&handle) {
                 open_best(handle, win);
             }
             Ok(())
@@ -796,8 +947,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while running Streyn")
         .run(|_, ev| {
-            // the offline server ends with the app
+            // the offline server and the server on this computer end with the app
             if let tauri::RunEvent::Exit = ev {
+                stop_device();
                 if let Some(mut c) = LOCAL_PROC.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = c.kill();
                     let _ = c.wait();
