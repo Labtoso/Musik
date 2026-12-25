@@ -1465,13 +1465,20 @@ async function setTasteExcluded(tr, on) {
   try {
     await saveSettings({ tasteExclude: list });
     toast(on ? t('tasteExcluded') : t('tasteIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
   document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+/** Left-out songs are gone from the start page, the library lists and the search tiles: their kept copies go, and a library or search page on screen is drawn again. */
+function tasteChanged() {
+  dropHome();
+  delete state.cache.albums;
+  delete state.cache.artists;
+  if (state.route === 'library' || (state.route === 'search' && !$('#q')?.value.trim())) render();
 }
 // whole playlists (own, shared, imported, liked songs): every song in them stops counting (settings: tastePlaylists)
 const tastePls = () => (Array.isArray(settings.tastePlaylists) ? settings.tastePlaylists.filter((x) => x && typeof x.ref === 'string') : []);
@@ -1485,7 +1492,7 @@ async function setTastePlExcluded(ref, name, on) {
   try {
     await saveSettings({ tastePlaylists: list });
     toast(on ? t('tastePlExcluded') : t('tastePlIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }

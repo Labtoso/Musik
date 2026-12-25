@@ -139,15 +139,28 @@ fn party_playlist(title: &str) -> bool {
 /// The first named artist: "A, B & C feat. D" → "a".
 /// Catalog songs (artist|title keys) the user left out of the taste profile.
 pub fn excluded_keys(db: &Connection, user_id: i64) -> HashSet<String> {
-    db.query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
+    excluded_all(db, user_id).1
+}
+
+/// Everything the user left out of the taste profile, read once: (local track ids, artist|title keys),
+/// from single songs (settings: tasteExclude) and from whole playlists (settings: tastePlaylists).
+pub fn excluded_all(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
+    let songs = db
+        .query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.get("tasteExclude").and_then(|a| a.as_array()).cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|x| Some(song_key(x.get("artist")?.as_str()?, x.get("title")?.as_str()?)))
-        .chain(excluded_playlist_songs(db, user_id).1)
-        .collect()
+        .unwrap_or_default();
+    let (mut ids, mut keys) = excluded_playlist_songs(db, user_id);
+    for x in &songs {
+        if let Some(id) = x.get("id").and_then(|i| i.as_i64()) {
+            ids.insert(id);
+        }
+        if let (Some(a), Some(t)) = (x.get("artist").and_then(|a| a.as_str()), x.get("title").and_then(|t| t.as_str())) {
+            keys.insert(song_key(a, t));
+        }
+    }
+    (ids, keys)
 }
 
 /// The songs of the playlists the user left out of the taste profile (settings: tastePlaylists,

@@ -700,6 +700,16 @@ async fn tracks(
         }
     }
     let db = st.db.lock().unwrap();
+    // the library lists leave out the songs taken out of the taste profile; a typed search still finds them
+    if search.is_empty() {
+        let mut out: Vec<i64> = crate::recommend::excluded(&db, u.id).into_iter().collect();
+        if !out.is_empty() {
+            out.sort_unstable();
+            let cond = "id NOT IN (SELECT value FROM json_each(?))";
+            wh = if wh.is_empty() { format!("WHERE {cond}") } else { format!("{wh} AND {cond}") };
+            args.push(id_list(&out).into());
+        }
+    }
     let total: i64 = db
         .query_row(
             &format!("SELECT COUNT(*) FROM tracks {wh}"),
@@ -820,24 +830,132 @@ async fn lib_json(st: &St, headers: &HeaderMap, key: &'static str, build: impl F
     Ok(respond(plain, packed))
 }
 
-async fn albums(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
-    lib_json(&st, &headers, "albums", |db| {
-        let mut s = db.prepare(
-            "SELECT album, COALESCE(NULLIF(album_artist,''), artist) AS artist, COUNT(*), MIN(year),
-                    COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id)), MAX(added)
-             FROM tracks WHERE album <> '' GROUP BY album COLLATE NOCASE, COALESCE(NULLIF(album_artist,''), artist) COLLATE NOCASE
-             ORDER BY artist COLLATE NOCASE, MIN(year), album COLLATE NOCASE",
-        )?;
-        let rows: Vec<Value> = s
-            .query_map([], |r| {
-                Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?,
-                    "year": r.get::<_, Option<i64>>(3)?, "cover_id": r.get::<_, i64>(4)?, "added": r.get::<_, i64>(5)? }))
-            })?
-            .filter_map(Result::ok)
+fn albums_rows(db: &Connection) -> rusqlite::Result<Value> {
+    let mut s = db.prepare(
+        "SELECT album, COALESCE(NULLIF(album_artist,''), artist) AS artist, COUNT(*), MIN(year),
+                COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id)), MAX(added)
+         FROM tracks WHERE album <> '' GROUP BY album COLLATE NOCASE, COALESCE(NULLIF(album_artist,''), artist) COLLATE NOCASE
+         ORDER BY artist COLLATE NOCASE, MIN(year), album COLLATE NOCASE",
+    )?;
+    let rows: Vec<Value> = s
+        .query_map([], |r| {
+            Ok(json!({ "album": r.get::<_, String>(0)?, "artist": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?,
+                "year": r.get::<_, Option<i64>>(3)?, "cover_id": r.get::<_, i64>(4)?, "added": r.get::<_, i64>(5)? }))
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!(rows))
+}
+
+fn artists_rows(db: &Connection) -> rusqlite::Result<Value> {
+    let mut s = db.prepare(
+        "SELECT artist, COUNT(*), COUNT(DISTINCT NULLIF(album,'')), COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id))
+         FROM tracks WHERE artist <> '' GROUP BY artist COLLATE NOCASE ORDER BY artist COLLATE NOCASE",
+    )?;
+    let rows: Vec<Value> = s
+        .query_map([], |r| {
+            Ok(json!({ "name": r.get::<_, String>(0)?, "tracks": r.get::<_, i64>(1)?, "albums": r.get::<_, i64>(2)?, "cover_id": r.get::<_, i64>(3)? }))
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!(rows))
+}
+
+/// Own songs this user left out of the taste profile, counted per album and per artist the way the
+/// library lists group them (SQLite's NOCASE folds only ASCII letters, so the keys do the same).
+pub struct LibHidden {
+    albums: HashMap<(String, String), i64>,
+    artists: HashMap<String, i64>,
+}
+
+impl LibHidden {
+    pub fn of(db: &Connection, user_id: i64) -> Option<LibHidden> {
+        let ids = crate::recommend::excluded(db, user_id);
+        if ids.is_empty() {
+            return None;
+        }
+        let mut list: Vec<i64> = ids.iter().copied().collect();
+        list.sort_unstable();
+        let (mut albums, mut artists) = (HashMap::new(), HashMap::new());
+        let rows: Vec<(String, String, String)> = db
+            .prepare("SELECT album, COALESCE(NULLIF(album_artist,''), artist), artist FROM tracks WHERE id IN (SELECT value FROM json_each(?))")
+            .and_then(|mut s| Ok(s.query_map([id_list(&list)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(Result::ok).collect()))
+            .unwrap_or_else(|e| {
+                eprintln!("library: left-out songs: {e}");
+                Vec::new()
+            });
+        for (album, album_artist, artist) in rows {
+            if !album.is_empty() {
+                *albums.entry((album.to_ascii_lowercase(), album_artist.to_ascii_lowercase())).or_insert(0) += 1;
+            }
+            if !artist.is_empty() {
+                *artists.entry(artist.to_ascii_lowercase()).or_insert(0) += 1;
+            }
+        }
+        Some(LibHidden { albums, artists })
+    }
+    /// The albums made only of left-out songs, as (album, artist) in lower case.
+    pub fn gone_albums(&self, db: &Connection) -> HashSet<(String, String)> {
+        self.albums
+            .iter()
+            .filter(|((album, artist), n)| {
+                db.prepare_cached(
+                    "SELECT COUNT(*) FROM tracks WHERE album = ?1 COLLATE NOCASE AND COALESCE(NULLIF(album_artist,''), artist) = ?2 COLLATE NOCASE",
+                )
+                .and_then(|mut s| s.query_row(params![album, artist], |r| r.get::<_, i64>(0)))
+                .is_ok_and(|total| **n >= total)
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+    /// Drops the albums or artists whose songs are all left out and counts the rest without them.
+    fn filter(&self, rows: Value, artists: bool) -> Value {
+        let Value::Array(rows) = rows else { return rows };
+        let out: Vec<Value> = rows
+            .into_iter()
+            .filter_map(|mut r| {
+                let hidden = if artists {
+                    self.artists.get(&r["name"].as_str().unwrap_or("").to_ascii_lowercase())
+                } else {
+                    self.albums.get(&(r["album"].as_str().unwrap_or("").to_ascii_lowercase(), r["artist"].as_str().unwrap_or("").to_ascii_lowercase()))
+                }
+                .copied()
+                .unwrap_or(0);
+                let n = r["tracks"].as_i64().unwrap_or(0);
+                if hidden == 0 {
+                    return Some(r);
+                }
+                if hidden >= n {
+                    return None;
+                }
+                r["tracks"] = json!(n - hidden);
+                Some(r)
+            })
             .collect();
-        Ok(json!(rows))
+        Value::Array(out)
+    }
+}
+
+/// A whole-library list for this user: the shared cached form, or (when the user left songs out of
+/// the taste profile) built fresh without them.
+async fn lib_list(st: St, user_id: i64, headers: HeaderMap, key: &'static str, build: fn(&Connection) -> rusqlite::Result<Value>) -> Result<Response, ApiError> {
+    let st2 = st.clone();
+    let own = blocking(move || {
+        let db = st2.db.lock().unwrap();
+        match LibHidden::of(&db, user_id) {
+            Some(h) => Ok(Some(h.filter(build(&db).map_err(db_err)?, key == "artists"))),
+            None => Ok(None),
+        }
     })
-    .await
+    .await?;
+    match own {
+        Some(v) => Ok(Json(v).into_response()),
+        None => lib_json(&st, &headers, key, build).await,
+    }
+}
+
+async fn albums(State(st): State<St>, Auth(u, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
+    lib_list(st, u.id, headers, "albums", albums_rows).await
 }
 
 async fn album(
@@ -861,21 +979,8 @@ async fn album(
     ))
 }
 
-async fn artists(State(st): State<St>, Auth(_, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
-    lib_json(&st, &headers, "artists", |db| {
-        let mut s = db.prepare(
-            "SELECT artist, COUNT(*), COUNT(DISTINCT NULLIF(album,'')), COALESCE(MIN(CASE WHEN has_cover THEN id END), MIN(id))
-             FROM tracks WHERE artist <> '' GROUP BY artist COLLATE NOCASE ORDER BY artist COLLATE NOCASE",
-        )?;
-        let rows: Vec<Value> = s
-            .query_map([], |r| {
-                Ok(json!({ "name": r.get::<_, String>(0)?, "tracks": r.get::<_, i64>(1)?, "albums": r.get::<_, i64>(2)?, "cover_id": r.get::<_, i64>(3)? }))
-            })?
-            .filter_map(Result::ok)
-            .collect();
-        Ok(json!(rows))
-    })
-    .await
+async fn artists(State(st): State<St>, Auth(u, _): Auth, headers: HeaderMap) -> Result<Response, ApiError> {
+    lib_list(st, u.id, headers, "artists", artists_rows).await
 }
 
 async fn artist(
@@ -1672,9 +1777,11 @@ fn home_now(st: &St, u: &User) -> R {
             v
         }
     };
+    let gone = LibHidden::of(&db, u.id).map(|h| h.gone_albums(&db)).unwrap_or_default();
     let new_albums: Vec<Value> = newest
         .iter()
         .filter(|a: &&Value| !a["cover_id"].as_i64().is_some_and(|id| skip.contains(&id)))
+        .filter(|a: &&Value| gone.is_empty() || !gone.contains(&(a["album"].as_str().unwrap_or("").to_ascii_lowercase(), a["artist"].as_str().unwrap_or("").to_ascii_lowercase())))
         .take(12)
         .cloned()
         .collect();
@@ -1994,4 +2101,38 @@ pub fn router(st: St) -> Router {
             },
         ))
         .with_state(st)
+}
+
+#[cfg(test)]
+mod lib_hidden_tests {
+    use super::*;
+
+    #[test]
+    fn library_lists_drop_left_out_albums_and_artists() {
+        let db = crate::db::open(None).unwrap();
+        db.execute_batch("INSERT INTO users (id, name, pass_hash, admin, created) VALUES (1,'a','x',1,0)").unwrap();
+        for (id, artist, album) in [(1, "Party Band", "Saufen"), (2, "Party Band", "Saufen"), (3, "Mixed", "Half"), (4, "Mixed", "Half")] {
+            db.execute(
+                "INSERT INTO tracks (id, path, title, artist, album, duration, added) VALUES (?,?,?,?,?,?,?)",
+                params![id, format!("/m/{id}.mp3"), format!("Song {id}"), artist, album, 200.0, 0],
+            )
+            .unwrap();
+        }
+        assert!(LibHidden::of(&db, 1).is_none());
+        // the whole "Saufen" album as a playlist, one song of "Half" by itself
+        db.execute_batch("INSERT INTO playlists (id, user_id, name, created, updated) VALUES (1, 1, 'Party', 0, 0)").unwrap();
+        db.execute_batch("INSERT INTO playlist_tracks (playlist_id, track_id, pos) VALUES (1, 1, 0), (1, 2, 1)").unwrap();
+        let s = json!({ "tastePlaylists": [{ "ref": "playlist:1", "name": "Party" }], "tasteExclude": [{ "id": 3, "artist": "Mixed", "title": "Song 3" }] });
+        db.execute("INSERT INTO user_settings (user_id, data) VALUES (1, ?)", [s.to_string()]).unwrap();
+        let h = LibHidden::of(&db, 1).unwrap();
+        let albums = h.filter(albums_rows(&db).unwrap(), false);
+        assert_eq!(albums.as_array().unwrap().len(), 1);
+        assert_eq!(albums[0]["album"], "Half");
+        assert_eq!(albums[0]["tracks"], 1);
+        let artists = h.filter(artists_rows(&db).unwrap(), true);
+        assert_eq!(artists.as_array().unwrap().len(), 1);
+        assert_eq!(artists[0]["name"], "Mixed");
+        let gone = h.gone_albums(&db);
+        assert!(gone.contains(&("saufen".to_string(), "party band".to_string())) && gone.len() == 1);
+    }
 }
