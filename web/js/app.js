@@ -9905,6 +9905,7 @@ document.addEventListener('click', (e) => {
     prefs.tideCol = Number(tc.dataset.tidecol);
     document.querySelectorAll('[data-tidecol]').forEach((x) => x.classList.toggle('on', x === tc));
     liveMod?.setTide?.(prefs.tideCol);
+    liveThumbs();
   }
   const lv = e.target.closest('[data-wall-live]');
   if (lv) {

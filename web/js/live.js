@@ -39,7 +39,7 @@ float fbm(vec2 p) {
 float blob(vec2 p, vec2 c, float r) { vec2 d = p - c; return exp(-dot(d, d) / (r * r)); }
 vec3 lay(vec3 c, vec3 col, float d, float sh) {
   c *= 1.0 - sh * exp(-max(d, 0.0) * 30.0) * step(0.0, d);
-  return mix(c, col, smoothstep(0.008, -0.008, d));
+  return mix(c, col, 1.0 - smoothstep(-0.008, 0.008, d));
 }
 `;
 
@@ -72,8 +72,8 @@ vec3 scene(vec2 p, vec2 uv, float t) {
     float y = 0.1 - fi * 0.12 + 0.045 * sin(p.x * (1.5 + fi * 0.35) + t * (0.22 + fi * 0.04) + fi * 1.7) + 0.025 * sin(p.x * 3.3 - t * 0.17 + fi * 2.3);
     float d = p.y - y;
     vec3 wc = mix(uP2, uP3, fi / 4.0);
-    c = mix(c, wc * (0.55 + 0.45 * smoothstep(-0.35, 0.0, d)), smoothstep(0.012, -0.012, d) * 0.6);
-    c += mix(uP3, vec3(1.0), 0.5) * exp(-abs(d) * 70.0) * 0.06;
+    c = mix(c, wc * (0.55 + 0.45 * smoothstep(-0.35, 0.0, d)), (1.0 - smoothstep(-0.012, 0.012, d)) * 0.6);
+    c += mix(uP3, vec3(1.0), 0.5) * exp(-abs(d) * 70.0) * 0.045;
   }
   return c;
 }` },
@@ -164,7 +164,7 @@ vec3 scene(vec2 p, vec2 uv, float t) {
     float h1 = h21(vec2(fi, 1.0)), h2 = h21(vec2(fi, 2.0)), h3 = h21(vec2(fi, 3.0));
     vec2 o = vec2((h1 - 0.5) * 1.9 + 0.05 * sin(t * 0.1 + fi), mod(h2 * 1.4 + t * (0.008 + 0.01 * h3), 1.4) - 0.7);
     float r = 0.05 + 0.09 * h3;
-    c += mix(uA, uB, h1) * smoothstep(r, r * 0.7, length(p - o)) * 0.12 * (0.6 + 0.4 * sin(t * 0.3 + fi * 2.0));
+    c += mix(uA, uB, h1) * (1.0 - smoothstep(r * 0.7, r, length(p - o))) * 0.12 * (0.6 + 0.4 * sin(t * 0.3 + fi * 2.0));
   }
   return c;
 }` },
@@ -191,6 +191,7 @@ export function setTide(i) {
   tideIx = TIDE[i] ? i : 0;
   pal = palette();
   paint();
+  if (pv) pv.pal = palette();
 }
 export const IDS = Object.keys(SCENES);
 
@@ -423,11 +424,17 @@ export function previews() {
   c.height = 100;
   const rr = renderer(c);
   if (!rr) return;
-  pv = { rr, c, raf: 0, last: 0, clock: 20 };
-  const tiles = () => [...document.querySelectorAll('[data-live-thumb]')].filter((el) => el.offsetParent);
-  const draw = (still) => {
-    const p = palette();
-    for (const el of tiles()) {
+  pv = { rr, c, raf: 0, last: 0, clock: 20, pal: palette(), list: [], seen: 0 };
+  // the settings page only fades out when closed, so it has to be open too; looked up about once a second
+  const tiles = (now = 0) => {
+    if (now && now - pv.seen < 1000) return pv.list;
+    pv.seen = now;
+    const open = !!document.querySelector('#settings.open');
+    return (pv.list = open ? [...document.querySelectorAll('[data-live-thumb]')].filter((el) => el.offsetParent) : []);
+  };
+  const draw = (still, now) => {
+    const p = pv.pal;
+    for (const el of tiles(now)) {
       const id = el.dataset.liveThumb;
       let cv2 = el.querySelector('canvas');
       if (!cv2) {
@@ -447,12 +454,12 @@ export function previews() {
   const still = () => reduced2() || slow || noGpu();
   const step = (now) => {
     if (!pv) return;
-    if (!tiles().length) return end();
+    if (!tiles(now).length) return end();
     pv.raf = requestAnimationFrame(step);
     if (document.hidden || now - pv.last < 66) return;
-    pv.clock += Math.min(now - pv.last, 100) / 1000;
+    pv.clock += (Math.min(now - pv.last, 100) / 1000) * speed;
     pv.last = now;
-    draw(false);
+    draw(false, now);
   };
   if (still()) {
     draw(true);
