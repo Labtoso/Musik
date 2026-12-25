@@ -29,7 +29,7 @@
   /* sunk in: fields and tracks */
   --px-sunk: inset 0 2px 0 rgba(0, 0, 0, 0.5);
   --px-hover: rgba(255, 255, 255, 0.07);
-  --px-title-shadow: 0.1em 0.1em 0 rgba(0, 0, 0, 0.55);
+  --px-title-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
   --px-field: #0d0e15;
   color-scheme: dark;
 }
@@ -51,26 +51,38 @@
 /* ---------- type: pixel font everywhere ---------- */
 [data-theme='mc'] body { font-family: var(--px-font), ui-monospace, monospace; letter-spacing: 0; font-weight: 400; -webkit-font-smoothing: none; font-synthesis: none; }
 [data-theme='mc'] :is(button, input, select, textarea, h1, h2, h3, b, strong, .btn, .themename) { font-family: inherit; font-weight: 400; letter-spacing: 0; }
-/* headings on sizes where the scaled font lands on whole screen pixels (x 0.8 = multiple of 8): 30 and 20 next to Standard's 28 and 18 */
-/* :where keeps them as weak as the plain h1/h2 of style.css, so specific headings (settings, detail pages) keep their size */
-[data-theme='mc'] h1 { text-shadow: var(--px-title-shadow); }
-:where([data-theme='mc']) h1 { font-size: 30px; }
-:where([data-theme='mc']) h2 { font-size: 20px; }
+/* headings: the same sizes as Standard (look.css) */
+[data-theme='mc'] h1 { font-size: 30px; line-height: 1.12; text-shadow: var(--px-title-shadow); }
+[data-theme='mc'] h2 { font-size: 20px; }
+[data-theme='mc'] .dh-text h1 { font-size: 40px; }
+[data-theme='mc'] .set-head h2 { font-size: 30px; }
+@media (max-width: 899px) {
+  [data-theme='mc'] h1, [data-theme='mc'] .mhead h1 { font-size: 25px; }
+  [data-theme='mc'] .dh-text h1 { font-size: 27px; }
+  [data-theme='mc'] .sec h2 { font-size: 20px; }
+}
 [data-theme='mc'] ::selection { background: var(--accent); color: var(--accent-ink); }
 [data-theme='mc'] *, [data-theme='mc'] *::before, [data-theme='mc'] *::after { border-radius: 0 !important; }
 /* blocky motion: no soft scaling or sliding */
 [data-theme='mc'] :is(.btn, .chip, .playround, .themeopt, .row, .qt, .card) { transition: none; }
 
 /* ---------- pixel corners: one radius for everything, built from 2 px blocks ----------
-   The rounding slider only changes how many blocks a corner has, never how big they are.
-   The polygon comes from pixelCorners() in app.js (--px-clip); 0 % leaves the corners square. */
-[data-theme='mc'] :is(.btn, .chip, .tab, .pill, .defbadge, .sf, .smode button, .sortbtn, .off-folder, .ce-chip, .ds-viz button, .podfollow, .discord-btn, .playbtn,
-  .seg, .seg button, .field input, .field textarea, .pld-f input, .pld-f textarea, .pld-err, .tb-search, .searchbar, .switch span, input[type='checkbox'],
-  .side-pl, .side-nav a, .menu button, .pf-nav button, .pf-foot button, .bottomnav a, .icon-btn:hover, .setnav button, .set-card h3 .ic, .set-legal a, .src.logo, .mk-sym,
-  .cover:not(.round), .msh-head .msh-cover, .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover, .dh-cover, .qt, .hero, .bt,
-  .sk, .sk-cover, .as-row, .ro-row, .tl-row, .upd-row, .updlog, code.addr, .impprog, .impstatus, .fs-dev, #elsewhere, a.home-logo, .ce-up, .ce-font, .crop-box, .wall-t,
-  .wz-rail li > *, .wz-skipall, .wz-dc, .wz-opt, .wz-facts, .wz-where-now, .wiz-artist, .wiz-hero .ic.big) {
-  clip-path: var(--px-clip, none);
+   The rounding slider only changes how many blocks a corner has, never how big they are. The polygons come from
+   pixelCorners() in app.js; 0 % leaves the corners square. Like the pills of Standard, a corner never gets deeper than
+   a thing can carry: controls stop at 12 px (--px-clip-m), small marks at 6 px (--px-clip-s). --px-r is how far a
+   focus ring has to sit inside so its corners stay on the shape. Order matters: later lists win. */
+[data-theme='mc'] :is(.cover:not(.round, .swatch), .card, .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover, .dh-cover,
+  .qt, .hero, .bt, .sk, .sk-cover, .upd-row, .updlog, .impprog, .impstatus, #elsewhere, .crop-box, .wall-t, .wz-dc, .wz-opt, .wz-facts, .wz-where-now, .wiz-artist, .wiz-hero .ic.big) {
+  clip-path: var(--px-clip, none); --px-r: var(--px-ring, 0px);
+}
+[data-theme='mc'] :is(.btn, .chip, .tab, .sf, .smode button, .sortbtn, .off-folder, .ce-chip, .ds-viz button, .podfollow, .discord-btn, .playbtn,
+  .seg, .seg button, .field input, .field textarea, .pld-f input, .pld-f textarea, .pld-err, .tb-search, .searchbar, .side-pl, .side-nav a, .menu button,
+  .pf-nav button, .pf-foot button, .bottomnav a, .icon-btn:hover, .setnav button, .cover.sm:not(.round), .row .cover:not(.round), .msh-head .msh-cover,
+  .as-row, .ro-row, .tl-row, .fs-dev, code.addr, .ce-up, .ce-font, .wall-t i, .wz-rail li > *, .wz-skipall) {
+  clip-path: var(--px-clip-m, none); --px-r: var(--px-ring-m, 0px);
+}
+[data-theme='mc'] :is(.switch span, input[type='checkbox'], .pill, .defbadge, .set-card h3 .ic, .mk-sym, .set-legal a, .src.logo, .cover.xs:not(.round), .side-pl .cover:not(.round)) {
+  clip-path: var(--px-clip-s, none); --px-r: var(--px-ring-s, 0px);
 }
 /* what is a circle elsewhere (artists, round play buttons, the profile picture) becomes a pixel circle */
 [data-theme='mc'] :is(.cover.round, .playround, .playpause, .avatar, .playcircle, .wz-rail li em, .swatch) {
@@ -79,19 +91,24 @@
 /* inside a card the card's own corners do it; a second clip would notch the cover where it meets the card */
 [data-theme='mc'] :is(.qt > .cover, .bt .cover) { clip-path: none; }
 /* the switch knob follows the track's corners */
-[data-theme='mc'] :is(.switch span, input[type='checkbox'])::after { clip-path: var(--px-clip, none); }
+[data-theme='mc'] :is(.switch span, input[type='checkbox'])::after { clip-path: var(--px-clip-s, none); }
 /* outlines and outer rings would be cut open by the steps: borders go, state shows inside */
 [data-theme='mc'] :is(.wall-t, .podfollow, .wz-opt, .wz-where-now, .wz-facts, .impstatus, #elsewhere) { border-color: transparent; }
 [data-theme='mc'] :is(.wall-t.on, .wz-opt.on) { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); box-shadow: inset 0 -4px 0 var(--accent); }
 [data-theme='mc'] .podfollow { background: var(--surface2); box-shadow: var(--px-up); }
 [data-theme='mc'] :is(.impstatus, #elsewhere) { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); }
-[data-theme='mc'] .swatch.on { box-shadow: inset 0 0 0 3px var(--bg2), inset 0 0 0 5px var(--text); }
+/* the chosen colour gets a pixel dot in the middle; a ring would follow the square box, not the pixel circle */
+[data-theme='mc'] .swatch { position: relative; }
+[data-theme='mc'] .swatch.on { box-shadow: none; }
+[data-theme='mc'] .swatch.on::before { content: ''; position: absolute; inset: 9px; background: var(--text); box-shadow: 0 0 0 2px var(--bg2); clip-path: inherit; }
 [data-theme='mc'] .ce-th.on { outline-offset: -2px; }
 /* the setup steps are rings elsewhere: a filled pixel circle here, a thin ring would be cut open */
 [data-theme='mc'] .wz-rail li em { border: 0; }
 [data-theme='mc'] .wz-rail li:not(.on, .done) em { background: var(--surface2); }
 /* clipped corners would cut an outside focus ring: draw it inside */
-[data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: calc(var(--px-depth, 0px) * -1 - 2px); }
+[data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: calc(var(--px-r, 0px) * -1 - 2px); }
+/* on accent fills the accent ring would vanish */
+[data-theme='mc'] :is(.btn.primary, .chip.on, .seg button.on, .setnav button.on, .side-nav a.on, .bottomnav a.on):focus-visible { outline-color: var(--accent-ink); }
 
 /* ---------- surfaces: flat colour, ink edges ---------- */
 [data-theme='mc'] body { background: var(--bg); }
@@ -208,7 +225,7 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
   [data-theme='mc'] .detail-head .toolbar .btn:not(.primary, .follow) { box-shadow: none; }
   [data-theme='mc'] .navblob { display: none; }
   /* same pixel corners as everything else; a lip instead of an outline, which the clipped corners would cut open */
-  [data-theme='mc'] .bottomnav { padding: 4px; gap: 4px; background: var(--surface); border: 0; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
+  :root[data-theme='mc'] .bottomnav { padding: 6px 6px 8px; gap: 4px; background: var(--surface); border: 0; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
   [data-theme='mc'] .bottomnav a[data-nav] { background: transparent; transition: none; }
   [data-theme='mc'] .bottomnav a .ic { transition: none; }
   [data-theme='mc'] .bottomnav:not(.dragging) a.on, [data-theme='mc'] .bottomnav a.peek { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.28); }

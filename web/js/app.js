@@ -213,20 +213,25 @@ function applyRound() {
   // pills (chips, pill buttons, search field) are fully round from 100 % up and get sharper below, like everything else
   root.setProperty('--round-pill', v >= 1 ? '999px' : Math.round(18 * v * 10) / 10 + 'px');
   const px = pixelCorners(v);
-  root.setProperty('--px-clip', px.clip);
-  // how deep the pixel corners cut in: a focus ring sits that far inside so its corners stay visible
-  root.setProperty('--px-depth', px.depth + 'px');
+  for (const [k, c] of [['', px.full], ['-m', px.m], ['-s', px.s]]) {
+    root.setProperty('--px-clip' + k, c.clip);
+    root.setProperty('--px-ring' + k, c.ring + 'px');
+  }
 }
 /** Pixel theme corners: every step stays one 2 px block, the slider only picks how many blocks the corner has.
  *  Each 20 % of the slider is one shape: pixel quarter circles, symmetric on the diagonal, from one block (20 %) over
  *  10 px (100 %) to 20 px (200 %). A row lists how many blocks are cut off, top row first.
- *  Every coordinate is capped at 50 % so small things become pixel pills. */
+ *  Every coordinate is also capped at 50 % as a last guard for things smaller than their corner. */
 const PX_STEP = 2;
 const PX_CORNERS = [[1], [2, 1], [3, 1, 1], [4, 2, 1, 1], [5, 3, 2, 1, 1], [6, 4, 2, 2, 1, 1], [7, 4, 3, 2, 1, 1, 1], [8, 5, 4, 3, 2, 1, 1, 1], [9, 6, 5, 3, 3, 2, 1, 1, 1], [10, 7, 5, 4, 3, 2, 2, 1, 1, 1]];
 function pixelCorners(v) {
-  const level = Math.round(v * 5);
-  const cut = PX_CORNERS[Math.min(level, PX_CORNERS.length) - 1];
-  if (!cut) return { clip: 'none', depth: 0 };
+  const level = Math.min(Math.round(v * 5), PX_CORNERS.length);
+  // controls stop at 12 px, small marks at 6 px, so a corner never eats more than a thing can carry
+  return { full: pixelCorner(level), m: pixelCorner(Math.min(level, 6)), s: pixelCorner(Math.min(level, 3)) };
+}
+function pixelCorner(level) {
+  const cut = PX_CORNERS[level - 1];
+  if (!cut) return { clip: 'none', ring: 0 };
   // top-left corner from the left edge up to the top edge, in px: one point per change of direction
   const tl = [[0, cut.length * PX_STEP]];
   for (let j = cut.length - 1; j >= 0; j--) {
@@ -245,7 +250,10 @@ function pixelCorners(v) {
     ...corner.map(([x, y]) => `${far(x)} ${far(y)}`),
     ...rev.map(([x, y]) => `${near(x)} ${far(y)}`),
   ];
-  return { clip: `polygon(${pts.join(', ')})`, depth: cut[0] * PX_STEP };
+  // where the diagonal meets the steps: a focus ring that far inside keeps its corners on the shape
+  let d = 0;
+  while (d < cut.length && cut[d] >= d + 1) d++;
+  return { clip: `polygon(${pts.join(', ')})`, ring: d * PX_STEP };
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-savepublic]')) return;
