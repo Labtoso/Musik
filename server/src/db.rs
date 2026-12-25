@@ -192,7 +192,9 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
         "CREATE TABLE IF NOT EXISTS lib_gen (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
          INSERT OR IGNORE INTO lib_gen (id, n) VALUES (1, 0);
          CREATE TABLE IF NOT EXISTS taste_gen (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
-         INSERT OR IGNORE INTO taste_gen (id, n) VALUES (1, 0);",
+         INSERT OR IGNORE INTO taste_gen (id, n) VALUES (1, 0);
+         CREATE TABLE IF NOT EXISTS excl_gen (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
+         INSERT OR IGNORE INTO excl_gen (id, n) VALUES (1, 0);",
     )?;
     install_triggers(&conn)?;
     // which open database this is, for caches kept for the whole process (never stored in the file)
@@ -208,7 +210,7 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
 
 /// Bump this whenever a trigger below changes: the triggers are then dropped and made again.
 /// (Older versions only ever add missing ones with IF NOT EXISTS, so going back is harmless.)
-const TRIGGERS_VERSION: &str = "2";
+const TRIGGERS_VERSION: &str = "3";
 /// Tables the taste snapshot (recommend::ctx) reads besides `tracks`.
 const TASTE_TABLES: [&str; 9] = ["plays", "likes", "ext_likes", "user_settings", "playlists", "playlist_tracks", "playlist_members", "imports", "import_items"];
 
@@ -235,7 +237,9 @@ fn triggers() -> Vec<(String, String)> {
     for (op, name) in [("INSERT", "ins"), ("UPDATE", "upd"), ("DELETE", "del")] {
         t.push((format!("lib_gen_{name}"), format!("AFTER {op} ON tracks BEGIN UPDATE lib_gen SET n = n + 1 WHERE id = 1; END")));
         for table in TASTE_TABLES {
-            t.push((format!("taste_gen_{table}_{name}"), format!("AFTER {op} ON {table} BEGIN UPDATE taste_gen SET n = n + 1 WHERE id = 1; END")));
+            // everything but plays can change what a user left out of the taste profile (excl_gen)
+            let excl = if table == "plays" { "" } else { " UPDATE excl_gen SET n = n + 1 WHERE id = 1;" };
+            t.push((format!("taste_gen_{table}_{name}"), format!("AFTER {op} ON {table} BEGIN UPDATE taste_gen SET n = n + 1 WHERE id = 1;{excl} END")));
         }
     }
     t
@@ -263,6 +267,14 @@ fn install_triggers(conn: &Connection) -> rusqlite::Result<()> {
 pub fn lib_key(conn: &Connection) -> Option<(i64, i64)> {
     conn.prepare_cached("SELECT (SELECT v FROM temp.conn_id), n FROM lib_gen WHERE id = 1")
         .and_then(|mut s| s.query_row([], |r| Ok((r.get(0)?, r.get(1)?))))
+        .ok()
+}
+
+/// (which open database, song index counter, counter of settings/likes/playlists/imports, not plays):
+/// what a user left out of the taste profile can only change when it moves.
+pub fn excl_key(conn: &Connection) -> Option<(i64, i64, i64)> {
+    conn.prepare_cached("SELECT (SELECT v FROM temp.conn_id), (SELECT n FROM lib_gen WHERE id = 1), n FROM excl_gen WHERE id = 1")
+        .and_then(|mut s| s.query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))
         .ok()
 }
 
