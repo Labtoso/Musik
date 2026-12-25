@@ -399,7 +399,7 @@ Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying v
     vec3 c = mix(sky1, sky0, smoothstep(0.12, 1.0, p.y));
     // stars, a low sun with its haze, the moon
     vec2 sg = floor(p * vec2(220.0 * aspect, 220.0));
-    c += vec3(0.9, 0.92, 1.0) * step(0.996, h(sg)) * starK * smoothstep(0.45, 0.95, p.y) * (0.6 + 0.4 * sin(time * 1.3 + h(sg) * 40.0));
+    if (starK > 0.001) c += vec3(0.9, 0.92, 1.0) * step(0.996, h(sg)) * starK * smoothstep(0.45, 0.95, p.y) * (0.6 + 0.4 * sin(time * 1.3 + h(sg) * 40.0));
     vec2 sp2 = (p - vec2(0.24, 0.34)) * a; float sd = length(sp2);
     vec3 sunC = mix(sky1, vec3(1.0, 0.86, 0.6), 0.6);
     c += sunC * (exp(-sd * 5.0) * 0.8 + (1.0 - smoothstep(0.055, 0.062, sd)) * 3.5) * sunK;
@@ -412,7 +412,6 @@ Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying v
     float gnd = 0.13 + n(vec2(p.x * 6.0, 2.0)) * 0.03;
     vec3 snowC = mix(sky1, vec3(0.9, 0.93, 1.0), 0.55) * (0.5 + moonK * 0.35 + sunK * 0.6);
     vec3 dark = mix(vec3(0.012, 0.016, 0.014), sky1 * 0.25, 0.25);
-    if (p.y < gnd) c = mix(dark, snowC, snowK);
     // three rows of pines, the far ones paler in the haze, snow on the branches
     for (int L = 0; L < 3; L++) {
       float fl = float(L);
@@ -422,10 +421,11 @@ Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying v
       tc = mix(tc, snowC * (0.55 + 0.2 * hz), snowK * 0.35 * smoothstep(0.82, 0.97, t.y));
       c = mix(c, tc, t.x);
     }
+    c = mix(c, mix(dark, snowC, snowK), smoothstep(gnd + 0.006, gnd - 0.006, p.y));
     // mist low between the trees
     c = mix(c, mix(sky1, vec3(0.7), 0.3) * (0.5 + sunK * 0.5), mistK * smoothstep(0.42, 0.08, p.y) * 0.55);
     // falling snow: two layers, the near one bigger and faster
-    for (int L = 0; L < 2; L++) {
+    if (snowK > 0.001) for (int L = 0; L < 2; L++) {
       float fl = float(L), sc = 18.0 + fl * 16.0;
       vec2 q = uv * vec2(sc * aspect, sc) + vec2(sin(time * 0.4 + fl) * 0.6, time * (1.4 - fl * 0.5));
       vec2 qi = floor(q), qf = fract(q) - 0.5 - (vec2(h(qi), h(qi + 3.1)) - 0.5) * 0.6;
@@ -439,14 +439,14 @@ Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying v
   }`;
 // fire: rising noise shaped into tongues, deep red at the edges, yellow-white in the core. k = how big the fire is
 Effect.ShadersStore.roomFireVertexShader = Effect.ShadersStore.roomWindowVertexShader;
-Effect.ShadersStore.roomFireFragmentShader = `precision highp float; varying vec2 vUv; uniform float time; uniform float k; uniform float seed;
+Effect.ShadersStore.roomFireFragmentShader = `precision highp float; varying vec2 vUv; uniform float time; uniform float k; uniform float seed; uniform float lite;
   float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y); }
   float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * n(p); p = p * 2.07 + 1.3; a *= 0.5; } return s; }
   void main(){
     float x = vUv.x - 0.5, y = vUv.y;
     vec2 q = vec2(x * 3.2 + seed, y * 2.2 - time * 1.7);
-    float d = fbm(q + vec2(fbm(q * 1.4 + vec2(seed, time * 0.4)) * 0.8, 0.0));
+    float d = lite > 0.5 ? fbm(q + vec2(n(q * 1.4 + seed) * 0.5, 0.0)) : fbm(q + vec2(fbm(q * 1.4 + vec2(seed, time * 0.4)) * 0.8, 0.0));
     float body = 1.0 - smoothstep(0.0, 0.22 + 0.06 * k, abs(x) * (1.0 + y * 2.6));
     float fl = body * (1.2 - y * (2.5 - 0.6 * k)) + (d - 0.5) * 1.2;
     fl = clamp(fl * (0.55 + 0.6 * k), 0.0, 1.0) * smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.7, y) * smoothstep(0.5, 0.36, abs(x));
@@ -660,6 +660,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   deckSpot.specular = lin(0xffc48a).scale(0.07); deckSpot.range = 30; deckSpot.shadowMinZ = 4; deckSpot.shadowMaxZ = 18;
   // accent glow on the wall behind the deck: follows the lows of the music
   const rim = new PointLight('rim', V(-3.2, 3.4, -1.8), scene); rim.diffuse = accentCol.clone(); rim.range = 18; rim.specular = Color3.Black();
+  // the fireplace (built further down): made here, before the lamps, so weak devices with fewer lights per material keep it
+  const fireLight = new PointLight('fire', V(-20.4, -4.8, -1.4), scene);
   const root = grp(null, { name: 'root' });
 
   if (await step()) return null;
@@ -778,7 +780,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const wallC = (() => { const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), w = 512, h = 512, bw = 64;
     for (let x = 0; x < w; x += bw) {
       const l = 25 + rnd() * 9; g.fillStyle = `hsl(${26 + rnd() * 6},${24 + rnd() * 10}%,${l}%)`; g.fillRect(x, 0, bw, h);
-      for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '40,22,10' : '150,104,64'},${0.08 + rnd() * 0.12})`; g.lineWidth = 0.6 + rnd() * 1.6; g.beginPath(); const xx = x + rnd() * bw; g.moveTo(xx, 0); g.bezierCurveTo(xx + rnd() * 8 - 4, h * 0.3, xx + rnd() * 8 - 4, h * 0.7, xx + rnd() * 6 - 3, h); g.stroke(); }
+      for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '40,22,10' : '150,104,64'},${0.08 + rnd() * 0.12})`; g.lineWidth = 0.6 + rnd() * 1.6; g.beginPath(); const xx = x + rnd() * bw; g.moveTo(xx, 0); g.bezierCurveTo(xx + rnd() * 8 - 4, h * 0.3, xx + rnd() * 8 - 4, h * 0.7, xx, h); g.stroke(); }
       if (rnd() < 0.55) { const kx = x + 14 + rnd() * (bw - 28), ky = rnd() * h, r = 3 + rnd() * 5; const gr = g.createRadialGradient(kx, ky, 0, kx, ky, r * 2.4); gr.addColorStop(0, 'rgba(45,24,10,.85)'); gr.addColorStop(0.4, 'rgba(70,40,18,.4)'); gr.addColorStop(1, 'rgba(70,40,18,0)'); g.fillStyle = gr; g.beginPath(); g.ellipse(kx, ky, r * 1.6, r * 2.6, 0, 0, TAU); g.fill(); }
       g.fillStyle = 'rgba(18,10,5,.85)'; g.fillRect(x, 0, 2, h); g.fillStyle = 'rgba(255,220,170,.06)'; g.fillRect(x + 2, 0, 1, h);
     }
@@ -1133,21 +1135,23 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const barkC = canvasTex(128, 128, (g, w) => { g.fillStyle = '#3b2818'; g.fillRect(0, 0, w, w); for (let i = 0; i < 90; i++) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '20,12,6' : '110,80,50'},${0.2 + rnd() * 0.3})`; g.lineWidth = 1 + rnd() * 2; const x = rnd() * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + rnd() * 6 - 3, w); g.stroke(); } }, [1, 2]);
   const bark = pbr({ map: barkC, rough: 0.95 });
   const charM = pbr({ color: 0x1a120c, rough: 0.9, emissive: 0xff5a14, ei: 0.25 });
-  const logAt = (parent, x, y, z, ry, len, r, mat = bark) => mk(cyl(r, r * 0.95, len, 14), [mat, charM, charM], parent, { p: [x, y, z], r: [Math.PI / 2, ry, 0], order: 'YXZ', cast: true });
+  const endGrain = pbr({ color: 0xb08a5e, rough: 0.9 });
+  const logAt = (parent, x, y, z, ry, len, r, cap = charM) => mk(cyl(r, r * 0.95, len, 14), [bark, cap, cap], parent, { p: [x, y, z], r: [Math.PI / 2, ry, 0], order: 'YXZ', cast: true });
   logAt(root, FX - 0.35, FLOOR + 0.8, gz, 0.35, 2.4, 0.24); logAt(root, FX + 0.4, FLOOR + 0.82, gz + 0.05, -0.4, 2.3, 0.22); logAt(root, FX, FLOOR + 1.18, gz - 0.1, 0.05, 2.0, 0.2);
   const emberMat = led(0xff4a10, 1.4);
   mk(circle(1.25, 24, (x, y) => [x, y * 0.55, 0]), emberMat, root, { p: [FX, FLOOR + 0.36, gz], r: [-Math.PI / 2, 0, 0], name: 'embers', dyn: true }).receiveShadows = false;
-  const fireMat = new ShaderMaterial('fire', scene, { vertex: 'roomFire', fragment: 'roomFire' }, { attributes: ['position', 'uv'], uniforms: ['worldViewProjection', 'time', 'k', 'seed'], needAlphaBlending: true });
-  fireMat.alphaMode = Constants.ALPHA_ADD; fireMat.disableDepthWrite = true; fireMat.backFaceCulling = false; fireMat.setFloat('k', 1); fireMat.setFloat('time', 0);
+  const fireMat = new ShaderMaterial('fire', scene, { vertex: 'roomFire', fragment: 'roomFire' }, { attributes: ['position', 'uv'], uniforms: ['worldViewProjection', 'time', 'k', 'seed', 'lite'], needAlphaBlending: true });
+  fireMat.alphaMode = Constants.ALPHA_ADD; fireMat.disableDepthWrite = true; fireMat.backFaceCulling = false; fireMat.setFloat('k', 1); fireMat.setFloat('time', 0); fireMat.setFloat('lite', tier ? 0 : 1);
   const fireCards = [];
-  for (const [ry, sx, seed] of [[0.5, -0.15, 0], [-0.5, 0.15, 7.3], [0, 0, 3.1]]) {
+  // weak devices: one card (the fire fills much of the screen in its shots)
+  for (const [ry, sx, seed] of tier ? [[0.5, -0.15, 0], [-0.5, 0.15, 7.3], [0, 0, 3.1]] : [[0, 0, 0]]) {
     const m = new Mesh('fireCard' + meshN++, scene); plane(2.9, 2.5).applyToMesh(m, false);
     m.material = seed ? fireMat.clone('fire' + seed) : fireMat; m.material.setFloat('seed', seed);
     m.position.set(FX + sx, FLOOR + 0.55 + 1.25, gz + (ry ? 0 : 0.25)); m.rotationQuaternion = E(0, ry, 0); m.parent = root; m.isPickable = false;
     fireCards.push(m);
   }
-  const fireGlow = glowSprite(0xff8a3a, 4.2, 0.35, root, [FX, FLOOR + 1.3, FZ + 0.2]);
-  const fireLight = new PointLight('fire', V(FX, FLOOR + 1.8, FZ + 1.2), scene); fireLight.diffuse = lin(0xff9a48); fireLight.range = 34; fireLight.specular = lin(0xff9a48).scale(0.3);
+  const fireGlow = glowSprite(0xff8a3a, 3, 0.35, root, [FX, FLOOR + 1.3, FZ + 0.2]);
+  fireLight.position.set(FX, FLOOR + 1.8, FZ + 1.2); fireLight.diffuse = lin(0xff9a48); fireLight.range = 34; fireLight.specular = lin(0xff9a48).scale(0.3);
   // on the mantel: candles in brass holders, two records leaning on the stone, a little stack of books
   const mantelG = grp(root, { p: [FX, MANTEL, WALL + 1.3], name: 'mantel' });
   mk(cyl(0.3, 0.36, 0.14, 24), pbr({ color: 0xb08850, rough: 0.3, metal: 1 }), mantelG, { p: [2.6, 0.07, 0.2] });
@@ -1156,7 +1160,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   ['#6b3a2a', '#c9b48f', '#2f3a33'].forEach((c, i) => mk(rbox(1.3 - i * 0.1, 0.22, 0.95, 2, 0.03), pbr({ color: c, rough: 0.8 }), mantelG, { p: [-2.6, 0.11 + i * 0.22, 0.1], r: [0, (i - 1) * 0.12, 0], cast: true }));
   // a stack of split logs on the hearth
   const logsG = grp(root, { p: [FX - FW / 2 + 0.3, FLOOR + 0.32, WALL + 2.6], name: 'logpile' });
-  [[0, 0.22, 0], [0.48, 0.22, 0.05], [0.96, 0.22, -0.03], [0.24, 0.62, 0.02], [0.72, 0.62, -0.02], [0.48, 1.0, 0]].forEach(([x, y, z], i) => logAt(logsG, x - 0.5, y, z, Math.PI / 2 + (rnd() - 0.5) * 0.1, 1.6 + rnd() * 0.2, 0.22));
+  [[0, 0.22, 0], [0.48, 0.22, 0.05], [0.96, 0.22, -0.03], [0.24, 0.62, 0.02], [0.72, 0.62, -0.02], [0.48, 1.0, 0]].forEach(([x, y, z], i) => logAt(logsG, x - 0.5, y, z, Math.PI / 2 + (rnd() - 0.5) * 0.1, 1.6 + rnd() * 0.2, 0.22, endGrain));
 
   // table lamp at the right end of the sideboard
   const tl = grp(root, { p: [11.7, TOP, -3.2], name: 'tl' });
@@ -1848,8 +1852,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     alongR: { a: [1.12, 0.14, 21, [-3, 0.6, -1], -0.02, 32], b: [0.98, 0.2, 18, [-4, 0.8, -1], 0.01, 32] },
     spk2: { a: [0.05, 0.1, 12, [-6.1, 1.6, 0], 0.03, 30], b: [0.45, 0.18, 9.5, [-6.15, 1.5, 0], -0.03, 30] },
     fly: { path: [V(-20, 10, 13), V(-13, 4.2, 11), V(-7, 2.4, 10.5), V(-1, 3.4, 10.5), V(5, 4.2, 11), V(10.5, 2.8, 10), V(15, 1.6, 13), V(22, 4.0, 17)],
-      look: [V(-11, 7.5, -4), V(-9.0, 0.4, 0.6), V(-6.4, 1.8, -1), V(0.5, 0.2, 0), V(7.4, 1.6, 0.4), V(11, 1.2, -0.2), V(17, 1.0, -2.4), V(17, 2.4, -2.4)], roll: [0.06, -0.06] },
-    window: { a: [-0.35, 0.04, 14, [1.2, 5.9, -4.4], 0.02, 30], b: [0.22, -0.03, 10.5, [1.2, 6.1, -4.4], -0.02, 30] },
+      look: [V(-20.4, 3, -3), V(-9.0, 0.4, 0.6), V(-6.4, 1.8, -1), V(0.5, 0.2, 0), V(7.4, 1.6, 0.4), V(11, 1.2, -0.2), V(17, 1.0, -2.4), V(17, 2.4, -2.4)], roll: [0.06, -0.06] },
+    window: { a: [-0.35, 0.04, 14, [1.2, 5.9, -4.4], 0.02, 30], b: [0.1, -0.03, 10.5, [1.2, 6.5, -4.4], -0.02, 30] },
     rain: { a: [0.12, 0.02, 4.4, [0.2, 6.6, -4.4], -0.02, 30], b: [-0.14, 0.06, 3.3, [2.4, 5.6, -4.4], 0.03, 30] },
     candles: { a: [-0.5, 0.25, 4.6, [4.75, 0.3, -2.75], 0.03, 32], b: [-0.18, 0.12, 3.3, [4.75, 0.4, -2.75], -0.03, 34] },
     sill: { a: [0.35, 0.1, 5.5, [0.4, 3.6, -3.9], 0.02, 30], b: [-0.2, 0.18, 4.2, [1.6, 3.7, -3.9], -0.02, 30] },
@@ -2097,7 +2101,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // reduced motion: rain, clouds, dust and the fairy lights' twinkle stand still
     const st = reduced ? 0 : t;
     pendants.forEach((p, i) => { p.material.alpha = (0.32 + Math.sin(t * 0.7 + i) * 0.03) * lampF; });
-    winMat.setFloat('time', st);
+    // wrapped: float precision in the shaders stays fine in long sessions
+    winMat.setFloat('time', st % 1800);
     let fl = 0;
     flames.forEach((f, i) => { const k = 0.85 + Math.sin(t * 9 + f.s) * 0.06 + Math.sin(t * 23 + f.s * 2) * 0.04 + Math.sin(t * 2.3 + f.s) * 0.05; f.fl.scaling.set(0.16 * (2 - k), 0.34 * k, 1); f.halo.material.alpha = 0.28 + k * 0.1; if (i < 3) fl += k; });
     candleLight.intensity = (6.2 * (fl / 3) + Math.sin(t * 17) * 0.25) * (0.5 + 0.5 * lampF) * KP * 2.4;
@@ -2110,7 +2115,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     fireLight.position.x = FX + Math.sin(st * 3.7) * 0.12;
     fireGlow.material.alpha = 0.3 * fk;
     emberMat.emissiveColor.set(1, 0.06, 0.005).scaleInPlace(1.6 * (0.35 + 0.65 * fk) * (0.85 + Math.sin(st * 1.7) * 0.15));
-    fireCards.forEach((c) => { c.material.setFloat('time', st); c.material.setFloat('k', fk); });
+    fireCards.forEach((c) => { c.material.setFloat('time', st % 600); c.material.setFloat('k', fk); });
     polaroids.forEach((p) => setRot(p.g, 0, 0, p.z + Math.sin(t * 0.6 + p.s) * 0.025));
     swaying.forEach((p) => { const q = E(Math.sin(t * 0.31 + p.s) * 0.015, 0, Math.sin(t * 0.4 + p.s) * 0.02); p.g.rotationQuaternion = p.base ? p.base.multiply(q) : q; });
   }

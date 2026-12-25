@@ -6771,7 +6771,7 @@ async function openChill() {
   const pinSync = () => { const on = !!prefs.chillPin; el.classList.toggle('pinned', on); const b = el.querySelector('.ch-pin'); b.innerHTML = icon('pin'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
   pinSync();
   // light scene: the button shows the current choice, a tap moves on to the next one and names it for a moment
-  const sceneBtn = () => { const b = el.querySelector('.ch-scene'); b.innerHTML = icon(SCENE_ICON[prefs.chillScene] || 'clock'); b.title = `${t('chillScene')}: ${t('scene_' + (prefs.chillScene || 'auto'))}`; };
+  const sceneBtn = () => { const b = el.querySelector('.ch-scene'); b.innerHTML = icon(SCENE_ICON[prefs.chillScene] || 'clock'); b.title = `${t('chillScene')}: ${t('scene_' + (prefs.chillScene || 'auto'))}`; b.setAttribute('aria-label', b.title); };
   sceneBtn();
   chillMeta();
   const wake = () => { el.classList.remove('calm'); clearTimeout(chill?.hide); if (chill) chill.hide = setTimeout(() => el.classList.add('calm'), 3500); };
