@@ -151,36 +151,91 @@ function seeded(n) {
   };
 }
 
-/** The snow line of one surface, relative to its top-left corner: a soft ridge above the edge with small bumps,
- *  thinning out towards rounded corners, and a thin band over the edge itself. */
-function capPath(cw, radius, phone) {
+const CAP_PAD = 6; // room around a cap's picture for its soft shadow
+const capTop = (phone) => (phone ? 11 : 13); // room above the edge for the lumps
+
+/** The snow on one surface, drawn once into its own small picture (at device pixels) and reused every frame:
+ *  rounded pillows of different widths sitting on a thin base layer, thinning out towards rounded corners,
+ *  the end pillows curling a little over the corner, a few short drops hanging over the edge, a soft
+ *  shade from white on top to cool blue below and a faint shadow under it. */
+function capSprite(cw, radius, phone, light) {
   const rnd = seeded(Math.round(cw) * 31 + Math.round(radius));
-  const p1 = rnd() * 6.3, p2 = rnd() * 6.3, p3 = rnd() * 6.3;
-  const peak = phone ? 3.6 : 4.4;
-  const inset = Math.min(radius * 0.55, cw / 4);
+  const peak = phone ? 4.2 : 5.2;
+  const inset = Math.min(radius * 0.45, cw / 4);
   const x0 = inset, x1 = cw - inset, span = x1 - x0;
-  const fade = Math.min(0.2, 46 / span);
-  const top = [], under = [];
-  for (let x = x0; ; x = Math.min(x1, x + 3)) {
-    const t = (x - x0) / span;
+  const fade = Math.min(0.22, 54 / span);
+  const env = (x) => {
+    const t = Math.max(0, Math.min(1, (x - x0) / span));
     const e = Math.min(1, t / fade, (1 - t) / fade);
-    const env = e * e * (3 - 2 * e);
-    // slow, uneven lumps (no regular scallops): three long waves of different length
-    const bump = 0.8 + 0.32 * Math.sin(x / 41 + p1) + 0.2 * Math.sin(x / 17 + p2) + 0.08 * Math.sin(x / 7.3 + p3);
-    top.push(x, -peak * bump * env);
-    under.push(x, 3 * env);
-    if (x >= x1) break;
+    return e * e * (3 - 2 * e);
+  };
+  const base = (x) => -(0.9 + peak * 0.35) * env(x);
+  const path = new Path2D();
+  const ridge = new Path2D();
+  path.moveTo(x0 - 1.5, 0.6);
+  path.quadraticCurveTo(x0 - 1.5, -1.2, x0 + 1.5, base(x0 + 1.5));
+  ridge.moveTo(x0 + 1.5, base(x0 + 1.5));
+  // pillows: uneven widths and heights, each a soft round hump between two dips
+  let x = x0 + 1.5;
+  while (x < x1 - 2) {
+    const q = rnd();
+    // mostly mid-sized pillows, now and then a long low drift or a small tuft
+    const wd = Math.min(x1 - 1.5 - x, (phone ? 10 : 12) + q * q * (phone ? 60 : 84) + rnd() * 10);
+    const nx = x + wd;
+    const mid = x + wd * (0.4 + rnd() * 0.2);
+    const hump = peak * (0.3 + rnd() * 0.7) * env(mid) * Math.min(1, wd / 26);
+    const cy = Math.min(base(x), base(nx)) - hump * 2;
+    path.quadraticCurveTo(mid, cy, nx, base(nx));
+    ridge.quadraticCurveTo(mid, cy, nx, base(nx));
+    x = nx;
   }
-  const ridge = new Path2D(), fill = new Path2D();
-  ridge.moveTo(top[0], top[1]);
-  fill.moveTo(top[0], top[1]);
-  for (let i = 2; i < top.length; i += 2) {
-    ridge.lineTo(top[i], top[i + 1]);
-    fill.lineTo(top[i], top[i + 1]);
+  path.quadraticCurveTo(x1 + 1.5, -1.2, x1 + 1.5, 0.6);
+  // underside: a thin band over the edge with a few short rounded drops
+  const drops = [];
+  const nDrops = Math.round((span / 260) * rnd() + rnd() * 1.4);
+  for (let i = 0; i < nDrops; i++) {
+    const d = x0 + span * (0.15 + rnd() * 0.7);
+    if (drops.every((o) => Math.abs(o - d) > 12)) drops.push(d); // drops too close would overlap
   }
-  for (let i = under.length - 2; i >= 0; i -= 2) fill.lineTo(under[i], under[i + 1]);
-  fill.closePath();
-  return { fill, ridge };
+  drops.sort((p, q) => q - p);
+  const band = 3.4;
+  path.lineTo(x1, band * env(x1));
+  for (const d of drops) {
+    const b = band * env(d), len = 2.2 + rnd() * 2.8, half = 1.6 + rnd() * 0.8;
+    path.lineTo(d + half * 1.8, b);
+    path.bezierCurveTo(d + half, b + len * 0.3, d + half, b + len, d, b + len);
+    path.bezierCurveTo(d - half, b + len, d - half, b + len * 0.3, d - half * 1.8, b);
+  }
+  path.lineTo(x0, band * env(x0));
+  path.closePath();
+
+  const top = capTop(phone), bottom = 15;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil((cw + CAP_PAD * 2) * dpr);
+  c.height = Math.ceil((top + bottom) * dpr);
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, CAP_PAD * dpr, top * dpr);
+  const grad = g.createLinearGradient(0, -peak * 1.6, 0, band + 4);
+  if (light) {
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#f1f5fb');
+    grad.addColorStop(1, '#d3deee');
+  } else {
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#eef3f9');
+    grad.addColorStop(1, '#c9d5e6');
+  }
+  g.shadowColor = light ? 'rgba(50, 70, 105, 0.28)' : 'rgba(0, 0, 0, 0.45)';
+  g.shadowBlur = 3 * dpr;
+  g.shadowOffsetY = 1 * dpr;
+  g.fillStyle = grad;
+  g.fill(path);
+  g.shadowColor = 'transparent';
+  // a fine cool line along the top, so the snow keeps its shape on white surfaces
+  g.strokeStyle = light ? 'rgba(110, 135, 175, 0.42)' : 'rgba(255, 255, 255, 0.6)';
+  g.lineWidth = 0.7;
+  g.stroke(ridge);
+  return { c, top, bottom, cw };
 }
 
 /** Finds the surfaces whose top edge is on screen and not hidden behind something else. */
@@ -188,6 +243,7 @@ function measureCaps() {
   capAt = performance.now();
   capDirty = false;
   const phone = w < 720;
+  const light = document.documentElement.dataset.mode === 'light';
   const out = [];
   for (const el of document.querySelectorAll(CAP_SEL)) {
     const r = el.getBoundingClientRect();
@@ -204,9 +260,9 @@ function measureCaps() {
     if (above?.closest?.(CAP_OVER) && !el.contains(above)) continue;
     const rs = getComputedStyle(el).borderTopLeftRadius || '0';
     const radius = rs.endsWith('%') ? (parseFloat(rs) / 100) * r.width : parseFloat(rs) || 0;
-    const key = `${Math.round(r.width)}|${Math.round(radius)}|${phone}`;
+    const key = `${Math.round(r.width)}|${Math.round(radius)}|${phone}|${light}|${dpr}`;
     const old = caps.find((c) => c.el === el && c.key === key);
-    out.push({ el, key, x: r.left, y: r.top, path: old ? old.path : capPath(r.width, radius, phone) });
+    out.push({ el, key, x: r.left, y: r.top, pic: old ? old.pic : capSprite(Math.round(r.width), radius, phone, light) });
   }
   caps = out;
   const sig = out.map((c) => `${c.key}@${Math.round(c.x)},${Math.round(c.y)}`).join(';');
@@ -220,15 +276,11 @@ function drawCaps(grow) {
   if (now - scrollAt < CAP_QUIET_MS) return;
   if (capDirty || now - capAt > CAP_MS) measureCaps();
   if (!caps.length || grow <= 0) return;
-  const light = document.documentElement.dataset.mode === 'light';
-  ctx.fillStyle = light ? '#dde7f4' : '#f4f7fb';
-  ctx.strokeStyle = light ? 'rgba(95, 120, 165, 0.6)' : 'rgba(150, 170, 200, 0.5)';
-  ctx.lineWidth = 0.8;
   for (const c of caps) {
     // grows from a thin dusting to the full layer: scaled up from the edge
-    ctx.setTransform(dpr, 0, 0, dpr * (0.25 + 0.75 * grow), c.x * dpr, c.y * dpr);
-    ctx.fill(c.path.fill);
-    ctx.stroke(c.path.ridge);
+    const p = c.pic;
+    ctx.setTransform(1, 0, 0, 0.25 + 0.75 * grow, Math.round((c.x - CAP_PAD) * dpr), Math.round(c.y * dpr));
+    ctx.drawImage(p.c, 0, -Math.round(p.top * dpr));
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
