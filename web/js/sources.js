@@ -177,7 +177,7 @@ export function playableItems(items) {
       tr.ext = { ...tr.ext, player: 'ytfind' };
       return { ...tr, _pos: it.pos };
     }
-    const canPlay = PLAYABLE.includes(it.source) && enabled(it.source) && it.ext_id && !(it.source === 'spotify' && !spotify.connected());
+    const canPlay = PLAYABLE.includes(it.source) && it.ext_id && !(it.source === 'spotify' && !spotify.connected());
     if (canPlay) return { ...extTrack(it), _pos: it.pos };
     // every other song with a name (Deezer, Apple Music, Tidal, a source switched off ...) plays like on Home: found on YouTube by title and artist
     if (it.title) {

@@ -1869,7 +1869,7 @@ pub(crate) fn dz_track(t: &Value) -> Value {
         "artist": t["artist"]["name"].as_str().unwrap_or(""),
         "album": t["album"]["title"].as_str().unwrap_or(""),
         "duration": t["duration"].as_f64().unwrap_or(0.0),
-        "cover": t["album"]["cover_big"].as_str().or(t["album"]["cover_medium"].as_str()).unwrap_or(""),
+        "cover": t["album"]["cover_medium"].as_str().unwrap_or(""),
         "url": t["link"].as_str().unwrap_or(""),
     })
 }
@@ -1888,20 +1888,27 @@ fn dz_list(v: &Value, f: fn(&Value) -> Value) -> Vec<Value> {
 /// ?q=… songs, artists and albums from the catalog
 async fn catalog_search(Auth(_, _): Auth, Query(q): Query<HashMap<String, String>>) -> R {
     let term = q.get("q").map(|s| s.trim().to_string()).unwrap_or_default();
+    // only the search page wants the meant artist's top songs; name lookups (artist links, wizard) skip that call
+    let want_top = q.get("top").is_some_and(|v| v == "1");
     if term.is_empty() {
         return Ok(Json(json!({ "tracks": [], "artists": [], "albums": [] })));
     }
     let res = tokio::task::spawn_blocking(move || -> Result<Value, ApiError> {
         let enc: String = term.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-        let tracks = http_get(&format!("https://api.deezer.com/search/track?q={enc}&limit=30"))?;
-        let artists = http_get(&format!("https://api.deezer.com/search/artist?q={enc}&limit=8")).unwrap_or(Value::Null);
-        let albums = http_get(&format!("https://api.deezer.com/search/album?q={enc}&limit=12")).unwrap_or(Value::Null);
+        // the three lists at the same time instead of one after the other
+        let (tracks, artists, albums) = std::thread::scope(|s| {
+            let a = s.spawn(|| http_get(&format!("https://api.deezer.com/search/artist?q={enc}&limit=8")).unwrap_or(Value::Null));
+            let b = s.spawn(|| http_get(&format!("https://api.deezer.com/search/album?q={enc}&limit=12")).unwrap_or(Value::Null));
+            let t = http_get(&format!("https://api.deezer.com/search/track?q={enc}&limit=30"));
+            (t, a.join().unwrap_or(Value::Null), b.join().unwrap_or(Value::Null))
+        });
+        let tracks = tracks?;
         let found = tracks["data"].as_array().cloned().unwrap_or_default();
         let hits = artists["data"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
         // the words name an artist: their most played songs first, like Spotify does
-        let meant = meant_artist(&term, hits);
+        let meant = meant_artist(&term, hits, &found);
         let top = match meant {
-            Some((ref id, true)) => http_get(&format!("https://api.deezer.com/artist/{id}/top?limit=10")).ok().and_then(|v| v["data"].as_array().cloned()).unwrap_or_default(),
+            Some((ref id, true)) if want_top => http_get(&format!("https://api.deezer.com/artist/{id}/top?limit=10")).ok().and_then(|v| v["data"].as_array().cloned()).unwrap_or_default(),
             _ => Vec::new(),
         };
         let songs = rank_found(meant.as_ref().map(|m| m.0.as_str()), top, found);
@@ -1913,18 +1920,24 @@ async fn catalog_search(Auth(_, _): Auth, Query(q): Query<HashMap<String, String
 }
 
 /// The artist the search words mean: (Deezer id, true) when the words are just the name ("kontra k"),
-/// (id, false) when they start with it and go on with a song ("apache 207 roller").
-fn meant_artist(q: &str, hits: &[Value]) -> Option<(String, bool)> {
+/// (id, false) when they start with it and go on with a song ("apache 207 roller"). An artist only counts
+/// when it also sings one of the first song hits, so "hello" does not pick an unknown band named Hello.
+fn meant_artist(q: &str, hits: &[Value], songs: &[Value]) -> Option<(String, bool)> {
     let squash = |s: &str| norm(s).replace(' ', "");
     let qn = norm(q);
     let qs = qn.replace(' ', "");
     if qs.is_empty() {
         return None;
     }
+    let sung: Vec<String> = songs.iter().take(5).map(|t| t["artist"]["id"].to_string()).collect();
     let named = |a: &&Value| a["name"].as_str().map(squash).filter(|n| !n.is_empty());
     // of the first few hits the one with the most fans wins a tie (two artists with the same name)
     let pick = |f: &dyn Fn(&str) -> bool| {
-        hits.iter().take(5).filter(|a| named(a).is_some_and(|n| f(&n))).max_by_key(|a| a["nb_fan"].as_i64().unwrap_or(0)).map(|a| a["id"].to_string())
+        hits.iter()
+            .take(5)
+            .filter(|a| named(a).is_some_and(|n| f(&n)) && sung.contains(&a["id"].to_string()))
+            .max_by_key(|a| a["nb_fan"].as_i64().unwrap_or(0))
+            .map(|a| a["id"].to_string())
     };
     if let Some(id) = pick(&|n| n == qs) {
         return Some((id, true));
@@ -1936,20 +1949,41 @@ fn meant_artist(q: &str, hits: &[Value]) -> Option<(String, bool)> {
     })
 }
 
+/// A title folded like norm() but with its "(…)" and "- …" parts kept: equal to norm() only for the plain version.
+fn bare(s: &str) -> String {
+    s.chars().map(fold).filter(|c| c.is_alphanumeric() || *c == ' ').collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Search songs in the order a listener expects: the meant artist's top songs, then their other hits,
-/// then everyone else; every song only once (single, album and "(Acoustic)" versions count as one).
+/// then everyone else; every song only once (single, album and "(Acoustic)" versions count as one,
+/// and the plain version wins over a "- Live" or "(Remix)" one that came first).
 fn rank_found(artist: Option<&str>, top: Vec<Value>, found: Vec<Value>) -> Vec<Value> {
     let by = |t: &Value| artist.is_some_and(|id| t["artist"]["id"].to_string() == id);
     let (own, rest): (Vec<Value>, Vec<Value>) = found.into_iter().partition(by);
-    let mut seen = std::collections::HashSet::new();
-    top.into_iter()
-        .chain(own)
-        .chain(rest)
-        .filter(|t| {
-            let title = norm(t["title"].as_str().unwrap_or(""));
-            !title.is_empty() && seen.insert((t["artist"]["id"].to_string(), title))
-        })
-        .collect()
+    let mut at: HashMap<(String, String), usize> = HashMap::new();
+    let mut out: Vec<Value> = Vec::new();
+    for t in top.into_iter().chain(own).chain(rest) {
+        let raw = t["title"].as_str().unwrap_or("").trim().to_lowercase();
+        let n = norm(&raw);
+        let title = if n.is_empty() { raw.clone() } else { n };
+        if title.is_empty() {
+            continue;
+        }
+        let plain = bare(&raw) == title;
+        match at.get(&(t["artist"]["id"].to_string(), title.clone())) {
+            Some(&i) => {
+                let kept = out[i]["title"].as_str().unwrap_or("").trim().to_lowercase();
+                if plain && norm(&kept) != bare(&kept) {
+                    out[i] = t;
+                }
+            }
+            None => {
+                at.insert((t["artist"]["id"].to_string(), title), out.len());
+                out.push(t);
+            }
+        }
+    }
+    out
 }
 
 /// Every release of an artist, newest first: albums, singles, EPs, compilations and the
@@ -3063,14 +3097,18 @@ mod tests {
     #[test]
     fn search_finds_the_meant_artist() {
         let hits = vec![json!({ "id": 1, "name": "Kontra K", "nb_fan": 10 }), json!({ "id": 2, "name": "Sido", "nb_fan": 99 })];
-        assert_eq!(meant_artist("kontra k", &hits), Some(("1".into(), true)));
-        assert_eq!(meant_artist("KontraK", &hits), Some(("1".into(), true)));
-        assert_eq!(meant_artist("kontra k porzellan", &hits), Some(("1".into(), false)));
-        assert_eq!(meant_artist("porzellan", &hits), None);
+        let sung = vec![dz(9, 2, "NARBEN"), dz(10, 1, "Porzellan")];
+        assert_eq!(meant_artist("kontra k", &hits, &sung), Some(("1".into(), true)));
+        assert_eq!(meant_artist("KontraK", &hits, &sung), Some(("1".into(), true)));
+        assert_eq!(meant_artist("kontra k porzellan", &hits, &sung), Some(("1".into(), false)));
+        assert_eq!(meant_artist("porzellan", &hits, &sung), None);
+        // a band named like the words but singing none of the first songs is not meant ("hello" → Adele)
+        let hello = vec![json!({ "id": 3, "name": "Hello", "nb_fan": 5 })];
+        assert_eq!(meant_artist("hello", &hello, &[dz(1, 4, "Hello")]), None);
         let same = vec![json!({ "id": 5, "name": "Luciano", "nb_fan": 3 }), json!({ "id": 6, "name": "Luciano", "nb_fan": 500 })];
-        assert_eq!(meant_artist("luciano", &same), Some(("6".into(), true)));
+        assert_eq!(meant_artist("luciano", &same, &[dz(1, 5, "a"), dz(2, 6, "b")]), Some(("6".into(), true)));
         let accent = vec![json!({ "id": 7, "name": "Beyoncé", "nb_fan": 1 })];
-        assert_eq!(meant_artist("beyonce", &accent), Some(("7".into(), true)));
+        assert_eq!(meant_artist("beyonce", &accent, &[dz(1, 7, "Halo")]), Some(("7".into(), true)));
     }
     #[test]
     fn search_songs_own_first_and_once() {
@@ -3082,6 +3120,10 @@ mod tests {
         let found = vec![dz(1, 3, "Roller"), dz(2, 3, "Roller"), dz(3, 4, "Komet")];
         let ids: Vec<i64> = rank_found(None, vec![], found).iter().map(|t| t["id"].as_i64().unwrap()).collect();
         assert_eq!(ids, vec![1, 3]);
+        // the plain version replaces a live one that came first, in its place; titles that clean to nothing stay
+        let found = vec![dz(1, 3, "Roller - Live"), dz(2, 4, "Komet"), dz(3, 3, "Roller"), dz(4, 3, "(Intro)")];
+        let ids: Vec<i64> = rank_found(None, vec![], found).iter().map(|t| t["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, vec![3, 2, 4]);
     }
     #[test]
     fn normalises_titles() {

@@ -2850,16 +2850,12 @@ views.search = async (params) => {
   state.sfilter = 'all';
   const mode = searchMode();
   return `${pageHead(t('search'))}<div class="searchbar">${icon('search')}<input id="q" type="search" placeholder="${t('searchPlaceholder_' + mode)}" value="${esc(q)}" autocomplete="off"></div>
-    <div class="smode" role="tablist">${searchModes().map((m) => `<button class="${m === mode ? 'on' : ''}" data-smode="${m}">${t('smode_' + m)}</button>`).join('')}</div><div id="results"></div>`;
+    <div class="smode" role="tablist">${SMODES.map((m) => `<button class="${m === mode ? 'on' : ''}" data-smode="${m}">${t('smode_' + m)}</button>`).join('')}</div><div id="results"></div>`;
 };
 /** Where search looks: everything, only Spotify, or only YouTube Music. */
 const SMODES = ['all', 'spotify', 'ytmusic'];
-/** Without a Spotify login there is no Spotify tab: it could only say "connect first". */
-function searchModes() {
-  return SMODES.filter((m) => m !== 'spotify' || spotify.connected());
-}
 function searchMode() {
-  return searchModes().includes(prefs.searchIn) ? prefs.searchIn : 'all';
+  return SMODES.includes(prefs.searchIn) ? prefs.searchIn : 'all';
 }
 function setSearchMode(m) {
   prefs.searchIn = m;
@@ -2992,7 +2988,7 @@ async function runSearch(q) {
   const later = [];
   const useSpotify = (mode === 'all' || mode === 'spotify') && spotify.connected();
   const deezer = () =>
-    get('/api/catalog/search?q=' + encodeURIComponent(q)).then((c) => {
+    get('/api/catalog/search?top=1&q=' + encodeURIComponent(q)).then((c) => {
       data.cat = { tracks: (c.tracks || []).map(extTrack), artists: (c.artists || []).map(catArtist), albums: (c.albums || []).map(catAlbum), playlists: [], src: 'deezer' };
     });
   // like the Msik bot: names, covers and everything else from Spotify, the sound later from YouTube Music
@@ -3003,12 +2999,11 @@ async function runSearch(q) {
           if (!r) throw new Error('none');
           data.cat = { tracks: r.tracks.map(extTrack), artists: r.artists.map(spArtist), albums: r.albums.map(spAlbum), playlists: r.playlists.map(spPlaylist), src: 'spotify' };
         })
-        .catch(() => (mode === 'all' ? deezer() : null))
+        .catch(() => deezer())
         .catch(() => {})
     );
-  else if (mode === 'spotify') data.note = 'spotifyConnectFirst';
-  // without Spotify the public Deezer catalog fills in names and covers
-  if (mode === 'all' && !useSpotify) later.push(deezer().catch(() => {}));
+  // without Spotify the public Deezer catalog fills in names and covers (also in the Catalog tab)
+  else if (mode !== 'ytmusic') later.push(deezer().catch(() => {}));
   // YouTube Music: only songs (the audio tracks), never videos
   if (mode === 'all' || mode === 'ytmusic') later.push(searchYouTubeMusic(q).then((l) => { data.ytm = l; }).catch(() => {}));
   // podcasts and episodes, like Spotify's search shows them below the music
@@ -4573,7 +4568,7 @@ views.welcome = async (params) => {
     const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
     return wizFrame(i, `<h1>${t('wizHowTitle')}</h1><p class="muted lead">${t('wizHowText')}</p>
       ${wizQ(t('autoplayShort'), `<label class="wiz-sw">${sw('autoplay', prefs.autoplay)}<span>${t('wizAutoplayAsk')}</span></label>`)}
-      ${wizQ(t('wizSearchAsk'), `<div class="seg wiz-wrap">${SMODES.map((m) => `<button data-smode="${m}" class="${prefs.searchIn === m ? 'on' : ''}">${t('smode_' + m)}${m === WIZ_SEARCH_DEFAULT ? `<span class="defbadge">${t('defaultBadge')}</span>` : ''}</button>`).join('')}</div>`, t('searchInHint'))}
+      ${wizQ(t('wizSearchAsk'), `<div class="seg wiz-wrap">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}${m === WIZ_SEARCH_DEFAULT ? `<span class="defbadge">${t('defaultBadge')}</span>` : ''}</button>`).join('')}</div>`, t('searchInHint'))}
       ${wizQ(t('wizVizAsk'), `<div class="seg wiz-wrap">${VIZ_MODES.map((m) => `<button data-wviz="${m}" class="${(prefs.viz || 'off') === m ? 'on' : ''}">${t('viz_' + m)}</button>`).join('')}</div>`)}
       ${wizQ(t('wizMiniVizAsk'), `<div class="seg wiz-wrap">${MINI_MODES.map((m) => `<button data-wminiviz="${m}" class="${(prefs.miniViz || 'off') === m ? 'on' : ''}">${t('mviz_' + m)}</button>`).join('')}</div>`, t('miniVizHint'))}
       ${wizQ(t('wizEqAsk'), `<div class="seg wiz-wrap">${['flat', 'bass', 'treble', 'vocal', 'night'].map((k) => `<button data-weq="${k}" class="${eq === k ? 'on' : ''}">${t('eq_' + k)}</button>`).join('')}</div>`, t('eqHint'))}`);
@@ -9078,7 +9073,7 @@ async function renderSettings() {
     setCard('devices', 'bluetooth', t('devices'), devicesHtml()),
     setCard('general', 'gear', t('set_general'),
       setRow(t('language'), `<div class="seg">${['de', 'en'].map((l) => `<button data-lang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`, { keys: 'deutsch english sprache language' }) +
-      setRow(t('searchIn'), `<div class="seg">${searchModes().map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
+      setRow(t('searchIn'), `<div class="seg">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}</button>`).join('')}</div>`, { hint: t('searchInHint'), keys: 'search suche spotify youtube everything' }) +
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
