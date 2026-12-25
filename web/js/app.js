@@ -4533,26 +4533,53 @@ function sourcesForm() {
     ${sourcesBody()}
     <div class="stack wizard-actions"><a class="btn primary" href="#/add">${icon('download')}${t('importAdd')}</a></div>`;
 }
-// ---------- first start: a setup assistant that asks one thing after another ----------
-const WIZ = ['hello', 'look', 'genres', 'artists', 'how', 'done'];
+// ---------- first start: the setup tour, one topic per step; Settings > General runs it again ----------
+// Steps with `when` only show where they apply. `where` (server, this device or download) gets its content with the install options.
+const WIZ_STEPS = [
+  { id: 'hello' },
+  { id: 'look' },
+  { id: 'where', when: () => false },
+  { id: 'genres' },
+  { id: 'artists' },
+  { id: 'play' },
+  { id: 'sound' },
+  { id: 'discord', when: () => (typeof window.streynDiscordReady === 'function' ? !!window.streynDiscordReady() : typeof window.musikDesktop?.discord === 'function') },
+  { id: 'done' }
+];
+const wizSteps = () => WIZ_STEPS.filter((s) => !s.when || s.when()).map((s) => s.id);
 // genres of the public catalog, so the picked ones give real artists right away
 const GENRES = { pop: 132, rap: 116, rock: 152, alt: 85, dance: 113, electro: 106, rnb: 165, soul: 169, metal: 464, jazz: 129, classic: 98, latin: 197, reggae: 144, folk: 466, country: 84, blues: 153, film: 173, asia: 16, africa: 2, kids: 95 };
 const WIZ_SEARCH_DEFAULT = 'ytmusic';
 const ACCENTS = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
-const wiz = { list: null, listFor: '', found: null };
+const wiz = { list: null, listFor: '', again: false, at: -1, dir: 1 };
+/** The step in the address: its name (#/welcome?s=look), an old step number still works. */
 function wizIndex(params) {
-  return Math.max(0, Math.min(WIZ.length - 1, Number(params?.get('s')) || 0));
+  const ids = wizSteps();
+  const s = params?.get('s') || '';
+  const n = ids.indexOf(s);
+  if (n >= 0) return n;
+  return Math.max(0, Math.min(ids.length - 1, Number(s) || 0));
 }
-function wizFrame(i, body, { next = true, skip = false } = {}) {
-  const dots = WIZ.map((_, n) => `<i class="${n < i ? 'done' : n === i ? 'on' : ''}"></i>`).join('');
-  return `<div class="wiz" data-wiz="${WIZ[i]}">
-    <div class="wiz-top"><div class="wiz-dots">${dots}</div><span class="muted small">${t('wizStep', { n: i + 1, total: WIZ.length })}</span></div>
-    <div class="wiz-body">${body}</div>
-    <div class="wiz-nav">${i > 0 ? `<button class="btn ghost" data-wizgo="${i - 1}">${icon('back')}${t('wizBack')}</button>` : '<span></span>'}
-      <div class="stack">${skip ? `<button class="btn ghost" data-wizgo="${i + 1}">${t('wizSkipStep')}</button>` : ''}${next ? `<button class="btn primary" data-wizgo="${i + 1}">${t('wizNext')}</button>` : ''}</div></div>
+const wizHash = (id) => `#/welcome?s=${id}${wiz.again ? '&again=1' : ''}`;
+function wizFrame(i, head, body, { next = true, skip = false } = {}) {
+  const ids = wizSteps();
+  const rail = ids.map((id, n) => `<li class="${n < i ? 'done' : n === i ? 'on' : ''}"${n === i ? ' aria-current="step"' : ''}>${n < i ? `<button type="button" data-wizgo="${id}">` : '<span>'}<em>${n < i ? icon('check') : n + 1}</em><span>${t('wzN_' + id)}</span>${n < i ? '</button>' : '</span>'}</li>`).join('');
+  const bar = ids.map((_, n) => `<i class="${n < i ? 'done' : n === i ? 'on' : ''}"></i>`).join('');
+  const out = wiz.again ? `<button type="button" class="wz-out" data-wizquit title="${t('close')}" aria-label="${t('close')}">${icon('close')}</button>` : ids[i] !== 'done' ? `<button type="button" class="wz-skipall" data-wizquit>${t('wzSkipAll')}</button>` : '';
+  const prev = ids[i - 1];
+  const nextId = ids[i + 1];
+  return `<div class="wiz wz2 ${wiz.dir < 0 ? 'back' : ''}" data-wiz="${ids[i]}">
+    <aside class="wz-rail"><span class="wz-brand"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></span><ol>${rail}</ol>${out}</aside>
+    <div class="wz-main">
+      <div class="wz-top"><div class="wz-bar">${bar}</div><span class="wz-count">${t('wizStep', { n: i + 1, total: ids.length })}</span>${out}</div>
+      <div class="wz-body" role="region" aria-label="${esc(t('wzN_' + ids[i]))}"><header class="wz-head">${head}</header>${body}</div>
+      <div class="wiz-nav">${prev ? `<button class="btn ghost" data-wizgo="${prev}">${icon('back')}${t('wizBack')}</button>` : '<span></span>'}
+        <div class="stack">${skip && nextId ? `<button class="btn ghost" data-wizgo="${nextId}" data-wizskip>${t('wizSkipStep')}</button>` : ''}${next && nextId ? `<button class="btn primary" data-wizgo="${nextId}" data-wiznext>${t('wizNext')}</button>` : ''}</div></div>
+    </div>
   </div>`;
 }
-const wizQ = (title, body, hint = '') => `<div class="wiz-q"><h2>${title}</h2>${hint ? `<p class="muted small">${hint}</p>` : ''}${body}</div>`;
+const wizHead = (title, text) => `<h1>${title}</h1>${text ? `<p class="lead">${text}</p>` : ''}`;
+const wizCard = (rows) => `<div class="set-card wz-card">${rows}</div>`;
 function wizArtistCards(list) {
   if (!list?.length) return `<p class="muted small">${t('wizArtistNone')}</p>`;
   return list
@@ -4560,7 +4587,7 @@ function wizArtistCards(list) {
       const id = 'dzartist:' + a.id;
       if (a.picture) extCovers.set(id, a.picture);
       const on = isFollowed('deezer', a.id);
-      return `<button type="button" class="wiz-artist ${on ? 'on' : ''}" data-wart="${esc(String(a.id))}" data-wname="${esc(a.name)}" data-wpic="${esc(a.picture || '')}">${coverImg(id, 'lg round')}<span class="wa-check">${icon('check')}</span><span class="c-title">${esc(a.name)}</span></button>`;
+      return `<button type="button" class="wiz-artist ${on ? 'on' : ''}" data-wart="${esc(String(a.id))}" data-wname="${esc(a.name)}" data-wpic="${esc(a.picture || '')}" aria-pressed="${on}">${coverImg(id, 'lg round')}<span class="wa-check">${icon('check')}</span><span class="c-title">${esc(a.name)}</span></button>`;
     })
     .join('');
 }
@@ -4573,64 +4600,110 @@ async function wizArtists() {
   }
   return wiz.list;
 }
+const wizSeg = (attr, opts, cur, label) => `<div class="seg wrap">${opts.map((o) => `<button type="button" data-${attr}="${o}" class="${cur === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
+/** What the Discord status looks like with the song that plays now (or an example). */
+function wizDiscordPreview() {
+  const tr = typeof player !== 'undefined' ? player?.current : null;
+  const title = tr ? esc(tr.title) : t('wzDcSong');
+  const artist = tr ? esc(artistName(tr)) : t('wzDcArtist');
+  return `<div class="wz-dc" aria-hidden="true"><span class="wz-dc-k">${t('wzDcListening')}</span><div class="wz-dc-row"><span class="wz-dc-art"><span class="brandmark"></span></span><span class="wz-dc-txt"><b>${title}</b><span>${artist}</span><span class="wz-dc-bar"><i></i></span></span></div></div>`;
+}
 views.welcome = async (params) => {
+  if (params.get('again') === '1') wiz.again = true;
+  else if (!settings.setupDone) wiz.again = false;
+  const ids = wizSteps();
   const i = wizIndex(params);
-  const step = WIZ[i];
+  wiz.dir = wiz.at < 0 || i >= wiz.at ? 1 : -1;
+  wiz.at = i;
+  const step = ids[i];
   if (step === 'hello') {
-    return wizFrame(i, `<div class="wiz-hero"><span class="brandmark big" aria-hidden="true"></span><h1>${t('wizHello')}</h1><p class="muted lead">${t('wizHelloText')}</p></div>
-      ${wizQ(t('wizLangAsk'), `<div class="seg">${['en', 'de'].map((l) => `<button data-wlang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`)}
-      ${wizQ(t('wizNameAsk'), `<input id="wizname" class="textin" maxlength="40" value="${esc(conn.user?.name || '')}" autocomplete="nickname">`)}`);
+    return wizFrame(i, `<span class="brandmark wz-mark" aria-hidden="true"></span>${wizHead(t(wiz.again ? 'wzAgainTitle' : 'wizHello'), t(wiz.again ? 'wzAgainText' : 'wizHelloText'))}`,
+      wizCard(
+        setRow(t('wizLangAsk'), `<div class="seg">${['en', 'de'].map((l) => `<button type="button" data-wlang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`) +
+        setRow(t('wizNameAsk'), `<input id="wizname" class="textin" maxlength="40" value="${esc(conn.user?.name || '')}" autocomplete="nickname" aria-label="${esc(t('wizNameAsk'))}">`, { hint: t('wzNameHint'), wide: true })));
   }
   if (step === 'look') {
-    return wizFrame(i, `<h1>${t('wizLookTitle')}</h1><p class="muted lead">${t('wizLookText')}</p>
-      ${wizQ(t('themeAsk'), themePicker(), t('themeHint'))}
-      ${wizQ(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`)}
-      <div class="oledrow">${wizQ(t('oled'), `<label class="wiz-sw">${sw('oledsw', !!prefs.oled)}<span>${t('oledHint')}</span></label>`)}</div>
-      ${wizQ(t('wizAccentAsk'), accentPicker(ACCENTS), t('accentHint'))}
-      ${wizQ(t('dynColor'), `<label class="wiz-sw">${sw('dyncolor', prefs.dynamic)}<span>${t('wizDynAsk')}</span></label>`)}`);
+    return wizFrame(i, wizHead(t('wizLookTitle'), t('wizLookText')),
+      wizCard(
+        setRow(t('themeAsk'), themePicker(), { hint: t('themeHint'), wide: true }) +
+        `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint') })}</div>` +
+        setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button type="button" data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`) +
+        setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), cls: 'oledrow' }) +
+        setRow(t('wizAccentAsk'), accentPicker(ACCENTS), { hint: t('accentHint'), wide: true }) +
+        setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('wizDynAsk') })));
   }
   if (step === 'genres') {
     const on = new Set(settings.genres || []);
-    return wizFrame(i, `<h1>${t('wizGenreTitle')}</h1><p class="muted lead">${t('wizGenreText')}</p>
-      <div class="wiz-genres">${Object.keys(GENRES).map((g) => `<button type="button" class="chip ${on.has(g) ? 'on' : ''}" data-wgenre="${g}">${t('g_' + g)}</button>`).join('')}</div>`, { skip: !on.size });
+    return wizFrame(i, wizHead(t('wizGenreTitle'), t('wizGenreText')),
+      `<div class="wiz-genres">${Object.keys(GENRES).map((g) => `<button type="button" class="chip ${on.has(g) ? 'on' : ''}" data-wgenre="${g}" aria-pressed="${on.has(g)}">${t('g_' + g)}</button>`).join('')}</div>`, { skip: !on.size });
   }
   if (step === 'artists') {
     await loadFollows(true);
     const list = await wizArtists();
     const n = (follows || []).filter((f) => f.kind === 'deezer').length;
-    return wizFrame(i, `<h1>${t('wizArtistTitle')}</h1><p class="muted lead">${t('wizArtistText')}</p>
-      <div class="searchbar wiz-search">${icon('search')}<input id="wizq" type="search" placeholder="${t('wizArtistSearch')}" autocomplete="off"></div>
-      <p class="muted small wiz-count">${t('wizArtistPicked', { n })}</p>
+    return wizFrame(i, wizHead(t('wizArtistTitle'), t('wizArtistText')),
+      `<div class="searchbar wiz-search">${icon('search')}<input id="wizq" type="search" placeholder="${t('wizArtistSearch')}" autocomplete="off" aria-label="${esc(t('wizArtistSearch'))}"></div>
+      <p class="muted small wiz-count" aria-live="polite">${t('wizArtistPicked', { n })}</p>
       <div class="wiz-artists" id="wizartists">${wizArtistCards(list)}</div>`, { skip: !n });
   }
-  if (step === 'sources') return wizFrame(i, `<h1>${t('wizSrcTitle')}</h1><p class="muted lead">${t('welcomeText')}</p>${sourcesBody()}`);
-  if (step === 'how') {
+  if (step === 'play') {
     // YouTube Music is the suggested search; it is picked unless the user already chose something.
     // Kept on this device only: a failed settings load must never overwrite a choice saved on the server.
     if (!SMODES.includes(prefs.searchIn)) {
       prefs.searchIn = WIZ_SEARCH_DEFAULT;
       savePrefs();
     }
-    const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
-    return wizFrame(i, `<h1>${t('wizHowTitle')}</h1><p class="muted lead">${t('wizHowText')}</p>
-      ${wizQ(t('autoplayShort'), `<label class="wiz-sw">${sw('autoplay', prefs.autoplay)}<span>${t('wizAutoplayAsk')}</span></label>`)}
-      ${wizQ(t('wizSearchAsk'), `<div class="seg wiz-wrap">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}${m === WIZ_SEARCH_DEFAULT ? `<span class="defbadge">${t('defaultBadge')}</span>` : ''}</button>`).join('')}</div>`, t('searchInHint'))}
-      ${wizQ(t('wizVizAsk'), `<div class="seg wiz-wrap">${VIZ_MODES.map((m) => `<button data-wviz="${m}" class="${(prefs.viz || 'off') === m ? 'on' : ''}">${t('viz_' + m)}</button>`).join('')}</div>`)}
-      ${wizQ(t('wizMiniVizAsk'), `<div class="seg wiz-wrap">${MINI_MODES.map((m) => `<button data-wminiviz="${m}" class="${(prefs.miniViz || 'off') === m ? 'on' : ''}">${t('mviz_' + m)}</button>`).join('')}</div>`, t('miniVizHint'))}
-      ${wizQ(t('wizEqAsk'), `<div class="seg wiz-wrap">${['flat', 'bass', 'treble', 'vocal', 'night'].map((k) => `<button data-weq="${k}" class="${eq === k ? 'on' : ''}">${t('eq_' + k)}</button>`).join('')}</div>`, t('eqHint'))}`);
+    return wizFrame(i, wizHead(t('wizHowTitle'), t('wizHowText')),
+      wizCard(
+        setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('wizAutoplayAsk') }) +
+        setRow(t('wizSearchAsk'), `<div class="seg wrap">${SMODES.map((m) => `<button type="button" data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}${m === WIZ_SEARCH_DEFAULT ? `<span class="defbadge">${t('defaultBadge')}</span>` : ''}</button>`).join('')}</div>`, { hint: t('searchInHint'), wide: true }) +
+        setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, PREF_FMT.crossfade), { hint: t('crossfadeHint') }) +
+        setRow(t('normalize'), psw('normalize', false), { hint: t('normalizeHint') })));
   }
+  if (step === 'sound') {
+    const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
+    return wizFrame(i, wizHead(t('wzSoundTitle'), t('wzSoundText')),
+      wizCard(
+        setRow(t('wizEqAsk'), wizSeg('weq', ['flat', 'bass', 'treble', 'vocal', 'night'], eq, (k) => t('eq_' + k)), { hint: t('eqHint'), wide: true }) +
+        setRow(t('wizVizAsk'), wizSeg('wviz', VIZ_MODES, prefs.viz || 'off', (m) => t('viz_' + m)), { wide: true, cls: 'gx' }) +
+        setRow(t('wizMiniVizAsk'), wizSeg('wminiviz', MINI_MODES, prefs.miniViz || 'off', (m) => t('mviz_' + m)), { hint: t('miniVizHint'), wide: true, cls: 'gx' }) +
+        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx' })));
+  }
+  if (step === 'discord') {
+    const on = !!prefs.discord;
+    return wizFrame(i, wizHead(t('wzDcTitle'), t('wzDcText')),
+      `<div class="wz-opts" role="radiogroup" aria-label="${esc(t('wzDcTitle'))}">
+        <button type="button" class="wz-opt ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-wdiscord="1"><span class="wz-opt-h">${icon('discord')}<b>${t('wzDcOn')}</b></span><span class="muted small">${t('wzDcOnHint')}</span>${wizDiscordPreview()}</button>
+        <button type="button" class="wz-opt ${on ? '' : 'on'}" role="radio" aria-checked="${!on}" data-wdiscord="0"><span class="wz-opt-h">${icon('eye')}<b>${t('wzDcOff')}</b></span><span class="muted small">${t('wzDcOffHint')}</span><div class="wz-dc off" aria-hidden="true"><span class="wz-dc-k">${t('wzDcProfile')}</span><div class="wz-dc-row"><span class="wz-dc-art">${icon('user')}</span><span class="wz-dc-txt"><b>${esc(conn.user?.name || '')}</b><span>${t('wzDcNothing')}</span></span></div></div></button>
+      </div><p class="muted small wz-later">${t('wzDcLater')}</p>`);
+  }
+  // done: what was chosen, then where to start
+  const theme = t('theme_' + curTheme());
+  const nGenres = (settings.genres || []).length;
+  const nArtists = (follows || []).filter((f) => f.kind === 'deezer').length;
+  const facts = [
+    [t('wzN_look'), `${theme} · ${t('mode_' + (prefs.mode === 'light' ? 'light' : 'dark'))}`],
+    [t('wzN_genres'), nGenres ? t('wzPicked', { n: nGenres }) : t('wzNone')],
+    [t('wzN_artists'), nArtists ? t('wzPicked', { n: nArtists }) : t('wzNone')],
+    [t('wizSearchAsk'), t('smode_' + searchMode())]
+  ];
+  if (ids.includes('discord')) facts.push(['Discord', prefs.discord ? t('wzOn') : t('off')]);
   const any = Object.entries(settings.sources || {}).some(([k, v]) => v && k !== 'local');
-  return wizFrame(i, `<div class="wiz-hero">${icon('check', 'big')}<h1>${t('wizDoneTitle')}</h1><p class="muted lead">${t('wizDoneText')}</p></div>
-    <div class="wiz-ends">
-      <button class="wiz-end primary" data-wizend="home">${icon('play')}<span>${t('wizStartListen')}</span></button>
-      ${any ? `<button class="wiz-end" data-wizend="add">${icon('download')}<span>${t('wizStartImport')}</span></button>` : ''}
-      <button class="wiz-end" data-wizend="search">${icon('search')}<span>${t('wizStartSearch')}</span></button>
-      <button class="wiz-end" data-wizend="upload">${icon('upload')}<span>${t('wizStartUpload')}</span></button>
-    </div>`, { next: false });
+  const ends = wiz.again
+    ? `<button class="wiz-end primary" data-wizend="settings">${icon('gear')}<span>${t('wzBackSettings')}</span></button>
+       <button class="wiz-end" data-wizend="home">${icon('home')}<span>${t('home')}</span></button>`
+    : `<button class="wiz-end primary" data-wizend="home">${icon('play')}<span>${t('wizStartListen')}</span></button>
+       ${any ? `<button class="wiz-end" data-wizend="add">${icon('download')}<span>${t('wizStartImport')}</span></button>` : ''}
+       <button class="wiz-end" data-wizend="search">${icon('search')}<span>${t('wizStartSearch')}</span></button>
+       <button class="wiz-end" data-wizend="upload">${icon('upload')}<span>${t('wizStartUpload')}</span></button>`;
+  return wizFrame(i, `<span class="wz-tick" aria-hidden="true">${icon('check')}</span>${wizHead(t(wiz.again ? 'wzSaved' : 'wizDoneTitle'), t('wizDoneText'))}`,
+    `<dl class="wz-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    <div class="wiz-ends">${ends}</div>
+    <p class="muted small wz-later">${t('wzRunAgainHint')}</p>`, { next: false });
 };
 async function wizLeave(from) {
   // what was typed on a step is kept when it is left
-  if (WIZ[from] === 'hello') {
+  if (from === 'hello') {
     const name = $('#wizname')?.value.trim();
     if (name && conn.user && name !== conn.user.name) {
       await put('/api/me', { name }).catch(() => {});
@@ -4640,13 +4713,37 @@ async function wizLeave(from) {
     }
   }
 }
+async function wizFinish(where) {
+  await wizLeave(wizSteps()[wiz.at]);
+  if (!settings.setupDone) await saveSettings({ setupDone: true }).catch(() => {});
+  const again = wiz.again;
+  wiz.again = false;
+  wiz.at = -1;
+  dropHome();
+  if (where === 'settings' || (where === 'quit' && again)) {
+    // the page change closes the settings, so they open once it has happened
+    addEventListener('hashchange', () => setTimeout(() => openSettings('general')), { once: true });
+    if (location.hash === '#/home') dispatchEvent(new HashChangeEvent('hashchange'));
+    else location.hash = '#/home';
+    return;
+  }
+  if (where === 'upload') {
+    go('#/home');
+    return pickUpload();
+  }
+  go('#/' + (where === 'quit' ? 'home' : where));
+}
+function wizNextAllowed(n) {
+  // a step that offers skipping shows "Skip" while nothing is picked, "Next" once something is
+  document.querySelectorAll('.wiz-nav [data-wizskip]').forEach((b) => b.toggleAttribute('hidden', n > 0));
+}
 document.addEventListener('click', async (e) => {
   const go_ = e.target.closest('[data-wizgo]');
   if (go_) {
-    const from = wizIndex(new URLSearchParams(location.hash.split('?')[1] || ''));
-    await wizLeave(from);
-    return go('#/welcome?s=' + go_.dataset.wizgo);
+    await wizLeave(wizSteps()[wiz.at]);
+    return go(wizHash(go_.dataset.wizgo));
   }
+  if (e.target.closest('[data-wizquit]')) return wizFinish('quit');
   const wl = e.target.closest('[data-wlang]');
   if (wl) {
     const name = $('#wizname')?.value;
@@ -4662,14 +4759,16 @@ document.addEventListener('click', async (e) => {
     const set = new Set(settings.genres || []);
     set.has(g.dataset.wgenre) ? set.delete(g.dataset.wgenre) : set.add(g.dataset.wgenre);
     g.classList.toggle('on', set.has(g.dataset.wgenre));
+    g.setAttribute('aria-pressed', set.has(g.dataset.wgenre));
     saveSettings({ genres: [...set] }).catch(() => {});
-    document.querySelectorAll('.wiz-nav .stack [data-wizgo]').forEach((b) => b.classList.contains('primary') || b.toggleAttribute('hidden', set.size > 0));
+    wizNextAllowed(set.size);
     return;
   }
   const a = e.target.closest('[data-wart]');
   if (a) {
     const on = !a.classList.contains('on');
     a.classList.toggle('on', on);
+    a.setAttribute('aria-pressed', on);
     navigator.vibrate?.(6);
     const body = { kind: 'deezer', ref: a.dataset.wart, name: a.dataset.wname, cover: a.dataset.wpic };
     try {
@@ -4679,11 +4778,23 @@ document.addEventListener('click', async (e) => {
       dropHome();
     } catch {
       a.classList.toggle('on', !on);
+      a.setAttribute('aria-pressed', !on);
     }
     const n = (follows || []).filter((f) => f.kind === 'deezer').length;
     const c = $('.wiz-count');
     if (c) c.textContent = t('wizArtistPicked', { n });
-    document.querySelectorAll('.wiz-nav .stack [data-wizgo]').forEach((b) => b.classList.contains('primary') || b.toggleAttribute('hidden', n > 0));
+    wizNextAllowed(n);
+    return;
+  }
+  const dc = e.target.closest('[data-wdiscord]');
+  if (dc) {
+    prefs.discord = dc.dataset.wdiscord === '1';
+    savePrefs();
+    prefChanged('discord');
+    dc.parentElement.querySelectorAll('[data-wdiscord]').forEach((x) => {
+      x.classList.toggle('on', x === dc);
+      x.setAttribute('aria-checked', x === dc);
+    });
     return;
   }
   const mv = e.target.closest('[data-wminiviz]');
@@ -4709,15 +4820,22 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const end = e.target.closest('[data-wizend]');
-  if (end) {
-    await saveSettings({ setupDone: true }).catch(() => {});
-    dropHome();
-    const where = end.dataset.wizend;
-    if (where === 'upload') {
-      go('#/home');
-      return pickUpload();
-    }
-    go('#/' + where);
+  if (end) wizFinish(end.dataset.wizend);
+});
+// Enter moves on (not while typing a search or picking in a list), Escape leaves a tour that was started again
+document.addEventListener('keydown', (e) => {
+  if (state.route !== 'welcome' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Escape' && wiz.again && !document.querySelector('.menu.open, #settings.open')) {
+    e.preventDefault();
+    return wizFinish('quit');
+  }
+  if (e.key !== 'Enter') return;
+  const el = e.target;
+  if (el.closest?.('button, a, select, textarea') || (el.tagName === 'INPUT' && el.id !== 'wizname')) return;
+  const next = $('.wiz-nav [data-wiznext]:not([hidden])') || $('.wiz-nav [data-wizskip]:not([hidden])');
+  if (next) {
+    e.preventDefault();
+    next.click();
   }
 });
 // artist search on the "which artists" step
@@ -9126,6 +9244,7 @@ async function renderSettings() {
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
+      setRow(t('wzRunAgain'), `<a class="btn" href="#/welcome?again=1" data-closesettings>${icon('refresh')}${t('wzRunAgainBtn')}</a>`, { hint: t('wzRunAgainRow'), keys: 'einrichtung setup tour assistent wizard erster start first start onboarding neu again wiederholen' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     (discordReady() ? setCard('discord', 'radio', 'Discord',
       setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' })) : '') +
