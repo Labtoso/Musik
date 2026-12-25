@@ -1707,8 +1707,14 @@ document.addEventListener('click', (e) => {
     return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
   }
   if (listEl.dataset.queue) return player.jump(Number(row.dataset.q));
-  const isTouch = matchMedia('(hover: none)').matches;
-  if (e.target.closest('.playbtn') || isTouch || e.detail >= 2) {
+  // a finger or pen on a PC with a touch screen counts as touch too
+  const isTouch = matchMedia('(hover: none)').matches || e.pointerType === 'touch' || e.pointerType === 'pen';
+  const onBtn = !!e.target.closest('.playbtn');
+  // Green is the original: one click marks the row, a double click plays it; every other theme plays on one click
+  if (!isTouch && !onBtn && document.documentElement.dataset.theme === 'green') {
+    if (e.detail < 2) return markRow(row);
+  } else if (!isTouch && e.detail >= 2) return; // the first click of a double click already started it
+  {
     const ok = tracks.filter((x) => !x._off);
     player.playList(ok, ok.indexOf(tr), { shuffle: player.shuffled, pin: true });
     gCtx = { queue: player.queue, name: listEl.closest('#view') ? $('#view .detail-head h1')?.textContent || '' : '' };
@@ -1716,6 +1722,14 @@ document.addEventListener('click', (e) => {
     const key = listEl.closest('#view') && pageListKey(tracks, ok);
     if (key) markSource(location.hash + '|' + key);
   }
+});
+/** Green: the row clicked once is marked (like the original), until another row or anything else is clicked. */
+function markRow(row) {
+  document.querySelectorAll('.tracks .row.sel').forEach((r) => r !== row && r.classList.remove('sel'));
+  row.classList.add('sel');
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest?.('.tracks .row')) document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
 });
 /**
  * The key of the page list (the one its big play button plays) that the clicked rows are: the same list, or the same

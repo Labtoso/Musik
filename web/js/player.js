@@ -439,7 +439,7 @@ class HtmlEngine extends EventTarget {
     this.startT = autoplay ? performance.now() : 0;
     this.startHow = '';
     let fallback = null; // the player that played before, when the song starts in the one that loaded it ahead
-    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error) {
+    if (it.url && this.spareUrl === it.url && spare.getAttribute('src') && !spare.error && spare.readyState >= 2) {
       // the other player already loaded this song: it starts there at once, the old one fades out or stops
       this.startHow = 'preloaded';
       const old = this.audio;
@@ -504,6 +504,15 @@ class HtmlEngine extends EventTarget {
         }
         failed(e);
       });
+      // a song loaded ahead a while ago can hang without an error (its connection went quiet meanwhile):
+      // no sound after a moment, then it starts once more the normal way, so a second tap is never needed
+      if (how === 'preloaded') {
+        setTimeout(() => {
+          if (load !== this.loadId || el !== this.audio || this.want === false || el.currentTime > 0.05 || el.error) return;
+          this.spareUrl = '';
+          this.#load(this.index, pos, true, 'retry');
+        }, 2500);
+      }
     }
     this.#emit('index', { index: i, reason });
   }
