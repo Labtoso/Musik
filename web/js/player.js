@@ -477,8 +477,11 @@ class HtmlEngine extends EventTarget {
       const el = this.audio;
       const how = this.startHow;
       // the song really started (a hang check below needs this, also for a start at a saved place)
+      // ('playing' alone is not enough: a player loaded ahead long ago says so at once and then hangs at its first second)
       let started = false;
-      el.addEventListener('playing', () => (started = true), { once: true });
+      const from = el.currentTime || 0;
+      const moved = () => el.currentTime > from + 0.05 && ((started = true), el.removeEventListener('timeupdate', moved));
+      if (how === 'preloaded') el.addEventListener('timeupdate', moved);
       const failed = (e) => {
         this.failedLoad = load;
         if (load !== this.loadId) return;
@@ -512,6 +515,7 @@ class HtmlEngine extends EventTarget {
       // no sound after a moment, then it starts once more the normal way, so a second tap is never needed
       if (how === 'preloaded') {
         setTimeout(() => {
+          el.removeEventListener('timeupdate', moved);
           if (load !== this.loadId || el !== this.audio || this.want === false || started || el.error || this.failedLoad === load) return;
           this.spareUrl = '';
           this.#load(this.index, pos, true, 'retry');
