@@ -304,10 +304,11 @@ function frame(now) {
 function checkPace(gap) {
   if (pace.wait > 0) return void (pace.wait -= gap);
   pace.gaps.push(gap);
-  if (pace.gaps.length < 90) return;
+  if (pace.gaps.length < 150) return;
   const g = pace.gaps.sort((a, b) => a - b);
   pace = null;
-  if (g[g.length >> 1] > 33) {
+  // well under 30 frames a second, so a 30 Hz screen or a battery saver that caps frames does not count as slow
+  if (g[g.length >> 1] > 45) {
     slow = true;
     loop();
   }
@@ -328,12 +329,7 @@ function onLost(e) {
   // a lost canvas is black; many WebViews never give it back, so the caller shows its still picture instead
   const f = onFail, id = cur;
   stop();
-  f?.(id);
-}
-function onRestored() {
-  r = renderer(cv);
-  size();
-  loop();
+  f?.(id, true);
 }
 
 /**
@@ -358,7 +354,6 @@ export function start(id, opts = {}) {
     if (!clock) clock = 40 + Math.random() * 200;
     document.body.prepend(cv);
     cv.addEventListener('webglcontextlost', onLost);
-    cv.addEventListener('webglcontextrestored', onRestored);
     reducedMq = matchMedia('(prefers-reduced-motion: reduce)');
     reducedMq.addEventListener?.('change', loop);
     obs = new MutationObserver(() => (clearTimeout(palT), (palT = setTimeout(() => ((pal = palette()), paint()), 60))));
@@ -366,9 +361,10 @@ export function start(id, opts = {}) {
     addEventListener('resize', onResize, { passive: true });
     document.addEventListener('visibilitychange', loop);
     requestAnimationFrame(() => cv?.classList.add('in'));
-    setTimeout(() => cv?.classList.add('ready'), 900);
-    if (!slow) pace = { wait: 3000, gaps: [] };
+    cv.addEventListener('transitionend', () => cv?.classList.add('ready'), { once: true });
+    if (!slow) pace = { wait: 5000, gaps: [] };
   } else if (!r.ok(id)) return false;
+  if (id !== cur && slow) (slow = false), (pace = { wait: 2000, gaps: [] });
   cur = id;
   pal = palette();
   size();
@@ -396,7 +392,6 @@ export function stop() {
   reducedMq?.removeEventListener?.('change', loop);
   obs?.disconnect();
   cv.removeEventListener('webglcontextlost', onLost);
-  cv.removeEventListener('webglcontextrestored', onRestored);
   r?.gl.getExtension('WEBGL_lose_context')?.loseContext();
   cv.remove();
   cv = r = reducedMq = obs = pal = onFail = pace = null;
@@ -413,7 +408,7 @@ export function thumbs(show) {
   const key = p.a.map((v) => Math.round(v * 32)).join() + p.light;
   if (key === thumbKey) {
     for (const id of IDS) if (thumbUrls[id]) show(id, thumbUrls[id]);
-    if (IDS.every((id) => thumbUrls[id])) return;
+    if (IDS.every((id) => id in thumbUrls)) return;
   } else (thumbKey = key), (thumbUrls = {});
   const run = ++thumbRun;
   const c = document.createElement('canvas');
@@ -421,11 +416,14 @@ export function thumbs(show) {
   c.height = 120;
   const rr = renderer(c);
   if (!rr) return;
-  const todo = IDS.filter((id) => !thumbUrls[id]);
+  const todo = IDS.filter((id) => !(id in thumbUrls));
+  // stops once the picker is closed or hidden
+  const shown = () => [...document.querySelectorAll('[data-live-thumb]')].some((el) => el.offsetParent);
   const next = () => {
     const id = todo.shift();
-    if (!id || run !== thumbRun || key !== thumbKey) return void rr.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!id || run !== thumbRun || key !== thumbKey || !shown()) return void rr.gl.getExtension('WEBGL_lose_context')?.loseContext();
     if (rr.draw(id, SCENES[id].still, p)) show(id, (thumbUrls[id] = c.toDataURL('image/jpeg', 0.85)));
+    else thumbUrls[id] = '';
     requestAnimationFrame(next);
   };
   requestAnimationFrame(next);

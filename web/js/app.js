@@ -121,8 +121,17 @@ function applyWall() {
     import('./live.js').then((m) => {
       liveMod = m;
       if (liveNow() !== live) return;
-      const fail = (id) => {
+      const fail = (id, lost) => {
         liveFail.add(id);
+        // a lost GPU context is often only for a while (app sent to the background, GPU reset): try again on return
+        if (lost) {
+          const back = () => {
+            if (document.hidden) return;
+            document.removeEventListener('visibilitychange', back);
+            if (liveFail.delete(id)) applyWall();
+          };
+          document.addEventListener('visibilitychange', back);
+        }
         applyWall();
         wallRefresh();
       };
@@ -9122,10 +9131,11 @@ document.addEventListener('click', (e) => {
   const lv = e.target.closest('[data-wall-live]');
   if (lv) {
     prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
+    liveFail.delete(prefs.wallLive); // a fresh try
     savePrefs();
     applyWall();
     // only the mark moves: the tiles keep their pictures
-    document.querySelectorAll('[data-wall-live]').forEach((x) => x.classList.toggle('on', x === lv || x.dataset.wallLive === prefs.wallLive));
+    document.querySelectorAll('[data-wall-live]').forEach((x) => x.classList.toggle('on', x.dataset.wallLive === prefs.wallLive));
     document.querySelectorAll('.wall-blur').forEach((x) => (x.hidden = !liveFail.has(prefs.wallLive)));
     return;
   }
