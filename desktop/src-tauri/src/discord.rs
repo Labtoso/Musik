@@ -153,7 +153,7 @@ fn apply(msg: &str) {
         });
         // an empty or one-letter text makes Discord refuse the whole status
         let artist = m["artist"].as_str().unwrap_or("").trim();
-        if !artist.is_empty() {
+        if artist.chars().count() >= 2 {
             a["state"] = json!(cut(artist, 128));
         }
         // with an unknown length only the time since the start is shown

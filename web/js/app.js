@@ -1529,8 +1529,8 @@ function discordSync() {
     else {
       const cover = tr.ext ? extCovers.get(tr.id) || '' : '';
       const dur = player.duration || tr.duration || 0;
-      // Discord's bar runs in real time: at 1.5x speed a podcast ends sooner, so both ends are scaled
-      const rate = player.speed > 0 ? player.speed : 1;
+      // Discord's bar runs in real time: a podcast at 1.5x ends sooner (songs always play at 1x), so both ends are scaled
+      const rate = tr.pod && player.speed > 0 ? player.speed : 1;
       const start = Date.now() - Math.round(((player.position || 0) * 1000) / rate);
       // Discord refuses the whole status for picture links over 256 characters
       const pic = /^https:\/\//.test(cover) && cover.length <= 256 ? cover : 'https://musik.labtoso.de/icon-512.png';
@@ -1547,7 +1547,7 @@ function discordSync() {
 // a seek moves the start of the progress bar in Discord; checked on the player's time ticks without delaying the debounce
 function discordSeekCheck() {
   if (!discordStart || !prefs.discord || !player?.playing) return;
-  const rate = player.speed > 0 ? player.speed : 1;
+  const rate = player.current?.pod && player.speed > 0 ? player.speed : 1;
   if (Math.abs(Date.now() - ((player.position || 0) * 1000) / rate - discordStart) > 3000) {
     discordStart = 0;
     discordSync();
