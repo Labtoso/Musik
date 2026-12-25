@@ -909,8 +909,9 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 @media (hover: none) {
   :root:not([data-theme='green']) .row:not(.sel):not(.current):not(:active):hover { background: none; }
   [data-theme='default'] .row.current:not(.sel):not(:active):hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-  :root:not([data-theme='green']) .row:not(:active):hover .playbtn:not(:focus-visible) { opacity: 0; }
-  :root:not([data-theme='green']) .row:not(.sel):active:hover { background: rgba(128, 128, 128, 0.14); background: color-mix(in srgb, var(--text) 8%, transparent); }
+  [data-theme='mc'] .row.current:not(.sel):not(:active):hover { background: none; }
+  :root:not([data-theme='green']) .row:hover .playbtn:not(:focus-visible) { opacity: 0; }
+  :root:not([data-theme='green']) .row:not(.sel):not(.current):active:hover { background: rgba(128, 128, 128, 0.14); background: color-mix(in srgb, var(--text) 8%, transparent); }
 }
 /* browse tiles always sit on a deep colour: white names, also in light mode */
 .bt.hue, .bt.tinted { color: #fff; }
