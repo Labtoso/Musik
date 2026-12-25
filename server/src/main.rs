@@ -1,3 +1,4 @@
+mod algo;
 mod api;
 mod auth;
 mod db;

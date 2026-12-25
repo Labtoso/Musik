@@ -82,6 +82,26 @@ class MainActivity : ComponentActivity() {
         fileCallback = null
     }
 
+    /** Text the page wants saved (algorithm export), written once the user picked where. */
+    private var pendingSave: String? = null
+    private fun fileSaved(ok: Boolean) {
+        main.post { if (!pageGone) web.evaluateJavascript("window.musikFileSaved && window.musikFileSaved($ok)", null) }
+    }
+    private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val text = pendingSave
+        pendingSave = null
+        if (uri == null || text == null) {
+            fileSaved(false)
+            return@registerForActivityResult
+        }
+        thread {
+            val ok = runCatching {
+                contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: error("no stream")
+            }.isSuccess
+            fileSaved(ok)
+        }
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
             if (pageGone) return
@@ -229,7 +249,10 @@ class MainActivity : ComponentActivity() {
             ): Boolean {
                 fileCallback?.onReceiveValue(arrayOf())
                 fileCallback = callback
-                pickFiles.launch("audio/*")
+                // songs to upload: audio only; other files (algorithm or playlist files): anything, since
+                // phones rarely know the type of a .json or .csv file
+                val accept = params.acceptTypes.orEmpty().flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
+                pickFiles.launch(if (accept.isEmpty() || accept.any { it.startsWith("audio") }) "audio/*" else "*/*")
                 return true
             }
         }
@@ -942,6 +965,19 @@ class MainActivity : ComponentActivity() {
                 putExtra(Intent.EXTRA_TEXT, if (title.isBlank()) url else "$title\n$url")
             }
             runCatching { startActivity(Intent.createChooser(send, null)) }
+        }
+        /** Settings → algorithm export: the phone's own save dialog, then the text goes into the picked file. */
+        @Suppress("UNUSED_PARAMETER")
+        @JavascriptInterface fun saveFile(name: String, mime: String, text: String) {
+            if (!trustedPage || text.length > 64 * 1024 * 1024) {
+                fileSaved(false)
+                return
+            }
+            main.post {
+                pendingSave = text
+                val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifEmpty { "streyn.json" }
+                runCatching { saveDoc.launch(safe) }.onFailure { pendingSave = null; fileSaved(false) }
+            }
         }
         /** Wrapped summary card: a PNG (base64) shared as a picture through the system share sheet. */
         @JavascriptInterface fun shareImage(b64: String, title: String) {
