@@ -419,9 +419,9 @@ html .toast[data-style='edge'][data-kind='info'] .t-ic { background: color-mix(i
 html .toast.show[data-style='edge'] { animation: t-edge-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 html .toast.show[data-style='edge'] .t-txt { animation: t-edge-part 0.3s 0.1s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 html .toast.show.out[data-style='edge'] { animation: t-edge-out 0.22s cubic-bezier(0.4, 0, 1, 1) forwards; }
-@keyframes t-edge-in { from { translate: 100% 0; } }
+@keyframes t-edge-in { from { translate: calc(100% + env(safe-area-inset-right, 0px)) 0; } }
 @keyframes t-edge-part { from { opacity: 0; translate: 10px 0; } }
-@keyframes t-edge-out { to { translate: 100% 0; } }
+@keyframes t-edge-out { to { translate: calc(100% + env(safe-area-inset-right, 0px)) 0; } }
 
 @media (max-width: 899px) {
   html .toast[data-style='strip'] { bottom: calc(var(--bar) + 76px + var(--safe-b)); }
@@ -438,7 +438,7 @@ html .toast-grid { margin: 6px 0 4px; }
 @media (max-width: 560px) { html .toast-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Settings closed: the previews stand still (the page stays in the DOM) */
 .settings:not(.open) .tp .tp-msg, .settings:not(.open) .tp .tp-msg::before { animation-play-state: paused; }
-/* Green always shows its own plain message, so there is nothing to pick */
+/* Green always shows its own plain message, so there is nothing to pick (search leaves it out too: rowOff in app.js) */
 [data-theme='green'] .set-row:has(> .sr-ctl > .toast-grid) { display: none; }
 /* Pixel: Note and Edge carry their own coloured side, the theme's stripe would double it */
 [data-theme='mc'] .toast:is([data-style='note'], [data-style='edge']) { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25); }

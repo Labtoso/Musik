@@ -7633,7 +7633,8 @@ function setUnmark(box) {
   box.normalize();
 }
 // a settings row that is not shown whatever the search: another theme's block, or one of Streyn's extras in plain Green
-const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')));
+// Green always shows its own plain message, so the message styles have nothing to pick there
+const rowOff = (r) => !!(r.parentElement.closest('[hidden]:not(.set-card):not(.set-group)') || (gPure() && r.closest('.gx')) || (curTheme() === 'green' && r.querySelector('.toast-grid')));
 /** Search: every word has to appear in the row, its hint, its keywords or its category title. */
 function filterSettings(q) {
   q = q.trim();
