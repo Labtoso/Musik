@@ -9222,7 +9222,7 @@ function updScreen(title, steps, withLog = false) {
       return ctl;
     },
     pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
-    status(html) { st.innerHTML = html; return ctl; },
+    status(text) { st.textContent = text; return ctl; },
     log(text) { const l = el.querySelector('.us-log'); if (l) { l.textContent = text; l.scrollTop = l.scrollHeight; } return ctl; },
     /** Stops the spinner and says something that needs the person, with the way back; not an error. */
     note(msg, primary = true) {
@@ -9275,7 +9275,7 @@ async function updateServer() {
   const before = (await api('GET', '/api/info', undefined, { token: null }).catch(() => ({}))).version;
   document.querySelectorAll('[data-updserver],[data-updall]').forEach((b) => (b.disabled = true));
   if (prog) prog.innerHTML = `<span>${t('updServerRunning')}</span><pre class="updlog" aria-live="polite"></pre>`;
-  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(esc(t('updServerRunning')));
+  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(t('updServerRunning'));
   const term = () => $('#updprog .updlog');
   let lines = [];
   const show = (extra = []) => {
@@ -9285,7 +9285,7 @@ async function updateServer() {
     el.scrollTop = el.scrollHeight;
     scr.log(el.textContent);
   };
-  const lastLine = () => esc(String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140));
+  const lastLine = () => String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140);
   let polling = true;
   (async () => {
     while (polling) {
@@ -9306,14 +9306,14 @@ async function updateServer() {
   const r2 = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
   if (r2?.lines?.length) lines = r2.lines;
   show([t('updWaitStart')]);
-  scr.step(1).status(esc(t('updWaitStart')));
+  scr.step(1).status(t('updWaitStart'));
   // the server restarts; wait until it answers with the new version
   for (let i = 0; i < 60; i++) {
     await new Promise((res) => setTimeout(res, 2000));
     const v = (await api('GET', '/api/info', undefined, { token: null, timeout: 3000 }).catch(() => ({}))).version;
     if (v && v !== before) {
       show([t('updWaitStart'), t('updRunning', { v })]);
-      scr.step(3).pct(100).status(esc(t('updDone', { v })));
+      scr.step(2).pct(100).status(t('updDone', { v }));
       toast(t('updDone', { v }));
       setTimeout(() => location.reload(), 1800);
       return;
@@ -9333,7 +9333,7 @@ function updateApp(thenServer = false) {
   const prog = $('#updprog');
   if (prog) prog.textContent = t('updDownloading', { p: 0 });
   if (app.kind === 'android') {
-    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(esc(t('usWait')));
+    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(t('usWait'));
     window.MusikAndroid.updateApp();
   } else window.musikDesktop.update();
 }
@@ -9347,10 +9347,10 @@ window.musikAppUpdate = (stateName, pct) => {
   if (!scr) return;
   if (stateName === 'download') {
     scr.step(0);
-    if (pct > 0) scr.pct(pct).status(esc(t('updDownloading', { p: '\u0000' })).replace('\u0000', `<b>${pct | 0}</b>`));
+    if (pct > 0) scr.pct(pct).status(t('updDownloading', { p: pct | 0 }));
   } else if (stateName === 'install') {
     // the system installer can be cancelled: the way back stays on screen
-    scr.pct(100).step(1).status(esc(t('usInst'))).closable();
+    scr.pct(100).step(1).status(t('usInst')).closable();
   } else if (stateName === 'permission') {
     // a normal first step on a new phone, not an error
     scr.note(msg);
