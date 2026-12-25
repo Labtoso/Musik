@@ -2623,7 +2623,7 @@ body:has(.wz2) #view { max-width: none; height: 100%; padding: 0 !important; }
 .wz2 .wiz-genres { margin-top: 0; }
 .wz2 .wiz-search { margin-top: 0; }
 /* the bar spans the whole column and frosts what scrolls under it, so wallpapers and cover tints run on behind it */
-:root .wiz.wz2 > .wz-main > .wiz-nav { width: auto; max-width: none; margin: 0 calc(var(--wzp) * -1); padding: 14px max(var(--wzp), calc((100% + var(--wzp) * 2 - 660px) / 2)) 20px; background: color-mix(in srgb, var(--wzbg) 78%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); border-top: 1px solid var(--line); }
+:root .wiz.wz2 > .wz-main > .wiz-nav { width: auto; max-width: none; margin: 0 calc(var(--wzp) * -1); padding: 14px max(var(--wzp), calc((100% + var(--wzp) * 2 - 660px) / 2)) max(20px, calc(env(safe-area-inset-bottom, 0px) + 14px)); background: color-mix(in srgb, var(--wzbg) 78%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); border-top: 1px solid var(--line); }
 .wz2 .wiz-nav .stack { flex-wrap: nowrap; margin: 0; }
 .wz2 .wiz-nav [hidden] { display: none; }
 .wz-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
@@ -2657,7 +2657,7 @@ body:has(.wz2) #view { max-width: none; height: 100%; padding: 0 !important; }
 [data-theme='glass'] :is(.wz-opt, .wz-facts div) { background: rgba(255, 255, 255, 0.06); }
 [data-theme='glass'] .wz-main { --wzbg: rgb(9, 10, 14); }
 [data-theme='glass'][data-mode='light'] .wz-main { --wzbg: rgb(238, 240, 246); }
-[data-theme='glass'] .wz2 .wiz-nav { border-top-color: rgba(255, 255, 255, 0.08); }
+[data-theme='glass'] .wiz.wz2 > .wz-main > .wiz-nav { border-top-color: rgba(255, 255, 255, 0.08); }
 .wz2 .wiz-artists > p { grid-column: 1 / -1; }
 @media (max-width: 899px) {
   .wiz.wz2 { grid-template-columns: minmax(0, 1fr); }
@@ -2675,7 +2675,6 @@ body:has(.wz2) #view { max-width: none; height: 100%; padding: 0 !important; }
   .wz-body { padding-top: 18px; }
   .wz-head h1 { font-size: 26px; }
   .wz-card { padding: 2px 16px; }
-  .wz2 .wiz-nav { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); }
 }
 @media (prefers-reduced-motion: reduce) { .wz-body, .wz2.back .wz-body { animation: none; } .wz-rail li em, .wz-bar i, .wz-opt { transition: none; } }
 html.nogpu .wz2 :is(.wiz-nav, .wz-top) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--wzbg) !important; }

@@ -5124,7 +5124,7 @@ document.addEventListener('keydown', (e) => {
 // Enter moves on (not while typing a search or picking in a list), Escape leaves a tour that was started again
 document.addEventListener('keydown', (e) => {
   if (state.route !== 'welcome' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-  if (e.key === 'Escape' && wiz.again && !document.querySelector('.menu.open, #settings.open, .modal-wrap, .sheet-wrap')) {
+  if (e.key === 'Escape' && wiz.again && !document.querySelector('.menu, .msheet-wrap, .modal-wrap, .profile-wrap, #fs.open, #settings.open')) {
     e.preventDefault();
     return wizFinish('quit');
   }
@@ -6549,6 +6549,8 @@ function bindPlayer() {
   player.addEventListener('error', () => toast(player.lastError && t(player.lastError) !== player.lastError ? t(player.lastError) : t('error'), 'err'));
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select')) return;
+    // in the setup tour Space presses the focused button (the Discord choice, Next …)
+    if (e.code === 'Space' && state.route === 'welcome' && e.target.closest('button, a, [role="radio"]')) return;
     if (e.code === 'Space') {
       e.preventDefault();
       player.toggle();
