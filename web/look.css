@@ -885,3 +885,29 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='glass'] .btn:not(.primary):not(.sm) { background: rgba(255, 255, 255, 0.1); -webkit-backdrop-filter: blur(8px) saturate(1.5); backdrop-filter: blur(8px) saturate(1.5); }
 [data-theme='glass'][data-mode='light'] .btn:not(.primary):not(.sm) { background: rgba(255, 255, 255, 0.55); }
 @media (prefers-reduced-motion: reduce) { [data-theme='glass'] .navblob::after, [data-theme='glass'] .navsearch { transition: none; } }
+
+/* phone polish (2.3.3): the Streyn themes get the same care as Green on small screens */
+@media (max-width: 899px) {
+  /* an editable playlist cover sits in a button: same place and size as album and artist covers */
+  :root:not([data-theme='green']) .detail-head > .dh-cover { align-self: center; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); }
+  :root:not([data-theme='green']) .detail-head > .dh-cover > .cover.xl { width: min(62vw, 250px); height: min(62vw, 250px); }
+  [data-theme='default'] .detail-head > .dh-cover { box-shadow: var(--v-sh3); }
+  :root:not([data-theme='green']) .detail-head .dh-over { display: none; }
+  /* Liquid Glass: shuffle and radio on artist pages are plain symbols like on playlists, only Follow keeps its glass pill */
+  [data-theme='glass'] .detail-head .toolbar .btn:not(.primary):not(.follow) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* the back button and the song row symbols are easy to hit with a thumb */
+  .mback { width: 40px; height: 40px; }
+  .tracks .row .acts .icon-btn, .tracks .row > .more { height: 44px; margin-block: -4px; }
+  /* the time line under the mini player stays inside its rounded card */
+  [data-theme='default'] #mini-progress { left: 12px; right: 12px; width: auto; max-width: none; bottom: 3px; border-radius: calc(2px * var(--rk, 1)); }
+  /* typing on the phone: one clean ring around the search field, not a second outline around it (keyboard users keep theirs) */
+  html:not(.kbd) .searchbar:has(input:focus-visible) { outline: none; }
+}
+/* touch screens: a tapped row does not stay lit like a mouse hover, it only lights up while pressed */
+@media (hover: none) {
+  :root .row:not(.current):not(.sel):hover { background: none; }
+  :root .row:hover .playbtn { opacity: 0; }
+  :root .row:not(.sel):active { background: color-mix(in srgb, var(--text) 8%, transparent); }
+}
+/* browse tiles always sit on a deep colour: white names, also in light mode */
+.bt { color: #fff; }
