@@ -180,6 +180,17 @@ func main() {
 
 var errNeedsLogin = errors.New("needs login")
 
+// refused tells a key Tailscale turned down from trouble on the way there.
+func refused(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, w := range []string{"invalid key", "key expired", "expired", "not valid", "auth key", "authkey", "tag", "unauthorized", "forbidden"} {
+		if strings.Contains(m, w) {
+			return true
+		}
+	}
+	return false
+}
+
 func waitRunning(ctx context.Context, lc *local.Client, withKey bool) error {
 	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
 	if err != nil {
@@ -192,10 +203,15 @@ func waitRunning(ctx context.Context, lc *local.Client, withKey bool) error {
 			return err
 		}
 		if n.ErrMessage != nil {
-			// with a key, an error here means the key was refused (expired, used, wrong tag)
+			// with a key, only a refused key ends it (exit 3: the app asks for a new one); network
+			// trouble on the way to Tailscale is waited out until the timeout
 			if withKey {
-				log.Printf("login refused: %s", *n.ErrMessage)
-				return errNeedsLogin
+				if refused(*n.ErrMessage) {
+					log.Printf("login refused: %s", *n.ErrMessage)
+					return errNeedsLogin
+				}
+				log.Printf("tailscale: %s (still trying)", *n.ErrMessage)
+				continue
 			}
 			return fmt.Errorf("backend: %s", *n.ErrMessage)
 		}

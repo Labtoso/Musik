@@ -86,12 +86,18 @@ async fn set_cfg(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
     if id.len() > 200 || secret.len() > 300 || !secret.is_empty() && !secret.starts_with("tskey-client-") {
         return Err(ApiError::new(400, "bad_secret"));
     }
+    if !key.is_empty() && (key.len() > 300 || !key.starts_with("tskey-auth-")) {
+        return Err(ApiError::new(400, "bad_key"));
+    }
     // the client as it would be after saving: tried first (with the tag), saved only when Tailscale
     // accepts it, so a wrong secret shows up here and not on a phone far from home
     let cid = if id.is_empty() { kv(&st, "ts_client_id") } else { Some(id.clone()) };
     let csec = if secret.is_empty() { kv(&st, "ts_client_secret") } else { Some(secret.clone()) };
     let t = new_tag.clone().unwrap_or_else(|| tag(&st));
-    let changes_client = !id.is_empty() || !secret.is_empty() || new_tag.is_some() && mode(&st) == Some("oauth");
+    // tried only when something of the client really changes (the form always sends id and tag along)
+    let id_new = !id.is_empty() && kv(&st, "ts_client_id").as_deref() != Some(id.as_str());
+    let tag_new = new_tag.as_deref().is_some_and(|n| n != tag(&st)) && key.is_empty() && mode(&st) == Some("oauth");
+    let changes_client = id_new || !secret.is_empty() || tag_new;
     if changes_client {
         if let (Some(cid), Some(csec)) = (cid, csec) {
             let t = t.clone();
@@ -110,9 +116,6 @@ async fn set_cfg(State(st): State<St>, Auth(u, _): Auth, req: Request) -> R {
         set_kv(&st, "ts_client_secret", &secret)?;
     }
     if !key.is_empty() {
-        if key.len() > 300 || !key.starts_with("tskey-auth-") {
-            return Err(ApiError::new(400, "bad_key"));
-        }
         set_kv(&st, "ts_auth_key", &key)?;
     }
     get_cfg(State(st), Auth(u, String::new())).await

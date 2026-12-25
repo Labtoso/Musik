@@ -23,6 +23,8 @@ struct Proc {
 static PROC: Mutex<Option<Proc>> = Mutex::new(None);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static WATCHDOG: AtomicBool = AtomicBool::new(false);
+/// Raised by every release: a start that began before it does not leave the program running.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_ERROR: Mutex<&'static str> = Mutex::new("");
 /// Random per start: the program echoes it, so a different program on the same port is never trusted.
 static SECRET: Mutex<String> = Mutex::new(String::new());
@@ -102,9 +104,10 @@ pub fn enroll(app: &AppHandle, key: &str, target: &str, auth: &str) {
         // a running helper still has the old target or login: start it again with the new one
         stop();
         // only for the login: if no page uses it now, it rests again
-        if start(&app) && !WANTED.load(Ordering::SeqCst) {
+        if start_inner(&app, true) && !WANTED.load(Ordering::SeqCst) {
             stop();
         }
+        *FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     });
 }
 
@@ -125,7 +128,7 @@ pub fn forget(app: &AppHandle) {
 pub fn ensure(app: &AppHandle) -> bool {
     WANTED.store(true, Ordering::SeqCst);
     let ok = up() || start(app);
-    if !ok {
+    if !ok && *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) != "cancelled" {
         *FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
     if ok && !WATCHDOG.swap(true, Ordering::SeqCst) {
@@ -138,6 +141,7 @@ pub fn ensure(app: &AppHandle) -> bool {
 /// No longer needed (the home address works again): ends it.
 pub fn release() {
     WANTED.store(false, Ordering::SeqCst);
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     stop();
 }
 
@@ -156,7 +160,14 @@ fn set_error(e: &'static str) {
 static STARTING: Mutex<()> = Mutex::new(());
 
 fn start(app: &AppHandle) -> bool {
+    start_inner(app, false)
+}
+
+fn start_inner(app: &AppHandle, for_login: bool) -> bool {
     let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    let gen = GENERATION.load(Ordering::SeqCst);
+    // released meanwhile (and not the login run): the program must not stay
+    let cancelled = || !for_login && GENERATION.load(Ordering::SeqCst) != gen;
     if up() {
         return true;
     }
@@ -198,12 +209,24 @@ fn start(app: &AppHandle) -> bool {
     let pid = child.id();
     *SECRET.lock().unwrap_or_else(|e| e.into_inner()) = secret;
     *PROC.lock().unwrap_or_else(|e| e.into_inner()) = Some(Proc { child, _stdin: stdin });
+    if cancelled() {
+        stop();
+        set_error("cancelled");
+        return false;
+    }
     let first = cfg.net_key.is_some();
-    let deadline = Instant::now() + Duration::from_secs(if first { 45 } else { 30 });
+    // longer than the program's own 45 s, so a refused key ends with its answer (exit 3), not with a kill here
+    let deadline = Instant::now() + Duration::from_secs(if first { 55 } else { 30 });
     while Instant::now() < deadline {
         // stopped meanwhile (the home address works again): no need to wait any longer
         let mine = PROC.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.child.id() == pid);
         if !mine {
+            set_error("cancelled");
+            return false;
+        }
+        if cancelled() {
+            stop();
+            set_error("cancelled");
             return false;
         }
         let ended = PROC.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|p| p.child.try_wait().ok().flatten());

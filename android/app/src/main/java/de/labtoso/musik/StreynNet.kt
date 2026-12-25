@@ -36,6 +36,8 @@ object StreynNet {
         private set
     /** Only one start at a time. Stopping never waits for it (it is called from the main thread). */
     private val starting = ReentrantLock()
+    /** Raised by every release: a start that began before it does not leave the program running. */
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
     private val procLock = Any()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -66,9 +68,10 @@ object StreynNet {
         thread(name = "streyn-net-enroll") {
             // a running helper still has the old target or login: start it again with the new one
             stop()
-            val ok = start(app)
+            val ok = start(app, forLogin = true)
             // only for the login: if the page does not use it now, it rests (battery)
             if (ok && !wanted) stop()
+            failedAt = 0L
         }
     }
 
@@ -89,13 +92,14 @@ object StreynNet {
     fun ensure(ctx: Context): Boolean {
         wanted = true
         val ok = up() || start(ctx.applicationContext)
-        if (ok) startWatchdog(ctx.applicationContext) else failedAt = System.currentTimeMillis()
+        if (ok) startWatchdog(ctx.applicationContext) else if (lastError != "cancelled") failedAt = System.currentTimeMillis()
         return ok
     }
 
     /** No longer needed (home address works again): ends it to save battery. Never blocks. */
     fun release() {
         wanted = false
+        generation.incrementAndGet()
         stop()
     }
 
@@ -105,8 +109,11 @@ object StreynNet {
         runCatching { p.destroy() }
     }
 
-    private fun start(ctx: Context): Boolean {
+    private fun start(ctx: Context, forLogin: Boolean = false): Boolean {
         starting.lock()
+        val gen = generation.get()
+        /** Released meanwhile (and not the login run): the program must not stay. */
+        fun cancelled() = !forLogin && generation.get() != gen
         try {
             if (up()) return true
             val bin = binary(ctx)
@@ -131,8 +138,10 @@ object StreynNet {
             }.getOrElse { lastError = "start"; return false }
             secret = s
             synchronized(procLock) { proc = p }
+            if (cancelled()) { stop(); lastError = "cancelled"; return false }
             // the first login can take a while, later starts only a few seconds
-            val deadline = System.currentTimeMillis() + if (key != null) 45_000 else 25_000
+            // longer than the program's own 45 s, so a refused key ends with its answer (exit 3), not with a kill here
+            val deadline = System.currentTimeMillis() + if (key != null) 55_000 else 25_000
             while (System.currentTimeMillis() < deadline) {
                 if (!p.isAlive) {
                     if (p.exitValue() == 3) {
@@ -144,7 +153,8 @@ object StreynNet {
                     return false
                 }
                 // stopped meanwhile (home address works again): no need to wait any longer
-                if (synchronized(procLock) { proc !== p }) return false
+                if (synchronized(procLock) { proc !== p }) { lastError = "cancelled"; return false }
+                if (cancelled()) { stop(); lastError = "cancelled"; return false }
                 if (up()) {
                     val e = prefs(ctx).edit().putBoolean("ready", true)
                     if (key != null) e.remove("key")
