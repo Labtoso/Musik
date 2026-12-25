@@ -1747,7 +1747,9 @@ function discordSync() {
       const start = Date.now() - Math.round(((player.position || 0) * 1000) / rate);
       // Discord refuses the whole status for picture links over 256 characters
       const pic = /^https:\/\//.test(cover) && cover.length <= 256 ? cover : 'https://musik.labtoso.de/icon-512.png';
-      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: pic, start, end: dur ? start + Math.round((dur * 1000) / rate) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
+      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: prefs.discordCover !== false ? pic : 'https://musik.labtoso.de/icon-512.png' };
+      if (prefs.discordTime !== false) Object.assign(msg, { start, end: dur ? start + Math.round((dur * 1000) / rate) : undefined });
+      if (prefs.discordLink !== false) Object.assign(msg, { url: 'https://musik.labtoso.de', label: t('discordBtn') });
     }
     // the clock moves on by itself: only a new song, pause, seek, speed or a changed length is sent again
     const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: msg.end && Math.round((msg.end - msg.start) / 1000) });
@@ -9937,7 +9939,7 @@ function prefChanged(k) {
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'chillScene') chill?.room?.setScene?.(prefs.chillScene || 'auto');
   if (k === 'mixStream') saveTaste();
-  if (k === 'discord') discordSync();
+  if (k === 'discord' || k === 'discordTime' || k === 'discordCover' || k === 'discordLink') discordSync();
   if (k === 'discordBtn') applyDiscordBtn();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
@@ -10171,7 +10173,10 @@ async function renderSettings() {
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     setCard('discord', 'radio', 'Discord',
       setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
-      (discordReady() ? setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' }) : '')) +
+      (discordReady() ? setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' }) +
+        setRow(t('discordCover'), psw('discordCover', true), { hint: t('discordCoverHint'), keys: 'discord status cover bild album picture' }) +
+        setRow(t('discordTime'), psw('discordTime', true), { hint: t('discordTimeHint'), keys: 'discord status zeit fortschritt restzeit time progress elapsed' }) +
+        setRow(t('discordLink'), psw('discordLink', true), { hint: t('discordLinkHint'), keys: 'discord status knopf button download link herunterladen' }) : '')) +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +

@@ -149,8 +149,11 @@ fn apply(msg: &str) {
             "type": 2,
             "details": cut(m["title"].as_str().unwrap_or("Streyn"), 128),
             "assets": { "large_image": m["cover"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("streyn"), "large_text": cut(m["album"].as_str().unwrap_or("Streyn"), 128) },
-            "buttons": [{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": m["url"].as_str().unwrap_or("https://musik.labtoso.de") }]
         });
+        // the button is optional (settings): only an https link gets one
+        if let Some(url) = m["url"].as_str().filter(|u| u.starts_with("https://")) {
+            a["buttons"] = json!([{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": url }]);
+        }
         // an empty or one-letter text makes Discord refuse the whole status
         let artist = m["artist"].as_str().unwrap_or("").trim();
         if artist.chars().count() >= 2 {
