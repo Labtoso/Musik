@@ -421,7 +421,7 @@ Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying v
       tc = mix(tc, snowC * (0.55 + 0.2 * hz), snowK * 0.35 * smoothstep(0.82, 0.97, t.y));
       c = mix(c, tc, t.x);
     }
-    c = mix(c, mix(dark, snowC, snowK), smoothstep(gnd + 0.006, gnd - 0.006, p.y));
+    c = mix(c, mix(dark, snowC, snowK), (1.0 - smoothstep(gnd - 0.006, gnd + 0.006, p.y)));
     // mist low between the trees
     c = mix(c, mix(sky1, vec3(0.7), 0.3) * (0.5 + sunK * 0.5), mistK * smoothstep(0.42, 0.08, p.y) * 0.55);
     // falling snow: two layers, the near one bigger and faster
@@ -2102,7 +2102,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     const st = reduced ? 0 : t;
     pendants.forEach((p, i) => { p.material.alpha = (0.32 + Math.sin(t * 0.7 + i) * 0.03) * lampF; });
     // wrapped: float precision in the shaders stays fine in long sessions
-    winMat.setFloat('time', st % 1800);
+    winMat.setFloat('time', st % 3600);
     let fl = 0;
     flames.forEach((f, i) => { const k = 0.85 + Math.sin(t * 9 + f.s) * 0.06 + Math.sin(t * 23 + f.s * 2) * 0.04 + Math.sin(t * 2.3 + f.s) * 0.05; f.fl.scaling.set(0.16 * (2 - k), 0.34 * k, 1); f.halo.material.alpha = 0.28 + k * 0.1; if (i < 3) fl += k; });
     candleLight.intensity = (6.2 * (fl / 3) + Math.sin(t * 17) * 0.25) * (0.5 + 0.5 * lampF) * KP * 2.4;
@@ -2115,7 +2115,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     fireLight.position.x = FX + Math.sin(st * 3.7) * 0.12;
     fireGlow.material.alpha = 0.3 * fk;
     emberMat.emissiveColor.set(1, 0.06, 0.005).scaleInPlace(1.6 * (0.35 + 0.65 * fk) * (0.85 + Math.sin(st * 1.7) * 0.15));
-    fireCards.forEach((c) => { c.material.setFloat('time', st % 600); c.material.setFloat('k', fk); });
+    fireCards.forEach((c) => { c.material.setFloat('time', st % 3600); c.material.setFloat('k', fk); });
     polaroids.forEach((p) => setRot(p.g, 0, 0, p.z + Math.sin(t * 0.6 + p.s) * 0.025));
     swaying.forEach((p) => { const q = E(Math.sin(t * 0.31 + p.s) * 0.015, 0, Math.sin(t * 0.4 + p.s) * 0.02); p.g.rotationQuaternion = p.base ? p.base.multiply(q) : q; });
   }
