@@ -6812,7 +6812,7 @@ const chillCover = () => $('#fs-cover img')?.src || $('#np-cover img')?.src || '
 // once the room is likely to open (pointer, focus or touch on the room button): its modules (room.js → Babylon.js →
 // Babylon's chunks) are fetched side by side ahead of time instead of one after the other on the click; not on data saver
 let roomPreloaded = false;
-// a room built ahead of time but not on screen gives its graphics memory back after a few minutes (built again on use)
+// a room built ahead of time but not on screen gives its graphics memory back after ten minutes (built again on use)
 let roomParkT = 0;
 function roomPreload() {
   if (roomPreloaded || navigator.connection?.saveData || !chillOn()) return;
@@ -6830,7 +6830,15 @@ const ROOM_PARK_MS = 10 * 60 * 1000;
 let roomHoverT = 0;
 const roomHintBuild = () => {
   roomHoverT = 0;
-  if (roomKept || chill || !roomKeepOk()) return;
+  const btn = $('#fs-chill');
+  // the button went away under a resting mouse (big player closed, shell rebuilt): nothing to build for
+  if (!btn || btn.hidden || !$('#fs')?.classList.contains('open') || !btn.matches(':hover')) return;
+  if (chill || !player?.current || !roomKeepOk()) return;
+  if (roomKept) {
+    // pointed at again while parked: it stays for another while
+    if (!roomKept.owner) { const k = roomKept; clearTimeout(roomParkT); roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, ROOM_PARK_MS); }
+    return;
+  }
   const k = roomPrep();
   // pointed at but never opened: freed again after a while
   clearTimeout(roomParkT);
@@ -6839,8 +6847,8 @@ const roomHintBuild = () => {
 const roomHint = (e) => {
   if (!e.target.closest?.('#fs-chill')) return;
   roomPreload();
-  if (e.type === 'pointerdown' && e.pointerType === 'mouse') return void (clearTimeout(roomHoverT), roomHintBuild());
-  if (e.type === 'pointerover' && e.pointerType === 'mouse' && !roomHoverT && !roomKept) roomHoverT = setTimeout(roomHintBuild, 220);
+  if (e.type === 'pointerdown' && e.pointerType === 'mouse' && e.button === 0) return void (clearTimeout(roomHoverT), roomHintBuild());
+  if (e.type === 'pointerover' && e.pointerType === 'mouse' && !roomHoverT) roomHoverT = setTimeout(roomHintBuild, 220);
 };
 document.addEventListener('pointerover', roomHint, { passive: true });
 document.addEventListener('pointerdown', roomHint, { passive: true });
@@ -11875,9 +11883,10 @@ function buildShell() {
   if (player && isDisplay()) {
     dispSig = '';
     dispSync();
-  }  // a new #view and #fs: the classes on <html> that stand for them follow at once, not only at the next page
+  }
+  // a new #fs: the classes on <html> that stand for it follow at once (the setup tour class stays until render puts the
+  // page back, or the app around the tour would flash up meanwhile)
   fsButtons();
-  wzFlag($('#view'));
 }
 
 // offline with nothing downloaded: keep the normal app, but say so in the bar
