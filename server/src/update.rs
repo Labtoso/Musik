@@ -61,8 +61,12 @@ pub fn newer(latest: &str, current: &str) -> bool {
     parse(latest) > parse(current)
 }
 
-/// How this server can be updated: self, docker, readonly or unsupported.
+/// How this server can be updated: self, app (on-device, comes with the app), docker, readonly or unsupported.
 fn how() -> &'static str {
+    // the server on the device comes inside the app: the app's own update brings the new one
+    if crate::local::enabled() {
+        return "app";
+    }
     if std::path::Path::new("/.dockerenv").exists() || crate::brand_env("DOCKER").is_some() {
         return "docker";
     }
@@ -157,6 +161,7 @@ async fn apply(State(_st): State<St>, Auth(u, _): Auth) -> R {
     match mode {
         "self" => {}
         "docker" => return Err(ApiError::new(409, "update_docker")),
+        "app" => return Err(ApiError::new(409, "update_app")),
         "readonly" => return Err(ApiError::new(409, "update_readonly")),
         _ => return Err(ApiError::new(409, "update_unsupported")),
     }
