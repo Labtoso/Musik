@@ -1929,7 +1929,7 @@ fn meant_artist(q: &str, hits: &[Value], songs: &[Value]) -> Option<(String, boo
     if qs.is_empty() {
         return None;
     }
-    let sung: Vec<String> = songs.iter().take(5).map(|t| t["artist"]["id"].to_string()).collect();
+    let sung: Vec<String> = songs.iter().take(10).map(|t| t["artist"]["id"].to_string()).collect();
     let named = |a: &&Value| a["name"].as_str().map(squash).filter(|n| !n.is_empty());
     // of the first few hits the one with the most fans wins a tie (two artists with the same name)
     let pick = |f: &dyn Fn(&str) -> bool| {
