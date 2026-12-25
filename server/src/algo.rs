@@ -24,7 +24,7 @@ pub const FORMAT_VERSION: i64 = 1;
 /// The parts the server knows (the app adds "recent", the songs this device played lately).
 pub const PARTS: [&str; 6] = ["history", "wrapped", "likes", "library", "podcasts", "settings"];
 /// Biggest file taken on import.
-const MAX_IMPORT: usize = 32 << 20;
+const MAX_IMPORT: usize = 64 << 20;
 /// Most plays taken per part of a file (a lifetime of daily listening fits easily).
 const MAX_PLAYS: usize = 300_000;
 /// Longest a play can count (one day): nonsense values must not tip the taste or Wrapped minutes.
@@ -258,7 +258,6 @@ pub fn export(db: &Connection, uid: i64, name: &str, parts: &HashSet<&str>) -> r
 async fn import_route(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<HashMap<String, String>>, req: Request) -> R {
     // nothing is taken without being asked for
     let wanted = q.get("parts").filter(|s| !s.is_empty() && s.as_str() != "all").cloned().unwrap_or_else(|| "none".into());
-    let busy = Busy::take()?;
     let bytes = axum::body::to_bytes(req.into_body(), MAX_IMPORT).await.map_err(|_| ApiError::new(413, "too_large"))?;
     let file: Value = serde_json::from_slice(&bytes).map_err(|_| ApiError::new(400, "algo_bad_file"))?;
     if file["format"].as_str() != Some(FORMAT) {
@@ -267,6 +266,7 @@ async fn import_route(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<Ha
     if file["version"].as_i64().unwrap_or(0) > FORMAT_VERSION {
         return Err(ApiError::new(400, "algo_newer_file"));
     }
+    let busy = Busy::take()?;
     let parts = parts_of(Some(&wanted));
     let uid = u.id;
     let out = tokio::task::spawn_blocking(move || {

@@ -8896,6 +8896,21 @@ function saveTextFile(name, text, mime = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   return Promise.resolve(true);
 }
+/** The file as text: indented, but every play, like and song on one line, so it stays readable and small. */
+function algoText(file) {
+  const rows = [];
+  const flat = (list) => (Array.isArray(list) ? list.map((x) => '\u0000' + (rows.push(JSON.stringify(x)) - 1)) : list);
+  const f = structuredClone(file);
+  for (const p of ['history', 'wrapped']) if (f[p]) f[p].plays = flat(f[p].plays);
+  if (f.likes) ['own', 'catalog'].forEach((k) => (f.likes[k] = flat(f.likes[k])));
+  if (f.library) {
+    f.library.follows = flat(f.library.follows);
+    for (const pl of [...(f.library.playlists || []), ...(f.library.imported || [])]) pl.songs = flat(pl.songs);
+  }
+  if (f.podcasts) ['shows', 'progress'].forEach((k) => (f.podcasts[k] = flat(f.podcasts[k])));
+  if (f.recent) f.recent.songs = flat(f.recent.songs);
+  return JSON.stringify(f, null, 2).replace(/"\\u0000(\d+)"/g, (_, i) => rows[i]);
+}
 /** Settings → Taste & mix: pick what goes along, then save it as one file. */
 async function exportAlgo() {
   const fields = ALGO_PARTS.map((p) => ({ name: p, type: 'checkbox', label: t('algo_' + p), value: true }));
@@ -8921,7 +8936,7 @@ async function exportAlgo() {
   for (const k of ['format', 'version', 'app', 'exported', 'account', 'parts', 'counts', ...ALGO_PARTS]) if (file[k] !== undefined) ordered[k] = file[k];
   file = ordered;
   const day = new Date().toISOString().slice(0, 10);
-  const ok = await saveTextFile(`streyn-algo-${day}.json`, JSON.stringify(file, null, 2));
+  const ok = await saveTextFile(`streyn-algo-${day}.json`, algoText(file));
   if (ok) toast(t(window.musikDesktop ? 'algoSavedDl' : 'algoSaved'));
 }
 /** Settings → Taste & mix: open a file made by the export, pick its parts and lay them over this account. */
