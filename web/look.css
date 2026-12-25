@@ -428,8 +428,9 @@ html .toast.show.out[data-style='edge'] { animation: t-edge-out 0.22s cubic-bezi
   html .toast[data-style='note'] { left: 0; right: 0; margin-inline: auto; top: calc(12px + var(--safe-t)); }
 }
 /* with the big player open every message sits at the top (style.css); the tab and the strip follow */
-body:has(.fs.open) .toast[data-style='strip'] { top: calc(64px + var(--safe-t)); bottom: auto; }
-body:has(.fs.open) .toast[data-style='edge'] { top: calc(64px + var(--safe-t)); bottom: auto; }
+html.fs-on .toast[data-style='strip'] { top: calc(64px + var(--safe-t)); bottom: auto; }
+html.fs-on .toast[data-style='edge'] { top: calc(64px + var(--safe-t)); bottom: auto; }
+html.fs-on .toast[data-style='note'] { top: calc(64px + var(--safe-t)); }
 
 /* Settings: each preset as a small screen that keeps playing its message (a 3.6 s loop, stopped with reduced motion) */
 .sr-ctl > .toast-grid { flex: 1 1 100%; width: 100%; }
