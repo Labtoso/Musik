@@ -769,7 +769,9 @@ class PlaybackService : MediaLibraryService() {
         saveSpot()
         val p = session?.player
         // paused for an assistant or a call and about to carry on by itself: the service must stay
-        if (p == null || p.mediaItemCount == 0 || (!p.playWhenReady && focus?.waiting != true)) stopSelf()
+        if (p == null || p.mediaItemCount == 0 || (!p.playWhenReady && focus?.waiting != true)) {
+            stopSelf()
+        }
     }
 
     companion object {
@@ -799,6 +801,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        // the player is gone and no screen of the app is left: the server on the phone ("On this device") ends too
+        if (MainActivity.alive <= 0) {
+            DeviceServer.markDown()
+            Thread { DeviceServer.stop() }.start()
+        }
         saveSpot()
         ui.removeCallbacks(spotTick)
         GlyphLights.stop()
