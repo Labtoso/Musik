@@ -1970,7 +1970,9 @@ pub fn router(st: St) -> Router {
         .fallback(|| async { ApiError::new(404, "not_found") });
     // the server on the device answers only its own pages
     let origin = if crate::local::enabled() {
-        tower_http::cors::AllowOrigin::predicate(|o: &HeaderValue, _| o.to_str().map(|o| o.starts_with("http://127.0.0.1:") || o.starts_with("http://localhost:")).unwrap_or(false))
+        let port = std::env::var("PORT").ok().and_then(|p| p.trim().parse::<u16>().ok()).unwrap_or(8484);
+        let own = [format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")];
+        tower_http::cors::AllowOrigin::predicate(move |o: &HeaderValue, _| o.to_str().map(|o| own.iter().any(|x| x == o)).unwrap_or(false))
     } else {
         tower_http::cors::AllowOrigin::from(Any)
     };

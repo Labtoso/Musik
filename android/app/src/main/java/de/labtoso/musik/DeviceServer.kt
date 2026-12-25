@@ -73,7 +73,8 @@ object DeviceServer {
                 }.getOrNull() ?: return false
             }
         }
-        repeat(200) {
+        val until = android.os.SystemClock.elapsedRealtime() + 30_000
+        while (android.os.SystemClock.elapsedRealtime() < until) {
             if (up()) return true
             // ended (port taken, damaged file) or stopped meanwhile: no point in waiting
             if (!alive()) return false
@@ -83,7 +84,15 @@ object DeviceServer {
         return false
     }
 
-    @Synchronized fun stop() {
+    /** The server is about to stop: no start may count on the last answer any more. */
+    fun markDown() { upAt = 0 }
+
+    fun stop() {
+        // at once, so a start right now does not take the server that is going away for a running one
+        upAt = 0
+        stopNow()
+    }
+    @Synchronized private fun stopNow() {
         val p = proc ?: return
         proc = null
         upAt = 0

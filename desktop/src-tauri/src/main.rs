@@ -196,7 +196,7 @@ fn open_server(win: &WebviewWindow, origin: &str) {
 async fn connect(app: AppHandle, window: WebviewWindow, server: String) -> String {
     let Some(origin) = normalize(&server) else { return "offline".into() };
     // the server on this computer is started with "Run on this device", not typed in
-    if origin == DEVICE {
+    if Url::parse(&origin).map(|u| u.port() == Some(8486) && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))).unwrap_or(false) {
         return "notmusik".into();
     }
     let o = origin.clone();
@@ -249,13 +249,17 @@ fn saved_mode(app: AppHandle) -> &'static str {
 /// its own server; opens it once it answers. Fails with "local" (not started) or "write" (not saved).
 #[tauri::command]
 async fn use_local(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let gen = LOCAL_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let r = tauri::async_runtime::spawn_blocking(move || {
-        update_config(&app, |c| {
-            c.local = true;
-            c.server = Some(DEVICE.to_string());
-            c.remote = None;
-        })
-        .map_err(|_| "write".to_string())?;
+        // already saved: nothing to write (a settings file that cannot be written does not stop the start)
+        if !load_config(&app).local {
+            update_config(&app, |c| {
+                c.local = true;
+                c.server = Some(DEVICE.to_string());
+                c.remote = None;
+            })
+            .map_err(|_| "write".to_string())?;
+        }
         if ensure_device() {
             Ok(())
         } else {
@@ -264,10 +268,33 @@ async fn use_local(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
     })
     .await
     .map_err(|_| "local".to_string())?;
+    // "Cancel" meanwhile: the connect page stays
+    if LOCAL_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+        return Err("cancel".into());
+    }
     if r.is_ok() {
         open_server(&window, DEVICE);
     }
     r
+}
+/// Raised by every start and by "Cancel": a start that was cancelled does not open the server any more.
+static LOCAL_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// "Cancel" on the "Starting local server" screen: back to the connect page, the server on this computer stops
+/// and is not started again on the next launch.
+#[tauri::command]
+async fn cancel_local(app: AppHandle) {
+    LOCAL_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        stop_device();
+        let _ = update_config(&app, |c| {
+            if c.local {
+                c.local = false;
+                c.server = None;
+            }
+        });
+    })
+    .await;
 }
 
 /// The "Run on this device" button only shows when the server file came with the app.
@@ -727,7 +754,8 @@ fn ensure_device() -> bool {
         }
     }
     // the first start creates the database: up to half a minute
-    for _ in 0..200 {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < until {
         if device_up() {
             return true;
         }
@@ -792,7 +820,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     mac::clean_leftovers();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![connect, saved_server, saved_mode, use_local, can_local, self_update, open_saved, use_offline, can_offline])
+        .invoke_handler(tauri::generate_handler![connect, saved_server, saved_mode, use_local, cancel_local, can_local, self_update, open_saved, use_offline, can_offline])
         .setup(|app| {
             // folders like Spotify's, files of earlier versions moved over before anything reads them
             dirs::init(app.handle());

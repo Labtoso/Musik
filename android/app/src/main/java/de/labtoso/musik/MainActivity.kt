@@ -192,6 +192,8 @@ class MainActivity : ComponentActivity() {
                 navStrip.setBackgroundColor(Color.parseColor("#111214"))
                 trustedPage = url != null && isTrusted(Uri.parse(url))
                 devicePage = trustedPage && url != null && url.startsWith(DeviceServer.ORIGIN + "/")
+                // back to the connect page while the server starts: the start no longer opens it
+                if (url != null && url.startsWith("file:///android_asset/connect.html")) selection.incrementAndGet()
                 // a new page steers no other device yet: the volume keys are the phone's own again
                 remoteVol = false
                 // a new page never inherits "screen stays on" from the room of the page before
@@ -1127,7 +1129,8 @@ class MainActivity : ComponentActivity() {
             thread {
                 val origin = normalize(input)
                 // the server on the phone is started with "Run on this device", not typed in
-                val (state, rem) = if (origin == null) "offline" to null else if (origin == DeviceServer.ORIGIN) "notmusik" to null else probe(origin)
+                val device = origin?.let { Uri.parse(it) }?.let { it.port == 8486 && (it.host == "127.0.0.1" || it.host == "localhost" || it.host == "[::1]") } == true
+                val (state, rem) = if (origin == null) "offline" to null else if (device) "notmusik" to null else probe(origin)
                 main.post {
                     if (pageGone) return@post
                     if (state == "ok" && origin != null) {

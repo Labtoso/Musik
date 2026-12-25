@@ -802,7 +802,10 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         // the player is gone and no screen of the app is left: the server on the phone ("On this device") ends too
-        if (MainActivity.alive <= 0) Thread { DeviceServer.stop() }.start()
+        if (MainActivity.alive <= 0) {
+            DeviceServer.markDown()
+            Thread { DeviceServer.stop() }.start()
+        }
         saveSpot()
         ui.removeCallbacks(spotTick)
         GlyphLights.stop()

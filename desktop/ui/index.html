@@ -153,7 +153,7 @@
       // a way back to the connect page while it starts
       const back = document.getElementById('uback');
       back.textContent = T.cancel;
-      back.onclick = () => { location.search = '?change=1'; };
+      back.onclick = () => { back.disabled = true; invoke('cancel_local').finally(() => { location.search = '?change=1'; }); };
     }, 250);
   };
   window.showError = (code) => {
@@ -169,7 +169,7 @@
     locBtn.disabled = true;
     e.textContent = '';
     starting(true);
-    invoke('use_local').catch((err) => window.showError(err === 'write' ? 'write' : 'local'));
+    invoke('use_local').catch((err) => { if (err !== 'cancel') window.showError(err === 'write' ? 'write' : 'local'); });
   };
   locBtn.onclick = runLocal;
   invoke('can_local').then((ok) => { document.getElementById('locbox').hidden = !ok; }).catch(() => {});
