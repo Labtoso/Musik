@@ -653,6 +653,8 @@ fn main() {
             }
             let win = builder
                 .title("Streyn")
+                // drag and drop stays with the page: a picture dropped on a cover, rows dragged in lists
+                .disable_drag_drop_handler()
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(380.0, 560.0)
                 // dark from the first frame, no white flash before the page has loaded

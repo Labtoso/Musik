@@ -1110,6 +1110,27 @@
   :root[data-theme='green'][data-spice] .shell::after { background: linear-gradient(180deg, transparent 0, color-mix(in srgb, var(--g-frame) 55%, transparent) 22px, color-mix(in srgb, var(--g-frame) 92%, transparent) 44px, var(--g-frame) 60px) !important; }
 }
 
+/* 2.4.0 "Edit details" 1:1 with the original */
+[data-theme='green'] .modal.ped { width: 524px; max-width: calc(100vw - 32px); padding: 0 24px 24px; }
+[data-theme='green'] .ped .modal-head { height: 77px; margin: 0; }
+[data-theme='green'] .ped .modal-head .icon-btn { width: 32px; height: 32px; margin-right: -8px; border-radius: 50%; color: rgba(255, 255, 255, 0.7); background: none; }
+[data-theme='green'] .ped .modal-head .icon-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+[data-theme='green'] .ped .modal-head .icon-btn .ic { width: 16px; height: 16px; }
+[data-theme='green'] .ped .pld-cover { border-radius: 4px; background: var(--g-elevated, #333); box-shadow: 0 4px 60px rgba(0, 0, 0, 0.5); }
+[data-theme='green'] .ped .pld-img > .ic { color: #7f7f7f; }
+[data-theme='green'] .pld-f label { color: #b3b3b3; background: var(--g-menu); }
+[data-theme='green'] .pld-f input, [data-theme='green'] .pld-f.ta { background: rgba(255, 255, 255, 0.1); border-radius: 4px; color: #fff; }
+[data-theme='green'] .modal.ped .pld-f.ta textarea, [data-theme='green'] .modal.ped .pld-f.ta textarea:hover, [data-theme='green'] .modal.ped .pld-f.ta textarea:focus { color: #fff; background: none; border: 0; box-shadow: none; }
+[data-theme='green'] .pld-f input:focus, [data-theme='green'] .pld-f.ta:focus-within { background: #333; border-color: #535353; }
+[data-theme='green'] .modal.crop .btn.primary { background: #fff; border-color: #fff; color: #000; }
+@media (prefers-reduced-motion: reduce) { [data-theme='green'] .modal.ped .btn.primary.pld-save:hover { transform: none; } }
+[data-theme='green'] .pld-count { background: #2e77d0; color: #fff; }
+[data-theme='green'] .pld-f.ta .pld-count { background: none; color: #b3b3b3; }
+[data-theme='green'] .modal.ped .btn.primary.pld-save, [data-theme='green'] .modal.ped .btn.primary.pld-save:hover, [data-theme='green'] .modal.ped .btn.primary.pld-save:active { background: #fff; border-color: #fff; color: #000; filter: none; }
+[data-theme='green'] .modal.ped .btn.primary.pld-save:hover { transform: scale(1.04); }
+[data-theme='green'] .modal.ped .btn.primary.pld-save:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+[data-theme='green'] .pld-note { color: #fff; }
+
 /* ---------- Spicetify: Marketplace, custom apps and what extensions add (only while Spicetify is on in Green) ---------- */
 :root:not([data-spice-on]) .spice-x, :root:not([data-spice-on]) .spice-navlink, :root:not([data-theme='green']) .spice-x { display: none !important; }
 .spicetify-topbar-button { display: contents; }

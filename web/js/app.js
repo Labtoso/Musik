@@ -4278,6 +4278,7 @@ async function reorderDialog(ref) {
   const photoMenu = (anchor) =>
     menu(anchor, [
       { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) setArt(b); } },
+      touchCam() && { label: t('takePhoto'), icon: 'camera', run: async () => { const f = await pickImage(true); const b = f && (await cropImage(f)); if (b) setArt(b); } },
       { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(nameIn.value, coverChoices(info, kind)); if (b) setArt(b); } },
       own && {
         label: t('removePhoto'),
@@ -5304,6 +5305,9 @@ document.addEventListener('click', (e) => {
 });
 // drag & drop in queue
 let dragFrom = null;
+// a file let go where nothing takes it must not replace the app with that file
+document.addEventListener('dragover', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
+document.addEventListener('drop', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
 document.addEventListener('dragstart', (e) => {
   const row = e.target.closest?.('.queue-view .row');
   if (!row) return;
@@ -6900,16 +6904,21 @@ function artKey(kind, id, v) {
   extCovers.set(k, `${conn.server}/api/art/${kind}/${id}?t=${conn.token}&v=${v}`);
   return k;
 }
-function pickImage() {
+/** Phones and tablets can take the cover with the camera right away. */
+const touchCam = () => matchMedia('(pointer: coarse)').matches;
+function pickImage(camera = false) {
   return new Promise((res) => {
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'image/*';
+    if (camera) inp.capture = 'environment';
     inp.onchange = () => res(inp.files[0] || null);
+    inp.addEventListener('cancel', () => res(null));
     inp.click();
   });
 }
-/** Crop dialog: drag to move, wheel / slider / pinch to zoom. Resolves with a 640×640 JPEG blob or null. */
+/** Crop step: the whole photo with a square cut-out, the rest dimmed. Drag to move, wheel / slider / pinch to zoom.
+ *  Resolves with a 640×640 JPEG blob or null. */
 function cropImage(file) {
   return new Promise((res) => {
     const url = URL.createObjectURL(file);
@@ -6918,40 +6927,79 @@ function cropImage(file) {
     img.onload = () => {
       const wrap = document.createElement('div');
       wrap.className = 'modal-wrap';
-      wrap.innerHTML = `<div class="modal crop"><div class="modal-head"><h2>${t('changeCover')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
-        <div class="crop-box"><canvas width="640" height="640"></canvas><div class="crop-grid"></div></div>
-        <label class="crop-zoom">${icon('minus')}<input type="range" min="1" max="4" step="0.01" value="1">${icon('plus')}</label>
+      wrap.innerHTML = `<div class="modal crop"><div class="modal-head"><h2>${t('cropTitle')}</h2><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
+        <div class="crop-box wide"><canvas role="img" aria-label="${t('cropHint')}"></canvas></div>
+        <label class="crop-zoom">${icon('minus')}<input type="range" min="1" max="4" step="0.01" value="1" aria-label="${t('zoom')}">${icon('plus')}</label>
         <p class="muted small">${t('cropHint')}</p>
-        <div class="modal-actions"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${t('save')}</button></div></div>`;
+        <div class="modal-actions"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${t('usePhoto')}</button></div></div>`;
       document.body.appendChild(wrap);
       const cv = wrap.querySelector('canvas');
       const g = cv.getContext('2d');
       const zoomEl = wrap.querySelector('input');
-      const S = 640;
-      const base = S / Math.min(img.width, img.height); // fill the square at zoom 1
-      let z = 1, cx = img.width / 2, cy = img.height / 2; // centre of the view in image pixels
+      // the stage has the photo's shape, so at zoom 1 all of it is in view; the square spans its short side
+      const L = 760, ar = Math.min(2, Math.max(0.5, img.width / img.height));
+      const W = Math.round(ar >= 1 ? L : L * ar), H = Math.round(ar >= 1 ? L / ar : L);
+      const S = Math.min(W, H), OUT = 640;
+      cv.width = W;
+      cv.height = H;
+      cv.parentElement.style.aspectRatio = `${W} / ${H}`;
+      // never taller than the screen leaves room for: the buttons stay reachable on a landscape phone
+      cv.parentElement.style.width = `min(100%, calc((100dvh - 290px) * ${W / H}))`;
+      const base = S / Math.min(img.width, img.height); // the photo fills the square at zoom 1
+      let z = 1, cx = img.width / 2, cy = img.height / 2, dragging = false; // centre of the square in photo pixels
       const clamp = () => {
         const half = S / (base * z) / 2;
         cx = Math.min(Math.max(cx, half), img.width - half);
         cy = Math.min(Math.max(cy, half), img.height - half);
       };
+      const paint = (ctx, ox, oy, k = 1) => {
+        const sc = base * z * k;
+        ctx.drawImage(img, ox + (S * k) / 2 - cx * sc, oy + (S * k) / 2 - cy * sc, img.width * sc, img.height * sc);
+      };
       const draw = () => {
         clamp();
-        const sc = base * z;
         g.fillStyle = '#000';
-        g.fillRect(0, 0, S, S);
-        g.drawImage(img, S / 2 - cx * sc, S / 2 - cy * sc, img.width * sc, img.height * sc);
+        g.fillRect(0, 0, W, H);
+        // the photo stays put while it fits the stage and the square moves over it; zoomed in past the stage
+        // the photo follows so the square stays in view
+        const sc = base * z, pw = img.width * sc, ph = img.height * sc;
+        const px = pw <= W ? (W - pw) / 2 : Math.min(0, Math.max(W - pw, W / 2 - cx * sc));
+        const py = ph <= H ? (H - ph) / 2 : Math.min(0, Math.max(H - ph, H / 2 - cy * sc));
+        g.drawImage(img, px, py, pw, ph);
+        const MX = Math.round(px + cx * sc - S / 2), MY = Math.round(py + cy * sc - S / 2);
+        // outside the square: dimmed, the square itself bright with a thin frame
+        g.fillStyle = 'rgba(0,0,0,0.6)';
+        g.beginPath();
+        g.rect(0, 0, W, H);
+        g.rect(MX, MY + S, S, -S);
+        g.fill('evenodd');
+        g.strokeStyle = 'rgba(255,255,255,0.9)';
+        g.lineWidth = 2;
+        g.strokeRect(MX + 1, MY + 1, S - 2, S - 2);
+        if (dragging) {
+          g.strokeStyle = 'rgba(255,255,255,0.35)';
+          g.lineWidth = 1;
+          g.beginPath();
+          for (const f of [1 / 3, 2 / 3]) {
+            g.moveTo(MX + S * f, MY);
+            g.lineTo(MX + S * f, MY + S);
+            g.moveTo(MX, MY + S * f);
+            g.lineTo(MX + S, MY + S * f);
+          }
+          g.stroke();
+        }
       };
       const setZoom = (nz) => {
         z = Math.min(4, Math.max(1, nz));
         zoomEl.value = z;
+        zoomEl.style.setProperty('--p', ((z - 1) / 3) * 100 + '%');
         draw();
       };
       zoomEl.oninput = () => setZoom(Number(zoomEl.value));
       cv.addEventListener('wheel', (e) => (e.preventDefault(), setZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08))), { passive: false });
       const pts = new Map();
       let pinch = 0;
-      cv.addEventListener('pointerdown', (e) => (cv.setPointerCapture(e.pointerId), pts.set(e.pointerId, [e.clientX, e.clientY])));
+      cv.addEventListener('pointerdown', (e) => (cv.setPointerCapture(e.pointerId), pts.set(e.pointerId, [e.clientX, e.clientY]), (dragging = true), draw()));
       cv.addEventListener('pointermove', (e) => {
         if (!pts.has(e.pointerId)) return;
         const [px, py] = pts.get(e.pointerId);
@@ -6963,19 +7011,41 @@ function cropImage(file) {
           pinch = d;
           return;
         }
-        const k = (S / cv.clientWidth) / (base * z);
-        cx -= (e.clientX - px) * k;
-        cy -= (e.clientY - py) * k;
+        // the square follows the finger
+        const k = W / cv.clientWidth / (base * z);
+        cx += (e.clientX - px) * k;
+        cy += (e.clientY - py) * k;
         draw();
       });
-      const up = (e) => (pts.delete(e.pointerId), (pinch = 0));
+      const up = (e) => {
+        pts.delete(e.pointerId);
+        pinch = 0;
+        if (!pts.size) (dragging = false), draw();
+      };
       cv.addEventListener('pointerup', up);
       cv.addEventListener('pointercancel', up);
+      // arrow keys move the square, + and - zoom
+      cv.tabIndex = 0;
+      cv.addEventListener('keydown', (e) => {
+        const step = 24 / (base * z);
+        const mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+        if (mv) return (e.preventDefault(), (cx += mv[0]), (cy += mv[1]), draw());
+        if (e.key === '+' || e.key === '=') return (e.preventDefault(), setZoom(z * 1.1));
+        if (e.key === '-') return (e.preventDefault(), setZoom(z / 1.1));
+      });
       const close = (v) => (wrap.remove(), URL.revokeObjectURL(url), res(v));
       wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
       wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
-      wrap.querySelector('[data-ok]').onclick = () => cv.toBlob((b) => close(b), 'image/jpeg', 0.88);
-      draw();
+      wrap.querySelector('[data-ok]').onclick = () => {
+        const out = document.createElement('canvas');
+        out.width = out.height = OUT;
+        const o = out.getContext('2d');
+        o.fillStyle = '#000';
+        o.fillRect(0, 0, OUT, OUT);
+        paint(o, 0, 0, OUT / S);
+        out.toBlob((b) => close(b), 'image/jpeg', 0.88);
+      };
+      setZoom(1);
     };
     img.src = url;
   });
@@ -7228,31 +7298,41 @@ function playlistDialog(pl = null, kind = 'playlist') {
     const cur = pl?.art ? coverUrl(artKey(kind, pl.id, pl.art)) : std;
     let own = !!pl?.art;
     const desc = imp ? pl?.meta?.description || '' : pl?.description || '';
-    wrap.innerHTML = `<form class="modal pld" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x>${icon('close')}</button></div>
+    const field = (n, max, val, ph, ta) =>
+      `<div class="pld-f${ta ? ' ta' : ''}"><label for="pld-${n}">${t(n === 'name' ? 'playlistName' : 'description')}</label>${ta ? `<textarea id="pld-${n}" name="${n}" maxlength="${max}" placeholder="${ph}">${esc(val)}</textarea>` : `<input id="pld-${n}" name="${n}" maxlength="${max}" value="${esc(val)}" placeholder="${ph}" autocomplete="off">`}<span class="pld-count" aria-hidden="true"><b>0</b>/${max}</span></div>`;
+    wrap.innerHTML = `<form class="modal pld ped" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
+      <p class="pld-err" id="pld-err" role="alert" hidden>${icon('info')}<span>${t('nameRequired')}</span></p>
       <div class="pld-grid">
-        <div class="pld-cover" data-photo tabindex="0" role="button" title="${t('choosePhoto')}">${cur ? `<img alt="" src="${esc(cur)}">` : icon('note')}<span class="pld-over">${icon('edit')}${t('choosePhoto')}</span></div>
-        <div class="pld-fields">
-          <label class="field"><span>${t('playlistName')}</span><input name="name" maxlength="80" value="${esc(pl?.name || '')}" autocomplete="off"></label>
-          <label class="field"><span>${t('description')}</span><textarea name="description" maxlength="300" rows="4" placeholder="${t('descriptionHint')}">${esc(desc)}</textarea></label>
-        </div>
+        <div class="pld-cover"><div class="pld-img">${cur ? `<img alt="" src="${esc(cur)}">` : icon('note')}</div><button type="button" class="pld-over" data-photo>${icon('edit')}<span>${t('choosePhoto')}</span></button><button type="button" class="pld-more" data-more title="${t('editPhoto')}" aria-label="${t('editPhoto')}">${icon('more')}</button></div>
+        <div class="pld-fields">${field('name', 80, pl?.name || '', t('addName'))}${field('description', 300, desc, t('addOptDescription'), true)}</div>
       </div>
-      <div class="modal-actions pld-foot"><button class="btn primary">${t(pl ? 'save' : 'create')}</button></div></form>`;
+      <div class="pld-foot"><button class="btn primary pld-save">${t(pl ? 'save' : 'create')}</button></div>
+      <p class="pld-note">${t('imageRights')}</p></form>`;
     document.body.appendChild(wrap);
     const form = wrap.querySelector('form');
     const cover = wrap.querySelector('.pld-cover');
+    const imgBox = cover.querySelector('.pld-img');
+    const err = wrap.querySelector('.pld-err');
+    const setImg = (src) => (imgBox.innerHTML = src ? `<img alt="" src="${esc(src)}">` : icon('note'));
     const show = (b) => {
       blob = b;
       removeArt = false;
       if (preview) URL.revokeObjectURL(preview);
       preview = URL.createObjectURL(b);
-      cover.querySelector(':scope > img, :scope > svg')?.remove();
-      cover.insertAdjacentHTML('afterbegin', `<img alt="" src="${preview}">`);
+      setImg(preview);
       own = true;
+      cover.classList.add('own');
     };
-    // the picture is the one place to change it, like on Spotify: choose a photo, make a cover, remove it
+    cover.classList.toggle('own', own);
+    // the floating label sits on the border: its patch takes the dialog's colour (solid, also on see-through glass)
+    const mbg = getComputedStyle(form).backgroundColor.match(/[\d.]+/g) || [];
+    form.style.setProperty('--ped-bg', mbg.length >= 3 && (mbg[3] === undefined || Number(mbg[3]) > 0.9) ? `rgb(${mbg[0]}, ${mbg[1]}, ${mbg[2]})` : '#1e2029');
+    const choose = async (f) => { if (f === undefined) f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); };
+    // like the original: the picture itself chooses a photo, the "…" on it holds change and remove
     const photoMenu = (anchor) =>
       menu(anchor, [
-        { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); } },
+        { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: () => choose() },
+        touchCam() && { label: t('takePhoto'), icon: 'camera', run: async () => choose(await pickImage(true)) },
         { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(form.elements.name.value, coverChoices(pl, kind)); if (b) show(b); } },
         own && {
           label: t('removePhoto'),
@@ -7261,13 +7341,39 @@ function playlistDialog(pl = null, kind = 'playlist') {
             blob = null;
             removeArt = true;
             own = false;
-            cover.querySelector(':scope > img, :scope > svg')?.remove();
-            cover.insertAdjacentHTML('afterbegin', std ? `<img alt="" src="${esc(std)}">` : icon('note'));
+            cover.classList.remove('own');
+            setImg(std);
           }
         }
       ]);
-    cover.addEventListener('click', (e) => (e.stopPropagation(), photoMenu(e.target.closest('.pld-more') || cover)));
-    cover.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && e.target === cover && (e.preventDefault(), photoMenu(cover)));
+    cover.querySelector('[data-photo]').addEventListener('click', (e) => (e.stopPropagation(), choose()));
+    cover.querySelector('[data-more]').addEventListener('click', (e) => (e.stopPropagation(), photoMenu(e.currentTarget)));
+    // a picture dropped on the cover is taken like a chosen one
+    const isFile = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    // a file let go anywhere else on the dialog must not open in the window
+    wrap.addEventListener('dragover', (e) => isFile(e) && e.preventDefault());
+    wrap.addEventListener('drop', (e) => isFile(e) && e.preventDefault());
+    cover.addEventListener('dragover', (e) => isFile(e) && (e.preventDefault(), cover.classList.add('drop')));
+    cover.addEventListener('dragleave', (e) => !cover.contains(e.relatedTarget) && cover.classList.remove('drop'));
+    cover.addEventListener('drop', (e) => {
+      if (!isFile(e)) return;
+      e.preventDefault();
+      cover.classList.remove('drop');
+      const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'));
+      f ? choose(f) : toast(t('badImage'), 'err');
+    });
+    // counters show up near the limit, the label floats while a field is in use
+    form.querySelectorAll('.pld-f').forEach((box) => {
+      const el = box.querySelector('input, textarea');
+      const n = box.querySelector('.pld-count b');
+      const upd = () => {
+        n.textContent = el.value.length;
+        box.classList.toggle('near', el.value.length >= el.maxLength * 0.8);
+        if (el.name === 'name' && el.value.trim()) (err.hidden = true), el.removeAttribute('aria-invalid'), el.removeAttribute('aria-describedby');
+      };
+      el.addEventListener('input', upd);
+      upd();
+    });
     const close = (v) => (closeMenu(), wrap.remove(), preview && URL.revokeObjectURL(preview), res(v));
     wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
     wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
@@ -7276,8 +7382,14 @@ function playlistDialog(pl = null, kind = 'playlist') {
       e.preventDefault();
       const name = form.elements.name.value.trim();
       const description = form.elements.description.value.trim();
-      if (!name) return form.elements.name.focus();
-      const btn = form.querySelector('.btn.primary');
+      if (!name) {
+        err.hidden = true;
+        requestAnimationFrame(() => (err.hidden = false));
+        form.elements.name.setAttribute('aria-invalid', 'true');
+        form.elements.name.setAttribute('aria-describedby', 'pld-err');
+        return form.elements.name.focus();
+      }
+      const btn = form.querySelector('.pld-save');
       btn.disabled = true;
       try {
         let id = pl?.id ?? createdId;
