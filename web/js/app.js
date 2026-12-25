@@ -9984,8 +9984,9 @@ async function renderSettings() {
       setRow(esc(user.name || ''), `<button class="btn" data-logout>${t('logout')}</button>`, { hint: user.admin ? t('admin') : t('account'), keys: 'name abmelden logout' }) +
       setRow(t('editProfile'), `<button class="btn" data-editprofile>${t('change')}</button>`, { hint: t('profileNameHint'), keys: 'profil profile name bild picture avatar' }) +
       setRow(t('changePassword'), `<button class="btn" data-chpw>${t('change')}</button>`, { keys: 'passwort password' }) +
-      setRow(t('server'), sameOrigin && !window.musikDesktop && !window.MusikAndroid ? '' : `<button class="btn" data-chserver>${t('changeServer')}</button>`, { hint: esc(conn.server), keys: 'adresse address' })),
-    setCard('remote', 'radio', t('onTheGo'),
+      setRow(t('server'), sameOrigin && !window.musikDesktop && !window.MusikAndroid ? '' : `<button class="btn" data-chserver>${t('changeServer')}</button>`, { hint: info?.local ? t('onDevice') : esc(conn.server), keys: 'adresse address lokal local gerät device' })),
+    // the server on this device: no address for on the go, no public links, no other accounts
+    info?.local ? '' : setCard('remote', 'radio', t('onTheGo'),
       (conn.user?.admin
         ? setRow(t('remoteAddr'), `<div class="remoteedit"><input id="remoteurl" class="textin" value="${esc(info?.remote || '')}" placeholder="http://100.x.x.x:8484" autocomplete="off" spellcheck="false" inputmode="url"><button class="btn primary" data-saveremote>${t('save')}</button>${info?.remote ? `<button class="btn" data-copyremote="${esc(info.remote)}">${t('copy')}</button>` : ''}</div>`, { hint: `${info?.remote ? t('remoteOn') : t('remoteOff')} <a href="${GUIDE}" target="_blank" rel="noopener">${t('guide')}</a>`, keys: 'tailscale unterwegs remote', wide: true })
         : info?.remote
@@ -9994,7 +9995,7 @@ async function renderSettings() {
       (conn.user?.admin
         ? setRow(t('publicLinks'), `<div class="remoteedit"><input id="publicurl" class="textin" value="${esc(info?.public || '')}" placeholder="https://streyn.tail1234.ts.net:8443" autocomplete="off" spellcheck="false" inputmode="url"><button class="btn primary" data-savepublic>${t('save')}</button></div>`, { hint: `${info?.public ? t('publicOn') : t('publicOff')} <a href="${GUIDE}#public" target="_blank" rel="noopener">${t('guide')}</a>`, keys: 'öffentlich public teilen share funnel link', wide: true })
         : '')),
-    user.admin ? setCard('users', 'user', t('users'), setRow('', `<button class="btn" data-invite>${icon('share')}${t('inviteLink')}</button><button class="btn" data-adduser>${icon('plus')}${t('addUser')}</button>`, { hint: '<span id="userlist">…</span>', keys: 'nutzer users admin konto' })) : '',
+    user.admin && !info?.local ? setCard('users', 'user', t('users'), setRow('', `<button class="btn" data-invite>${icon('share')}${t('inviteLink')}</button><button class="btn" data-adduser>${icon('plus')}${t('addUser')}</button>`, { hint: '<span id="userlist">…</span>', keys: 'nutzer users admin konto' })) : '',
     experimentalCard(),
     setCard('updates', 'download', t('updates'),
       setRow('', `<button class="btn" data-updcheck>${icon('refresh')}${t('checkUpdates')}</button>`, { wide: true, hint: '<div id="updinfo" class="upd"></div>', keys: 'updates update version neu' }) +
@@ -10599,6 +10600,8 @@ async function showLogin(errorMsg = '') {
         return showLogin();
       }
       const body = { name: form.elements.name.value, password: form.elements.password.value, client: clientName() };
+      // server on this device: only the app that started it may create the first account
+      if (mode === 'setup') { let k = ''; try { k = window.musikDesktop?.localKey || window.MusikAndroid?.localKey?.() || ''; } catch {} if (k) body.key = k; }
       const r = await api('POST', mode === 'setup' ? '/api/setup' : mode === 'invite' ? `/api/invite/${invite}/signup` : '/api/login', body, { token: null });
       if (mode === 'invite') history.replaceState(null, '', location.pathname + '#/home');
       conn.token = r.token;

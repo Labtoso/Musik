@@ -60,6 +60,11 @@ class StreynLibrary(private val ctx: Context) {
         return if (a.origin.startsWith("https://", ignoreCase = true)) all.filter { it.startsWith("https://", ignoreCase = true) } else all
     }
     private fun originFor(a: Auth): String {
+        // the server on the phone ("On this device"): the car or an assistant may start the app without its screen
+        if (a.origin == DeviceServer.ORIGIN && DeviceServer.isOn(ctx)) {
+            DeviceServer.ensure(ctx)
+            return a.origin
+        }
         live?.let { (given, ok) -> if (given == a.origin) return ok }
         val ok = candidates(a).firstOrNull { reachable(it) } ?: a.origin
         live = a.origin to ok
