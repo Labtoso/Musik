@@ -139,44 +139,51 @@ fn party_playlist(title: &str) -> bool {
 /// The first named artist: "A, B & C feat. D" → "a".
 /// Catalog songs (artist|title keys) the user left out of the taste profile.
 pub fn excluded_keys(db: &Connection, user_id: i64) -> HashSet<String> {
-    excluded_all(db, user_id).1
+    excluded_with(db, user_id, false).1
 }
 
 /// Everything the user left out of the taste profile, read once: (local track ids, artist|title keys),
 /// from single songs (settings: tasteExclude) and from whole playlists (settings: tastePlaylists).
-pub fn excluded_all(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
+/// With `catalog_only`, keys come only from songs that are no own file (catalog songs, imported
+/// rows without a match): an own file left out stays that one file, not its live versions or remixes.
+fn excluded_with(db: &Connection, user_id: i64, catalog_only: bool) -> (HashSet<i64>, HashSet<String>) {
     let songs = db
         .query_row("SELECT data FROM user_settings WHERE user_id = ?", [user_id], |r| r.get::<_, String>(0))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.get("tasteExclude").and_then(|a| a.as_array()).cloned())
         .unwrap_or_default();
-    let (mut ids, mut keys) = excluded_playlist_songs(db, user_id);
-    for x in &songs {
-        if let Some(id) = x.get("id").and_then(|i| i.as_i64()) {
+    let (mut ids, mut keys) = (HashSet::new(), HashSet::new());
+    for (tid, a, ti) in excluded_playlist_rows(db, user_id) {
+        if let Some(id) = tid {
             ids.insert(id);
         }
-        if let (Some(a), Some(t)) = (x.get("artist").and_then(|a| a.as_str()), x.get("title").and_then(|t| t.as_str())) {
+        if !a.is_empty() && !ti.is_empty() && (tid.is_none() || !catalog_only) {
+            keys.insert(song_key(&a, &ti));
+        }
+    }
+    for x in &songs {
+        let id = x.get("id").and_then(|i| i.as_i64());
+        if let Some(id) = id {
+            ids.insert(id);
+        }
+        let a = x.get("artist").and_then(|a| a.as_str()).unwrap_or("");
+        let t = x.get("title").and_then(|t| t.as_str()).unwrap_or("");
+        if !a.is_empty() && !t.is_empty() && (id.is_none() || !catalog_only) {
             keys.insert(song_key(a, t));
         }
     }
     (ids, keys)
 }
 
-/// The songs of the playlists the user left out of the taste profile (settings: tastePlaylists,
-/// refs like "playlist:12", "import:5" or "likes", also as { ref, name }): local track ids and artist|title keys.
-/// Only the user's own playlists and the ones shared with them count.
-pub fn excluded_playlist_songs(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
-    let (mut ids, mut keys) = (HashSet::new(), HashSet::new());
-    for (tid, a, ti) in excluded_playlist_rows(db, user_id) {
-        ids.extend(tid);
-        if !a.is_empty() && !ti.is_empty() {
-            keys.insert(song_key(&a, &ti));
-        }
-    }
-    (ids, keys)
+/// For the own library: ids, and keys of left-out songs that are no own file.
+pub fn excluded_local(db: &Connection, user_id: i64) -> (HashSet<i64>, HashSet<String>) {
+    excluded_with(db, user_id, true)
 }
 
+/// The songs of the playlists the user left out of the taste profile (settings: tastePlaylists,
+/// refs like "playlist:12", "import:5" or "likes", also as { ref, name }).
+/// Only the user's own playlists and the ones shared with them count.
 /// (local track id, artist, title) of every song in the left-out playlists (names may be empty for local files).
 fn excluded_playlist_rows(db: &Connection, user_id: i64) -> Vec<(Option<i64>, String, String)> {
     let refs: Vec<String> = db

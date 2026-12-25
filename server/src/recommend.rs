@@ -181,16 +181,32 @@ fn genre_matches(picked: &str, tag: &str) -> bool {
 }
 
 /// Local songs a user took out of the taste profile, kept in the user's settings: by id, the songs
-/// of whole playlists left out of it, and every own file that is the same song as one left out by
-/// artist and title (a catalog song, or another copy of the file), so it is gone everywhere.
+/// of whole playlists left out of it, and the own files that are the same song as a catalog song
+/// left out of it (by artist and title), so it is gone everywhere. Kept per user until the song
+/// index, a setting, a like or a playlist changes.
 pub fn excluded(db: &Connection, user_id: i64) -> HashSet<i64> {
-    let (mut ids, keys) = crate::taste::excluded_all(db, user_id);
+    type Kept = HashMap<i64, ((i64, i64), std::sync::Arc<HashSet<i64>>)>;
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    // tests run side by side on their own databases with the same counters: nothing kept there
+    let gen = if cfg!(test) { None } else { crate::db::taste_key(db) };
+    if let Some(g) = gen {
+        if let Some((_, v)) = KEPT.lock().unwrap().as_ref().and_then(|m| m.get(&user_id)).filter(|(at, _)| *at == g) {
+            return (**v).clone();
+        }
+    }
+    let (mut ids, keys) = crate::taste::excluded_local(db, user_id);
     if !keys.is_empty() {
-        for (id, a, t) in rows_or_log(db, "SELECT id, artist, title FROM tracks WHERE title <> ''", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+        for (id, a, t) in rows_or_log(db, "SELECT id, artist, title FROM tracks WHERE title <> '' AND artist <> ''", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
             if !ids.contains(&id) && keys.contains(&crate::taste::song_key(&a, &t)) {
                 ids.insert(id);
             }
         }
+    }
+    if let Some(g) = gen {
+        let mut k = KEPT.lock().unwrap();
+        let m = k.get_or_insert_with(HashMap::new);
+        m.retain(|_, (at, _)| *at == g);
+        m.insert(user_id, (g, std::sync::Arc::new(ids.clone())));
     }
     ids
 }

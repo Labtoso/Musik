@@ -3116,8 +3116,9 @@ async function runSearch(q) {
   if (mode === 'all') {
     const [tr, albums, artists, pls] = await Promise.all([
       get('/api/tracks?limit=50&q=' + encodeURIComponent(q)).catch(() => ({ items: [] })),
-      cached('albums', () => get('/api/albums')).catch(() => []),
-      cached('artists', () => get('/api/artists')).catch(() => []),
+      // a typed search still finds songs left out of the taste profile: the full lists
+      cached('albumsAll', () => get('/api/albums?all=1')).catch(() => []),
+      cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []),
       get('/api/playlists').catch(() => [])
     ]);
     if (seq !== searchSeq) return;
@@ -3532,7 +3533,7 @@ views.findartist = async (params) => {
     const sp = await spotifyFindArtist(name).catch(() => null);
     if (sp) to = `#/spartist?id=${encodeURIComponent(sp.id)}`;
     if (!to) {
-      const mine = await cached('artists', () => get('/api/artists')).catch(() => []);
+      const mine = await cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []);
       const hit = mine.find((a) => same(a.name));
       if (hit) to = `#/artist?name=${encodeURIComponent(hit.name)}`;
     }
