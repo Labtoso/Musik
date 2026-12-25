@@ -2505,3 +2505,29 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 .ghome-head .ghchips { display: flex; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
 .ghome-head .ghchips::-webkit-scrollbar { display: none; }
 .ghome-head .ghchips .chip { flex: none; white-space: nowrap; }
+/* update screen (phone app update, server update): the logo itself; its circle fills with the progress */
+.updscr { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) 24px calc(24px + var(--safe-b)); text-align: center; color: var(--text); background: var(--bg); animation: usIn 0.2s ease both; }
+.updscr.out { animation: usOut 0.2s ease both; }
+.updscr > div { display: grid; justify-items: center; width: min(360px, 100%); }
+.us-mark { position: relative; width: 132px; height: 132px; margin-bottom: 28px; }
+.us-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.us-mark svg + svg { inset: 16%; width: 68%; height: 68%; }
+.us-mark .r { transform: rotate(-90deg); }
+.us-mark .tr { fill: none; stroke: color-mix(in srgb, var(--text) 12%, transparent); stroke-width: 3; }
+.us-mark .pr { fill: none; stroke: var(--text); stroke-width: 3; stroke-dasharray: 389.56; stroke-dashoffset: 389.56; transition: stroke-dashoffset 0.35s ease-out; }
+.us-mark .note { fill: var(--text); }
+.updscr.wait .us-mark .r { animation: usSpin 1.6s linear infinite; }
+.updscr.wait .pr { stroke-dashoffset: 330; }
+.updscr.fail .pr { stroke: var(--danger); stroke-dashoffset: 0; }
+.updscr.fail .note { fill: var(--muted); }
+.updscr h2 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+.us-st { font-size: 13px; color: var(--muted); margin: 0; min-height: 19px; max-width: 34ch; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.us-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
+.us-acts:empty { display: none; }
+.us-acts .btn { min-width: 120px; }
+.us-logbtn { margin-top: 16px; }
+.us-log { width: 100%; max-height: 180px; margin-top: 10px; text-align: left; }
+@keyframes usIn { from { opacity: 0; } }
+@keyframes usOut { to { opacity: 0; } }
+@keyframes usSpin { to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { .updscr { animation: none !important; } .updscr.wait .us-mark .r { animation: none; } .updscr.wait .pr { opacity: 0; } .us-mark .pr { transition: none; } }

@@ -312,17 +312,20 @@ fn do_update(app: &AppHandle, win: &WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn self_update(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+async fn self_update(app: AppHandle, window: WebviewWindow) -> Result<&'static str, String> {
     // one update at a time: a reloaded update page must not write into the file the first one downloads
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return Ok(());
+        return Ok("busy");
     }
+    let win = window.clone();
     let r = tauri::async_runtime::spawn_blocking(move || do_update(&app, &window)).await.map_err(|_| "write".to_string()).and_then(|r| r);
-    if r.is_err() {
+    if let Err(e) = &r {
         RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        // a page loaded again meanwhile got "busy" and waits: it learns about the failure here
+        let _ = win.eval(&format!("window.updFailed && window.updFailed({:?})", e));
     }
-    r
+    r.map(|_| "ok")
 }
 
 /// Back from the update page to the server.

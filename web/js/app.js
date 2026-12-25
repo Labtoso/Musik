@@ -1480,36 +1480,53 @@ document.addEventListener('click', (e) => {
   if (x) setTasteExcluded({ id: x.id, ext: x.id == null ? {} : null, title: x.title, artist: x.artist }, false);
 });
 // ---------- Discord: "Listening to Streyn" with the song and a button to the download page (desktop app) ----------
-let discordT = 0, discordLast = '';
+// Streyn's own app on Discord's developer portal; links.json on the website can set or change it without an app update
+const DISCORD_APP_ID = '';
+const discordIdOk = (v) => /^\d{17,20}$/.test(String(v || '').trim());
+let discordApp = DISCORD_APP_ID;
+let discordT = 0, discordLast = '', discordStart = 0;
+const discordClient = () => (discordIdOk(discordApp) ? discordApp : discordIdOk(prefs.discordId) ? String(prefs.discordId).trim() : '');
+/** true on the desktop app once Streyn's Discord app is known; settings and the setup tour only offer the switch then */
+function discordReady() {
+  return typeof window.musikDesktop?.discord === 'function' && !!discordClient();
+}
+window.streynDiscordReady = discordReady;
 function discordSync() {
   clearTimeout(discordT);
   discordT = setTimeout(() => {
     const D = window.musikDesktop;
-    if (!D?.discord) return;
-    const client = String(prefs.discordId || '').trim();
+    if (typeof D?.discord !== 'function') return;
+    const client = discordClient();
     const tr = player?.current;
     let msg;
     if (!prefs.discord || !client || !tr || !player.playing) msg = { client, clear: true };
     else {
       const cover = tr.ext ? extCovers.get(tr.id) || '' : '';
       const dur = player.duration || tr.duration || 0;
-      const start = Date.now() - Math.round((player.position || 0) * 1000);
-      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: /^https:\/\//.test(cover) ? cover : '', start, end: dur ? start + Math.round(dur * 1000) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
+      // Discord's bar runs in real time: a podcast at 1.5x ends sooner (songs always play at 1x), so both ends are scaled
+      const rate = tr.pod && player.speed > 0 ? player.speed : 1;
+      const start = Date.now() - Math.round(((player.position || 0) * 1000) / rate);
+      // Discord refuses the whole status for picture links over 256 characters
+      const pic = /^https:\/\//.test(cover) && cover.length <= 256 ? cover : 'https://musik.labtoso.de/icon-512.png';
+      msg = { client, title: tr.title, artist: artistName(tr), album: tr.album || 'Streyn', cover: pic, start, end: dur ? start + Math.round((dur * 1000) / rate) : undefined, url: 'https://musik.labtoso.de', label: t('discordBtn') };
     }
-    const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: undefined });
+    // the clock moves on by itself: only a new song, pause, seek, speed or a changed length is sent again
+    const key = JSON.stringify({ ...msg, start: msg.start && Math.round(msg.start / 3000), end: msg.end && Math.round((msg.end - msg.start) / 1000) });
+    discordStart = msg.start || 0;
     if (key === discordLast) return;
     discordLast = key;
     D.discord(JSON.stringify(msg));
   }, 800);
 }
-document.addEventListener('change', (e) => {
-  if (e.target.id !== 'discordid') return;
-  prefs.discordId = e.target.value.replace(/\D/g, '');
-  e.target.value = prefs.discordId;
-  savePrefs();
-  discordLast = '';
-  discordSync();
-});
+// a seek moves the start of the progress bar in Discord; checked on the player's time ticks without delaying the debounce
+function discordSeekCheck() {
+  if (!discordStart || !prefs.discord || !player?.playing) return;
+  const rate = player.current?.pod && player.speed > 0 ? player.speed : 1;
+  if (Math.abs(Date.now() - ((player.position || 0) * 1000) / rate - discordStart) > 3000) {
+    discordStart = 0;
+    discordSync();
+  }
+}
 // the slider reports every step of a drag: only the value it stops at goes to the server, so no late answer of an older step wins
 let tasteT = 0;
 function saveTaste() {
@@ -1980,9 +1997,14 @@ function discordBtn(cls = '') {
   return `<button type="button" class="discord-btn ${cls}" data-discord title="Discord" aria-label="Discord">${icon('discord')}<span>Discord</span></button>`;
 }
 fetch('https://musik.labtoso.de/links.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+  const a = String(j?.discordApp || '').trim();
+  if (discordIdOk(a) && a !== discordApp) {
+    discordApp = a;
+    discordLast = '';
+    discordSync();
+  }
   const u = String(j?.discord || '').trim();
-  if (!/^https:\/\//.test(u)) return;
-  discordUrl = u;
+  if (/^https:\/\//.test(u)) discordUrl = u;
 }).catch(() => {});
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-discord]') && discordUrl) openExt(discordUrl);
@@ -6039,6 +6061,7 @@ function bindPlayer() {
   player.addEventListener('change', () => !remoteEmitting && setTimeout(presenceTick, 800));
   player.addEventListener('change', discordSync);
   player.addEventListener('state', discordSync);
+  player.addEventListener('time', discordSeekCheck);
   player.addEventListener('state', () => { if (remoteEmitting) return; clearTimeout(window.__presT); window.__presT = setTimeout(presenceTick, 600); });
   player.addEventListener('state', () => {
     if (!chill) return;
@@ -9053,9 +9076,8 @@ async function renderSettings() {
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), pseg('toastStyle', TOAST_STYLES, 'pop', (v) => t('toast_' + v)), { hint: t('toastStyleHint'), keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
-    (window.musikDesktop?.discord ? setCard('discord', 'radio', 'Discord',
-      setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity' }) +
-      setRow(t('discordId'), `<input class="textin" id="discordid" value="${esc(prefs.discordId || '')}" placeholder="123456789012345678" inputmode="numeric" autocomplete="off" spellcheck="false">`, { hint: t('discordIdHint'), keys: 'discord application id client' })) : '') +
+    (discordReady() ? setCard('discord', 'radio', 'Discord',
+      setRow(t('discordShow'), psw('discord', false), { hint: t('discordHint'), keys: 'discord rich presence status aktivität activity spielt hört listening' })) : '') +
     setCard('taste', 'mix', t('taste'),
       setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
@@ -9158,43 +9180,136 @@ async function renderUpdates(force) {
     row(t('updServer'), u.current, u.available, srvAction) +
     (!latest ? `<p class="muted small">${t('updOffline')}</p>` : '') + '<div id="updprog" class="muted small"></div>';
 }
+/** Full screen while the app or the server updates: the logo, whose circle fills with the progress. */
+const US_FULL = 389.56;
+const US_NOTE = 'M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z';
+let appUpd = null;
+let usTimer = 0;
+function updScreen(title, steps, withLog = false) {
+  clearTimeout(usTimer);
+  let el = $('#updscr');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'updscr';
+    document.body.append(el);
+  }
+  const back = document.activeElement;
+  // everything behind the screen is out of reach for keyboard and screen reader while it is up
+  for (const n of document.body.children) if (n !== el && !n.inert && n.id !== 'srlive') { n.inert = true; n.dataset.usInert = ''; }
+  el.className = 'updscr wait';
+  el.tabIndex = -1;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', title);
+  el.innerHTML = `<div><div class="us-mark" aria-hidden="true"><svg class="r" viewBox="0 0 132 132"><circle class="tr" cx="66" cy="66" r="62"/><circle class="pr" cx="66" cy="66" r="62"/></svg><svg viewBox="0 0 512 512"><path class="note" transform="translate(-4 16)" d="${US_NOTE}"/></svg></div><h2>${esc(title)}</h2><p class="us-st"></p><span class="vh" role="status"></span>${withLog ? `<button type="button" class="btn sm us-logbtn" aria-expanded="false" aria-controls="uslog">${esc(t('usLog'))}</button><pre class="updlog us-log" id="uslog" hidden></pre>` : ''}<div class="us-acts"></div></div>`;
+  const ring = el.querySelector('.pr');
+  const st = el.querySelector('.us-st');
+  const acts = el.querySelector('.us-acts');
+  const logBtn = el.querySelector('.us-logbtn');
+  if (logBtn) logBtn.onclick = () => { const l = el.querySelector('.us-log'); l.hidden = !l.hidden; logBtn.setAttribute('aria-expanded', String(!l.hidden)); };
+  let at = -1;
+  const live = el.querySelector('[role="status"]');
+  const say = (text) => { live.textContent = ''; setTimeout(() => (live.textContent = text), 60); };
+  const ctl = {
+    el,
+    step(n) {
+      // read out once per step, not on every percent
+      if (n !== at) { at = n; say(steps[n] ? `${title}: ${steps[n]}` : title); }
+      return ctl;
+    },
+    pct(p) { el.classList.remove('wait'); ring.style.strokeDashoffset = String(US_FULL * (1 - Math.max(0, Math.min(100, p)) / 100)); return ctl; },
+    status(text) { st.textContent = text; return ctl; },
+    log(text) { const l = el.querySelector('.us-log'); if (l) { l.textContent = text; l.scrollTop = l.scrollHeight; } return ctl; },
+    /** Stops the spinner and says something that needs the person, with the way back; not an error. */
+    note(msg, primary = true) {
+      el.classList.remove('wait');
+      st.textContent = msg;
+      say(msg);
+      return ctl.closable(primary);
+    },
+    fail(msg) {
+      el.className = 'updscr fail';
+      ring.style.strokeDashoffset = '0';
+      el.querySelector('h2').textContent = t('usFail');
+      st.textContent = msg;
+      say(msg);
+      return ctl.closable();
+    },
+    button(label, fn, primary = false) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn${primary ? ' primary' : ''}`;
+      b.textContent = label;
+      b.onclick = fn;
+      acts.append(b);
+      return b;
+    },
+    closable(primary = true) {
+      if (!el.querySelector('[data-usback]')) {
+        const b = ctl.button(t('usBack'), () => ctl.close(), primary);
+        b.dataset.usback = '';
+        if (primary) b.focus();
+      }
+      return ctl;
+    },
+    close() {
+      el.classList.add('out');
+      clearTimeout(usTimer);
+      usTimer = setTimeout(() => { if (el.classList.contains('out')) el.remove(); }, 300);
+      document.querySelectorAll('[data-us-inert]').forEach((n) => { n.inert = false; delete n.dataset.usInert; });
+      if (back?.isConnected) back.focus?.();
+    },
+  };
+  el.onkeydown = (e) => { if (e.key === 'Escape' && el.querySelector('[data-usback]')) ctl.close(); };
+  ctl.step(0);
+  el.focus();
+  return ctl;
+}
 /** Server update with the server's own output mirrored in a small terminal. */
 async function updateServer() {
   const prog = $('#updprog');
   const before = (await api('GET', '/api/info', undefined, { token: null }).catch(() => ({}))).version;
   document.querySelectorAll('[data-updserver],[data-updall]').forEach((b) => (b.disabled = true));
   if (prog) prog.innerHTML = `<span>${t('updServerRunning')}</span><pre class="updlog" aria-live="polite"></pre>`;
+  const scr = updScreen(t('usSrv'), [t('usS1'), t('usS3'), t('usS3s')], true).status(t('updServerRunning'));
   const term = () => $('#updprog .updlog');
   let lines = [];
   const show = (extra = []) => {
     const el = term();
-    if (!el) return;
+    if (!el) return scr.log([...lines, ...extra].join('\n'));
     el.textContent = [...lines, ...extra].join('\n');
     el.scrollTop = el.scrollHeight;
+    scr.log(el.textContent);
   };
+  const lastLine = () => String(lines[lines.length - 1] || t('updServerRunning')).slice(0, 140);
   let polling = true;
   (async () => {
     while (polling) {
       const r = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
-      if (r?.lines?.length) { lines = r.lines; show(); }
+      if (r?.lines?.length) { lines = r.lines; show(); if (polling) scr.status(lastLine()); }
       await new Promise((res) => setTimeout(res, 600));
     }
   })();
   let r;
   try {
     r = await post('/api/update');
+  } catch (e) {
+    scr.fail(errorText(e));
+    throw e;
   } finally {
     polling = false;
   }
   const r2 = await api('GET', '/api/update/log', undefined, { timeout: 3000 }).catch(() => null);
   if (r2?.lines?.length) lines = r2.lines;
   show([t('updWaitStart')]);
+  scr.step(1).status(t('updWaitStart'));
   // the server restarts; wait until it answers with the new version
   for (let i = 0; i < 60; i++) {
     await new Promise((res) => setTimeout(res, 2000));
     const v = (await api('GET', '/api/info', undefined, { token: null, timeout: 3000 }).catch(() => ({}))).version;
     if (v && v !== before) {
       show([t('updWaitStart'), t('updRunning', { v })]);
+      scr.step(2).pct(100).status(t('updDone', { v }));
       toast(t('updDone', { v }));
       setTimeout(() => location.reload(), 1800);
       return;
@@ -9202,6 +9317,8 @@ async function updateServer() {
     show([t('updWaitStart') + ' ' + '.'.repeat((i % 20) + 1)]);
   }
   if (prog) prog.insertAdjacentHTML('beforeend', `<span>${t('updSlow', { v: r?.to || '' })}</span>`);
+  scr.note(t('updSlow', { v: r?.to || '' }), false);
+  scr.button(t('usReload'), () => location.reload(), true).focus();
 }
 function updateApp(thenServer = false) {
   const app = appVersion();
@@ -9211,8 +9328,10 @@ function updateApp(thenServer = false) {
   } catch {}
   const prog = $('#updprog');
   if (prog) prog.textContent = t('updDownloading', { p: 0 });
-  if (app.kind === 'android') window.MusikAndroid.updateApp();
-  else window.musikDesktop.update();
+  if (app.kind === 'android') {
+    appUpd = updScreen(t('usApp'), [t('usS1'), t('usS2'), t('usS3')]).status(t('usWait'));
+    window.MusikAndroid.updateApp();
+  } else window.musikDesktop.update();
 }
 // progress from the Android app while it downloads and installs
 window.musikAppUpdate = (stateName, pct) => {
@@ -9220,6 +9339,21 @@ window.musikAppUpdate = (stateName, pct) => {
   const msg = stateName === 'download' ? t('updDownloading', { p: pct || 0 }) : t('updApp_' + stateName);
   if (prog) prog.textContent = msg;
   else if (stateName !== 'download') toast(msg);
+  const scr = appUpd?.el.isConnected ? appUpd : null;
+  if (!scr) return;
+  if (stateName === 'download') {
+    scr.step(0);
+    if (pct > 0) scr.pct(pct).status(t('updDownloading', { p: pct | 0 }));
+  } else if (stateName === 'install') {
+    // the system installer can be cancelled: the way back stays on screen
+    scr.pct(100).step(1).status(t('usInst')).closable();
+  } else if (stateName === 'permission') {
+    // a normal first step on a new phone, not an error
+    scr.note(msg);
+  } else {
+    // error, signature: said on the screen with the way back
+    scr.fail(msg);
+  }
 };
 /** Once a day after start: a short hint when something is out of date. */
 /** After the app updated itself as step one, the server follows on its own. An app older than its server is pointed to the update. */
