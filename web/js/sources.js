@@ -169,9 +169,8 @@ export function openExternal(url) {
 export function playableItems(items) {
   return items.map((it) => {
     if (it.local) return { ...it.local, _pos: it.pos };
-    // a platform switched off on purpose in the sources is greyed out and skipped, as the sources page says
-    // (one never switched on still plays its songs through YouTube, like on Home)
-    if (it.source !== 'files' && it.source !== 'local' && settings.sources?.[it.source] === false) return null;
+    // imported songs keep playing when their platform is switched off later: the sound comes from YouTube anyway,
+    // name and artist stay from the import (a switched-off source only stops its search and login)
     // Spotify songs play through YouTube when a YouTube key is there (name and artist come from Spotify)
     if (it.source === 'spotify' && it.title) {
       const tr = extTrack(it);
