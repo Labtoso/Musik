@@ -1216,3 +1216,22 @@ generic-modal.spice-modal .spicetify-popup-content { overflow-y: auto; padding: 
 #content > .spice-topwrap:empty { display: none; }
 #content > .spice-topwrap { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px; background: var(--g-base, var(--bg)); }
 :root:not([data-spice-on]) #content > .spice-topwrap { display: none; }
+/* phone menu sheet, measured on the original phone app: #242424, grip #666, 48px cover, 16/14px text, 56px rows, 24px icons in #b3b3b3 */
+[data-theme='green'] .msheet-wrap { background: rgba(0, 0, 0, 0.62); }
+[data-theme='green'] .menu.msheet { background: #242424; font-family: var(--g-font); border-radius: 12px 12px 0 0; }
+[data-theme='green'] .msh-grip { background: #666; width: 36px; }
+[data-theme='green'] .msh-head .msh-cover { border-radius: 4px; }
+[data-theme='green'] .msh-head .msh-cover.round { border-radius: 50%; }
+[data-theme='green'] .msh-head { gap: 12px; padding: 10px 16px 16px; border-bottom-color: #3a3a3a; }
+[data-theme='green'] .msh-list { padding-top: 8px; }
+[data-theme='green'] .msh-title { color: #fff; font-weight: var(--g-reg); }
+[data-theme='green'] .msh-head.plain .msh-title { font-weight: 700; }
+[data-theme='green'] .msh-sub { color: #b3b3b3; font-weight: 400; }
+[data-theme='green'] .menu.msheet .msh-list button { color: #fff; font-size: 16px; font-weight: 400; height: 56px; padding: 0 16px; gap: 12px; border-radius: 0; }
+[data-theme='green'] .menu.msheet .msh-list button:hover { background: none; }
+[data-theme='green'] .menu.msheet .msh-list button:active { background: rgba(255, 255, 255, 0.06); }
+[data-theme='green'] .menu.msheet .msh-list button .ic { width: 24px; height: 24px; color: #b3b3b3; }
+/* with a Spicetify colour scheme the sheet takes the scheme's raised surface and text colours */
+[data-theme='green'][data-spice] .menu.msheet { background: var(--g-menu); }
+[data-theme='green'][data-spice] :is(.msh-title, .menu.msheet .msh-list button) { color: var(--g-text); }
+[data-theme='green'][data-spice] :is(.msh-sub, .menu.msheet .msh-list button .ic) { color: var(--g-sub); }

@@ -599,7 +599,7 @@ const glassPanes = (() => {
   // [selector, key, frost blur]: bars stay almost clear so the bend at the rim is plainly visible, big sheets frost more for reading
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
-  const PANES = [['.bottomnav', 'nav', 8], ['.navsearch', 'nsearch', 8], ['.player', 'player', 8], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
+  const PANES = [['.bottomnav', 'nav', 8], ['.navsearch', 'nsearch', 8], ['.player', 'player', 8], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.msheet', 'msheet', 16], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -608,6 +608,18 @@ const glassPanes = (() => {
     const w = el.offsetWidth, h = el.offsetHeight;
     if (!w || !h) return;
     const sig = `${w}x${h}`;
+    // the menu sheet changes height while it grows to full: its lens is drawn once it stands still, not on every frame
+    if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
+      clearTimeout(el._lensT);
+      // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
+      el.style.backdropFilter = `blur(${frost}px) saturate(1.5) brightness(1.04)`;
+      el._lensT = setTimeout(() => {
+        if (!el.isConnected) return;
+        el._lensNow = true;
+        try { fit(el, key, frost); } finally { el._lensNow = false; }
+      }, 340);
+      return;
+    }
     if (sizes.get(key) !== sig) {
       sizes.set(key, sig);
       // a convex rim like Apple's: the bend sits in a narrow band at the edge and pulls what lies under it in by a few
@@ -622,20 +634,20 @@ const glassPanes = (() => {
     // a pane that just appeared materialises: its rim bends the light strongly at first and settles into clear glass
     if (!seen.has(el)) {
       seen.add(el);
-      if (['modal', 'devsheet', 'profile', 'toast'].includes(key)) lensSettle('lg-' + key, 3, 640);
+      if (['modal', 'devsheet', 'msheet', 'profile', 'toast'].includes(key)) lensSettle('lg-' + key, 3, 640);
     }
   };
   const scan = () => {
     ro ||= new ResizeObserver(scan);
     for (const [sel, key, frost] of PANES) {
-      const el = document.querySelector(sel === '.menu' ? '.menu:not(.lg-ghost)' : sel);
+      const el = document.querySelector(sel === '.menu' ? '.menu:not(.lg-ghost):not(.msheet)' : sel === '.msheet' ? '.menu.msheet:not(.lg-ghost)' : sel);
       if (!el) continue;
       ro.observe(el);
       fit(el, key, frost);
     }
   };
   new MutationObserver((list) => {
-    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
+    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'msheet-wrap', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
   }).observe(document.body, { childList: true, subtree: true });
   /** Switching to Liquid Glass: every bar materialises at once. */
   const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
@@ -1241,7 +1253,11 @@ function dialog({ title, text = '', fields = [], ok = t('save'), danger = false 
 
 // ---------- context menu ----------
 let menuClosed = { el: null, at: 0 };
-function menu(anchor, items) {
+// on a phone every menu is a sheet that slides up from the bottom, like in the original phone app
+const sheetMode = () => matchMedia('(max-width: 899px) and (pointer: coarse)').matches;
+/** opts.head = { cover: html, title, sub } shows what the menu is about above the list (phone sheet only). */
+function menu(anchor, items, opts = {}) {
+  if (sheetMode()) return sheetMenu(items, opts);
   // a second press on the button of an open menu just closes it
   const el = anchor instanceof Element ? anchor : null;
   if (el && menuClosed.el === el && Date.now() - menuClosed.at < 500) return (menuClosed = { el: null, at: 0 });
@@ -1282,8 +1298,111 @@ function menu(anchor, items) {
   }
   m._outside = outside;
 }
+/** The phone menu: grip, a head with cover, title and artist, then big rows; pulled down or tapped beside, it goes away. */
+let sheetAt = 0;
+function sheetMenu(items, opts) {
+  // a long press sends its own timer and the system's context menu event: the second one finds the fresh sheet and stays out
+  if ($('.menu.msheet:not(.lg-ghost)') && performance.now() - sheetAt < 700) return;
+  sheetAt = performance.now();
+  closeMenu();
+  // the sheet has no separators, rows follow each other like in the original
+  const list = items.filter((it) => it && it !== '-');
+  const h = opts.head;
+  const wrap = document.createElement('div');
+  wrap.className = 'msheet-wrap';
+  const head = h
+    ? `<div class="msh-head${h.cover ? '' : ' plain'}">${h.cover || ''}<div class="msh-text"><div class="msh-title">${esc(h.title || '')}</div>${h.sub ? `<div class="msh-sub">${esc(h.sub)}</div>` : ''}</div></div>`
+    : '';
+  wrap.innerHTML = `<div class="menu msheet" role="menu"${h?.title ? ` aria-label="${esc(h.title)}"` : ''}><i class="msh-grip"></i>${head}<div class="msh-list">${list
+    .map((it, i) => `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : '<i class="ic"></i>'}<span>${esc(it.label)}</span></button>`)
+    .join('')}</div></div>`;
+  document.body.appendChild(wrap);
+  const m = wrap.firstElementChild;
+  const box = m.querySelector('.msh-list');
+  // the cover copied for the head has no inline fallback: a picture that fails becomes the note placeholder
+  const img = m.querySelector('.msh-head img');
+  const noPic = () => img.parentNode && (img.parentNode.classList.add('ph'), (img.parentNode.innerHTML = icon('note')));
+  if (img) img.complete && !img.naturalWidth ? noPic() : img.addEventListener('error', noPic, { once: true });
+  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let closing = false;
+  m._close = () => {
+    if (closing) return;
+    closing = true;
+    clearTimeout(m._lensT);
+    m.classList.add('lg-ghost');
+    wrap.classList.add('closing');
+    if (reduce()) return wrap.remove();
+    // from where the finger left it (or from its place) down out of the screen
+    m.style.transition = 'transform 0.22s cubic-bezier(0.4, 0, 1, 1)';
+    m.style.transform = 'translateY(100%)';
+    setTimeout(() => wrap.remove(), 230);
+  };
+  let moved = false;
+  wrap.addEventListener('click', (e) => {
+    if (closing) return;
+    if (e.target === wrap) return closeMenu();
+    const b = e.target.closest('button[data-i]');
+    if (!b || moved) return;
+    closeMenu();
+    Promise.resolve().then(() => list[Number(b.dataset.i)]?.run?.()).catch((err) => toast(errorText(err)));
+  });
+  // dragging: up makes a long sheet tall, down follows the finger and lets it go past a quarter of its height or with a flick
+  let d = null;
+  m.addEventListener('touchstart', (e) => {
+    if (closing || e.touches.length > 1) return;
+    const y = e.touches[0].clientY;
+    d = { y0: y, y, t: performance.now(), v: 0, dy: 0, on: false, fromList: box.contains(e.target) };
+    moved = false;
+  }, { passive: true });
+  m.addEventListener('touchmove', (e) => {
+    if (!d) return;
+    const y = e.touches[0].clientY;
+    const now = performance.now();
+    d.v = (y - d.y) / Math.max(1, now - d.t);
+    d.y = y;
+    d.t = now;
+    const dy = y - d.y0;
+    if (Math.abs(dy) > 8) moved = true;
+    const tall = m.classList.contains('full') || box.scrollHeight <= box.clientHeight + 1;
+    if (!d.on) {
+      // decided on the first move: a list that can still scroll up, or a tall list scrolled by an upward finger, keeps the finger
+      if (d.fromList && (box.scrollTop > 0 || (dy < 0 && tall))) return void (d = null);
+      if (dy < 0 && !tall) {
+        if (e.cancelable) e.preventDefault();
+        if (dy < -8) {
+          m.classList.add('full');
+          d = null;
+        }
+        return;
+      }
+      if (dy <= 0) return;
+      // the sheet takes the finger before the page can start its own stretch; a touch in the list only once it is clearly a pull down
+      if (!d.fromList && e.cancelable) e.preventDefault();
+      if (dy < 8) return;
+      d.on = true;
+      m.style.transition = 'none';
+    }
+    if (e.cancelable) e.preventDefault();
+    d.dy = Math.max(0, dy);
+    m.style.transform = `translateY(${d.dy}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (!d) return;
+    const x = d;
+    d = null;
+    if (!x.on) return;
+    // a finger that stood still before letting go throws nothing
+    const v = performance.now() - x.t > 80 ? 0 : x.v;
+    if (x.dy > m.offsetHeight * 0.25 || v > 0.6) return closeMenu();
+    m.style.transition = reduce() ? 'none' : 'transform 0.28s cubic-bezier(0.2, 0.9, 0.25, 1)';
+    m.style.transform = '';
+  };
+  m.addEventListener('touchend', end);
+  m.addEventListener('touchcancel', end);
+}
 function closeMenu() {
-  const m = $('.menu:not(.lg-ghost)');
+  $('.menu.msheet:not(.lg-ghost)')?._close();
+  const m = $('.menu:not(.lg-ghost):not(.msheet)');
   if (m) {
     removeEventListener('mousedown', m._outside);
     // Liquid Glass: the menu melts back into its button, the rest of the app already sees it closed
@@ -1406,36 +1525,45 @@ function rowCtx(listEl, row, i) {
   };
 }
 
+/** The head of a song's phone sheet: cover, title, artists. */
+const trackHead = (tr) => ({ cover: coverImg(tr.id, 'msh-cover'), title: tr.title || '', sub: artistName(tr) });
+// order of a song's phone sheet, taken from the original phone app (share first, then playlist, taste, queue, radio, album, artist)
+const SHEET_ORDER = ['share', 'addpl', 'rmpl', 'taste', 'queue', 'next', 'like', 'radio', 'album', 'artist', 'open', 'rmqueue', 'rmrecent', 'delete'];
 function trackMenu(anchor, tr, ctx = {}) {
   const rm = removeItem(tr, ctx);
+  if (rm) rm.k = 'rmpl';
+  const head = { head: trackHead(tr) };
   // a song the app cannot play (imported, not found anywhere): only taking it out of the playlist makes sense
-  if (tr._off) return rm ? menu(anchor, [rm]) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
-  const items = [
-    { label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
-    !tr._off && { label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
-    { label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
+  if (tr._off) return rm ? menu(anchor, [rm], head) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
+  let items = [
+    { k: 'next', label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
+    !tr._off && { k: 'like', label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
+    { k: 'queue', label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
     {
+      k: 'addpl',
       label: t('addPlaylist'),
       icon: 'plus',
-      run: async () => menu(anchor, await pickPlaylist([tr]))
+      run: async () => menu(anchor, await pickPlaylist([tr]), { head: { title: t('addPlaylist') } })
     },
     // like Spotify: right under "Add to playlist"
     rm,
-    !tr.ext && { label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
-    { label: t('share'), icon: 'share', run: () => shareTrack(tr) },
-    tr.ext?.url && { label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
+    !tr.ext && { k: 'radio', label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
+    { k: 'share', label: t('share'), icon: 'share', run: () => shareTrack(tr) },
+    tr.ext?.url && { k: 'open', label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
     '-',
-    ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
+    ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ k: 'artist', label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
     tr.album && !tr.ext && {
+      k: 'album',
       label: t('goAlbum'),
       icon: 'album',
       run: () => go(`#/album?album=${encodeURIComponent(tr.album)}&artist=${encodeURIComponent(tr.album_artist || tr.artist)}`)
     },
-    tr.album && tr.album_id && tr.ext?.source === 'spotify' && { label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
-    ctx.queueIndex != null && { label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
-    ctx.recent && { label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
-    !tr._off && { label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
+    tr.album && tr.album_id && tr.ext?.source === 'spotify' && { k: 'album', label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
+    ctx.queueIndex != null && { k: 'rmqueue', label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
+    ctx.recent && { k: 'rmrecent', label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
+    !tr._off && { k: 'taste', label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
     !tr.ext && !tr._off && Number.isInteger(Number(tr.id)) && conn.user?.admin && {
+      k: 'delete',
       label: t('deleteSong'),
       icon: 'trash',
       danger: true,
@@ -1452,10 +1580,11 @@ function trackMenu(anchor, tr, ctx = {}) {
       }
     }
   ];
+  if (sheetMode()) items = items.filter((it) => it && it !== '-' && !(gPure() && (it.k === 'next' || it.k === 'like'))).sort((a, b) => SHEET_ORDER.indexOf(a.k) - SHEET_ORDER.indexOf(b.k));
   // Spicetify extensions add their own entries at the end, like in the original
   const sx = spiceMod ? spiceMod.ctxMenuItems([spiceMod.uriOf(tr)], anchor, spiceCtxUri()) : [];
   if (sx.length) items.push('-', ...sx);
-  menu(anchor, items);
+  menu(anchor, items, head);
 }
 
 // ---------- taste profile: songs left out of it (like Spotify's "exclude from your taste profile") ----------
@@ -1770,7 +1899,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.like')) return toggleLike(tr);
   if (e.target.closest('.addpl')) {
     const b = e.target.closest('.addpl');
-    return pickPlaylist([tr]).then((items) => menu(b, items));
+    return pickPlaylist([tr]).then((items) => menu(b, items, { head: { title: t('addPlaylist') } }));
   }
   if (e.target.closest('.more')) {
     return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
@@ -1801,7 +1930,7 @@ function markRow(row) {
 }
 document.addEventListener('click', (e) => {
   // a menu opened from the marked row keeps the mark
-  if (!e.target.closest?.('.tracks .row, .menu')) document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
+  if (!e.target.closest?.('.tracks .row, .menu, .msheet-wrap')) document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
 });
 /**
  * The key of the page list (the one its big play button plays) that the clicked rows are: the same list, or the same
@@ -6708,6 +6837,8 @@ addEventListener('popstate', () => {
 
 // Android back button
 window.musikBack = () => {
+  // a menu sheet lies above everything, also above a dialog it was opened from
+  if ($('.menu.msheet:not(.lg-ghost)')) return closeMenu(), true;
   // the dialog on top closes the way its own close button does (the crop dialog still answers and frees its picture)
   const wraps = document.querySelectorAll('.modal-wrap');
   const top = wraps[wraps.length - 1];
@@ -7482,6 +7613,8 @@ async function collectionMenu(anchor, ref) {
   const i = ref.indexOf(':');
   const kind = ref.slice(0, i);
   const id = ref.slice(i + 1);
+  // the cover and name shown where the menu was opened, taken now: the page may change while the list's details load
+  const host = sheetMode() ? headHost(anchor) : null;
   const playWith = (fn) => async () => {
     try {
       const list = await refTracks(kind, id);
@@ -7498,9 +7631,11 @@ async function collectionMenu(anchor, ref) {
     { label: t('addQueue'), icon: 'queue', run: playWith((l) => (player.add(l), toast(t('addedQueue')))) }
   ];
   let items = [];
+  let headName = '';
   if (kind === 'playlist' || kind === 'import') {
     const info = kind === 'playlist' ? await get(`/api/playlists/${id}`).catch(() => ({})) : await get('/api/imports/' + id).catch(() => ({}));
     const name = info.name || '';
+    headName = name;
     const pinned = !(settings.unpinned || []).includes(ref);
     items = [
       ...common,
@@ -7586,7 +7721,7 @@ async function collectionMenu(anchor, ref) {
       '-',
       { label: t('goAlbum'), icon: 'album', run: () => go(`#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist)}`) },
       artist && { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(artist)}`) },
-      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id))) },
+      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id)), { head: { title: t('addPlaylist') } }) },
       curTheme() === 'green' && { label: t('share'), icon: 'share', run: () => shareThing('album', { album, artist }, album) }
     ];
   } else if (kind === 'artist') {
@@ -7604,7 +7739,33 @@ async function collectionMenu(anchor, ref) {
     const sx = uri ? spiceMod.ctxMenuItems([uri], anchor, uri) : [];
     if (sx.length) items = [...items, '-', ...sx];
   }
-  menu(anchor, items);
+  menu(anchor, items, sheetMode() ? { head: collectionHead(host, kind, id, headName) } : {});
+}
+/** Where a playlist/album/artist menu was opened: the card or row, or the page head for the page's own "…" button. */
+function headHost(anchor) {
+  const at = anchor instanceof Element ? anchor : anchor?.clientX != null ? document.elementFromPoint(anchor.clientX, anchor.clientY) : null;
+  if (!at) return null;
+  const el = at.closest('.card, [data-ref], .side-pl, a.qt, .row') || ((at.closest('.detail-head') || at.matches('#view [data-cmenu]')) && $('#view .detail-head'));
+  if (!el) return null;
+  const cv = el.querySelector('.cover');
+  let cover = '';
+  if (cv) {
+    // a copy for 48 px: no ids, no inline handlers, no healing marks, the size classes swapped for the sheet's own
+    const c = cv.cloneNode(true);
+    for (const n of [c, ...c.querySelectorAll('*')]) for (const at2 of [...n.attributes]) if (at2.name === 'id' || at2.name.startsWith('on') || at2.name.startsWith('data-')) n.removeAttribute(at2.name);
+    c.classList.remove('xs', 'sm', 'md', 'lg', 'xl', 'huge');
+    c.classList.add('msh-cover');
+    cover = c.outerHTML;
+  }
+  const name = (el.querySelector('.c-title, h1, .title, .name')?.textContent || '').trim();
+  return { cover, name };
+}
+/** The head of a playlist/album/artist phone sheet: cover, name and kind. */
+function collectionHead(host, kind, id, name) {
+  const [album, artist] = kind === 'album' ? id.split('\u0001') : [];
+  const title = kind === 'album' ? album : kind === 'artist' ? id : kind === 'likes' ? settings.likesName || t('likes') : name || host?.name || '';
+  const sub = kind === 'album' ? [t('album'), artist].filter(Boolean).join(' • ') : kind === 'artist' ? t('artist') : t('playlist');
+  return { cover: host?.cover || '', title, sub };
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-cmenu]');
