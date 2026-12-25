@@ -6823,18 +6823,30 @@ function roomPreload() {
   // the chunks Babylon imports right away (written next to the build; missing after a rebuild, then they load on the click)
   fetch(new URL('../vendor/babylon/preload.json', import.meta.url)).then((r) => (r.ok ? r.json() : [])).then((l) => l.forEach((c) => add('../vendor/babylon/' + c))).catch(() => {});
 }
-// pointer, focus or touch on the room button: modules come in, and the room itself is built off the page right then (on a
-// computer the click follows a moment later and finds it ready or nearly so)
+// pointer, focus or touch on the room button: its modules come in. The room itself is only built when the pointer rests on
+// the button for a moment or it is pressed (a mouse passing on its way to the menu next to it builds nothing); on a tap the
+// chill screen builds it anyway
+const ROOM_PARK_MS = 10 * 60 * 1000;
+let roomHoverT = 0;
+const roomHintBuild = () => {
+  roomHoverT = 0;
+  if (roomKept || chill || !roomKeepOk()) return;
+  const k = roomPrep();
+  // pointed at but never opened: freed again after a while
+  clearTimeout(roomParkT);
+  roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, ROOM_PARK_MS);
+};
 const roomHint = (e) => {
   if (!e.target.closest?.('#fs-chill')) return;
   roomPreload();
-  if (roomKept || chill || !roomKeepOk()) return;
-  const k = roomPrep();
-  // pointed at but never opened: freed again after a few minutes
-  clearTimeout(roomParkT);
-  roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, 3 * 60 * 1000);
+  if (e.type === 'pointerdown' && e.pointerType === 'mouse') return void (clearTimeout(roomHoverT), roomHintBuild());
+  if (e.type === 'pointerover' && e.pointerType === 'mouse' && !roomHoverT && !roomKept) roomHoverT = setTimeout(roomHintBuild, 220);
 };
 document.addEventListener('pointerover', roomHint, { passive: true });
+document.addEventListener('pointerdown', roomHint, { passive: true });
+document.addEventListener('pointerout', (e) => {
+  if (roomHoverT && e.target.closest?.('#fs-chill') && !e.relatedTarget?.closest?.('#fs-chill')) { clearTimeout(roomHoverT); roomHoverT = 0; }
+}, { passive: true });
 document.addEventListener('touchstart', roomHint, { passive: true });
 document.addEventListener('focusin', roomHint);
 function chillShow(m) {
@@ -6887,8 +6899,6 @@ function chillRelease(m) {
 }
 async function openChill() {
   if (chill || !player.current) return;
-  // from now on this device builds the room ahead of time (touch devices only do that once it has been used)
-  if (!prefs.roomUsed) { prefs.roomUsed = 1; savePrefs(); }
   const el = document.createElement('div');
   el.className = 'chill';
   el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button><button class="icon-btn ch-scene" data-chill="scene" title="${t('chillScene')}" aria-label="${t('chillScene')}"></button><span class="ch-scene-name" aria-live="polite"></span>
@@ -6944,8 +6954,9 @@ async function openChill() {
   }, 100);
   await chillBuild(room);
 }
-// ---------- the room ahead of time: one room is kept off the page. It is built in idle time once a song plays (chillscreen
-// on, not on data saver, enough memory) and parked again when the chillscreen closes, so opening it is instant.
+// ---------- the room ahead of time: one room is kept off the page. It is built when the pointer rests on the room button
+// (chillscreen on, not on data saver, enough memory) and parked when the chillscreen closes, so opening again is instant;
+// unused for ten minutes it is freed.
 let roomKept = null; // { canvas, ac, ready: Promise<room|null>, room, owner: the open chill screen or null, lang, reduced, lost, failed }
 const roomReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const roomFine = () => matchMedia('(pointer: fine)').matches && !matchMedia('(pointer: coarse)').matches;
@@ -7087,7 +7098,7 @@ function roomPark(c) {
   if (roomKept !== k) { k.ac.abort(); k.room?.dispose(); return; }
   if (!roomKeepOk()) return void roomDrop();
   clearTimeout(roomParkT);
-  roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, 3 * 60 * 1000);
+  roomParkT = setTimeout(() => { if (roomKept === k && !k.owner) roomDrop(); }, ROOM_PARK_MS);
 }
 /** The screen stays on while the room is open: Android and the desktop app natively (the page is plain
  *  http there, where the browser's wake lock does not exist), a browser through its wake lock. */
@@ -11539,7 +11550,7 @@ function gSticky() {
   const set = (k, v) => { if (bar._s?.[k] !== v) { (bar._s ||= {})[k] = v; bar.style.setProperty(k, v); } };
   // the page's tint is read once per page (and again when the colour came in later), not on every scrolled frame
   const tinted = head.classList.contains('tinted');
-  if (bar._head !== head || bar._tinted !== tinted || !bar._tint) {
+  if (bar._head !== head || bar._tinted !== tinted) {
     bar._head = head;
     bar._tinted = tinted;
     bar._tint = getComputedStyle(head).getPropertyValue('--tint').trim();
@@ -11864,7 +11875,9 @@ function buildShell() {
   if (player && isDisplay()) {
     dispSig = '';
     dispSync();
-  }
+  }  // a new #view and #fs: the classes on <html> that stand for them follow at once, not only at the next page
+  fsButtons();
+  wzFlag($('#view'));
 }
 
 // offline with nothing downloaded: keep the normal app, but say so in the bar
