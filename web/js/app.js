@@ -2152,16 +2152,20 @@ function histTrack(x) {
 // account-wide until they are played again (the plays stay, so Wrapped and suggestions don't change) ----------
 const RECENT_LISTS = new Set(['recent', 'recentext', 'gnewrecent', 'grecent']);
 const recentHidden = () => (settings.recentHide && typeof settings.recentHide === 'object' && !Array.isArray(settings.recentHide) ? settings.recentHide : {});
-const recentShown = (tr, at = 0) => tr?.ext || !(recentHidden()['l:' + tr?.id] >= (at || Infinity));
+// own songs: hidden when the key is there; with a play time (full list), only plays from before the hiding stay away
+const recentShown = (tr, at = 0) => {
+  if (!tr || tr.ext) return true;
+  const h = recentHidden()['l:' + tr.id];
+  return h == null || (at > 0 && at > h);
+};
 async function hideRecent(tr, card) {
   try {
     if (tr.ext) {
       const key = histKey();
       localStorage.setItem(key, JSON.stringify(extHistory().filter((x) => x.id !== tr.id)));
-      if (lastRemembered === tr.id) lastRemembered = null;
     } else {
-      // the newest 300 are kept, older ones have long left the list anyway
-      const all = Object.entries({ ...recentHidden(), ['l:' + tr.id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 300);
+      // the newest 100 are kept (the settings blob has a size limit), older ones have long left the list anyway
+      const all = Object.entries({ ...recentHidden(), ['l:' + tr.id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100);
       await saveSettings({ recentHide: Object.fromEntries(all) });
     }
   } catch (err) {
@@ -3745,7 +3749,7 @@ views.library = async (params) => {
     const SORTS = { artist: t('artist'), title: t('sortTitle'), album: t('album'), added: t('added') };
     // only known sort keys reach the request and the markup
     const sort = Object.hasOwn(SORTS, params.get('sort') || '') ? params.get('sort') : 'artist';
-    const r = await get(`/api/tracks?limit=1000&sort=${encodeURIComponent(sort)}${sort === 'added' ? dlRecentQ() : ''}`);
+    const r = await get(`/api/tracks?limit=1000&sort=${encodeURIComponent(sort)}`);
     state.libTracks = r.items;
     // one quiet row like Spotify: sort on the left, count, shuffle and a round play button on the right
     body = `<div class="libbar"><button class="sortbtn" data-libsort="${sort}">${icon('sort')}<span>${SORTS[sort] || SORTS.artist}</span></button><span class="muted small">${songCount(r.total)}</span><span class="grow"></span><button class="icon-btn lg" data-shufflelib title="${t('shuffle')}">${icon('shuffle')}</button><button class="playround" data-playlib title="${t('playAll')}">${icon('play')}</button></div>

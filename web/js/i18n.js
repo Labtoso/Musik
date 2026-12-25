@@ -322,13 +322,13 @@ Object.assign(de, {
   setd_viz: 'Balken und Wellen, die sich zur Musik bewegen.', setd_devices: 'Wo die Musik läuft: Kopfhörer, Lautsprecher, Bluetooth.', setd_general: 'Sprache, Suche und Listen.',
   setd_taste: 'Was die App über deinen Geschmack lernt und daraus macht.', setd_offline: 'Musik zum Hören ohne Internet.', setd_sources: 'Woher neue Songs kommen.',
   setd_library: 'Die Dateien auf deinem Server.', setd_account: 'Dein Name, Passwort und Server.', setd_remote: 'Von unterwegs auf deinen Server zugreifen und Links teilen.',
-  setd_users: 'Wer deinen Server mitnutzen darf.', setd_updates: 'Versionen von App und Server.', setd_discord: 'Der Discord-Knopf und dein Status in Discord.',
+  setd_users: 'Wer deinen Server mitnutzen darf.', setd_updates: 'Versionen von App und Server.', setd_discord: 'Der Discord-Knopf und, in der PC-App, dein Status in Discord.',
   setd_experimental: 'Neues, das noch ausprobiert wird. Kann sich ändern oder noch nicht auf jedem Gerät gehen.',
   sg_colors: 'Farben', sg_bg: 'Hintergrund und Effekte', sg_chill: 'Chillscreen', sg_tune: 'Feinabstimmung',
   themeRowHint: 'Formen, Schrift und Stimmung der ganzen App.', setReset: 'Auf Standard zurücksetzen', srcCatalog: 'Katalog',
   snow: 'Schnee', snowHint: 'Leise fallende Flocken über der ganzen App. Bei reduzierter Bewegung bleiben sie still stehen.',
   discordBtnShow: 'Discord-Knopf', discordBtnShowHint: 'Der Knopf neben deinem Profilbild, der zum Streyn-Discord führt.',
-  dlRecent: 'Downloads unter „Zuletzt hinzugefügt“', dlRecentHint: 'Songs aus Playlists, die du auf den Server herunterlädst, erscheinen in der Bibliothek unter „Zuletzt hinzugefügt“. Aus: Sie bleiben dort weg, sind aber weiter in Songs und in ihrer Playlist.',
+  dlRecent: 'Downloads unter „Zuletzt hinzugefügt“', dlRecentHint: 'Songs aus Playlists, die du auf den Server herunterlädst, erscheinen in der Bibliothek unter „Zuletzt hinzugefügt“. Aus: Sie bleiben dort weg, sind aber weiter unter Songs und in ihrer Playlist.',
   clearRecent: 'Aus „Zuletzt gehört“ entfernen', clearedRecent: 'Aus „Zuletzt gehört“ entfernt'
 });
 Object.assign(en, {
@@ -336,7 +336,7 @@ Object.assign(en, {
   setd_viz: 'Bars and waves that move with the music.', setd_devices: 'Where the music plays: headphones, speakers, Bluetooth.', setd_general: 'Language, search and lists.',
   setd_taste: 'What the app learns about your taste and what it makes of it.', setd_offline: 'Music for listening without internet.', setd_sources: 'Where new songs come from.',
   setd_library: 'The files on your server.', setd_account: 'Your name, password and server.', setd_remote: 'Reach your server from anywhere and share links.',
-  setd_users: 'Who may use your server.', setd_updates: 'Versions of the app and the server.', setd_discord: 'The Discord button and your status in Discord.',
+  setd_users: 'Who may use your server.', setd_updates: 'Versions of the app and the server.', setd_discord: 'The Discord button and, in the PC app, your status in Discord.',
   setd_experimental: 'New things that are still being tried out. They may change or not work on every device yet.',
   sg_colors: 'Colours', sg_bg: 'Background and effects', sg_chill: 'Chillscreen', sg_tune: 'Fine tuning',
   themeRowHint: 'Shapes, type and mood of the whole app.', setReset: 'Reset to default', srcCatalog: 'Catalog',

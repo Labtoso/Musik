@@ -692,9 +692,11 @@ async fn tracks(
             if !pre.ends_with(std::path::MAIN_SEPARATOR) {
                 pre.push(std::path::MAIN_SEPARATOR);
             }
-            let esc: String = pre.chars().flat_map(|c| if "\\%_".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
-            wh = if wh.is_empty() { "WHERE path NOT LIKE ? ESCAPE '\\'".to_string() } else { format!("{wh} AND path NOT LIKE ? ESCAPE '\\'") };
-            args.push(format!("{esc}%").into());
+            // byte-exact prefix (LIKE would ignore case and also catch an own "streyn" folder)
+            let cond = "substr(path, 1, ?) <> ?";
+            wh = if wh.is_empty() { format!("WHERE {cond}") } else { format!("{wh} AND {cond}") };
+            args.push((pre.chars().count() as i64).into());
+            args.push(pre.into());
         }
     }
     let db = st.db.lock().unwrap();
