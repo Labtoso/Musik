@@ -599,7 +599,7 @@ const glassPanes = (() => {
   // [selector, key, frost blur]: bars stay almost clear so the bend at the rim is plainly visible, big sheets frost more for reading
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
-  const PANES = [['.bottomnav', 'nav', 8], ['.navsearch', 'nsearch', 8], ['.player', 'player', 8], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
+  const PANES = [['.bottomnav', 'nav', 8], ['.navsearch', 'nsearch', 8], ['.player', 'player', 8], ['.toast', 'toast', 6], ['.updbar', 'updbar', 8], ['.menu', 'menu', 7], ['.msheet', 'msheet', 16], ['.side', 'side', 6], ['.modal', 'modal', 10], ['.profile', 'profile', 10], ['.devsheet', 'devsheet', 10]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -608,6 +608,18 @@ const glassPanes = (() => {
     const w = el.offsetWidth, h = el.offsetHeight;
     if (!w || !h) return;
     const sig = `${w}x${h}`;
+    // the menu sheet changes height while it grows to full: its lens is drawn once it stands still, not on every frame
+    if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
+      clearTimeout(el._lensT);
+      // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
+      el.style.backdropFilter = `blur(${frost}px) saturate(1.5) brightness(1.04)`;
+      el._lensT = setTimeout(() => {
+        if (!el.isConnected) return;
+        el._lensNow = true;
+        try { fit(el, key, frost); } finally { el._lensNow = false; }
+      }, 340);
+      return;
+    }
     if (sizes.get(key) !== sig) {
       sizes.set(key, sig);
       // a convex rim like Apple's: the bend sits in a narrow band at the edge and pulls what lies under it in by a few
@@ -622,20 +634,20 @@ const glassPanes = (() => {
     // a pane that just appeared materialises: its rim bends the light strongly at first and settles into clear glass
     if (!seen.has(el)) {
       seen.add(el);
-      if (['modal', 'devsheet', 'profile', 'toast'].includes(key)) lensSettle('lg-' + key, 3, 640);
+      if (['modal', 'devsheet', 'msheet', 'profile', 'toast'].includes(key)) lensSettle('lg-' + key, 3, 640);
     }
   };
   const scan = () => {
     ro ||= new ResizeObserver(scan);
     for (const [sel, key, frost] of PANES) {
-      const el = document.querySelector(sel === '.menu' ? '.menu:not(.lg-ghost)' : sel);
+      const el = document.querySelector(sel === '.menu' ? '.menu:not(.lg-ghost):not(.msheet)' : sel === '.msheet' ? '.menu.msheet:not(.lg-ghost)' : sel);
       if (!el) continue;
       ro.observe(el);
       fit(el, key, frost);
     }
   };
   new MutationObserver((list) => {
-    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
+    if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'msheet-wrap', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
   }).observe(document.body, { childList: true, subtree: true });
   /** Switching to Liquid Glass: every bar materialises at once. */
   const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
@@ -918,6 +930,7 @@ const paintBars = (() => {
 })();
 
 let player = null;
+let spiceMod = null; // Spicetify (web/js/spice.js), loaded only in Green with the Spicetify switch on
 let viz = null;
 let miniViz = null;
 // visualizer tuning from the settings: sensitivity, lows / mids / highs, accent or rainbow colours
@@ -1240,7 +1253,11 @@ function dialog({ title, text = '', fields = [], ok = t('save'), danger = false 
 
 // ---------- context menu ----------
 let menuClosed = { el: null, at: 0 };
-function menu(anchor, items) {
+// on a phone every menu is a sheet that slides up from the bottom, like in the original phone app
+const sheetMode = () => matchMedia('(max-width: 899px) and (pointer: coarse)').matches;
+/** opts.head = { cover: html, title, sub } shows what the menu is about above the list (phone sheet only). */
+function menu(anchor, items, opts = {}) {
+  if (sheetMode()) return sheetMenu(items, opts);
   // a second press on the button of an open menu just closes it
   const el = anchor instanceof Element ? anchor : null;
   if (el && menuClosed.el === el && Date.now() - menuClosed.at < 500) return (menuClosed = { el: null, at: 0 });
@@ -1251,7 +1268,7 @@ function menu(anchor, items) {
   // no separator at the start, the end or twice in a row
   items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
   m.innerHTML = items
-    .map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`))
+    .map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.svg || (it.icon ? icon(it.icon) : '')}<span>${esc(it.label)}</span></button>`))
     .join('');
   document.body.appendChild(m);
   const list = items.filter(Boolean);
@@ -1281,8 +1298,111 @@ function menu(anchor, items) {
   }
   m._outside = outside;
 }
+/** The phone menu: grip, a head with cover, title and artist, then big rows; pulled down or tapped beside, it goes away. */
+let sheetAt = 0;
+function sheetMenu(items, opts) {
+  // a long press sends its own timer and the system's context menu event: the second one finds the fresh sheet and stays out
+  if ($('.menu.msheet:not(.lg-ghost)') && performance.now() - sheetAt < 700) return;
+  sheetAt = performance.now();
+  closeMenu();
+  // the sheet has no separators, rows follow each other like in the original
+  const list = items.filter((it) => it && it !== '-');
+  const h = opts.head;
+  const wrap = document.createElement('div');
+  wrap.className = 'msheet-wrap';
+  const head = h
+    ? `<div class="msh-head${h.cover ? '' : ' plain'}">${h.cover || ''}<div class="msh-text"><div class="msh-title">${esc(h.title || '')}</div>${h.sub ? `<div class="msh-sub">${esc(h.sub)}</div>` : ''}</div></div>`
+    : '';
+  wrap.innerHTML = `<div class="menu msheet" role="menu"${h?.title ? ` aria-label="${esc(h.title)}"` : ''}><i class="msh-grip"></i>${head}<div class="msh-list">${list
+    .map((it, i) => `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : '<i class="ic"></i>'}<span>${esc(it.label)}</span></button>`)
+    .join('')}</div></div>`;
+  document.body.appendChild(wrap);
+  const m = wrap.firstElementChild;
+  const box = m.querySelector('.msh-list');
+  // the cover copied for the head has no inline fallback: a picture that fails becomes the note placeholder
+  const img = m.querySelector('.msh-head img');
+  const noPic = () => img.parentNode && (img.parentNode.classList.add('ph'), (img.parentNode.innerHTML = icon('note')));
+  if (img) img.complete && !img.naturalWidth ? noPic() : img.addEventListener('error', noPic, { once: true });
+  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let closing = false;
+  m._close = () => {
+    if (closing) return;
+    closing = true;
+    clearTimeout(m._lensT);
+    m.classList.add('lg-ghost');
+    wrap.classList.add('closing');
+    if (reduce()) return wrap.remove();
+    // from where the finger left it (or from its place) down out of the screen
+    m.style.transition = 'transform 0.22s cubic-bezier(0.4, 0, 1, 1)';
+    m.style.transform = 'translateY(100%)';
+    setTimeout(() => wrap.remove(), 230);
+  };
+  let moved = false;
+  wrap.addEventListener('click', (e) => {
+    if (closing) return;
+    if (e.target === wrap) return closeMenu();
+    const b = e.target.closest('button[data-i]');
+    if (!b || moved) return;
+    closeMenu();
+    Promise.resolve().then(() => list[Number(b.dataset.i)]?.run?.()).catch((err) => toast(errorText(err)));
+  });
+  // dragging: up makes a long sheet tall, down follows the finger and lets it go past a quarter of its height or with a flick
+  let d = null;
+  m.addEventListener('touchstart', (e) => {
+    if (closing || e.touches.length > 1) return;
+    const y = e.touches[0].clientY;
+    d = { y0: y, y, t: performance.now(), v: 0, dy: 0, on: false, fromList: box.contains(e.target) };
+    moved = false;
+  }, { passive: true });
+  m.addEventListener('touchmove', (e) => {
+    if (!d) return;
+    const y = e.touches[0].clientY;
+    const now = performance.now();
+    d.v = (y - d.y) / Math.max(1, now - d.t);
+    d.y = y;
+    d.t = now;
+    const dy = y - d.y0;
+    if (Math.abs(dy) > 8) moved = true;
+    const tall = m.classList.contains('full') || box.scrollHeight <= box.clientHeight + 1;
+    if (!d.on) {
+      // decided on the first move: a list that can still scroll up, or a tall list scrolled by an upward finger, keeps the finger
+      if (d.fromList && (box.scrollTop > 0 || (dy < 0 && tall))) return void (d = null);
+      if (dy < 0 && !tall) {
+        if (e.cancelable) e.preventDefault();
+        if (dy < -8) {
+          m.classList.add('full');
+          d = null;
+        }
+        return;
+      }
+      if (dy <= 0) return;
+      // the sheet takes the finger before the page can start its own stretch; a touch in the list only once it is clearly a pull down
+      if (!d.fromList && e.cancelable) e.preventDefault();
+      if (dy < 8) return;
+      d.on = true;
+      m.style.transition = 'none';
+    }
+    if (e.cancelable) e.preventDefault();
+    d.dy = Math.max(0, dy);
+    m.style.transform = `translateY(${d.dy}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (!d) return;
+    const x = d;
+    d = null;
+    if (!x.on) return;
+    // a finger that stood still before letting go throws nothing
+    const v = performance.now() - x.t > 80 ? 0 : x.v;
+    if (x.dy > m.offsetHeight * 0.25 || v > 0.6) return closeMenu();
+    m.style.transition = reduce() ? 'none' : 'transform 0.28s cubic-bezier(0.2, 0.9, 0.25, 1)';
+    m.style.transform = '';
+  };
+  m.addEventListener('touchend', end);
+  m.addEventListener('touchcancel', end);
+}
 function closeMenu() {
-  const m = $('.menu:not(.lg-ghost)');
+  $('.menu.msheet:not(.lg-ghost)')?._close();
+  const m = $('.menu:not(.lg-ghost):not(.msheet)');
   if (m) {
     removeEventListener('mousedown', m._outside);
     // Liquid Glass: the menu melts back into its button, the rest of the app already sees it closed
@@ -1405,36 +1525,45 @@ function rowCtx(listEl, row, i) {
   };
 }
 
+/** The head of a song's phone sheet: cover, title, artists. */
+const trackHead = (tr) => ({ cover: coverImg(tr.id, 'msh-cover'), title: tr.title || '', sub: artistName(tr) });
+// order of a song's phone sheet, taken from the original phone app (share first, then playlist, taste, queue, radio, album, artist)
+const SHEET_ORDER = ['share', 'addpl', 'rmpl', 'taste', 'queue', 'next', 'like', 'radio', 'album', 'artist', 'open', 'rmqueue', 'rmrecent', 'delete'];
 function trackMenu(anchor, tr, ctx = {}) {
   const rm = removeItem(tr, ctx);
+  if (rm) rm.k = 'rmpl';
+  const head = { head: trackHead(tr) };
   // a song the app cannot play (imported, not found anywhere): only taking it out of the playlist makes sense
-  if (tr._off) return rm ? menu(anchor, [rm]) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
-  const items = [
-    { label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
-    !tr._off && { label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
-    { label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
+  if (tr._off) return rm ? menu(anchor, [rm], head) : toast(t('notAvailable', { src: t('src_' + tr._src) }), 'info');
+  let items = [
+    { k: 'next', label: t('playNext'), icon: 'next', run: () => (player.playNext([tr]), toast(t('playsNext'))) },
+    !tr._off && { k: 'like', label: isLiked(tr) ? (ctx.likes ? t('removeLikes') : t('unlike')) : t('like'), icon: isLiked(tr) ? 'heartFill' : 'heart', run: () => toggleLike(tr) },
+    { k: 'queue', label: t('addQueue'), icon: 'queue', run: () => (player.add([tr]), toast(t('addedQueue'))) },
     {
+      k: 'addpl',
       label: t('addPlaylist'),
       icon: 'plus',
-      run: async () => menu(anchor, await pickPlaylist([tr]))
+      run: async () => menu(anchor, await pickPlaylist([tr]), { head: { title: t('addPlaylist') } })
     },
     // like Spotify: right under "Add to playlist"
     rm,
-    !tr.ext && { label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
-    { label: t('share'), icon: 'share', run: () => shareTrack(tr) },
-    tr.ext?.url && { label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
+    !tr.ext && { k: 'radio', label: t('startRadio'), icon: 'radio', run: () => startRadio(tr) },
+    { k: 'share', label: t('share'), icon: 'share', run: () => shareTrack(tr) },
+    tr.ext?.url && { k: 'open', label: tr.ext.source === 'spotify' ? t('openInCatalog') : t('openOn', { src: t('src_' + tr.ext.source) }), icon: 'link', run: () => openExt(tr.ext.url) },
     '-',
-    ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
+    ...artistRefs(tr).slice(0, 4).map((a, i, l) => ({ k: 'artist', label: l.length > 1 ? `${t('goArtist')}: ${a.name}` : t('goArtist'), icon: 'user', run: () => go(a.href) })),
     tr.album && !tr.ext && {
+      k: 'album',
       label: t('goAlbum'),
       icon: 'album',
       run: () => go(`#/album?album=${encodeURIComponent(tr.album)}&artist=${encodeURIComponent(tr.album_artist || tr.artist)}`)
     },
-    tr.album && tr.album_id && tr.ext?.source === 'spotify' && { label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
-    ctx.queueIndex != null && { label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
-    ctx.recent && { label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
-    !tr._off && { label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
+    tr.album && tr.album_id && tr.ext?.source === 'spotify' && { k: 'album', label: t('goAlbum'), icon: 'album', run: () => go(`#/spalbum?id=${encodeURIComponent(tr.album_id)}`) },
+    ctx.queueIndex != null && { k: 'rmqueue', label: t('removeQueue'), icon: 'close', run: () => player.removeAt(ctx.queueIndex) },
+    ctx.recent && { k: 'rmrecent', label: t('clearRecent'), icon: 'close', run: () => hideRecent(tr, ctx.row) },
+    !tr._off && { k: 'taste', label: tasteExcluded(tr) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTasteExcluded(tr, !tasteExcluded(tr)) },
     !tr.ext && !tr._off && Number.isInteger(Number(tr.id)) && conn.user?.admin && {
+      k: 'delete',
       label: t('deleteSong'),
       icon: 'trash',
       danger: true,
@@ -1451,7 +1580,11 @@ function trackMenu(anchor, tr, ctx = {}) {
       }
     }
   ];
-  menu(anchor, items);
+  if (sheetMode()) items = items.filter((it) => it && it !== '-' && !(gPure() && (it.k === 'next' || it.k === 'like'))).sort((a, b) => SHEET_ORDER.indexOf(a.k) - SHEET_ORDER.indexOf(b.k));
+  // Spicetify extensions add their own entries at the end, like in the original
+  const sx = spiceMod ? spiceMod.ctxMenuItems([spiceMod.uriOf(tr)], anchor, spiceCtxUri()) : [];
+  if (sx.length) items.push('-', ...sx);
+  menu(anchor, items, head);
 }
 
 // ---------- taste profile: songs left out of it (like Spotify's "exclude from your taste profile") ----------
@@ -1465,13 +1598,20 @@ async function setTasteExcluded(tr, on) {
   try {
     await saveSettings({ tasteExclude: list });
     toast(on ? t('tasteExcluded') : t('tasteIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
   const box = $('#tastelist');
   if (box) box.innerHTML = tasteListHtml();
   document.querySelectorAll('[data-tastecount]').forEach((b) => (b.textContent = tasteCount()));
+}
+/** Left-out songs are gone from the start page, the library lists and the search tiles: their kept copies go, and a library or search page on screen is drawn again. */
+function tasteChanged() {
+  dropHome();
+  delete state.cache.albums;
+  delete state.cache.artists;
+  if (state.route === 'library' || (state.route === 'search' && !$('#q')?.value.trim())) render();
 }
 // whole playlists (own, shared, imported, liked songs): every song in them stops counting (settings: tastePlaylists)
 const tastePls = () => (Array.isArray(settings.tastePlaylists) ? settings.tastePlaylists.filter((x) => x && typeof x.ref === 'string') : []);
@@ -1485,7 +1625,7 @@ async function setTastePlExcluded(ref, name, on) {
   try {
     await saveSettings({ tastePlaylists: list });
     toast(on ? t('tastePlExcluded') : t('tastePlIncluded'));
-    dropHome();
+    tasteChanged();
   } catch (err) {
     toast(errorText(err));
   }
@@ -1759,7 +1899,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.like')) return toggleLike(tr);
   if (e.target.closest('.addpl')) {
     const b = e.target.closest('.addpl');
-    return pickPlaylist([tr]).then((items) => menu(b, items));
+    return pickPlaylist([tr]).then((items) => menu(b, items, { head: { title: t('addPlaylist') } }));
   }
   if (e.target.closest('.more')) {
     return trackMenu(e.target.closest('.more'), tr, rowCtx(listEl, row, i));
@@ -1790,7 +1930,7 @@ function markRow(row) {
 }
 document.addEventListener('click', (e) => {
   // a menu opened from the marked row keeps the mark
-  if (!e.target.closest?.('.tracks .row, .menu')) document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
+  if (!e.target.closest?.('.tracks .row, .menu, .msheet-wrap')) document.querySelectorAll('.tracks .row.sel').forEach((r) => r.classList.remove('sel'));
 });
 /**
  * The key of the page list (the one its big play button plays) that the clicked rows are: the same list, or the same
@@ -2022,6 +2162,8 @@ function openProfile() {
   const wrap = document.createElement('div');
   wrap.className = 'profile-wrap';
   const item = (attr, ic, label) => `<button ${attr}>${icon(ic)}<span>${label}</span></button>`;
+  // entries Spicetify extensions put into the profile menu (Spicetify.Menu)
+  const pfSpice = spiceMod && spiceOn() ? spiceMod.profileMenuItems($('[data-profile]') || document.body) : [];
   wrap.innerHTML = `<aside class="profile" role="dialog" aria-label="${t('profile')}">
     <div class="pf-head"><span class="avatar big">${initial}</span><div><b>${esc(name)}</b>${settings.bio ? `<p class="pf-bio">${esc(settings.bio)}</p>` : ''}<button class="pf-edit muted small" data-pfedit>${t('editProfile')}</button></div></div>
     <nav class="pf-nav">
@@ -2030,6 +2172,8 @@ function openProfile() {
       ${item('data-pfgo="#/likes"', 'heart', t('likes'))}
       ${item('data-pfgo="#/queue"', 'queue', t('queue'))}
       ${item('data-pfupd', 'download', t('updates'))}
+      ${spiceMod && spiceOn() && spiceMod.appNames().some((x) => x.name === 'marketplace') ? item('data-pfgo="#/spice/marketplace"', 'sparkle', 'Marketplace') : ''}
+      ${pfSpice.map((it, i) => `<button data-pfsx="${i}" class="${it.on ? 'on' : ''}">${it.svg || icon('sparkle')}<span>${esc(it.label)}</span></button>`).join('')}
     </nav>
     <div class="pf-foot">${item('data-pfset', 'gear', t('settings'))}</div>
   </aside>`;
@@ -2040,6 +2184,7 @@ function openProfile() {
     const b = e.target.closest('button, a');
     if (!b) return;
     closeProfile();
+    if (b.dataset.pfsx) return Promise.resolve(pfSpice[Number(b.dataset.pfsx)]?.run?.()).catch(() => {});
     if (b.dataset.pfgo) go(b.dataset.pfgo);
     else if (b.hasAttribute('data-pfset')) openSettingsPage();
     else if (b.hasAttribute('data-pfupd')) openSettingsPage('updates');
@@ -3109,8 +3254,9 @@ async function runSearch(q) {
   if (mode === 'all') {
     const [tr, albums, artists, pls] = await Promise.all([
       get('/api/tracks?limit=50&q=' + encodeURIComponent(q)).catch(() => ({ items: [] })),
-      cached('albums', () => get('/api/albums')).catch(() => []),
-      cached('artists', () => get('/api/artists')).catch(() => []),
+      // a typed search still finds songs left out of the taste profile: the full lists
+      cached('albumsAll', () => get('/api/albums?all=1')).catch(() => []),
+      cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []),
       get('/api/playlists').catch(() => [])
     ]);
     if (seq !== searchSeq) return;
@@ -3525,7 +3671,7 @@ views.findartist = async (params) => {
     const sp = await spotifyFindArtist(name).catch(() => null);
     if (sp) to = `#/spartist?id=${encodeURIComponent(sp.id)}`;
     if (!to) {
-      const mine = await cached('artists', () => get('/api/artists')).catch(() => []);
+      const mine = await cached('artistsAll', () => get('/api/artists?all=1')).catch(() => []);
       const hit = mine.find((a) => same(a.name));
       if (hit) to = `#/artist?name=${encodeURIComponent(hit.name)}`;
     }
@@ -4261,6 +4407,7 @@ async function reorderDialog(ref) {
   const photoMenu = (anchor) =>
     menu(anchor, [
       { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) setArt(b); } },
+      touchCam() && { label: t('takePhoto'), icon: 'camera', run: async () => { const f = await pickImage(true); const b = f && (await cropImage(f)); if (b) setArt(b); } },
       { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(nameIn.value, coverChoices(info, kind)); if (b) setArt(b); } },
       own && {
         label: t('removePhoto'),
@@ -5287,6 +5434,9 @@ document.addEventListener('click', (e) => {
 });
 // drag & drop in queue
 let dragFrom = null;
+// a file let go where nothing takes it must not replace the app with that file
+document.addEventListener('dragover', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
+document.addEventListener('drop', (e) => [...(e.dataTransfer?.types || [])].includes('Files') && e.preventDefault());
 document.addEventListener('dragstart', (e) => {
   const row = e.target.closest?.('.queue-view .row');
   if (!row) return;
@@ -5881,7 +6031,9 @@ async function render() {
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
+    spiceMod?.unmountApp();
     main.innerHTML = html;
+    if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
     // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
     // loader that was on screen (from it to an empty page and back would flash)
     main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
@@ -6685,6 +6837,8 @@ addEventListener('popstate', () => {
 
 // Android back button
 window.musikBack = () => {
+  // a menu sheet lies above everything, also above a dialog it was opened from
+  if ($('.menu.msheet:not(.lg-ghost)')) return closeMenu(), true;
   // the dialog on top closes the way its own close button does (the crop dialog still answers and frees its picture)
   const wraps = document.querySelectorAll('.modal-wrap');
   const top = wraps[wraps.length - 1];
@@ -6881,16 +7035,21 @@ function artKey(kind, id, v) {
   extCovers.set(k, `${conn.server}/api/art/${kind}/${id}?t=${conn.token}&v=${v}`);
   return k;
 }
-function pickImage() {
+/** Phones and tablets can take the cover with the camera right away. */
+const touchCam = () => matchMedia('(pointer: coarse)').matches;
+function pickImage(camera = false) {
   return new Promise((res) => {
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'image/*';
+    if (camera) inp.capture = 'environment';
     inp.onchange = () => res(inp.files[0] || null);
+    inp.addEventListener('cancel', () => res(null));
     inp.click();
   });
 }
-/** Crop dialog: drag to move, wheel / slider / pinch to zoom. Resolves with a 640×640 JPEG blob or null. */
+/** Crop step: the whole photo with a square cut-out, the rest dimmed. Drag to move, wheel / slider / pinch to zoom.
+ *  Resolves with a 640×640 JPEG blob or null. */
 function cropImage(file) {
   return new Promise((res) => {
     const url = URL.createObjectURL(file);
@@ -6899,40 +7058,79 @@ function cropImage(file) {
     img.onload = () => {
       const wrap = document.createElement('div');
       wrap.className = 'modal-wrap';
-      wrap.innerHTML = `<div class="modal crop"><div class="modal-head"><h2>${t('changeCover')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
-        <div class="crop-box"><canvas width="640" height="640"></canvas><div class="crop-grid"></div></div>
-        <label class="crop-zoom">${icon('minus')}<input type="range" min="1" max="4" step="0.01" value="1">${icon('plus')}</label>
+      wrap.innerHTML = `<div class="modal crop"><div class="modal-head"><h2>${t('cropTitle')}</h2><button class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
+        <div class="crop-box wide"><canvas role="img" aria-label="${t('cropHint')}"></canvas></div>
+        <label class="crop-zoom">${icon('minus')}<input type="range" min="1" max="4" step="0.01" value="1" aria-label="${t('zoom')}">${icon('plus')}</label>
         <p class="muted small">${t('cropHint')}</p>
-        <div class="modal-actions"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${t('save')}</button></div></div>`;
+        <div class="modal-actions"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${t('usePhoto')}</button></div></div>`;
       document.body.appendChild(wrap);
       const cv = wrap.querySelector('canvas');
       const g = cv.getContext('2d');
       const zoomEl = wrap.querySelector('input');
-      const S = 640;
-      const base = S / Math.min(img.width, img.height); // fill the square at zoom 1
-      let z = 1, cx = img.width / 2, cy = img.height / 2; // centre of the view in image pixels
+      // the stage has the photo's shape, so at zoom 1 all of it is in view; the square spans its short side
+      const L = 760, ar = Math.min(2, Math.max(0.5, img.width / img.height));
+      const W = Math.round(ar >= 1 ? L : L * ar), H = Math.round(ar >= 1 ? L / ar : L);
+      const S = Math.min(W, H), OUT = 640;
+      cv.width = W;
+      cv.height = H;
+      cv.parentElement.style.aspectRatio = `${W} / ${H}`;
+      // never taller than the screen leaves room for: the buttons stay reachable on a landscape phone
+      cv.parentElement.style.width = `min(100%, calc((100dvh - 290px) * ${W / H}))`;
+      const base = S / Math.min(img.width, img.height); // the photo fills the square at zoom 1
+      let z = 1, cx = img.width / 2, cy = img.height / 2, dragging = false; // centre of the square in photo pixels
       const clamp = () => {
         const half = S / (base * z) / 2;
         cx = Math.min(Math.max(cx, half), img.width - half);
         cy = Math.min(Math.max(cy, half), img.height - half);
       };
+      const paint = (ctx, ox, oy, k = 1) => {
+        const sc = base * z * k;
+        ctx.drawImage(img, ox + (S * k) / 2 - cx * sc, oy + (S * k) / 2 - cy * sc, img.width * sc, img.height * sc);
+      };
       const draw = () => {
         clamp();
-        const sc = base * z;
         g.fillStyle = '#000';
-        g.fillRect(0, 0, S, S);
-        g.drawImage(img, S / 2 - cx * sc, S / 2 - cy * sc, img.width * sc, img.height * sc);
+        g.fillRect(0, 0, W, H);
+        // the photo stays put while it fits the stage and the square moves over it; zoomed in past the stage
+        // the photo follows so the square stays in view
+        const sc = base * z, pw = img.width * sc, ph = img.height * sc;
+        const px = pw <= W ? (W - pw) / 2 : Math.min(0, Math.max(W - pw, W / 2 - cx * sc));
+        const py = ph <= H ? (H - ph) / 2 : Math.min(0, Math.max(H - ph, H / 2 - cy * sc));
+        g.drawImage(img, px, py, pw, ph);
+        const MX = Math.round(px + cx * sc - S / 2), MY = Math.round(py + cy * sc - S / 2);
+        // outside the square: dimmed, the square itself bright with a thin frame
+        g.fillStyle = 'rgba(0,0,0,0.6)';
+        g.beginPath();
+        g.rect(0, 0, W, H);
+        g.rect(MX, MY + S, S, -S);
+        g.fill('evenodd');
+        g.strokeStyle = 'rgba(255,255,255,0.9)';
+        g.lineWidth = 2;
+        g.strokeRect(MX + 1, MY + 1, S - 2, S - 2);
+        if (dragging) {
+          g.strokeStyle = 'rgba(255,255,255,0.35)';
+          g.lineWidth = 1;
+          g.beginPath();
+          for (const f of [1 / 3, 2 / 3]) {
+            g.moveTo(MX + S * f, MY);
+            g.lineTo(MX + S * f, MY + S);
+            g.moveTo(MX, MY + S * f);
+            g.lineTo(MX + S, MY + S * f);
+          }
+          g.stroke();
+        }
       };
       const setZoom = (nz) => {
         z = Math.min(4, Math.max(1, nz));
         zoomEl.value = z;
+        zoomEl.style.setProperty('--p', ((z - 1) / 3) * 100 + '%');
         draw();
       };
       zoomEl.oninput = () => setZoom(Number(zoomEl.value));
       cv.addEventListener('wheel', (e) => (e.preventDefault(), setZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08))), { passive: false });
       const pts = new Map();
       let pinch = 0;
-      cv.addEventListener('pointerdown', (e) => (cv.setPointerCapture(e.pointerId), pts.set(e.pointerId, [e.clientX, e.clientY])));
+      cv.addEventListener('pointerdown', (e) => (cv.setPointerCapture(e.pointerId), pts.set(e.pointerId, [e.clientX, e.clientY]), (dragging = true), draw()));
       cv.addEventListener('pointermove', (e) => {
         if (!pts.has(e.pointerId)) return;
         const [px, py] = pts.get(e.pointerId);
@@ -6944,19 +7142,41 @@ function cropImage(file) {
           pinch = d;
           return;
         }
-        const k = (S / cv.clientWidth) / (base * z);
-        cx -= (e.clientX - px) * k;
-        cy -= (e.clientY - py) * k;
+        // the square follows the finger
+        const k = W / cv.clientWidth / (base * z);
+        cx += (e.clientX - px) * k;
+        cy += (e.clientY - py) * k;
         draw();
       });
-      const up = (e) => (pts.delete(e.pointerId), (pinch = 0));
+      const up = (e) => {
+        pts.delete(e.pointerId);
+        pinch = 0;
+        if (!pts.size) (dragging = false), draw();
+      };
       cv.addEventListener('pointerup', up);
       cv.addEventListener('pointercancel', up);
+      // arrow keys move the square, + and - zoom
+      cv.tabIndex = 0;
+      cv.addEventListener('keydown', (e) => {
+        const step = 24 / (base * z);
+        const mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+        if (mv) return (e.preventDefault(), (cx += mv[0]), (cy += mv[1]), draw());
+        if (e.key === '+' || e.key === '=') return (e.preventDefault(), setZoom(z * 1.1));
+        if (e.key === '-') return (e.preventDefault(), setZoom(z / 1.1));
+      });
       const close = (v) => (wrap.remove(), URL.revokeObjectURL(url), res(v));
       wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
       wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
-      wrap.querySelector('[data-ok]').onclick = () => cv.toBlob((b) => close(b), 'image/jpeg', 0.88);
-      draw();
+      wrap.querySelector('[data-ok]').onclick = () => {
+        const out = document.createElement('canvas');
+        out.width = out.height = OUT;
+        const o = out.getContext('2d');
+        o.fillStyle = '#000';
+        o.fillRect(0, 0, OUT, OUT);
+        paint(o, 0, 0, OUT / S);
+        out.toBlob((b) => close(b), 'image/jpeg', 0.88);
+      };
+      setZoom(1);
     };
     img.src = url;
   });
@@ -7209,31 +7429,41 @@ function playlistDialog(pl = null, kind = 'playlist') {
     const cur = pl?.art ? coverUrl(artKey(kind, pl.id, pl.art)) : std;
     let own = !!pl?.art;
     const desc = imp ? pl?.meta?.description || '' : pl?.description || '';
-    wrap.innerHTML = `<form class="modal pld" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x>${icon('close')}</button></div>
+    const field = (n, max, val, ph, ta) =>
+      `<div class="pld-f${ta ? ' ta' : ''}"><label for="pld-${n}">${t(n === 'name' ? 'playlistName' : 'description')}</label>${ta ? `<textarea id="pld-${n}" name="${n}" maxlength="${max}" placeholder="${ph}">${esc(val)}</textarea>` : `<input id="pld-${n}" name="${n}" maxlength="${max}" value="${esc(val)}" placeholder="${ph}" autocomplete="off">`}<span class="pld-count" aria-hidden="true"><b>0</b>/${max}</span></div>`;
+    wrap.innerHTML = `<form class="modal pld ped" novalidate><div class="modal-head"><h2>${t(pl ? 'editDetails' : 'newPlaylist')}</h2><button type="button" class="icon-btn" data-x title="${t('close')}">${icon('close')}</button></div>
+      <p class="pld-err" id="pld-err" role="alert" hidden>${icon('info')}<span>${t('nameRequired')}</span></p>
       <div class="pld-grid">
-        <div class="pld-cover" data-photo tabindex="0" role="button" title="${t('choosePhoto')}">${cur ? `<img alt="" src="${esc(cur)}">` : icon('note')}<span class="pld-over">${icon('edit')}${t('choosePhoto')}</span></div>
-        <div class="pld-fields">
-          <label class="field"><span>${t('playlistName')}</span><input name="name" maxlength="80" value="${esc(pl?.name || '')}" autocomplete="off"></label>
-          <label class="field"><span>${t('description')}</span><textarea name="description" maxlength="300" rows="4" placeholder="${t('descriptionHint')}">${esc(desc)}</textarea></label>
-        </div>
+        <div class="pld-cover"><div class="pld-img">${cur ? `<img alt="" src="${esc(cur)}">` : icon('note')}</div><button type="button" class="pld-over" data-photo>${icon('edit')}<span>${t('choosePhoto')}</span></button><button type="button" class="pld-more" data-more title="${t('editPhoto')}" aria-label="${t('editPhoto')}">${icon('more')}</button></div>
+        <div class="pld-fields">${field('name', 80, pl?.name || '', t('addName'))}${field('description', 300, desc, t('addOptDescription'), true)}</div>
       </div>
-      <div class="modal-actions pld-foot"><button class="btn primary">${t(pl ? 'save' : 'create')}</button></div></form>`;
+      <div class="pld-foot"><button class="btn primary pld-save">${t(pl ? 'save' : 'create')}</button></div>
+      <p class="pld-note">${t('imageRights')}</p></form>`;
     document.body.appendChild(wrap);
     const form = wrap.querySelector('form');
     const cover = wrap.querySelector('.pld-cover');
+    const imgBox = cover.querySelector('.pld-img');
+    const err = wrap.querySelector('.pld-err');
+    const setImg = (src) => (imgBox.innerHTML = src ? `<img alt="" src="${esc(src)}">` : icon('note'));
     const show = (b) => {
       blob = b;
       removeArt = false;
       if (preview) URL.revokeObjectURL(preview);
       preview = URL.createObjectURL(b);
-      cover.querySelector(':scope > img, :scope > svg')?.remove();
-      cover.insertAdjacentHTML('afterbegin', `<img alt="" src="${preview}">`);
+      setImg(preview);
       own = true;
+      cover.classList.add('own');
     };
-    // the picture is the one place to change it, like on Spotify: choose a photo, make a cover, remove it
+    cover.classList.toggle('own', own);
+    // the floating label sits on the border: its patch takes the dialog's colour (solid, also on see-through glass)
+    const mbg = getComputedStyle(form).backgroundColor.match(/[\d.]+/g) || [];
+    form.style.setProperty('--ped-bg', mbg.length >= 3 && (mbg[3] === undefined || Number(mbg[3]) > 0.9) ? `rgb(${mbg[0]}, ${mbg[1]}, ${mbg[2]})` : '#1e2029');
+    const choose = async (f) => { if (f === undefined) f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); };
+    // like the original: the picture itself chooses a photo, the "…" on it holds change and remove
     const photoMenu = (anchor) =>
       menu(anchor, [
-        { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: async () => { const f = await pickImage(); const b = f && (await cropImage(f)); if (b) show(b); } },
+        { label: t(own ? 'changePhoto' : 'choosePhoto'), icon: 'image', run: () => choose() },
+        touchCam() && { label: t('takePhoto'), icon: 'camera', run: async () => choose(await pickImage(true)) },
         { label: t('makeCover'), icon: 'edit', run: async () => { const b = await makeCover(form.elements.name.value, coverChoices(pl, kind)); if (b) show(b); } },
         own && {
           label: t('removePhoto'),
@@ -7242,13 +7472,39 @@ function playlistDialog(pl = null, kind = 'playlist') {
             blob = null;
             removeArt = true;
             own = false;
-            cover.querySelector(':scope > img, :scope > svg')?.remove();
-            cover.insertAdjacentHTML('afterbegin', std ? `<img alt="" src="${esc(std)}">` : icon('note'));
+            cover.classList.remove('own');
+            setImg(std);
           }
         }
       ]);
-    cover.addEventListener('click', (e) => (e.stopPropagation(), photoMenu(e.target.closest('.pld-more') || cover)));
-    cover.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && e.target === cover && (e.preventDefault(), photoMenu(cover)));
+    cover.querySelector('[data-photo]').addEventListener('click', (e) => (e.stopPropagation(), choose()));
+    cover.querySelector('[data-more]').addEventListener('click', (e) => (e.stopPropagation(), photoMenu(e.currentTarget)));
+    // a picture dropped on the cover is taken like a chosen one
+    const isFile = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    // a file let go anywhere else on the dialog must not open in the window
+    wrap.addEventListener('dragover', (e) => isFile(e) && e.preventDefault());
+    wrap.addEventListener('drop', (e) => isFile(e) && e.preventDefault());
+    cover.addEventListener('dragover', (e) => isFile(e) && (e.preventDefault(), cover.classList.add('drop')));
+    cover.addEventListener('dragleave', (e) => !cover.contains(e.relatedTarget) && cover.classList.remove('drop'));
+    cover.addEventListener('drop', (e) => {
+      if (!isFile(e)) return;
+      e.preventDefault();
+      cover.classList.remove('drop');
+      const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'));
+      f ? choose(f) : toast(t('badImage'), 'err');
+    });
+    // counters show up near the limit, the label floats while a field is in use
+    form.querySelectorAll('.pld-f').forEach((box) => {
+      const el = box.querySelector('input, textarea');
+      const n = box.querySelector('.pld-count b');
+      const upd = () => {
+        n.textContent = el.value.length;
+        box.classList.toggle('near', el.value.length >= el.maxLength * 0.8);
+        if (el.name === 'name' && el.value.trim()) (err.hidden = true), el.removeAttribute('aria-invalid'), el.removeAttribute('aria-describedby');
+      };
+      el.addEventListener('input', upd);
+      upd();
+    });
     const close = (v) => (closeMenu(), wrap.remove(), preview && URL.revokeObjectURL(preview), res(v));
     wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
     wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
@@ -7257,8 +7513,14 @@ function playlistDialog(pl = null, kind = 'playlist') {
       e.preventDefault();
       const name = form.elements.name.value.trim();
       const description = form.elements.description.value.trim();
-      if (!name) return form.elements.name.focus();
-      const btn = form.querySelector('.btn.primary');
+      if (!name) {
+        err.hidden = true;
+        requestAnimationFrame(() => (err.hidden = false));
+        form.elements.name.setAttribute('aria-invalid', 'true');
+        form.elements.name.setAttribute('aria-describedby', 'pld-err');
+        return form.elements.name.focus();
+      }
+      const btn = form.querySelector('.pld-save');
       btn.disabled = true;
       try {
         let id = pl?.id ?? createdId;
@@ -7351,6 +7613,8 @@ async function collectionMenu(anchor, ref) {
   const i = ref.indexOf(':');
   const kind = ref.slice(0, i);
   const id = ref.slice(i + 1);
+  // the cover and name shown where the menu was opened, taken now: the page may change while the list's details load
+  const host = sheetMode() ? headHost(anchor) : null;
   const playWith = (fn) => async () => {
     try {
       const list = await refTracks(kind, id);
@@ -7367,9 +7631,11 @@ async function collectionMenu(anchor, ref) {
     { label: t('addQueue'), icon: 'queue', run: playWith((l) => (player.add(l), toast(t('addedQueue')))) }
   ];
   let items = [];
+  let headName = '';
   if (kind === 'playlist' || kind === 'import') {
     const info = kind === 'playlist' ? await get(`/api/playlists/${id}`).catch(() => ({})) : await get('/api/imports/' + id).catch(() => ({}));
     const name = info.name || '';
+    headName = name;
     const pinned = !(settings.unpinned || []).includes(ref);
     items = [
       ...common,
@@ -7455,7 +7721,7 @@ async function collectionMenu(anchor, ref) {
       '-',
       { label: t('goAlbum'), icon: 'album', run: () => go(`#/album?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist)}`) },
       artist && { label: t('goArtist'), icon: 'user', run: () => go(`#/artist?name=${encodeURIComponent(artist)}`) },
-      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id))) },
+      { label: t('addPlaylist'), icon: 'plus', run: async () => menu(anchor, await pickPlaylist(await refTracks(kind, id)), { head: { title: t('addPlaylist') } }) },
       curTheme() === 'green' && { label: t('share'), icon: 'share', run: () => shareThing('album', { album, artist }, album) }
     ];
   } else if (kind === 'artist') {
@@ -7467,7 +7733,39 @@ async function collectionMenu(anchor, ref) {
     ];
   } else if (kind === 'likes')
     items = [...common, '-', { label: tastePlExcluded('likes') ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded('likes', '', !tastePlExcluded('likes')) }];
-  menu(anchor, items);
+  // Spicetify extensions: their entries for playlists and the liked songs
+  if (spiceMod) {
+    const uri = kind === 'playlist' ? 'spotify:playlist:streyn-' + id : kind === 'likes' ? 'spotify:collection:tracks' : kind === 'spplaylist' ? 'spotify:playlist:' + id : '';
+    const sx = uri ? spiceMod.ctxMenuItems([uri], anchor, uri) : [];
+    if (sx.length) items = [...items, '-', ...sx];
+  }
+  menu(anchor, items, sheetMode() ? { head: collectionHead(host, kind, id, headName) } : {});
+}
+/** Where a playlist/album/artist menu was opened: the card or row, or the page head for the page's own "…" button. */
+function headHost(anchor) {
+  const at = anchor instanceof Element ? anchor : anchor?.clientX != null ? document.elementFromPoint(anchor.clientX, anchor.clientY) : null;
+  if (!at) return null;
+  const el = at.closest('.card, [data-ref], .side-pl, a.qt, .row') || ((at.closest('.detail-head') || at.matches('#view [data-cmenu]')) && $('#view .detail-head'));
+  if (!el) return null;
+  const cv = el.querySelector('.cover');
+  let cover = '';
+  if (cv) {
+    // a copy for 48 px: no ids, no inline handlers, no healing marks, the size classes swapped for the sheet's own
+    const c = cv.cloneNode(true);
+    for (const n of [c, ...c.querySelectorAll('*')]) for (const at2 of [...n.attributes]) if (at2.name === 'id' || at2.name.startsWith('on') || at2.name.startsWith('data-')) n.removeAttribute(at2.name);
+    c.classList.remove('xs', 'sm', 'md', 'lg', 'xl', 'huge');
+    c.classList.add('msh-cover');
+    cover = c.outerHTML;
+  }
+  const name = (el.querySelector('.c-title, h1, .title, .name')?.textContent || '').trim();
+  return { cover, name };
+}
+/** The head of a playlist/album/artist phone sheet: cover, name and kind. */
+function collectionHead(host, kind, id, name) {
+  const [album, artist] = kind === 'album' ? id.split('\u0001') : [];
+  const title = kind === 'album' ? album : kind === 'artist' ? id : kind === 'likes' ? settings.likesName || t('likes') : name || host?.name || '';
+  const sub = kind === 'album' ? [t('album'), artist].filter(Boolean).join(' • ') : kind === 'artist' ? t('artist') : t('playlist');
+  return { cover: host?.cover || '', title, sub };
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-cmenu]');
@@ -7787,6 +8085,19 @@ function applySpice() {
     us.textContent = userCss.replace(/<\/style/gi, '<\\/style');
     document.head.appendChild(us);
   }
+  // Spicetify on (Green + switch): theme CSS and snippets from the Marketplace, kept as one text so they are there at start
+  const spOn = curTheme() === 'green' && !!sp.on;
+  document.documentElement.toggleAttribute('data-spice-on', spOn);
+  let mk = document.getElementById('spice-mk');
+  const mkCss = spOn ? (() => { try { return localStorage.getItem('streyn.spice.css') || ''; } catch { return ''; } })() : '';
+  if (mkCss || mk) {
+    mk ||= Object.assign(document.createElement('style'), { id: 'spice-mk' });
+    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style');
+    document.head.appendChild(mk);
+    if (us) document.head.appendChild(us);
+  }
+  // later, not now: applyPrefs runs before the player exists (and before this file has defined it)
+  setTimeout(() => (spOn ? spiceBoot().then((m) => m?.refreshActive()) : spiceMod?.refreshActive()));
   if (!on) { if (st) st.textContent = ''; return; }
   const c = sp.c;
   const h = (...ks) => { for (const k of ks) if (hexOk(c[k])) return '#' + c[k]; return null; };
@@ -7810,7 +8121,103 @@ function applySpice() {
   st ||= Object.assign(document.createElement('style'), { id: 'spice-vars' });
   st.textContent = `:root[data-theme='green'][data-spice] { ${body} color-scheme: ${hexLum(main.slice(1)) > 0.5 ? 'light' : 'dark'}; }`;
   if (st.parentNode !== document.head || st.nextElementSibling?.tagName === 'LINK') document.head.appendChild(st);
+  if (mk) document.head.appendChild(mk);
   if (us) document.head.appendChild(us);
+}
+/** Colour schemes of the Marketplace theme that is installed (its color.ini), shown with the theme's name. */
+function themeSchemes() {
+  const sp = prefs.spice || {};
+  return (sp.tsch || []).map((x) => ({ ...x, t: (sp.tname || '') + ' · Marketplace' }));
+}
+function spiceOn() { return curTheme() === 'green' && !!prefs.spice?.on; }
+let spiceBootP = null;
+/** Loads Spicetify (API, then the installed extensions and apps) the first time it is on in this session. */
+function spiceBoot() {
+  if (!spiceOn() || !player) return Promise.resolve(spiceMod);
+  return (spiceBootP ||= (async () => {
+    try {
+      const [core, store] = await Promise.all([import('./spice.js'), import('./spicestore.js')]);
+      const bridge = spiceBridge();
+      await core.bootSpice(bridge, spiceOn);
+      spiceMod = core;
+      // a store that cannot start (storage blocked) leaves the API running; booting again would start extensions twice
+      await store.startStore(bridge).catch((e) => console.error('[Spicetify] store', e));
+      core.reattach();
+    } catch (e) {
+      console.error('[Spicetify]', e);
+      if (!spiceMod) spiceBootP = null;
+    }
+    return spiceMod;
+  })());
+}
+/** The page a song is played from, as the original names it (the context of Spicetify.Player.data). */
+function spiceCtxUri() {
+  const k = String(playSrc.queue === player?.queue ? playSrc.key || '' : '');
+  const m = /^playlist:?(\d+)$/.exec(k) || /^pl(\d+)$/.exec(k);
+  if (m) return 'spotify:playlist:streyn-' + m[1];
+  if (k === 'likes') return 'spotify:collection:tracks';
+  return '';
+}
+async function spicePlayUri(uri, { skipTo } = {}) {
+  const u = String(uri || '');
+  const m = /^spotify:(track|album|playlist|artist|episode|show)[:/]([\w-]+)/.exec(u) || /open\.spotify\.com\/(track|album|playlist|artist|episode|show)\/([\w-]+)/.exec(u);
+  if (/^spotify:(collection|user:[^:]+:collection)/.test(u)) { const l = await spiceBridge().likes(); return l.length && player.playList(l, 0); }
+  if (!m) throw new Error('Unknown uri ' + u);
+  const [, kind, id] = m;
+  let tracks = [];
+  if (kind === 'playlist' && id.startsWith('streyn-')) tracks = (await get(`/api/playlists/${id.slice(7)}`)).tracks || [];
+  else if (kind === 'album') tracks = (await spotifyAlbum(id)).items.map(extTrack);
+  else if (kind === 'artist') tracks = (await spotifyArtist(id)).tracks.map(extTrack);
+  else tracks = ((await fetchLink(`https://open.spotify.com/${kind}/${id}`))?.items || []).map(extTrack);
+  if (!tracks.length) throw new Error('Nothing to play');
+  let start = 0;
+  if (skipTo?.uri) start = Math.max(0, tracks.findIndex((x) => spiceMod?.uriOf(x) === skipTo.uri));
+  else if (Number.isInteger(skipTo?.index)) start = Math.min(tracks.length - 1, Math.max(0, skipTo.index));
+  player.playList(tracks, start);
+}
+function spiceBridge() {
+  return {
+    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt,
+    lang: () => prefs.lang || 'en',
+    user: () => conn.user,
+    cover: (tr) => (tr ? coverUrl(tr.id) : '') || '',
+    setVolume: (v) => { player.setVolume(v); prefs.volume = v; savePrefs(); renderState(); },
+    mute: () => document.querySelector('#player [data-act="mute"]')?.click(),
+    colorOf: async (url) => {
+      const p = url ? await colorFromUrl(url) : null;
+      if (!p?.accent) return '';
+      const c = document.createElement('canvas').getContext('2d');
+      c.fillStyle = p.accent;
+      return c.fillStyle;
+    },
+    contextUri: spiceCtxUri,
+    themeName: () => prefs.spice?.tname || 'Green',
+    schemeName: () => String(prefs.spice?.key || '').split('/').pop(),
+    likes: async () => {
+      const [local] = await Promise.all([get('/api/likes'), loadExtLikes()]);
+      return [...[...extLikes.values()].map((x) => ({ ...histTrack(x), added: x.liked_at })), ...(local || [])];
+    },
+    playlists: async () => ((await get('/api/playlists').catch(() => [])) || []).map((p) => ({ id: p.id, name: p.name || '', canEdit: p.canEdit !== false, count: p.count ?? p.trackCount ?? 0, description: p.description || '', cover: '' })),
+    playlistTracks: async (id) => (await get(`/api/playlists/${encodeURIComponent(id)}`)).tracks || [],
+    addToPlaylist: async (id, tracks) => {
+      const ids = tracks.filter((x) => !x.ext && typeof x.id === 'number').map((x) => x.id);
+      if (!ids.length) throw new Error(t('error'));
+      await post(`/api/playlists/${encodeURIComponent(id)}/tracks`, { trackIds: ids });
+      state.cache.playlists = null;
+      renderSidebarPlaylists();
+    },
+    spotifyTrack: async (id) => { const it = (await fetchLink('https://open.spotify.com/track/' + id).catch(() => null))?.items?.[0]; return it ? extTrack(it) : null; },
+    playUri: spicePlayUri,
+    parseIni: parseColorIni,
+    setTheme: (name, schemes) => {
+      const sp = prefs.spice || {};
+      const wasTheme = String(sp.key || '').startsWith((sp.tname || '\u0000') + ' · Marketplace/');
+      const patch = { tname: name, tsch: schemes.slice(0, 40) };
+      if (schemes.length) Object.assign(patch, { on: true, key: name + ' · Marketplace/' + schemes[0].s, c: schemes[0].c });
+      else if (wasTheme) Object.assign(patch, { key: '', c: null });
+      saveSpice(patch);
+    }
+  };
 }
 function saveSpice(patch) {
   prefs.spice = { ...(prefs.spice || {}), ...patch };
@@ -7830,7 +8237,7 @@ async function spiceBody(q = '') {
   const cur = sp.on ? sp.key || '' : '';
   const own = (sp.own || []).map((x) => ({ ...x, t: '' }));
   const ql = q.trim().toLowerCase();
-  const all = [...own, ...list].filter((x) => !ql || (x.t + ' ' + x.s).toLowerCase().includes(ql));
+  const all = [...own, ...themeSchemes(), ...list].filter((x) => !ql || (x.t + ' ' + x.s).toLowerCase().includes(ql));
   return `<div class="spice-grid">${all.map((x) => spiceCard(x, cur)).join('') || `<p class="muted">${t('noResults')}</p>`}</div>`;
 }
 document.addEventListener('click', async (e) => {
@@ -7838,7 +8245,7 @@ document.addEventListener('click', async (e) => {
   if (b) {
     const k = b.dataset.spicePick;
     const sp = prefs.spice || {};
-    const x = [...(sp.own || []).map((o) => ({ ...o, t: '' })), ...(await spiceSchemes())].find((y) => spiceKey(y) === k);
+    const x = [...(sp.own || []).map((o) => ({ ...o, t: '' })), ...themeSchemes(), ...(await spiceSchemes())].find((y) => spiceKey(y) === k);
     if (!x) return;
     saveSpice({ on: true, key: k, c: x.c });
     document.querySelectorAll('.spice-card').forEach((n) => n.classList.toggle('on', n === b));
@@ -7870,7 +8277,8 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.id === 'spicesw') {
     const on = e.target.checked;
-    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
+    if (!on && spiceMod) toast(t('spiceReload'), 'info');
+    if (on && !prefs.spice?.c) return spiceSchemes().then((l) => { const x = l.find((y) => y.s === 'Original') || l[0]; if (!x) { e.target.checked = false; return; } saveSpice({ on: true, key: spiceKey(x), c: x.c }); document.querySelector(`[data-spice-pick="${CSS.escape(spiceKey(x))}"]`)?.classList.add('on'); });
     saveSpice({ on });
     if (!on) document.querySelectorAll('.spice-card.on').forEach((n) => n.classList.remove('on'));
   }
@@ -7889,12 +8297,25 @@ const SET_SUBS = {
     hint: t('spiceHint'),
     body: `<section class="set-card spice-top">${setRow('Spicetify', sw('spicesw', !!prefs.spice?.on, 'Spicetify'), { hint: t('spiceOnHint') })}
       <div class="spice-tools"><div class="searchbar">${icon('search')}<input id="spiceq" type="search" placeholder="${t('spiceSearch')}" autocomplete="off"></div><button class="btn" data-spice-import>${icon('upload')}${t('spiceImport')}</button></div></section>
+      <section class="set-card"><h3 class="spice-h">Marketplace</h3><p class="muted small">${t('spiceMkHint')}</p><div class="spice-css-acts start"><button class="btn primary" data-spmk>${icon('sparkle')}Marketplace</button><span class="muted small">${spiceCounts()}</span></div></section>
       <section class="set-card"><h3 class="spice-h">${t('spiceThemes')}</h3><div class="spice-slot">${'<div class="spice-grid"></div>'}</div></section>
       <section class="set-card"><h3 class="spice-h">${t('spiceCss')}</h3><p class="muted small">${t('spiceCssHint')}</p><textarea id="spicecss" class="spice-css" spellcheck="false" rows="8" placeholder=":root { --spice-button: #ff5c8a; }">${esc(prefs.spice?.css || '')}</textarea><div class="spice-css-acts"><button class="btn primary" data-spice-css>${t('save')}</button></div></section>`,
     after: async (box) => { const g = box.querySelector('.spice-grid'); if (g) g.outerHTML = await spiceBody(); }
   }),
   taste: () => ({ title: t('tasteExcludedList'), hint: t('tasteExcludedHint'), body: `<div id="tastelist" class="tastelist">${tasteListHtml()}</div>` })
 };
+/** "3 extensions · 1 theme …": what the Marketplace installed on this device. */
+function spiceCounts() {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem('streyn.spice.inst')) || {}; } catch {}
+  const n = [[v.ext?.length, 'spiceExts'], [v.theme ? 1 : 0, 'spiceThemes'], [v.snips?.length, 'spiceSnips'], [v.apps?.length, 'spiceApps']].filter(([c]) => c);
+  return n.length ? esc(n.map(([c, k]) => `${c} ${t(k)}`).join(' · ')) : t('spiceNone');
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-spmk]')) return;
+  if (!prefs.spice?.on) return toast(t('spiceTurnOn'), 'info');
+  go('#/spice/marketplace');
+});
 function openSetSub(id) {
   const box = $('#setsub'), sub = SET_SUBS[id]?.();
   if (!box || !sub) return;
@@ -10709,6 +11130,15 @@ document.addEventListener('click', (e) => {
 }
 
 // ---------- "What's New": the bell at the top ----------
+// a custom app of Spicetify (Marketplace included): its own page, drawn by the app after the page is on screen
+views.spice = async (params, id) => {
+  if (!spiceOn()) return { redirect: '#/home' };
+  await spiceBoot();
+  if (!spiceMod) return { redirect: '#/home' };
+  let name = '';
+  try { name = decodeURIComponent(id || ''); } catch {}
+  return `<section class="spice-app" data-app="${esc(name)}"></section>`;
+};
 views.gnew = async () => {
   const [lib, fol] = await Promise.all([get('/api/library').catch(() => ({})), loadFollows().catch(() => [])]);
   const albums = (lib.albums || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 24);
@@ -10957,6 +11387,8 @@ function buildShell() {
   paintDevice();
   watchFsCover();
   gSync();
+  // Spicetify: buttons of extensions and the links of custom apps go back into the new shell
+  spiceMod?.reattach();
   // the full player was built anew (e.g. other language): the display opens it again
   if (player && isDisplay()) {
     dispSig = '';
@@ -11007,6 +11439,7 @@ function startApp() {
   renderPlayer();
   carAuth();
   dispSync();
+  spiceBoot();
   if (offlineMode) offlineEmptyNote();
   loadSettings()
     .then(async () => {
