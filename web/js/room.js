@@ -3,9 +3,9 @@
 import * as B from '../vendor/babylon/babylon.js';
 
 const { Engine, Scene, TargetCamera, Vector3, Quaternion, Matrix, Color3, Color4, DirectionalLight, HemisphericLight, SpotLight, PointLight,
-  ShadowGenerator, TransformNode, Mesh, VertexData, SubMesh, PBRMaterial, StandardMaterial, ShaderMaterial, MultiMaterial, Effect, Texture,
-  DynamicTexture, RawCubeTexture, CubeMapToSphericalPolynomialTools, ToHalfFloat, DefaultRenderingPipeline, SSAO2RenderingPipeline, PostProcess,
-  PassPostProcess, ImageProcessingConfiguration, GlowLayer, Constants } = B;
+  ShadowGenerator, TransformNode, Mesh, VertexData, SubMesh, PBRMaterial, ShaderMaterial, MultiMaterial, Effect, Texture,
+  DynamicTexture, RawCubeTexture, CubeMapToSphericalPolynomialTools, ToHalfFloat, DefaultRenderingPipeline, PostProcess,
+  PassPostProcess, ImageProcessingConfiguration, Constants } = B;
 
 const TAU = Math.PI * 2;
 const clamp01 = (k) => Math.min(1, Math.max(0, k));
@@ -337,51 +337,123 @@ function anisoCanvas(radial, S = 256) {
   g.putImageData(d, 0, 0); return c;
 }
 
-// quality tier: 0 phones / weak or software GPUs, 1 mid, 2 strong desktops. ?room-q=0|1|2 forces one.
-function qualityTier(gpu, touch) {
+// quality tier: 0 phones, integrated and software GPUs, 1 mid, 2 clearly strong desktop GPUs. Picked pessimistically:
+// an unknown GPU is mid at best, a slow tier only loses extras. ?room-q=0|1|2 forces one.
+function qualityTier(gpu, touch, webgl2) {
   const forced = roomParam('q');
   if (forced !== null && /^[012]$/.test(forced)) return +forced;
-  if (/swiftshader|llvmpipe|software|mali-4|adreno \(tm\) [1-5]\d\d\b/i.test(gpu)) return 0;
-  const mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
-  if (touch) return mem <= 4 || cores <= 4 ? 0 : 1;
-  return mem <= 4 || cores <= 4 || /intel.*(hd|uhd) graphics [2-6]\d\d\b/i.test(gpu) ? 1 : 2;
+  const g = gpu.toLowerCase(), mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
+  if (!webgl2 || /swiftshader|llvmpipe|lavapipe|softpipe|software|basic render|microsoft basic/.test(g)) return 0;
+  // phones and tablets: only a recent Adreno (7xx and up) on a well equipped device gets the middle
+  if (touch || /mali|powervr|adreno|apple a\d|videocore|immortalis|xclipse|maleoon/.test(g)) {
+    const adreno = +(g.match(/adreno[^\d]*(\d{3})/)?.[1] || 0);
+    return adreno >= 700 && mem >= 6 && cores >= 8 ? 1 : 0;
+  }
+  if (mem <= 4 || cores <= 4) return 0;
+  // integrated graphics: Intel HD/UHD/Iris, AMD APUs ("Radeon Graphics", Vega in a Ryzen), Intel Arc in a laptop chip
+  if (/intel/.test(g) && !/arc\(tm\) a\d|arc a\d|arc b\d/.test(g)) return 0;
+  if (/radeon(\(tm\))? graphics|radeon vega|vega \d+ graphics|radeon \d{3}m\b|amd custom gpu/.test(g)) return 0;
+  // discrete desktop GPUs: GeForce GTX/RTX, Radeon RX, Intel Arc A/B, Apple M Pro/Max/Ultra
+  if (/geforce (gtx|rtx)|nvidia rtx|quadro rtx|rtx a\d|radeon rx|radeon pro w|arc\(tm\) a\d|arc a\d|arc b\d|apple m\d (pro|max|ultra)/.test(g)) return 2;
+  return 1;
 }
 
-// light moods by local time (sRGB colours). lamps: how bright the room's own lights are.
+// light scenes (sRGB colours). lamps: the room's own lamps, fire: the fireplace, fairy: the fairy lights, sun/moon/stars/
+// snow/rain/mist: what the window shows, beam: the light falling in through it, grade: colour curves [hue, density,
+// saturation, shadows hue, shadows density]
 const MOODS = {
-  day: { exposure: 0.95, key: 0xfff0dc, keyI: 3.4, keyPos: [-7, 13, 10], hemiSky: 0xbfd4f2, hemiGround: 0x6b4c33, hemiI: 1.15, env: 0.75, lamps: 0.12, fog: 0x2a231d, sky0: 0x6f9fd8, sky1: 0xbfd8f2, moon: 0, city: 0.05, rain: 0.25, bloom: 0.22 },
-  evening: { exposure: 1.05, key: 0xff9a52, keyI: 2.6, keyPos: [-15, 6, 9], hemiSky: 0x8a6a8a, hemiGround: 0x3a2418, hemiI: 0.6, env: 0.5, lamps: 0.85, fog: 0x1c120e, sky0: 0x3a2350, sky1: 0xf09050, moon: 0.25, city: 0.6, rain: 0.5, bloom: 0.38 },
-  night: { exposure: 1.1, key: 0x9fb2ff, keyI: 0.55, keyPos: [-5, 10, 6], hemiSky: 0x283250, hemiGround: 0x1e140d, hemiI: 0.45, env: 0.4, lamps: 1, fog: 0x0c0a0d, sky0: 0x02030a, sky1: 0x0b1028, moon: 1, city: 1, rain: 1, bloom: 0.45 },
+  golden: { exposure: 1.0, key: 0xffa45a, keyI: 3.6, keyPos: [-15, 5.5, 7], hemiSky: 0xc9a383, hemiGround: 0x4a2c1a, hemiI: 0.85, env: 0.6, lamps: 0.3, fire: 0.35, fairy: 0.35, fog: 0x24160e, sky0: 0x6a8cc4, sky1: 0xffb46c, sun: 1, moon: 0, stars: 0, snow: 0, rain: 0, mist: 0.3, bloom: 0.14, beam: 0.1, grade: [38, 22, 8, 25, 18] },
+  rain: { exposure: 0.95, key: 0xc9d3e2, keyI: 1.25, keyPos: [-8, 12, 8], hemiSky: 0x93a3ba, hemiGround: 0x3a2c22, hemiI: 0.95, env: 0.55, lamps: 0.8, fire: 0.5, fairy: 0.6, fog: 0x1a1a1e, sky0: 0x56626f, sky1: 0x98a3ae, sun: 0, moon: 0, stars: 0, snow: 0, rain: 1, mist: 0.75, bloom: 0.14, beam: 0.035, grade: [200, 8, -6, 30, 14] },
+  blue: { exposure: 1.05, key: 0x7d93d8, keyI: 0.95, keyPos: [-6, 10, 6], hemiSky: 0x36426c, hemiGround: 0x24160e, hemiI: 0.6, env: 0.45, lamps: 1, fire: 0.6, fairy: 1, fog: 0x0e0f18, sky0: 0x0f1940, sky1: 0x4c66aa, sun: 0, moon: 0.45, stars: 0.5, snow: 0, rain: 0, mist: 0.35, bloom: 0.2, beam: 0.05, grade: [220, 10, 4, 30, 20] },
+  fire: { exposure: 1.2, key: 0x5a6aa0, keyI: 0.3, keyPos: [-5, 10, 6], hemiSky: 0x1f2336, hemiGround: 0x1e120a, hemiI: 0.45, env: 0.35, lamps: 0.6, fire: 1, fairy: 0.8, fog: 0x0b0806, sky0: 0x02030a, sky1: 0x0a0e1e, sun: 0, moon: 0.7, stars: 1, snow: 0, rain: 0, mist: 0.2, bloom: 0.22, beam: 0.02, grade: [30, 26, 6, 20, 22] },
+  snow: { exposure: 1.1, key: 0x9fb6ff, keyI: 0.75, keyPos: [-6, 12, 5], hemiSky: 0x2b3558, hemiGround: 0x1e140d, hemiI: 0.45, env: 0.4, lamps: 0.75, fire: 0.9, fairy: 1, fog: 0x0c0c12, sky0: 0x060a18, sky1: 0x2b3a5c, sun: 0, moon: 1, stars: 0.3, snow: 1, rain: 0, mist: 0.35, bloom: 0.22, beam: 0.05, grade: [215, 6, 2, 28, 20] },
 };
+export const ROOM_SCENES = Object.keys(MOODS);
 const MOOD_COLS = ['key', 'hemiSky', 'hemiGround', 'fog', 'sky0', 'sky1'];
-const moodFor = (h) => (h >= 7 && h < 17 ? 'day' : h >= 17 && h < 21 ? 'evening' : 'night');
+// automatic: golden hour by day, blue hour in the late afternoon, then the fireplace; winter nights bring snow
+const moodFor = (d) => { const h = d.getHours(), m = d.getMonth(); return h >= 7 && h < 16 ? 'golden' : h >= 16 && h < 19 ? 'blue' : (m === 11 || m <= 1) && (h >= 22 || h < 7) ? 'snow' : 'fire'; };
 
-// window: sky by mood, clouds, a moon, a far city, rain outside and drops on the glass
 Effect.ShadersStore.roomWindowVertexShader = `precision highp float; attribute vec3 position; attribute vec2 uv; uniform mat4 worldViewProjection; varying vec2 vUv;
   void main(){ vUv = uv; gl_Position = worldViewProjection * vec4(position, 1.0); }`;
-Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying vec2 vUv; uniform float time; uniform vec3 sky0; uniform vec3 sky1; uniform float moonK; uniform float cityK; uniform float rainK; uniform float aspect;
+// window: the forest outside in three layers of pines, its sky, a low sun or the moon, stars, falling snow and snow on
+// the ground, rain outside and drops on the glass, mist between the trees. All by the light scene's uniforms.
+Effect.ShadersStore.roomWindowFragmentShader = `precision highp float; varying vec2 vUv; uniform float time; uniform vec3 sky0; uniform vec3 sky1;
+  uniform float sunK; uniform float moonK; uniform float snowK; uniform float rainK; uniform float starK; uniform float mistK; uniform float aspect;
   float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y); }
+  // one row of pines: 1 inside a tree, the tree's top in .y (for snow on the branches)
+  vec2 pines(vec2 p, float cols, float base, float var, float off){
+    float x = p.x * cols + off, id = floor(x), fx = fract(x) - 0.5;
+    float ht = base + h(vec2(id, off)) * var, y = p.y;
+    if (h(vec2(id, off + 3.0)) < 0.18) return vec2(0.0);
+    float k = clamp((ht - y) / max(0.01, ht - 0.12), 0.0, 1.0);
+    float w = k * (0.34 + 0.1 * h(vec2(id, off + 7.0))) * (0.8 + 0.2 * fract(k * 5.0 + h(vec2(id, 1.0)))) + n(vec2(y * 60.0, id)) * 0.03 * k;
+    float inside = step(abs(fx + (h(vec2(id, 9.0)) - 0.5) * 0.2), w) * step(y, ht);
+    return vec2(inside, fract(k * 5.0));
+  }
   void main(){
     vec2 uv = vUv; vec2 a = vec2(aspect, 1.0);
-    vec2 g = uv * vec2(26.0, 9.0); vec2 id = floor(g); float sp = 0.25 + h(id) * 0.5;
-    vec2 f = fract(g) - 0.5; float drop = (1.0 - smoothstep(0.0, 0.09, length(vec2(f.x * 1.6, (fract(uv.y * 9.0 + time * sp * 0.6 + h(id)) - 0.5)))));
-    drop *= rainK;
+    vec2 g = uv * vec2(30.0, 9.0); vec2 id = floor(g); float sp = 0.25 + h(id) * 0.5;
+    vec2 f = fract(g) - 0.5; float drop = (1.0 - smoothstep(0.0, 0.09, length(vec2(f.x * 1.6, (fract(uv.y * 9.0 + time * sp * 0.6 + h(id)) - 0.5))))) * rainK;
     vec2 p = uv + vec2(f.x, 0.0) * drop * 0.06;
-    vec3 c = mix(sky1, sky0, smoothstep(0.1, 1.0, p.y));
-    float cl = h(floor(p * vec2(5.0, 9.0) + vec2(time * 0.02, 0.0))) * smoothstep(0.35, 0.9, p.y);
-    c = mix(c, mix(sky1, vec3(1.0), 0.5) * (0.4 + 0.6 * (1.0 - moonK)), cl * 0.12);
-    vec2 mp = (p - vec2(0.76, 0.78)) * a; float md = length(mp);
-    c += (vec3(0.85, 0.88, 1.0) * (1.0 - smoothstep(0.068, 0.075, md)) * 2.2 + vec3(0.25, 0.3, 0.5) * exp(-md * 9.0) * 0.5) * moonK;
-    for (int i = 0; i < 26; i++) { float fi = float(i); vec2 lp = vec2(h(vec2(fi, 1.0)), 0.08 + h(vec2(fi, 2.0)) * 0.28);
-      float r = 0.012 + h(vec2(fi, 3.0)) * 0.03; vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(0.55, 0.7, 1.0), step(0.7, h(vec2(fi, 4.0))));
-      c += cityK * lc * (1.0 - smoothstep(r * 0.2, r, length((p - lp) * a))) * (0.35 + 0.25 * sin(time * (0.3 + h(vec2(fi, 5.0))) + fi)); }
-    float roof = 0.1 + 0.12 * step(0.5, h(vec2(floor(p.x * 7.0), 9.0))) + 0.05 * h(vec2(floor(p.x * 13.0), 4.0));
-    if (p.y < roof) { c = mix(vec3(0.008, 0.009, 0.016), sky1 * 0.45, 1.0 - cityK); vec2 wq = floor(p * vec2(60.0, 40.0)); c += vec3(1.0, 0.7, 0.35) * step(0.93, h(wq)) * 0.35 * cityK; }
+    vec3 c = mix(sky1, sky0, smoothstep(0.12, 1.0, p.y));
+    // stars, a low sun with its haze, the moon
+    vec2 sg = floor(p * vec2(220.0 * aspect, 220.0));
+    if (starK > 0.001) c += vec3(0.9, 0.92, 1.0) * step(0.996, h(sg)) * starK * smoothstep(0.45, 0.95, p.y) * (0.6 + 0.4 * sin(time * 1.3 + h(sg) * 40.0));
+    vec2 sp2 = (p - vec2(0.24, 0.34)) * a; float sd = length(sp2);
+    vec3 sunC = mix(sky1, vec3(1.0, 0.86, 0.6), 0.6);
+    c += sunC * (exp(-sd * 5.0) * 0.8 + (1.0 - smoothstep(0.055, 0.062, sd)) * 3.5) * sunK;
+    vec2 mp = (p - vec2(0.78, 0.8)) * a; float md = length(mp);
+    c += (vec3(0.85, 0.88, 1.0) * (1.0 - smoothstep(0.05, 0.056, md)) * 2.0 + vec3(0.25, 0.3, 0.5) * exp(-md * 8.0) * 0.45) * moonK;
+    // soft clouds drifting
+    float cl = n(p * vec2(4.0, 9.0) + vec2(time * 0.012, 0.0)) * 0.6 + n(p * vec2(9.0, 18.0) - vec2(time * 0.02, 0.0)) * 0.4;
+    c = mix(c, mix(sky1, sky0, 0.4) * (1.1 + sunK * 0.3), smoothstep(0.55, 0.85, cl) * smoothstep(0.4, 0.9, p.y) * (0.35 + rainK * 0.5));
+    // ground: dark moss or snow
+    float gnd = 0.13 + n(vec2(p.x * 6.0, 2.0)) * 0.03;
+    vec3 snowC = mix(sky1, vec3(0.9, 0.93, 1.0), 0.55) * (0.5 + moonK * 0.35 + sunK * 0.6);
+    vec3 dark = mix(vec3(0.012, 0.016, 0.014), sky1 * 0.25, 0.25);
+    // three rows of pines, the far ones paler in the haze, snow on the branches
+    for (int L = 0; L < 3; L++) {
+      float fl = float(L);
+      vec2 t = pines(p + vec2(fl * 0.13, 0.0), 6.0 + fl * 5.0, 0.62 - fl * 0.12, 0.26 - fl * 0.05, 11.0 + fl * 17.0);
+      float hz = (2.0 - fl) / 2.0;
+      vec3 tc = mix(vec3(0.01, 0.018, 0.014), mix(sky1, sky0, 0.3) * 0.55, hz * (0.55 + mistK * 0.35));
+      tc = mix(tc, snowC * (0.55 + 0.2 * hz), snowK * 0.35 * smoothstep(0.82, 0.97, t.y));
+      c = mix(c, tc, t.x);
+    }
+    c = mix(c, mix(dark, snowC, snowK), (1.0 - smoothstep(gnd - 0.006, gnd + 0.006, p.y)));
+    // mist low between the trees
+    c = mix(c, mix(sky1, vec3(0.7), 0.3) * (0.5 + sunK * 0.5), mistK * smoothstep(0.42, 0.08, p.y) * 0.55);
+    // falling snow: two layers, the near one bigger and faster
+    if (snowK > 0.001) for (int L = 0; L < 2; L++) {
+      float fl = float(L), sc = 18.0 + fl * 16.0;
+      vec2 q = uv * vec2(sc * aspect, sc) + vec2(sin(time * 0.4 + fl) * 0.6, time * (1.4 - fl * 0.5));
+      vec2 qi = floor(q), qf = fract(q) - 0.5 - (vec2(h(qi), h(qi + 3.1)) - 0.5) * 0.6;
+      c += vec3(0.95) * (1.0 - smoothstep(0.03, 0.09 - fl * 0.03, length(qf))) * step(0.55, h(qi + 7.0)) * snowK * (0.9 - fl * 0.3);
+    }
     float st = step(0.985, h(vec2(floor(p.x * 140.0), 1.0))) * smoothstep(0.0, 0.3, fract(p.y * 2.0 + time * 1.8 + h(vec2(floor(p.x * 140.0), 2.0))));
-    c += vec3(0.25, 0.3, 0.42) * st * 0.08 * rainK;
+    c += vec3(0.25, 0.3, 0.42) * st * 0.1 * rainK;
     c += vec3(0.6, 0.7, 0.9) * drop * 0.12;
-    c = mix(c, sky1 * 0.4 + vec3(0.03, 0.035, 0.05), (1.0 - smoothstep(0.0, 0.35, uv.y)) * 0.5);
+    c = mix(c, sky1 * 0.4 + vec3(0.03, 0.035, 0.05), (1.0 - smoothstep(0.0, 0.25, uv.y)) * 0.35);
     gl_FragColor = vec4(c * 1.25, 1.0);
+  }`;
+// fire: rising noise shaped into tongues, deep red at the edges, yellow-white in the core. k = how big the fire is
+Effect.ShadersStore.roomFireVertexShader = Effect.ShadersStore.roomWindowVertexShader;
+Effect.ShadersStore.roomFireFragmentShader = `precision highp float; varying vec2 vUv; uniform float time; uniform float k; uniform float seed; uniform float lite;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y); }
+  float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * n(p); p = p * 2.07 + 1.3; a *= 0.5; } return s; }
+  void main(){
+    float x = vUv.x - 0.5, y = vUv.y;
+    vec2 q = vec2(x * 3.2 + seed, y * 2.2 - time * 1.7);
+    float d = lite > 0.5 ? fbm(q + vec2(n(q * 1.4 + seed) * 0.5, 0.0)) : fbm(q + vec2(fbm(q * 1.4 + vec2(seed, time * 0.4)) * 0.8, 0.0));
+    float body = 1.0 - smoothstep(0.0, 0.22 + 0.06 * k, abs(x) * (1.0 + y * 2.6));
+    float fl = body * (1.2 - y * (2.5 - 0.6 * k)) + (d - 0.5) * 1.2;
+    fl = clamp(fl * (0.55 + 0.6 * k), 0.0, 1.0) * smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.7, y) * smoothstep(0.5, 0.36, abs(x));
+    vec3 col = mix(vec3(0.75, 0.12, 0.02), vec3(1.0, 0.5, 0.12), smoothstep(0.15, 0.55, fl));
+    col = mix(col, vec3(1.0, 0.88, 0.62), smoothstep(0.62, 0.95, fl));
+    float al = smoothstep(0.08, 0.45, fl);
+    gl_FragColor = vec4(col * (1.4 + fl * 1.6), al);
   }`;
 // floating dust and fairy light glows: soft round points, moved on the GPU
 Effect.ShadersStore.roomPointsVertexShader = `precision highp float; attribute vec3 position; attribute vec4 seed; uniform mat4 worldView; uniform mat4 projection;
@@ -412,7 +484,7 @@ Effect.ShadersStore.roomMixFragmentShader = `precision highp float; varying vec2
 // Built in steps that give the main thread back in between (a few hundred ms of work on a fast CPU, seconds on a phone);
 // resolves to the room's API, or to null when `signal` was aborted while it was built (nothing is left behind then).
 // onLost(restored): the WebGL context was lost; the room has disposed itself, restored says whether it can be built again.
-export async function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null, signal = null, onLost = null } = {}) {
+export async function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null, signal = null, onLost = null, scene: sceneOpt = '' } = {}) {
   const fontsLoad = Promise.race([document.fonts?.load(`800 62px ${SANS}`).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   const engine = new Engine(canvas, false, { alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance', stencil: true, preserveDrawingBuffer: false, antialias: false, doNotHandleContextLost: true, audioEngine: false }, false);
   engine.enableOfflineSupport = false;
@@ -444,13 +516,14 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   try {
   const touch = matchMedia('(pointer: coarse)').matches;
   const gpu = (() => { try { return engine.getGlInfo().renderer || ''; } catch { return ''; } })();
-  const tier = qualityTier(gpu, touch);
   const webgl2 = engine.webGLVersion >= 2;
-  // pixel ratio adapts while running (see pace): starts at the tier's cap, drops when frames get slow
-  const dprCap = [1.25, 1.6, 2][tier];
-  const maxDpr = Math.min(devicePixelRatio || 1, dprCap), minDpr = Math.min(maxDpr, (devicePixelRatio || 1) >= 2 ? 1 : 0.85);
-  const pixCap = [1.3e6, 2.4e6, 3.8e6][tier];
-  let dpr = maxDpr;
+  const tier = qualityTier(gpu, touch, webgl2);
+  // drawn pixels: the tier's pixel ratio and pixel budget, times a render scale that adapts while running (see load):
+  // it starts below full, goes up only once frames prove fast and drops when they get slow
+  const maxDpr = Math.min(devicePixelRatio || 1, [1.25, 1.25, 1.5][tier]);
+  const pixCap = [1.2e6, 1.8e6, 3e6][tier];
+  const minK = 0.6;
+  let dpr = tier ? 0.85 : 0.8;
   const det = tier ? 1 : 0.5; // resolution of the generated detail maps
   const maxLights = tier ? 8 : 6;
 
@@ -464,7 +537,9 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   scene.skipPointerMovePicking = true;
   scene.skipFrustumClipping = false;
   scene.blockMaterialDirtyMechanism = true;
-  const moodName = () => { const f = roomParam('mood'); return MOODS[f] ? f : moodFor(new Date().getHours()); };
+  // the light scene: a fixed one (setScene, ?room-mood=) or by the clock ('')
+  let sceneFix = MOODS[roomParam('mood')] ? roomParam('mood') : MOODS[sceneOpt] ? sceneOpt : '';
+  const moodName = () => sceneFix || moodFor(new Date());
   let moodKey = moodName();
   // live mood values (colours linear), eased towards the target mood when the hour changes
   const mood = {}; const moodTo = MOODS[moodKey];
@@ -501,16 +576,18 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (o.map) m.albedoTexture = o.map;
     if (o.normal) m.bumpTexture = levelOf(o.normal, o.nl);
     if (o.roughMap) { m.metallicTexture = o.roughMap; m.useRoughnessFromMetallicTextureGreen = true; m.useRoughnessFromMetallicTextureAlpha = false; m.useMetallnessFromMetallicTextureBlue = false; m.roughness = 1; }
-    if (o.cc) { m.clearCoat.isEnabled = true; m.clearCoat.intensity = o.cc; m.clearCoat.roughness = o.ccRough ?? 0.15; if (o.ccMap) { m.clearCoat.texture = o.ccMap; m.clearCoat.useRoughnessFromMainTexture = false; } }
-    if (o.aniso && tier) { m.anisotropy.isEnabled = true; m.anisotropy.intensity = o.aniso; if (o.anisoMap) m.anisotropy.texture = o.anisoMap; }
-    if (o.sheen && tier) { m.sheen.isEnabled = true; m.sheen.intensity = o.sheen; m.sheen.color = lin(o.sheenColor ?? 0xffffff); m.sheen.roughness = o.sheenRough ?? 0.5; }
+    // the extra lobes (coat, brushed highlights, cloth sheen) cost shader time and variants: strong GPUs only. The record
+    // (coat: true) keeps a thin coat on every tier, it is the one surface that has to look glossy
+    if (o.cc && (tier === 2 || o.coat)) { m.clearCoat.isEnabled = true; m.clearCoat.intensity = o.cc; m.clearCoat.roughness = o.ccRough ?? 0.15; if (o.ccMap) { m.clearCoat.texture = o.ccMap; m.clearCoat.useRoughnessFromMainTexture = false; } }
+    if (o.aniso && tier === 2) { m.anisotropy.isEnabled = true; m.anisotropy.intensity = o.aniso; if (o.anisoMap) m.anisotropy.texture = o.anisoMap; }
+    if (o.sheen && tier === 2) { m.sheen.isEnabled = true; m.sheen.intensity = o.sheen; m.sheen.color = lin(o.sheenColor ?? 0xffffff); m.sheen.roughness = o.sheenRough ?? 0.5; }
     if (o.emissive != null) { m.emissiveColor = lin(o.emissive).scale(o.ei ?? 1); if (o.emissiveMap) m.emissiveTexture = o.emissiveMap; }
     if (o.alphaTest) { m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST; m.alphaCutOff = 0.5; if (m.albedoTexture) m.albedoTexture.hasAlpha = true; m.useAlphaFromAlbedoTexture = true; }
     if (o.alpha != null) { m.alpha = o.alpha; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND; if (o.map) { m.albedoTexture.hasAlpha = true; m.useAlphaFromAlbedoTexture = true; } }
     if (o.double) { m.backFaceCulling = false; m.twoSidedLighting = true; }
     if (o.noDepth) m.disableDepthWrite = true;
     // metals live off their reflections: they see a bit more of the room
-    if (m.metallic > 0.5) m.environmentIntensity = 1.8;
+    if (m.metallic > 0.5) m.environmentIntensity = o.env ?? 1.4;
     m.maxSimultaneousLights = maxLights;
     m.useRadianceOverAlpha = m.useSpecularOverAlpha = false;
     return m;
@@ -578,9 +655,13 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   key.orthoLeft = -28; key.orthoRight = 30; key.orthoTop = 20; key.orthoBottom = -18;
   const hemi = new HemisphericLight('hemi', V(0, 1, 0), scene); hemi.specular = Color3.Black();
   const deckSpot = new SpotLight('deck', V(1.8, 11, 4.2), V(0.6 - 1.8, -0.2 - 11, 0 - 4.2).normalize(), 0.72, 2, scene);
-  deckSpot.innerAngle = 0.72 * 0.25; deckSpot.diffuse = lin(0xffc48a); deckSpot.range = 30; deckSpot.shadowMinZ = 4; deckSpot.shadowMaxZ = 18;
+  deckSpot.innerAngle = 0.72 * 0.25; deckSpot.diffuse = lin(0xffc48a);
+  // a small light right above a glossy record mirrors as a hard white dot: its highlight stays soft and weak
+  deckSpot.specular = lin(0xffc48a).scale(0.07); deckSpot.range = 30; deckSpot.shadowMinZ = 4; deckSpot.shadowMaxZ = 18;
   // accent glow on the wall behind the deck: follows the lows of the music
   const rim = new PointLight('rim', V(-3.2, 3.4, -1.8), scene); rim.diffuse = accentCol.clone(); rim.range = 18; rim.specular = Color3.Black();
+  // the fireplace (built further down): made here, before the lamps, so weak devices with fewer lights per material keep it
+  const fireLight = new PointLight('fire', V(-20.4, -4.8, -1.4), scene);
   const root = grp(null, { name: 'root' });
 
   if (await step()) return null;
@@ -640,7 +721,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   mk(rbox(6.3, 0.04, 4.6, 4, 0.1), pbr({ color: 0x1d1f25, rough: 0.36, metal: 0.9, aniso: 0.75, anisoMap: brushedT }), root, { p: [0.5, -0.07, -0.05] });
 
   // ── platter + vinyl
-  const metal = pbr({ color: 0xc4c7cf, rough: 0.26, metal: 1, aniso: 0.6, anisoMap: brushedT });
+  // the platter rim under the record: satin aluminium that takes a soft highlight, not a white band of reflected room
+  const metal = pbr({ color: 0x9a9da5, rough: 0.42, metal: 1, env: 0.9, aniso: 0.6, anisoMap: brushedT });
   const platter = grp(root, { name: 'platter', dyn: true });
   mk(cyl(1.84, 1.84, 0.13, 128), metal, platter, { cast: true });
   const dotMat = pbr({ color: 0x2a2c33, rough: 0.4, metal: 0.8 });
@@ -648,10 +730,14 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   mk(cyl(1.74, 1.74, 0.012, 128), pbr({ color: 0x15161d, rough: 0.95 }), platter, { p: [0, 0.071, 0] });
   mk(cyl(0.035, 0.035, 0.18, 24), metal, platter, { p: [0, 0.15, 0] });
   // the grooves catch the light as a radial streak: anisotropy along the radius, a glossy coat; the paper label stays matte
-  const vSurf = canvasTex(256, 256, (g, S) => { g.fillStyle = 'rgb(255,82,0)'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgb(0,200,0)'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.167, 0, TAU); g.fill(); }, null, { linear: true, mips: false });
+  const vSurf = canvasTex(256, 256, (g, S) => { g.fillStyle = tier === 2 ? 'rgb(255,82,0)' : 'rgb(255,120,0)'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgb(0,200,0)'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.167, 0, TAU); g.fill(); }, null, { linear: true, mips: false });
+  if (await step()) return null;
   const VS = tier ? 1536 : 1024;
   const plainVinyl = canvasTex(vinylCanvas(accentHex, false, null, VS));
-  const vinylMat = pbr({ map: plainVinyl, roughMap: vSurf, cc: 0.6, ccRough: 0.12, ccMap: vSurf, aniso: 0.9, anisoMap: canvasTex(anisoCanvas(true, tier ? 256 : 128), 0, null, null, { linear: true, mips: false }) });
+  if (await step()) return null;
+  const vinylMat = pbr({ map: plainVinyl, roughMap: vSurf, cc: tier === 2 ? 0.35 : 0.22, ccRough: 0.32, ccMap: vSurf, coat: true, aniso: 0.9, anisoMap: canvasTex(anisoCanvas(true, tier ? 256 : 128), 0, null, null, { linear: true, mips: false }) });
+  // without the groove streak (anisotropy, strong GPUs) a glossy record mirrors the bright window as a grey veil: less of it
+  if (tier < 2) vinylMat.environmentIntensity = 0.5;
   const vinylSide = pbr({ color: 0x050506, rough: 0.3 });
   const vinyl = grp(root, { name: 'vinyl', dyn: true });
   mk(cyl(1.72, 1.72, 0.03, 160), [vinylSide, vinylMat, vinylMat], vinyl, { cast: true, dyn: true });
@@ -686,16 +772,24 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
       }
       g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, y + 126, w, 2);
     } return c; })();
+  if (await step()) return null;
   const plankD = detailCanvases(plankC, { strength: 5, rough: [0.48, 0.85], size: det * 0.5 });
   mk(plane(80, 80), pbr({ map: canvasTex(plankC, 0, null, [5, 5]), normal: canvasTex(plankD.normal, 0, null, [5, 5], { linear: true }), nl: 0.6, roughMap: canvasTex(plankD.rough, 0, null, [5, 5], { linear: true }) }), root, { p: [0, FLOOR, 0], r: [-Math.PI / 2, 0, 0], name: 'floor' });
   if (await step()) return null;
-  // lime plaster: warm, slightly cloudy, with a soft trowel texture
-  const wallC = (() => { const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), w = 512, h = 512;
-    g.fillStyle = '#7d6a5c'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 260; i++) { const r = 20 + rnd() * 90, x = rnd() * w, y = rnd() * h, gr = g.createRadialGradient(x, y, 0, x, y, r); const cc = rnd() < 0.5 ? '255,240,220' : '40,28,20'; gr.addColorStop(0, `rgba(${cc},${0.03 + rnd() * 0.04})`); gr.addColorStop(1, `rgba(${cc},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
-    for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${rnd() * 0.05})`; g.fillRect(rnd() * w, rnd() * h, 1.5, 1.5); }
+  // cabin wall: upright boards of warm pine, each its own shade, with grain, knots and dark joints between them
+  const wallC = (() => { const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), w = 512, h = 512, bw = 64;
+    for (let x = 0; x < w; x += bw) {
+      const l = 25 + rnd() * 9; g.fillStyle = `hsl(${26 + rnd() * 6},${24 + rnd() * 10}%,${l}%)`; g.fillRect(x, 0, bw, h);
+      for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '40,22,10' : '150,104,64'},${0.08 + rnd() * 0.12})`; g.lineWidth = 0.6 + rnd() * 1.6; g.beginPath(); const xx = x + rnd() * bw; g.moveTo(xx, 0); g.bezierCurveTo(xx + rnd() * 8 - 4, h * 0.3, xx + rnd() * 8 - 4, h * 0.7, xx, h); g.stroke(); }
+      if (rnd() < 0.55) { const kx = x + 14 + rnd() * (bw - 28), ky = rnd() * h, r = 3 + rnd() * 5; const gr = g.createRadialGradient(kx, ky, 0, kx, ky, r * 2.4); gr.addColorStop(0, 'rgba(45,24,10,.85)'); gr.addColorStop(0.4, 'rgba(70,40,18,.4)'); gr.addColorStop(1, 'rgba(70,40,18,0)'); g.fillStyle = gr; g.beginPath(); g.ellipse(kx, ky, r * 1.6, r * 2.6, 0, 0, TAU); g.fill(); }
+      g.fillStyle = 'rgba(18,10,5,.85)'; g.fillRect(x, 0, 2, h); g.fillStyle = 'rgba(255,220,170,.06)'; g.fillRect(x + 2, 0, 1, h);
+    }
     return c; })();
-  mk(plane(80, 30), pbr({ map: canvasTex(wallC, 0, null, [6, 2.4]), rough: 0.92, normal: canvasTex(detailCanvases(wallC, { strength: 3, size: det }).normal, 0, null, [6, 2.4], { linear: true }), nl: 0.5 }), root, { p: [0, FLOOR + 15, WALL], name: 'wall' });
+  mk(plane(80, 30), pbr({ map: canvasTex(wallC, 0, null, [6, 2.4]), rough: 0.82, normal: canvasTex(detailCanvases(wallC, { strength: 4, size: det }).normal, 0, null, [6, 2.4], { linear: true }), nl: 0.6 }), root, { p: [0, FLOOR + 15, WALL], name: 'wall' });
+  // a dark beam along the top of the wall and a skirting board: the cabin's frame
+  const beamWood = pbr({ color: 0x3a2516, rough: 0.75 });
+  mk(box(80, 1.1, 1.2), beamWood, root, { p: [0, 12.6, WALL + 0.6], cast: true });
+  mk(box(80, 0.5, 0.16), beamWood, root, { p: [0, FLOOR + 0.25, WALL + 0.08] });
 
   if (await step()) return null;
   // sideboard
@@ -716,9 +810,6 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     mk(cyl(0.05, 0.05, 1.2, 12), knobMat, root, { p: [x + 3.2, TOP - 1.6, 2.06] });
   }
   for (const x of [-10.6, 11.6]) for (const z of [-3.4, 1.6]) mk(cyl(0.12, 0.07, 1.3, 12), oakMat, root, { p: [x, FLOOR + 0.65, z], cast: true });
-  // LED strip under the board, in the accent colour
-  const stripMat = led(accentCol);
-  mk(box(23, 0.04, 0.04), stripMat, root, { p: [0.5, TOP - 0.38, 2.15], name: 'strip', dyn: true });
 
   // record crate with sleeves
   const crate = grp(root, { p: [7.4, TOP, 0.1], r: [0, -0.18, 0], name: 'crate' });
@@ -922,19 +1013,9 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   }
 
   // record ledge on the wall with three sleeves
-  mk(box(12, 0.18, 0.7), oakMat, root, { p: [10.8, 3.8, WALL + 0.35], cast: true });
-  mk(box(12, 0.3, 0.06), oakMat, root, { p: [10.8, 3.95, WALL + 0.68] });
-  for (let i = 0; i < 3; i++) mk(box(3.4, 3.4, 0.05), [sleeveSide, sleeveSide, sleeveSide, sleeveSide, decoMat(i * 2 + 1, { rough: 0.7 }), sleeveSide], root, { p: [7.0 + i * 3.8, 3.89 + 1.7, WALL + 0.32], r: [-0.1, 0, 0], cast: true });
-
-  // neon sign in the accent colour
-  const neonTex = canvasTex(1024, 320, (g, w, h) => {
-    g.clearRect(0, 0, w, h);
-    g.font = 'italic 600 210px Fraunces, Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.shadowColor = '#fff'; g.shadowBlur = 24; g.fillStyle = '#fff'; g.fillText('streyn', w / 2, h / 2);
-  });
-  const neonMat = decal(neonTex, 0xffffff, { fog: false, glow: accentCol.scale(2.2) });
-  const neon = mk(plane(6.4, 2.0), neonMat, root, { p: [-11, 8.2, WALL + 0.12], dyn: true, name: 'neon' }); neon.receiveShadows = false;
-  const neonGlow = new PointLight('neon', V(-11, 8.2, WALL + 1.6), scene); neonGlow.diffuse = accentCol.clone(); neonGlow.range = 12; neonGlow.specular = Color3.Black();
+  mk(box(12, 0.18, 0.7), oakMat, root, { p: [12.0, 3.8, WALL + 0.35], cast: true });
+  mk(box(12, 0.3, 0.06), oakMat, root, { p: [12.0, 3.95, WALL + 0.68] });
+  for (let i = 0; i < 3; i++) mk(box(3.4, 3.4, 0.05), [sleeveSide, sleeveSide, sleeveSide, sleeveSide, decoMat(i * 2 + 1, { rough: 0.7 }), sleeveSide], root, { p: [8.2 + i * 3.8, 3.89 + 1.7, WALL + 0.32], r: [-0.1, 0, 0], cast: true });
 
   // round rug
   const rugTex = canvasTex(512, 512, (g, w, h) => {
@@ -946,10 +1027,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
 
   // framed prints on the wall
   const frameM = pbr({ color: 0x0b0c10, rough: 0.5 });
-  mk(box(5.2 * 0.82, 5.2 * 0.82, 0.15), frameM, root, { p: [-4.6, 5.3, WALL + 0.08], cast: true });
-  mk(plane(3.45, 3.45), decoMat(0, { rough: 0.6 }), root, { p: [-4.6, 5.3, WALL + 0.17] });
-  mk(box(2.5, 2.5, 0.12), frameM, root, { p: [-8.1, 4.9, WALL + 0.07] });
-  mk(plane(2.05, 2.05), decoMat(5, { rough: 0.6 }), root, { p: [-8.1, 4.9, WALL + 0.14] });
+  mk(box(5.2 * 0.82, 5.2 * 0.82, 0.15), frameM, root, { p: [-6.9, 5.3, WALL + 0.08], cast: true });
+  mk(plane(3.45, 3.45), decoMat(0, { rough: 0.6 }), root, { p: [-6.9, 5.3, WALL + 0.17] });
+  mk(box(2.5, 2.5, 0.12), frameM, root, { p: [-10.4, 4.9, WALL + 0.07] });
+  mk(plane(2.05, 2.05), decoMat(5, { rough: 0.6 }), root, { p: [-10.4, 4.9, WALL + 0.14] });
 
   // warm floor lamp on the left
   const LX = -14.2, LZ = -2.4;
@@ -965,15 +1046,15 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const glowSprite = (col, s, op, parent, p) => bill(decal(glowTex, col, { alpha: op, add: true, fog: false }), s, s, parent, p);
   const flames = [];
 
-  // window with sky, city and rain outside
-  const WX = 1.2, WY = 5.6, WW = 6.4, WH = 4.6;
-  const winMat = new ShaderMaterial('win', scene, { vertex: 'roomWindow', fragment: 'roomWindow' }, { attributes: ['position', 'uv'], uniforms: ['worldViewProjection', 'time', 'sky0', 'sky1', 'moonK', 'cityK', 'rainK', 'aspect'] });
+  // a big three-pane window: the forest outside, its sky, sun, moon, snow and rain follow the light scene
+  const WX = 1.2, WY = 5.9, WW = 8.4, WH = 5.2;
+  const winMat = new ShaderMaterial('win', scene, { vertex: 'roomWindow', fragment: 'roomWindow' }, { attributes: ['position', 'uv'], uniforms: ['worldViewProjection', 'time', 'sky0', 'sky1', 'sunK', 'moonK', 'snowK', 'rainK', 'starK', 'mistK', 'aspect'] });
   winMat.setFloat('aspect', WW / WH);
   mk(plane(WW, WH), winMat, root, { p: [WX, WY, WALL + 0.03], name: 'window' }).receiveShadows = false;
   const frameMat = pbr({ map: oak, color: 0x6a4a34, rough: 0.6 });
   const wbar = (w, h, x, y, d = 0.3) => mk(box(w, h, d), frameMat, root, { p: [x, y, WALL + d / 2], cast: true });
   wbar(WW + 0.6, 0.3, WX, WY + WH / 2 + 0.15); wbar(WW + 0.6, 0.3, WX, WY - WH / 2 - 0.15); wbar(0.3, WH, WX - WW / 2 - 0.15, WY); wbar(0.3, WH, WX + WW / 2 + 0.15, WY);
-  wbar(0.12, WH, WX, WY, 0.16); wbar(WW, 0.12, WX, WY + WH / 6, 0.16);
+  wbar(0.14, WH, WX - WW / 6, WY, 0.18); wbar(0.14, WH, WX + WW / 6, WY, 0.18); wbar(WW, 0.12, WX, WY + WH / 4, 0.16);
   mk(rbox(WW + 1.2, 0.2, 1.0, 3, 0.05), frameMat, root, { p: [WX, WY - WH / 2 - 0.35, WALL + 0.5], cast: true });
   const SILL = WY - WH / 2 - 0.25;
   // a soft beam of light from the window
@@ -1000,6 +1081,86 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const sillC = grp(root, { p: [WX, SILL, WALL + 0.55] });
   candle(sillC, -2.4, 0, 0.55, 0.16); candle(sillC, -2.0, 0.12, 0.35, 0.14);
   const candleLight = new PointLight('candle', V(4.75, TOP + 1.9, -2.3), scene); candleLight.diffuse = lin(0xff9440); candleLight.range = 10; candleLight.specular = lin(0xff9440).scale(0.5);
+
+  // ── the fireplace on the left: a stone chimney breast up to the beam, an oak mantel, logs on a grate and a real fire.
+  // The fire is one shader on two crossed cards (no sprites) and the room's main warm light at night.
+  const FX = -20.4, FW = 7.2, FD = 1.8, FO = 3.8, FHt = 3.4, FZ = WALL + FD; // centre, width, depth, opening, opening height, front
+  // fieldstone: irregular courses of grey-brown stones, each with its own light side and dark lower edge, deep joints
+  const stoneC = (() => { const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), w = 512, h = 512;
+    g.fillStyle = '#1c1814'; g.fillRect(0, 0, w, h);
+    const st = (x, y, sw, rh, hue, l) => {
+      const pts = [], n = 9;
+      for (let i = 0; i < n; i++) { const a = (i / n) * TAU, rx = sw / 2 - 3 - rnd() * 4, ry = rh / 2 - 3 - rnd() * 4; pts.push([x + sw / 2 + Math.cos(a) * rx * (0.92 + Math.abs(Math.cos(a)) * 0.1), y + rh / 2 + Math.sin(a) * ry * (0.9 + Math.abs(Math.sin(a)) * 0.12)]); }
+      const gr = g.createLinearGradient(x, y, x + sw * 0.3, y + rh);
+      gr.addColorStop(0, `hsl(${hue},${7 + rnd() * 8}%,${l + 8}%)`); gr.addColorStop(0.55, `hsl(${hue},9%,${l}%)`); gr.addColorStop(1, `hsl(${hue},10%,${l - 9}%)`);
+      g.fillStyle = gr; g.beginPath(); pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath(); g.fill();
+    };
+    for (let y = -10; y < h; ) {
+      const rh = 30 + rnd() * 34; let x = -rnd() * 60;
+      while (x < w + 60) {
+        const sw = 40 + rnd() * 90, hue = 22 + rnd() * 22, l = 28 + rnd() * 20, yy = y + (rnd() - 0.5) * 6;
+        st(x, yy, sw, rh, hue, l); if (x + sw > w) st(x - w, yy, sw, rh, hue, l); if (x < 0) st(x + w, yy, sw, rh, hue, l);
+        x += sw - 2;
+      }
+      y += rh - 2;
+    }
+    const id = g.getImageData(0, 0, w, h), d = id.data;
+    for (let q = 0; q < d.length; q += 4) { const v = (rnd() - 0.5) * 18; d[q] += v; d[q + 1] += v; d[q + 2] += v; }
+    g.putImageData(id, 0, 0);
+    return c; })();
+  const stoneD = detailCanvases(stoneC, { strength: 5, rough: [0.7, 0.95], size: det });
+  const stoneT = canvasTex(stoneC, 0, null, [0.7, 1.9]);
+  const stone = pbr({ map: stoneT, normal: canvasTex(stoneD.normal, 0, null, [0.7, 1.9], { linear: true }), nl: 1, roughMap: canvasTex(stoneD.rough, 0, null, [0.7, 1.9], { linear: true }) });
+  const stoneS = pbr({ map: share(stoneT), normal: canvasTex(stoneD.normal, 0, null, [0.3, 0.45], { linear: true }), nl: 1, rough: 0.88 });
+  stoneS.albedoTexture.uScale = 0.3; stoneS.albedoTexture.vScale = 0.45;
+  const jamb = (FW - FO) / 2, upY = FLOOR + FHt + 0.5, upH = 12.05 - upY;
+  // jambs left and right of the opening, the breast above the mantel up to the beam
+  for (const sx of [-1, 1]) mk(box(jamb, FHt, FD), stoneS, root, { p: [FX + sx * (FO / 2 + jamb / 2), FLOOR + FHt / 2, WALL + FD / 2], cast: true });
+  mk(box(FW - 0.4, upH, FD - 0.3), stone, root, { p: [FX, upY + upH / 2, WALL + (FD - 0.3) / 2], cast: true });
+  mk(box(FO, 0.5, FD - 0.2), stoneS, root, { p: [FX, FLOOR + FHt + 0.25, WALL + (FD - 0.2) / 2], cast: true });
+  // the firebox: soot black inside, a hearth slab in front
+  const soot = pbr({ color: 0x0d0b0a, rough: 0.95 });
+  mk(box(FO, FHt, 0.1), soot, root, { p: [FX, FLOOR + FHt / 2, WALL + 0.06] });
+  for (const sx of [-1, 1]) mk(box(0.1, FHt, FD - 0.1), soot, root, { p: [FX + sx * (FO / 2 - 0.05), FLOOR + FHt / 2, WALL + FD / 2] });
+  mk(box(FO, 0.1, FD - 0.1), soot, root, { p: [FX, FLOOR + FHt - 0.05, WALL + FD / 2] });
+  mk(rbox(FW + 1.4, 0.32, 3.6, 3, 0.06), pbr({ color: 0x3a3632, rough: 0.6, normal: canvasTex(stoneD.normal, 0, null, [2, 1], { linear: true }), nl: 0.4 }), root, { p: [FX, FLOOR + 0.16, WALL + 1.8], cast: true });
+  // oak mantel: a thick old beam
+  mk(rbox(FW + 1.0, 0.55, FD + 0.7, 3, 0.06), pbr({ map: oak, color: 0x7a5236, roughMap: oakR, normal: oakN, nl: 0.7 }), root, { p: [FX, FLOOR + FHt + 0.78, WALL + (FD + 0.7) / 2], cast: true });
+  const MANTEL = FLOOR + FHt + 1.05;
+  // a cast-iron grate with logs, glowing embers beneath
+  const iron = pbr({ color: 0x15130f, rough: 0.55, metal: 0.8 });
+  const gz = WALL + 0.95;
+  for (const sx of [-1, 1]) { rod(V(FX + sx * 1.1, FLOOR + 0.32, gz + 0.55), V(FX + sx * 1.1, FLOOR + 0.75, gz + 0.62), 0.05, iron, root); rod(V(FX + sx * 1.1, FLOOR + 0.5, gz - 0.55), V(FX + sx * 1.1, FLOOR + 0.5, gz + 0.6), 0.04, iron, root); }
+  for (let i = 0; i < 5; i++) rod(V(FX - 1.3, FLOOR + 0.5, gz - 0.45 + i * 0.24), V(FX + 1.3, FLOOR + 0.5, gz - 0.45 + i * 0.24), 0.025, iron, root, { cast: false });
+  const barkC = canvasTex(128, 128, (g, w) => { g.fillStyle = '#3b2818'; g.fillRect(0, 0, w, w); for (let i = 0; i < 90; i++) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '20,12,6' : '110,80,50'},${0.2 + rnd() * 0.3})`; g.lineWidth = 1 + rnd() * 2; const x = rnd() * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + rnd() * 6 - 3, w); g.stroke(); } }, [1, 2]);
+  const bark = pbr({ map: barkC, rough: 0.95 });
+  const charM = pbr({ color: 0x1a120c, rough: 0.9, emissive: 0xff5a14, ei: 0.25 });
+  const endGrain = pbr({ color: 0xb08a5e, rough: 0.9 });
+  const logAt = (parent, x, y, z, ry, len, r, cap = charM) => mk(cyl(r, r * 0.95, len, 14), [bark, cap, cap], parent, { p: [x, y, z], r: [Math.PI / 2, ry, 0], order: 'YXZ', cast: true });
+  logAt(root, FX - 0.35, FLOOR + 0.8, gz, 0.35, 2.4, 0.24); logAt(root, FX + 0.4, FLOOR + 0.82, gz + 0.05, -0.4, 2.3, 0.22); logAt(root, FX, FLOOR + 1.18, gz - 0.1, 0.05, 2.0, 0.2);
+  const emberMat = led(0xff4a10, 1.4);
+  mk(circle(1.25, 24, (x, y) => [x, y * 0.55, 0]), emberMat, root, { p: [FX, FLOOR + 0.36, gz], r: [-Math.PI / 2, 0, 0], name: 'embers', dyn: true }).receiveShadows = false;
+  const fireMat = new ShaderMaterial('fire', scene, { vertex: 'roomFire', fragment: 'roomFire' }, { attributes: ['position', 'uv'], uniforms: ['worldViewProjection', 'time', 'k', 'seed', 'lite'], needAlphaBlending: true });
+  fireMat.alphaMode = Constants.ALPHA_ADD; fireMat.disableDepthWrite = true; fireMat.backFaceCulling = false; fireMat.setFloat('k', 1); fireMat.setFloat('time', 0); fireMat.setFloat('lite', tier ? 0 : 1);
+  const fireCards = [];
+  // weak devices: one card (the fire fills much of the screen in its shots)
+  for (const [ry, sx, seed] of tier ? [[0.5, -0.15, 0], [-0.5, 0.15, 7.3], [0, 0, 3.1]] : [[0, 0, 0]]) {
+    const m = new Mesh('fireCard' + meshN++, scene); plane(2.9, 2.5).applyToMesh(m, false);
+    m.material = seed ? fireMat.clone('fire' + seed) : fireMat; m.material.setFloat('seed', seed);
+    m.position.set(FX + sx, FLOOR + 0.55 + 1.25, gz + (ry ? 0 : 0.25)); m.rotationQuaternion = E(0, ry, 0); m.parent = root; m.isPickable = false;
+    fireCards.push(m);
+  }
+  const fireGlow = glowSprite(0xff8a3a, 3, 0.35, root, [FX, FLOOR + 1.3, FZ + 0.2]);
+  fireLight.position.set(FX, FLOOR + 1.8, FZ + 1.2); fireLight.diffuse = lin(0xff9a48); fireLight.range = 34; fireLight.specular = lin(0xff9a48).scale(0.3);
+  // on the mantel: candles in brass holders, two records leaning on the stone, a little stack of books
+  const mantelG = grp(root, { p: [FX, MANTEL, WALL + 1.3], name: 'mantel' });
+  mk(cyl(0.3, 0.36, 0.14, 24), pbr({ color: 0xb08850, rough: 0.3, metal: 1 }), mantelG, { p: [2.6, 0.07, 0.2] });
+  candle(mantelG, 2.6, 0.2, 1.1, 0.17); candle(mantelG, 3.1, -0.1, 0.7, 0.15); candle(mantelG, -3.1, 0.15, 0.55, 0.15);
+  for (let i = 0; i < 2; i++) mk(box(2.6, 2.6, 0.05), [sleeveSide, sleeveSide, sleeveSide, sleeveSide, decoMat(i * 4 + 2, { rough: 0.7 }), sleeveSide], mantelG, { p: [-0.9 + i * 1.7, 1.28, -0.45 + i * 0.12], r: [-0.16, i ? -0.08 : 0.06, 0], cast: true });
+  ['#6b3a2a', '#c9b48f', '#2f3a33'].forEach((c, i) => mk(rbox(1.3 - i * 0.1, 0.22, 0.95, 2, 0.03), pbr({ color: c, rough: 0.8 }), mantelG, { p: [-2.6, 0.11 + i * 0.22, 0.1], r: [0, (i - 1) * 0.12, 0], cast: true }));
+  // a stack of split logs on the hearth
+  const logsG = grp(root, { p: [FX - FW / 2 + 0.3, FLOOR + 0.32, WALL + 2.6], name: 'logpile' });
+  [[0, 0.22, 0], [0.48, 0.22, 0.05], [0.96, 0.22, -0.03], [0.24, 0.62, 0.02], [0.72, 0.62, -0.02], [0.48, 1.0, 0]].forEach(([x, y, z], i) => logAt(logsG, x - 0.5, y, z, Math.PI / 2 + (rnd() - 0.5) * 0.1, 1.6 + rnd() * 0.2, 0.22, endGrain));
 
   // table lamp at the right end of the sideboard
   const tl = grp(root, { p: [11.7, TOP, -3.2], name: 'tl' });
@@ -1095,7 +1256,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   if (tier) {
     plant(books, 0.2, by, 0, 0.75, 9, 0xd8cfc0);
     plant(sillC, 2.3, 0, 0, 0.55, 7, 0x5b6f86);
-    const mon = plant(root, -24.8, FLOOR, -0.9, 2.0, 13, 0xc4683f, 'monstera'); mon.name = 'monstera';
+    const mon = plant(root, -26.6, FLOOR, -0.6, 2.0, 13, 0xc4683f, 'monstera'); mon.name = 'monstera';
     mon.getChildren().find((c) => c.metadata?.dyn).scaling.z = 0.6;
     plant(root, 25.4, FLOOR, -1.6, 2.0, 16, 0x2c2c30, 'blade').name = 'bladeR';
     plant(root, -13.4, FLOOR, 9.0, 1.7, 14, 0xd6cbb8, 'blade').name = 'bladeL';
@@ -1126,7 +1287,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
 
   if (await step()) return null;
   // the queue on a line along the wall: polaroids of the next songs, fairy lights between them
-  const LINE_A = V(-9.6, 10.6, WALL + 0.25), LINE_B = V(16.6, 10.6, WALL + 0.25);
+  const LINE_A = V(-9.6, 11.4, WALL + 0.25), LINE_B = V(16.6, 11.4, WALL + 0.25);
   const linePt = (k) => V(lerp(LINE_A.x, LINE_B.x, k), LINE_A.y - Math.sin(k * Math.PI) * 0.7, LINE_A.z);
   mk(tubeCurve(Array.from({ length: 24 }, (_, i) => linePt(i / 23)), 80, 0.012, 5), pbr({ color: 0x1a1a1a, rough: 0.6 }), root);
   const polaroids = [];
@@ -1143,7 +1304,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // fairy lights: along the line and under the record ledge. Bulbs (instanced, they glow) and soft halos (points)
   const bulbs = [];
   for (let i = 0; i < 46; i++) bulbs.push(linePt(i / 45).add(V(0, -0.06, 0.05)));
-  for (let i = 0; i < 20; i++) { const k = i / 19; bulbs.push(V(5.0 + k * 11.6, 3.45 - Math.sin(k * Math.PI) * 0.35, WALL + 0.62)); }
+  for (let i = 0; i < 20; i++) { const k = i / 19; bulbs.push(V(6.2 + k * 11.6, 3.45 - Math.sin(k * Math.PI) * 0.35, WALL + 0.62)); }
   const NB = bulbs.length;
   const fairyCol = lin(0xffc27a);
   function pointsMesh(pos, seeds, o) {
@@ -1197,38 +1358,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   mag('#e8e1d4', 0.6, 0.3, 0.2, 0); mag('#2c3442', 0.7, 0.25, -0.15, 0.04);
   mk(box(2.0, 0.03, 2.0), [sleeveSide, sleeveSide, decoMat(15, { rough: 0.6 }), sleeveSide, sleeveSide, sleeveSide], ctable, { p: [1.4, 2.03, -0.25], r: [0, -0.35, 0], cast: true });
   const ctTop = grp(ctable, { p: [0, 2.01, 0] }); candle(ctTop, -0.2, 0.55, 0.42, 0.16);
-  // a bean bag and floor cushions
-  const bagGeo = sphere(1, 40, 24, 0, Math.PI, (x, y, z) => { y = y < -0.2 ? -0.2 + (y + 0.2) * 0.25 : y; const dent = y > 0.2 ? Math.max(0, 0.35 - Math.hypot(x + 0.15, z - 0.1)) * 0.9 : 0; return [x * (1 + Math.sin(z * 5) * 0.02), y - dent, z]; });
-  mk(bagGeo, fabric(0xc9b48f), root, { p: [12.4, FLOOR + 0.66, 8.6], r: [0, -0.6, 0], s: [2.5, 1.7, 2.3], cast: true, name: 'bean' });
+  // floor cushions
   const cush = (c, x, z, r, y = 0) => mk(rbox(2.2, 0.55, 2.2, 4, 0.25), fabric(c), root, { p: [x, FLOOR + 0.28 + y, z], r: [0, r, 0], cast: true });
   cush(0x6b3a2a, -8.6, 9.6, 0.3); cush(0xb88a3e, -8.3, 9.4, 0.9, 0.55);
   if (await step()) return null;
-  // guitar on a stand
-  const guitar = grp(root, { p: [-16.9, FLOOR, -2.3], r: [0, 0.25, 0], name: 'guitar' });
-  const gs = shape(); gs.moveTo(0, 0); gs.bezierCurveTo(1.75, 0, 1.95, 1.4, 1.35, 2.3); gs.bezierCurveTo(1.05, 2.75, 1.4, 3.4, 1.05, 4.0); gs.bezierCurveTo(0.7, 4.55, -0.7, 4.55, -1.05, 4.0); gs.bezierCurveTo(-1.4, 3.4, -1.05, 2.75, -1.35, 2.3); gs.bezierCurveTo(-1.95, 1.4, -1.75, 0, 0, 0);
-  const spruce = canvasTex(256, 256, (g, w) => { g.fillStyle = '#d9b27a'; g.fillRect(0, 0, w, w); for (let i = 0; i < 70; i++) { g.strokeStyle = `rgba(150,100,50,${0.08 + rnd() * 0.12})`; g.lineWidth = 1 + rnd() * 2; const x = rnd() * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (rnd() - 0.5) * 6, w); g.stroke(); } const r = g.createRadialGradient(w / 2, w / 2, w * 0.2, w / 2, w / 2, w * 0.7); r.addColorStop(0, 'rgba(0,0,0,0)'); r.addColorStop(1, 'rgba(60,25,5,.55)'); g.fillStyle = r; g.fillRect(0, 0, w, w); }, [0.25, 0.22]);
-  spruce.uOffset = 0.5; spruce.vOffset = 0;
-  const top2 = pbr({ map: spruce, rough: 0.3, cc: 0.6, ccRough: 0.1 }), sideG = pbr({ color: 0x4a2414, rough: 0.3, cc: 0.6, ccRough: 0.1 });
-  const gTilt = grp(guitar, { p: [0, 0.9, 0], r: [-0.11, 0, 0] });
-  mk(move(extrude(gs.pts, 0.87), 0, 0, -0.06), [top2, sideG], gTilt, { p: [0, 0, -0.4], cast: true });
-  mk(circle(0.42, 40), led(0x0b0704), gTilt, { p: [0, 2.85, 0.42] });
-  mk(ring(0.46, 0.54, 48), pbr({ color: 0x2a1408, rough: 0.5 }), gTilt, { p: [0, 2.85, 0.415] });
-  mk(rbox(0.9, 0.16, 0.08, 2, 0.03), pbr({ color: 0x1a0e08, rough: 0.4 }), gTilt, { p: [0, 1.2, 0.44] });
-  mk(rbox(0.36, 4.2, 0.22, 2, 0.08), pbr({ color: 0x5a3018, rough: 0.45 }), gTilt, { p: [0, 6.4, 0.2], cast: true });
-  mk(box(0.34, 4.2, 0.03), pbr({ color: 0x1a0f0a, rough: 0.5 }), gTilt, { p: [0, 6.4, 0.32] });
-  for (let i = 0; i < 18; i++) mk(box(0.34, 0.012, 0.012), chrome, gTilt, { p: [0, 4.35 + i * 0.2 * Math.pow(0.97, i), 0.34] });
-  mk(rbox(0.5, 0.95, 0.12, 2, 0.04), sideG, gTilt, { p: [0, 8.95, 0.16], r: [-0.25, 0, 0] });
-  for (let i = 0; i < 6; i++) mk(cyl(0.035, 0.035, 0.22, 8), chrome, gTilt, { p: [i < 3 ? -0.34 : 0.34, 8.7 + (i % 3) * 0.24, 0.14], r: [0, 0, Math.PI / 2] });
-  for (let i = 0; i < 6; i++) { const x = (i - 2.5) * 0.05; rod(V(x * 1.4, 1.22, 0.48), V(x, 8.5, 0.35), 0.005, chrome, gTilt, { cast: false }); }
-  const stM = pbr({ color: 0x18181c, rough: 0.5, metal: 0.6 });
-  rod(V(-0.9, 0, 0.6), V(0, 1.2, 0.35), 0.05, stM, guitar); rod(V(0.9, 0, 0.6), V(0, 1.2, 0.35), 0.05, stM, guitar); rod(V(0, 0, -1.3), V(0, 6.0, -0.75), 0.05, stM, guitar);
-  rod(V(-0.9, 0, 0.6), V(0, 0, -1.3), 0.04, stM, guitar); rod(V(0.9, 0, 0.6), V(0, 0, -1.3), 0.04, stM, guitar);
-  // felt acoustic panels, a honeycomb on the left wall
-  const feltCols = [0x8a4b35, 0xc9b48f, 0x55624f, 0x2f3238, 0xa8714a];
-  const hexGeo = rotX(cyl(0.95, 0.95, 0.18, 6), Math.PI / 2);
-  [[0, 0], [1, 0], [0.5, 1], [-0.5, 1], [1.5, 1], [0, 2], [1, 2], [-1, 0], [0.5, -1]].forEach(([cx, cy], i) => {
-    mk(hexGeo, fabric(feltCols[(i * 3) % feltCols.length]), root, { p: [-19.6 + cx * 1.75, 6.0 + cy * 1.52, WALL + 0.1], cast: true });
-  });
   // a floating shelf on the right with a trailing plant, a small speaker and books, a wall clock above
   mk(rbox(5.2, 0.22, 1.2, 2, 0.04), oakMat, root, { p: [21.4, 4.8, WALL + 0.6], cast: true });
   if (tier) trailing(root, 19.6, 4.91, WALL + 0.55, 6, 4.2);
@@ -1551,10 +1684,13 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // the room is merged in parts (the deck, left, middle, right), so parts out of view are skipped and the deck has its own shadow casters
   const inDeck = (c) => Math.abs(c.x - 0.6) < 4.5 && Math.abs(c.z) < 3.5 && c.y > -1.5 && c.y < 4;
   const region = (m) => { const c = m.getBoundingInfo().boundingSphere.centerWorld; return inDeck(c) ? 'deck' : c.x < -8 ? 'L' : c.x > 8 ? 'R' : 'M'; };
-  function bake() {
+  async function bake() {
     const buckets = new Map(), done = [];
     const tmpP = V(), tmpN = V();
+    let sl = performance.now();
     for (const m of scene.meshes.slice()) {
+      // breaks in between, so a room built in the background never holds the page for long
+      if (performance.now() - sl > 25) { if (await step()) return false; sl = performance.now(); }
       if (!(m instanceof Mesh) || m.billboardMode || m.hasThinInstances || !m.getIndices() || m.material instanceof ShaderMaterial) continue;
       if (dynMeshes.has(m) || m.name === 'glow' || m.name === 'screen') continue;
       const host = anchor(m);
@@ -1592,24 +1728,25 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // MultiMaterials left without meshes
     for (const mm of scene.multiMaterials.slice()) if (!scene.meshes.some((x) => x.material === mm)) mm.dispose(false, false);
   }
-  bake();
+  if ((await bake()) === false || disposed) return null;
   scene.meshes.forEach((m) => { m.isPickable = false; });
 
   if (await step()) return null;
-  // ── shadows: the key light (soft, contact hardening on strong GPUs) and the deck spot (sharper, deck only)
-  const keySG = new ShadowGenerator([1024, 2048, 2048][tier], key);
+  // ── shadows: the key light (soft) and the deck spot (sharper, deck only). Both maps are drawn only when something that
+  // casts has moved (see frame), not every frame
+  // (drawn rarely, so a sharp map costs memory, not frame time)
+  const keySG = new ShadowGenerator(2048, key);
   keySG.bias = 0.0008; keySG.normalBias = 0.03;
-  if (tier === 2 && webgl2) { keySG.useContactHardeningShadow = true; keySG.contactHardeningLightSizeUVRatio = 0.03; keySG.filteringQuality = ShadowGenerator.QUALITY_MEDIUM; }
-  else if (webgl2) { keySG.usePercentageCloserFiltering = true; keySG.filteringQuality = tier ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW; }
+  if (webgl2) { keySG.usePercentageCloserFiltering = true; keySG.filteringQuality = tier ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW; }
   else keySG.usePoissonSampling = true;
   keySG.darkness = 0;
   casters.forEach((m) => keySG.addShadowCaster(m, false));
   keySG.getShadowMap().refreshRate = 0;
   let deckSG = null;
   if (tier > 0) {
-    deckSG = new ShadowGenerator(1024, deckSpot);
+    deckSG = new ShadowGenerator(tier === 2 ? 1024 : 512, deckSpot);
     deckSG.bias = 0.0006; deckSG.normalBias = 0.02;
-    if (webgl2) { deckSG.usePercentageCloserFiltering = true; deckSG.filteringQuality = ShadowGenerator.QUALITY_MEDIUM; }
+    if (webgl2) { deckSG.usePercentageCloserFiltering = true; deckSG.filteringQuality = ShadowGenerator.QUALITY_LOW; }
     casters.filter((m) => m.name.startsWith('deck')).forEach((m) => deckSG.addShadowCaster(m, false));
     for (const n of [platter, vinyl, yaw]) n.getChildMeshes().forEach((m) => deckSG.addShadowCaster(m, false));
     deckSG.addShadowCaster(sleeve, false);
@@ -1621,32 +1758,18 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const shadowsNow = () => { keySG.getShadowMap().resetRefreshCounter(); deckSG?.getShadowMap().resetRefreshCounter(); };
 
   if (await step()) return null;
-  // ── glow on lamps, LEDs, flames, the neon and the fairy lights
-  const glow = new GlowLayer('glow', scene, { mainTextureRatio: tier ? 0.5 : 0.25, blurKernelSize: tier ? 48 : 32 });
-  glow.intensity = 0.75;
-  glow.addExcludedMesh(npScreen);
-
-  if (await step()) return null;
-  // ── post: (SSAO) → bloom, depth of field, ACES tone mapping, vignette, grain → the shot mix
-  let ssao = null;
-  if (tier === 2 && webgl2) {
-    try {
-      ssao = new SSAO2RenderingPipeline('ssao', scene, { ssaoRatio: 0.5, blurRatio: 0.5 }, [camera], false, Constants.TEXTURETYPE_HALF_FLOAT);
-      ssao.radius = 1.4; ssao.totalStrength = 1.1; ssao.base = 0.15; ssao.samples = 12; ssao.maxZ = 70; ssao.minZAspect = 0.4; ssao.expensiveBlur = true; ssao.bilateralSamples = 12;
-    } catch (e) { console.warn('ssao', e); ssao = null; }
-  }
+  // ── post: bloom, depth of field, ACES tone mapping, vignette, a colour grade per light scene → the shot mix. No glow layer and no SSAO: both drew
+  // the whole room again every frame (the glow layer doubled the draw calls), the lamps and LEDs bloom on their own
   const fx = new DefaultRenderingPipeline('fx', true, scene, [camera]);
-  fx.samples = webgl2 && tier ? 4 : 1;
-  fx.fxaaEnabled = !tier;
+  fx.samples = webgl2 && tier === 2 ? 4 : 1;
+  fx.fxaaEnabled = tier < 2;
   fx.imageProcessingEnabled = true;
   const ip = fx.imageProcessing;
   ip.toneMappingEnabled = true; ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
   ip.contrast = 1.08; ip.vignetteEnabled = true; ip.vignetteWeight = 1.6; ip.vignetteStretch = 0.15; ip.vignetteColor = new Color4(0, 0, 0, 0); ip.vignetteCameraFov = 0.6;
-  // bloom only on what is really bright: lamp shades, flames, fairy lights, the neon, the screen
-  fx.bloomEnabled = tier > 0; fx.bloomThreshold = 0.95; fx.bloomKernel = 64; fx.bloomScale = 0.5; fx.bloomWeight = mood.bloom;
-  fx.grainEnabled = tier > 0; if (tier > 0) { fx.grain.intensity = 5; fx.grain.animated = !reduced; }
-  fx.chromaticAberrationEnabled = tier === 2; if (tier === 2) { fx.chromaticAberration.aberrationAmount = 12; fx.chromaticAberration.radialIntensity = 1.4; }
-  fx.sharpenEnabled = tier === 2; if (tier === 2) { fx.sharpen.edgeAmount = 0.12; fx.sharpen.colorAmount = 1; }
+  // bloom only on what is really bright (lamp shades, flames, the fire, fairy lights, LEDs) and only a soft halo, no haze
+  fx.bloomEnabled = tier > 0; fx.bloomThreshold = 1.15; fx.bloomKernel = 48; fx.bloomScale = 0.5; fx.bloomWeight = mood.bloom;
+  // no grain, no colour fringes, no sharpening (V2): the picture stays clean and soft
   // depth of field: only the close shots get a shallow focus (strong GPUs)
   fx.depthOfFieldEnabled = tier === 2;
   if (tier === 2) { fx.depthOfFieldBlurLevel = 0; fx.depthOfField.focalLength = 50; fx.depthOfField.fStop = 22; fx.depthOfField.focusDistance = 10000; fx.depthOfField.lensSize = 50; }
@@ -1677,7 +1800,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // layout size, not the rendered one: a scale() animation on the way in must not shrink the drawing buffer
     const r = canvas.getBoundingClientRect();
     W = Math.max(1, canvas.offsetWidth || r.width); H = Math.max(1, canvas.offsetHeight || r.height);
-    const eff = Math.max(0.5, Math.min(dpr, Math.sqrt(pixCap / (W * H))));
+    const eff = Math.max(0.4, Math.min(maxDpr, Math.sqrt(pixCap / (W * H))) * dpr);
     canvas.width = Math.round(W * eff); canvas.height = Math.round(H * eff);
     engine.setHardwareScalingLevel(1 / eff);
     engine.resize(true);
@@ -1688,6 +1811,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const onMove = (e) => { tx = (e.clientX / innerWidth) * 2 - 1; ty = (e.clientY / innerHeight) * 2 - 1; };
   const onScroll = () => { scrollT = Math.min(1, scrollY / innerHeight); };
   addEventListener('resize', resize);
+  // also when the canvas itself changes size, e.g. a room built ahead of time is put on the page
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (canvas.offsetWidth !== W || canvas.offsetHeight !== H) resize(); }) : null;
+  ro?.observe(canvas);
+  offs.push(() => ro?.disconnect());
   resize();
   addEventListener('pointermove', onMove, { passive: true });
   if (follow) addEventListener('scroll', onScroll, { passive: true });
@@ -1714,9 +1841,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     mug: { a: [0.6, 0.32, 9, [-3.8, 0.4, 1.0], 0.04, 30], b: [-0.3, 0.2, 6.8, [-3.9, 0.3, 0.6], -0.03, 30] },
     // dolly zoom: the camera pulls back while the lens zooms in
     speaker: { a: [0.55, 0.2, 7, [-6.4, 1.6, -1.0], 0, 44], b: [0.75, 0.22, 15, [-6.4, 1.6, -1.0], 0, 21] },
-    wall: { a: [-0.5, 0.02, 17, [-1.0, 5.2, -4.0], 0.02, 30], b: [0.3, 0.12, 13, [1.0, 5.4, -4.0], -0.02, 30] },
-    neon: { a: [0.6, 0.0, 10, [-10.5, 7.2, -4.2], -0.05, 30], b: [-0.15, -0.08, 7, [-11, 7.8, -4.2], 0.04, 30] },
-    ledge: { a: [-0.5, 0.05, 12, [9.0, 5.4, -4.0], 0.04, 30], b: [0.4, -0.05, 9, [12.0, 5.6, -4.0], -0.03, 30] },
+    wall: { a: [-0.5, 0.02, 15, [-9.6, 5.2, -4.0], 0.02, 30], b: [0.3, 0.12, 11, [-7.6, 5.4, -4.0], -0.02, 30] },
+    ledge: { a: [-0.5, 0.05, 12, [10.2, 5.4, -4.0], 0.04, 30], b: [0.4, -0.05, 9, [13.2, 5.6, -4.0], -0.03, 30] },
     roomL: { a: [0.62, 0.2, 36, [-1, -0.8, -2], -0.02, 30], b: [0.42, 0.26, 32, [1, -0.6, -2], 0.01, 30] },
     roomR: { a: [-0.72, 0.16, 38, [6, -0.8, -2], 0.02, 30], b: [-0.5, 0.22, 34, [4, -0.6, -2], -0.01, 30] },
     floorWide: { a: [0.25, -0.02, 30, [2.5, -0.6, -2], 0, 32], b: [-0.2, 0.02, 27, [3.5, -0.4, -2], 0, 32] },
@@ -1726,15 +1852,15 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     alongR: { a: [1.12, 0.14, 21, [-3, 0.6, -1], -0.02, 32], b: [0.98, 0.2, 18, [-4, 0.8, -1], 0.01, 32] },
     spk2: { a: [0.05, 0.1, 12, [-6.1, 1.6, 0], 0.03, 30], b: [0.45, 0.18, 9.5, [-6.15, 1.5, 0], -0.03, 30] },
     fly: { path: [V(-20, 10, 13), V(-13, 4.2, 11), V(-7, 2.4, 10.5), V(-1, 3.4, 10.5), V(5, 4.2, 11), V(10.5, 2.8, 10), V(15, 1.6, 13), V(22, 4.0, 17)],
-      look: [V(-11, 7.5, -4), V(-9.0, 0.4, 0.6), V(-6.4, 1.8, -1), V(0.5, 0.2, 0), V(7.4, 1.6, 0.4), V(11, 1.2, -0.2), V(17, 1.0, -2.4), V(17, 2.4, -2.4)], roll: [0.06, -0.06] },
-    window: { a: [-0.35, 0.04, 12, [1.2, 5.4, -4.4], 0.02, 30], b: [0.22, -0.03, 9, [1.2, 5.6, -4.4], -0.02, 30] },
-    rain: { a: [0.12, 0.02, 4.4, [0.2, 6.2, -4.4], -0.02, 30], b: [-0.14, 0.06, 3.3, [2.0, 5.2, -4.4], 0.03, 30] },
+      look: [V(-20.4, 3, -3), V(-9.0, 0.4, 0.6), V(-6.4, 1.8, -1), V(0.5, 0.2, 0), V(7.4, 1.6, 0.4), V(11, 1.2, -0.2), V(17, 1.0, -2.4), V(17, 2.4, -2.4)], roll: [0.06, -0.06] },
+    window: { a: [-0.35, 0.04, 14, [1.2, 5.9, -4.4], 0.02, 30], b: [0.1, -0.03, 10.5, [1.2, 6.5, -4.4], -0.02, 30] },
+    rain: { a: [0.12, 0.02, 4.4, [0.2, 6.6, -4.4], -0.02, 30], b: [-0.14, 0.06, 3.3, [2.4, 5.6, -4.4], 0.03, 30] },
     candles: { a: [-0.5, 0.25, 4.6, [4.75, 0.3, -2.75], 0.03, 32], b: [-0.18, 0.12, 3.3, [4.75, 0.4, -2.75], -0.03, 34] },
     sill: { a: [0.35, 0.1, 5.5, [0.4, 3.6, -3.9], 0.02, 30], b: [-0.2, 0.18, 4.2, [1.6, 3.7, -3.9], -0.02, 30] },
-    queue: { a: [-0.1, 0.06, 13, [-3, 9.3, -4.4], 0.02, 30], b: [0.1, 0.0, 13, [10, 9.3, -4.4], -0.02, 30] },
-    polaroid: { a: [-0.25, 0.04, 6.2, [3, 9.1, -4.4], 0.03, 30], b: [0.2, -0.02, 4.6, [6.5, 9.1, -4.4], -0.02, 30] },
+    queue: { a: [-0.1, 0.06, 13, [-3, 10.1, -4.4], 0.02, 30], b: [0.1, 0.0, 13, [10, 10.1, -4.4], -0.02, 30] },
+    polaroid: { a: [-0.25, 0.04, 6.2, [3, 9.9, -4.4], 0.03, 30], b: [0.2, -0.02, 4.6, [6.5, 9.9, -4.4], -0.02, 30] },
     chair: { a: [0.95, 0.32, 13, [-15.4, -4.2, 4.2], 0.02, 30], b: [0.45, 0.22, 10, [-15.4, -4.0, 4.2], -0.02, 30] },
-    plant: { a: [0.55, 0.12, 14, [-24.6, -3.2, -0.9], 0.02, 30], b: [0.15, 0.05, 11.5, [-24.6, -2.8, -0.9], -0.03, 30] },
+    plant: { a: [0.55, 0.12, 14, [-26.4, -3.2, -0.6], 0.02, 30], b: [0.15, 0.05, 11.5, [-26.4, -2.8, -0.6], -0.03, 30] },
     lampF: { a: [0.55, -0.12, 9, [-14.2, 3.8, -2.4], -0.03, 32], b: [0.1, -0.2, 7, [-14.2, 4.2, -2.4], 0.03, 32] },
     tlamp: { a: [-0.55, 0.15, 8, [11.5, 1.3, -2.6], 0.03, 30], b: [-0.12, 0.05, 6.4, [11.5, 1.5, -2.6], -0.02, 30] },
     books: { a: [0.5, 0.3, 6.5, [-10.0, 0.6, -2.7], -0.03, 30], b: [0.12, 0.2, 5, [-10.0, 0.8, -2.7], 0.03, 30] },
@@ -1742,7 +1868,14 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     crane: { path: [V(3, -5.2, 15), V(2.5, -1.5, 13), V(1.8, 3.5, 11.5), V(1.4, 8.6, 12)], look: [V(1.5, -4.5, 1), V(1.2, -0.4, 0), V(1.2, 4.8, -4.4), V(2.5, 9.3, -4.4)], roll: [0, 0] },
     orbit: { path: Array.from({ length: 7 }, (_, i) => { const a = -1.15 + (i / 6) * 2.1; return V(0.5 + Math.sin(a) * 7.5, 3.0 - Math.cos(i) * 0.4, Math.cos(a) * 7.5); }), look: Array.from({ length: 7 }, () => V(0.6, 0.1, 0)), roll: [0.03, -0.03] },
     cozy: { path: [V(-14, -1.5, 13), V(-9, 0.5, 10), V(-3, 1.8, 8), V(2, 2.6, 7)], look: [V(-15.4, -4.2, 4.2), V(-10, -1, 1), V(-3, 0.3, 0), V(1, 0.2, 0)], roll: [-0.03, 0.02] },
-    line: { path: [V(-8, 8.2, 2), V(-1, 8.6, 1.5), V(6, 8.4, 1.5), V(14, 8.2, 2)], look: [V(-6, 9.3, -4.4), V(1, 9.2, -4.4), V(8, 9.2, -4.4), V(15.5, 9.3, -4.4)], roll: [0.02, -0.02] },
+    line: { path: [V(-8, 9.0, 2), V(-1, 9.4, 1.5), V(6, 9.2, 1.5), V(14, 9.0, 2)], look: [V(-6, 10.1, -4.4), V(1, 10.0, -4.4), V(8, 10.0, -4.4), V(15.5, 10.1, -4.4)], roll: [0.02, -0.02] },
+    // the fireplace: the fire, the flames up close, the mantel, the chair beside it, the room seen from the chair
+    fire: { a: [0.25, 0.08, 9, [-20.4, -4.6, -2.6], 0.02, 30], b: [-0.1, 0.05, 6.5, [-20.4, -4.8, -2.6], -0.02, 32] },
+    hearth: { a: [0.35, 0.02, 4.6, [-20.4, -5.1, -3.3], 0.03, 34], b: [-0.2, 0.06, 3.6, [-20.3, -5.0, -3.4], -0.02, 36] },
+    mantel: { a: [-0.4, 0.15, 10, [-20.4, -1.0, -3.0], 0.02, 30], b: [0.25, 0.1, 8, [-19.8, -1.0, -3.0], -0.02, 30] },
+    fireside: { a: [0.18, 0.16, 17, [-18.5, -3.6, 0.6], 0.02, 30], b: [-0.08, 0.12, 14, [-18.2, -3.4, 0.4], -0.02, 30] },
+    fromChair: { path: [V(-12.5, -0.9, 12.5), V(-10.8, -0.6, 13.2), V(-9, -0.3, 13.6)], look: [V(-1, -0.3, -1), V(0.5, 0, -1), V(2, 0.4, -1)], roll: [0.01, -0.01] },
+    hearthGlide: { path: [V(-27, -4.0, 4.5), V(-24, -4.4, 2.8), V(-21, -4.5, 2.4), V(-18.8, -4.2, 1.6)], look: [V(-22, -5, -2), V(-20.8, -5, -3), V(-20.4, -4.9, -3.2), V(-19.5, -4.6, -3)], roll: [-0.02, 0.02] },
     controls: { a: [-0.35, 0.55, 3.6, [-1.6, -0.05, 1.9], 0.03, 30], b: [0.25, 0.45, 3.0, [-1.0, -0.05, 1.9], -0.02, 30] },
     pitch: { a: [-0.9, 0.5, 3.4, [3.3, 0.0, 0.8], -0.03, 30], b: [-0.4, 0.38, 2.7, [3.3, 0.0, 0.5], 0.03, 32] },
     dots: { a: [-0.25, 0.08, 5.0, [0.6, -0.4, 2.4], 0.02, 30], b: [0.3, 0.12, 4.0, [1.2, -0.4, 2.4], -0.02, 30] },
@@ -1750,11 +1883,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     gimbal: { a: [-1.9, 0.35, 2.8, [2.2, 0.4, -1.4], 0.04, 30], b: [-1.3, 0.2, 2.2, [2.0, 0.35, -1.1], -0.03, 32] },
     shellCam: { a: [0.9, 0.12, 2.0, [1.25, 0.15, 0.95], 0.03, 32], b: [0.45, 0.06, 1.6, [1.25, 0.12, 0.85], -0.03, 34] },
     nowCard: { a: [-0.5, 0.2, 4.4, [4.7, -0.05, 1.55], 0.02, 30], b: [-0.1, 0.12, 3.5, [4.7, -0.05, 1.55], -0.02, 30] },
-    guitar: { a: [0.65, 0.05, 11, [-16.9, -2.2, -2.9], 0.03, 30], b: [0.15, 0.12, 8.5, [-16.9, -1.2, -2.9], -0.02, 30] },
-    panels: { a: [0.4, -0.02, 10, [-19.2, 7.4, -4.4], -0.03, 30], b: [-0.2, 0.04, 8, [-18.8, 7.6, -4.4], 0.02, 30] },
     coffee: { a: [-0.6, 0.55, 10, [2.4, -4.5, 9.6], 0.02, 30], b: [0.3, 0.75, 8, [2.6, -4.6, 9.8], -0.02, 30] },
     pampas: { a: [0.5, 0.05, 7, [1.2, -2.2, 9.5], 0.03, 32], b: [-0.2, 0.15, 5.5, [1.2, -1.7, 9.5], -0.03, 32] },
-    bean: { a: [-0.7, 0.3, 11, [12.2, -4.8, 8.4], 0.02, 30], b: [-0.2, 0.2, 8.5, [12.0, -4.8, 8.4], -0.02, 30] },
     clock: { a: [-0.45, -0.02, 9, [21.4, 8.3, -4.4], 0.02, 30], b: [0.12, -0.08, 7.2, [21.3, 7.9, -4.4], -0.02, 30] },
     pendant: { a: [0.5, -0.25, 9, [-16.2, 6.2, 2.4], -0.03, 32], b: [0.0, -0.3, 7, [-16.2, 6.8, 2.4], 0.03, 32] },
     basket: { a: [0.6, 0.35, 8, [-12.9, -5.2, -0.2], 0.03, 30], b: [0.2, 0.25, 6.4, [-12.9, -5.0, -0.2], -0.02, 30] },
@@ -1766,7 +1896,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   };
   for (const k in MV) if (MV[k].path) { MV[k].pc = curve(MV[k].path); MV[k].lc = curve(MV[k].look); }
   // between record changes the camera wanders: a random shot each time, none of the last few again
-  const REST = Object.keys(MV).filter((k) => !['room', 'wide', 'deck', 'deck2', 'sleeve'].includes(k));
+  // the fire, the window and the chair come up more often: they are what the room is about
+  const REST = [...Object.keys(MV).filter((k) => !['room', 'wide', 'deck', 'deck2', 'sleeve'].includes(k)), 'fire', 'fireside', 'hearth', 'window', 'fromChair', 'mantel'];
   const syncMode = (v) => (v === true ? 'beat' : v === 'bar' || v === 'beat' ? v : 'off');
   let restCur = null, beatMode = syncMode(beatSync); const recent = [];
   let beatNow = false, barNow = false;
@@ -1776,8 +1907,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (!restCur || due || t < restCur[1] || restCur[1] < from) {
       let k; do { k = REST[Math.floor(Math.random() * REST.length)]; } while (recent.includes(k));
       recent.push(k); if (recent.length > 8) recent.shift();
-      const fast = Math.random() < 0.3, style = { amp: fast ? 1.6 : 1, spin: Math.random() < 0.2 ? (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.4) : 0 };
-      let e = t + (MV[k].path ? (fast ? 7 : 11) + Math.random() * 3 : fast ? 4.5 + Math.random() * 1.5 : 8.5 + Math.random() * 4);
+      const fast = Math.random() < 0.12, style = { amp: fast ? 1.6 : 1, spin: Math.random() < 0.2 ? (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.4) : 0 };
+      let e = t + (MV[k].path ? (fast ? 8 : 14) + Math.random() * 4 : fast ? 5.5 + Math.random() * 1.5 : 10 + Math.random() * 5);
       if (limit - e < 3.5) e = Math.max(e, limit);
       restCur = [k, t, e + (beatMode === 'off' ? 0 : wait), e, style];
     }
@@ -1830,7 +1961,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const testTr = roomParam('tr'); let testFrames = 0;
   function pickTransition(onBeat) {
     if (reduced) return snap ? 2 : 1;
-    if (onBeat) return Math.random() < 0.7 || !snap ? 1 : 2;
+    if (onBeat) return Math.random() < 0.35 || !snap ? 1 : 2;
     let i; do { i = Math.floor(Math.random() * TRN.length); } while (TRN[i][3] === lastTrn || (!snap && (TRN[i][3] === 2 || TRN[i][3] === 13)));
     lastTrn = TRN[i][3]; return i;
   }
@@ -1925,7 +2056,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
 
   // ── mood: sun, sky, lamps and the window follow the local time
   let lampF = 1;
-  const lampBase = [[lamp, 'intensity', 46 * KP * 2.2], [tableLight, 'intensity', 16 * KP * 2.2], [neonGlow, 'intensity', 14 * KP]];
+  const lampBase = [[lamp, 'intensity', 46 * KP * 2.2], [tableLight, 'intensity', 16 * KP * 2.2]];
+  // colour grade per light scene (colour curves: one cheap step in the image processing that already runs)
+  ip.colorCurvesEnabled = true;
+  let fireK = 1, fairyK = 1;
   function applyMood() {
     lampF = 0.15 + 0.85 * mood.lamps;
     ip.exposure = mood.exposure * EXP;
@@ -1934,27 +2068,31 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     hemi.diffuse.copyFrom(mood.hemiSky); hemi.groundColor.copyFrom(mood.hemiGround); hemi.intensity = mood.hemiI * KH;
     scene.environmentIntensity = mood.env;
     scene.fogColor.copyFrom(mood.fog); scene.clearColor = Color4.FromColor3(mood.fog, 1);
-    winMat.setColor3('sky0', mood.sky0); winMat.setColor3('sky1', mood.sky1); winMat.setFloat('moonK', mood.moon); winMat.setFloat('cityK', mood.city); winMat.setFloat('rainK', tier ? mood.rain : 0);
+    winMat.setColor3('sky0', mood.sky0); winMat.setColor3('sky1', mood.sky1); winMat.setFloat('moonK', mood.moon); winMat.setFloat('sunK', mood.sun); winMat.setFloat('starK', mood.stars); winMat.setFloat('snowK', mood.snow); winMat.setFloat('mistK', mood.mist); winMat.setFloat('rainK', tier ? mood.rain : 0);
+    fireK = mood.fire; fairyK = mood.fairy;
+    const cc = ip.colorCurves, gr = mood.grade; cc.globalHue = gr[0]; cc.globalDensity = gr[1]; cc.globalSaturation = gr[2]; cc.shadowsHue = gr[3]; cc.shadowsDensity = gr[4];
     lampBase.forEach(([o, k, b]) => { o[k] = b * lampF; });
     lampShadeMat.emissiveColor = lin(0xffb36b).scale(0.8 * lampF * 1.6); tlShadeMat.emissiveColor = lin(0xffa458).scale(0.75 * lampF * 1.6); tlGlow.material.alpha = 0.25 * lampF;
     globeMats.forEach((m) => { m.emissiveColor = lin(0xffb46a).scale(1.1 * lampF * 1.8); });
-    beamMat.albedoColor = Color3.Lerp(mood.sky1, mood.key, 0.5); beamMat.alpha = 0.035 + (1 - mood.lamps) * 0.07;
+    beamMat.albedoColor = Color3.Lerp(mood.sky1, mood.key, 0.5); beamMat.alpha = mood.beam;
     deckSpot.intensity = 170 * KP * (0.5 + 0.5 * mood.lamps);
     fx.bloomWeight = mood.bloom;
   }
   applyMood();
-  let moodCheck = 0, moodFrom = null, moodT0 = 0;
+  let moodCheck = 0, moodFrom = null, moodT0 = 0, moodFrames = 0;
   const snapMood = () => { const o = {}; for (const k in mood) o[k] = mood[k] instanceof Color3 ? mood[k].clone() : Array.isArray(mood[k]) ? mood[k].slice() : mood[k]; return o; };
   function moodTick(t) {
     if (t - moodCheck > 30) { moodCheck = t; const k = moodName(); if (k !== moodKey) { moodKey = k; moodFrom = snapMood(); moodT0 = t; } }
     if (!moodFrom) return;
-    const e = sine((t - moodT0) / 10), to = MOODS[moodKey];
+    const e = sine((t - moodT0) / 6), to = MOODS[moodKey];
     for (const k in to) {
       if (mood[k] instanceof Color3) mood[k] = Color3.Lerp(moodFrom[k], lin(to[k]), e);
       else if (Array.isArray(to[k])) to[k].forEach((v, i) => { mood[k][i] = lerp(moodFrom[k][i], v, e); });
       else mood[k] = lerp(moodFrom[k], to[k], e);
     }
     applyMood();
+    // the sun moves during the change: its shadows follow every 10th frame
+    if (++moodFrames % 10 === 0) shadowsNow();
     if (e >= 1) { moodFrom = null; bakeEnv(); shadowsNow(); }
   }
 
@@ -1963,13 +2101,21 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // reduced motion: rain, clouds, dust and the fairy lights' twinkle stand still
     const st = reduced ? 0 : t;
     pendants.forEach((p, i) => { p.material.alpha = (0.32 + Math.sin(t * 0.7 + i) * 0.03) * lampF; });
-    winMat.setFloat('time', st);
+    // wrapped: float precision in the shaders stays fine in long sessions
+    winMat.setFloat('time', st % 3600);
     let fl = 0;
     flames.forEach((f, i) => { const k = 0.85 + Math.sin(t * 9 + f.s) * 0.06 + Math.sin(t * 23 + f.s * 2) * 0.04 + Math.sin(t * 2.3 + f.s) * 0.05; f.fl.scaling.set(0.16 * (2 - k), 0.34 * k, 1); f.halo.material.alpha = 0.28 + k * 0.1; if (i < 3) fl += k; });
     candleLight.intensity = (6.2 * (fl / 3) + Math.sin(t * 17) * 0.25) * (0.5 + 0.5 * lampF) * KP * 2.4;
     if (bulbGlow) { bulbGlow.material.setFloat('time', st); bulbGlow.material.setFloat('energy', eS2); bulbGlow.material.setFloat('pxScale', pxScale); }
     dust.material.setFloat('time', st); dust.material.setFloat('pxScale', pxScale);
-    bulbMat.emissiveColor = fairyCol.scale(1.4 + eS2 * 0.6);
+    bulbMat.emissiveColor = fairyCol.scale((1.4 + eS2 * 0.6) * (0.2 + 0.8 * fairyK));
+    // the fire breathes: slow swells, quick flickers, a little lift with the music
+    const fk = fireK * (0.86 + Math.sin(st * 7.3) * 0.06 + Math.sin(st * 13.1 + 1) * 0.04 + Math.sin(st * 2.1) * 0.05 + eS2 * 0.08);
+    fireLight.intensity = 70 * KP * fk;
+    fireLight.position.x = FX + Math.sin(st * 3.7) * 0.12;
+    fireGlow.material.alpha = 0.3 * fk;
+    emberMat.emissiveColor.set(1, 0.06, 0.005).scaleInPlace(1.6 * (0.35 + 0.65 * fk) * (0.85 + Math.sin(st * 1.7) * 0.15));
+    fireCards.forEach((c) => { c.material.setFloat('time', st % 3600); c.material.setFloat('k', fk); });
     polaroids.forEach((p) => setRot(p.g, 0, 0, p.z + Math.sin(t * 0.6 + p.s) * 0.025));
     swaying.forEach((p) => { const q = E(Math.sin(t * 0.31 + p.s) * 0.015, 0, Math.sin(t * 0.4 + p.s) * 0.02); p.g.rotationQuaternion = p.base ? p.base.multiply(q) : q; });
   }
@@ -1983,7 +2129,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // the share of drawn frames that came later than the screen allows, and the real interval between drawn frames.
   const gaps = [];
   let lastTick = 0, dispInt = 16.7, dispBest = Infinity, every = 1, tickN = 0, lastFrame = 0;
-  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowTick = 0, compileT = 0;
+  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowKey = null, compileT = 0;
   // a frame that compiled shaders (a pipeline change, a new material) says nothing about the steady load
   const onCompile = engine.onBeforeShaderCompilationObservable?.add(() => { compileT = performance.now(); });
   offs.push(() => engine.onBeforeShaderCompilationObservable?.remove(onCompile));
@@ -2013,20 +2159,22 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (lastFrame && !reduced && performance.now() - compileT > 400) {
       const d = now - lastFrame;
       if (d < 250) { miss += ((d > dispInt * every * 1.6 ? 1 : 0) - miss) * 0.04; frameInt += (d - frameInt) * 0.05; }
+      // a very slow renderer (seconds per frame) counts as slow too, so the resolution never climbs there
+      else if (d < 5000) { miss += (1 - miss) * 0.04; frameInt += (250 - frameInt) * 0.05; }
     }
     lastFrame = now; dirty = false;
     return true;
   }
-  // what is given up when the room stays slow at the lowest resolution, in this order. Gone for the session: each one
-  // rebuilds the post-process pipeline (shaders, a visible hitch), so bringing it back and cutting it again would stutter.
-  const cuts = [
-    ssao && (() => { ssao?.dispose(); ssao = null; }),
+  // what is given up when the room stays slow, in this order: the costly lens effects before any resolution, bloom only
+  // at the lowest resolution. Gone for the session: each one rebuilds the post-process pipeline (shaders, a visible
+  // hitch), so bringing it back and cutting it again would stutter.
+  const preCuts = [
     tier === 2 && (() => { fx.depthOfFieldEnabled = false; }),
-    tier > 0 && (() => { fx.bloomEnabled = false; }),
   ].filter(Boolean);
+  const cuts = [tier > 0 && (() => { fx.bloomEnabled = false; })].filter(Boolean);
   let cutN = 0;
-  // after a drawn frame: steadily slow → a bit less resolution, then the expensive extras; smooth for a while → the
-  // resolution back up (only when frames really come as often as the screen refreshes, not just a light main thread)
+  // after a drawn frame: steadily slow → the lens effects, then a bit less resolution, then bloom; smooth for a while →
+  // the resolution back up (only when frames really come as often as the screen refreshes, not just a light main thread)
   function load(now, spent) {
     if (now - compileT < 400) return;
     cpuT += (spent - cpuT) * 0.05;
@@ -2034,19 +2182,20 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     const budget = dispInt * every;
     const relax = () => { miss = 0; cpuT = budget * 0.4; frameInt = budget; };
     if (cpuT > budget * 0.7 || miss > 0.25 || frameInt > budget * 1.45) {
-      if (dpr > minDpr) { dpr = Math.max(minDpr, dpr - 0.15); resize(); }
+      if (preCuts.length) { preCuts.shift()(); fixOrder(); }
+      else if (dpr > minK) { dpr = Math.max(minK, dpr - 0.1); resize(); }
       else if (cutN < cuts.length) { cuts[cutN++](); fixOrder(); }
       else return;
       paceHold = now + 2500; relax();
-    } else if (cpuT < budget * 0.35 && miss < 0.04 && frameInt < budget * 1.12 && dpr < maxDpr) {
+    } else if (cpuT < budget * 0.35 && miss < 0.04 && frameInt < budget * 1.12 && dpr < 1) {
       // back up after 8 s without trouble
-      dpr = Math.min(maxDpr, dpr + 0.15); resize();
+      dpr = Math.min(1, dpr + 0.075); resize();
       paceHold = now + 8000; relax();
     }
   }
   function frame(ts) {
     raf = 0;
-    if (disposed) return;
+    if (disposed || !canvas.isConnected) return;
     dropHeld();
     // nothing is drawn until the shaders are compiled (no half built room, at most 4 s); the intro starts then
     if (!sceneReady) { tickGap(ts || performance.now()); sceneReady = performance.now() - tStart > 4000 || scene.isReady(false); if (!sceneReady) { schedule(); return; } tStart = performance.now(); shadowsNow(); }
@@ -2063,7 +2212,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
       const c = Color3.Lerp(accentCol, accentTo, fixed !== null ? 1 : 1 - Math.exp(-rdt * 2.2));
       if (Math.abs(c.r - accentTo.r) + Math.abs(c.g - accentTo.g) + Math.abs(c.b - accentTo.b) < 0.003) c.copyFrom(accentTo);
       accentCol.copyFrom(c);
-      cartMat.albedoColor = accentCol.clone(); neonMat.emissiveColor = accentCol.scale(2.2); neonGlow.diffuse = accentCol.clone(); ringMats.forEach((m) => { m.emissiveColor = accentCol.clone(); });
+      cartMat.albedoColor = accentCol.clone(); ringMats.forEach((m) => { m.emissiveColor = accentCol.clone(); });
     }
     changing = false;
     let armY, up, spin, idx = manual && reduced ? tracks.length - 1 : 0, now3 = idx;
@@ -2139,7 +2288,6 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     vinyl.rotationQuaternion.copyFrom(recQ || qFlat(-angle));
     steam.forEach((s, i) => { const k = ((t * 0.18 + i / steam.length) % 1); s.position.set(Math.sin(t * 0.9 + i * 2.1) * 0.08 * k, 0.95 + k * 1.1, Math.cos(t * 0.7 + i) * 0.06 * k); s.material.alpha = Math.sin(k * Math.PI) * 0.09; const sc = 0.25 + k * 0.55; s.scaling.set(sc, sc * 1.3, 1); });
     needles.forEach((n, i) => setRot(n, 0, 0, -0.8 + Math.min(1.5, eS * 2.4 + 0.15 + Math.sin(t * (7 + i * 3)) * 0.06 * (spin > 0.5 && !bands ? 1 : 0)) * spin));
-    neonMat.alpha = 0.92 + Math.sin(t * 31) * 0.02 - Math.max(0, Math.sin(t * 1.7) - 0.99) * 30;
     woofer.position.z = eS * 0.03;
     cozyFrame(t, eS);
     deckFrame(t, up, eS, listen(t));
@@ -2166,12 +2314,12 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     lastP = P;
     mx += (tx - mx) * 0.02; my += (ty - my) * 0.02;
     rim.intensity = (8 + eS * 30) * KP * (0.5 + 0.5 * mood.lamps);
-    stripMat.emissiveColor = accentCol.scale((0.3 + eS * 0.9) * lampF * 1.6);
-    if (fx.bloomEnabled) fx.bloomWeight = mood.bloom + eS * 0.12;
+    if (fx.bloomEnabled) fx.bloomWeight = mood.bloom + eS * 0.04;
     moodTick(t);
     if (testTr !== null && testShot && ++testFrames > 30) { const m = +testTr; trn = { m: TRN[m][3], t0: t - (+roomParam('trp') || 0.5) * TRN[m][1], d: TRN[m][1], name: roomParam('from') || 'roomL', s: 0, e: 1 }; }
-    // shadows: every frame while something big moves (record change, arm), otherwise every fourth
-    if (changing || up > 0.005 || ++shadowTick % 4 === 0) shadowsNow();
+    // shadows: drawn again only when a caster moved (arm, record, sleeve); the turning platter and record are round
+    const sk = [armY, up, vinyl.position.x, vinyl.position.y, vinyl.position.z, sleeve.position.x, sleeve.position.y, sleeve.position.z, recVis ? 1 : 0];
+    if (!shadowKey || changing || sk.some((v, i) => Math.abs(v - shadowKey[i]) > 0.002)) { shadowKey = sk; shadowsNow(); }
     // transitions: a dip to black keeps the old shot moving into the dark; fades mix in the kept last frame
     let expK = 1, wantMix = false;
     if (trn && t - trn.t0 < trn.d && t >= trn.t0) {
@@ -2186,10 +2334,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (fixed === null) load(performance.now(), performance.now() - c0);
     schedule();
   }
-  // frames run only while the room is on screen and the page is visible
-  const running = () => visible && !document.hidden && !disposed;
+  // frames run only while the room is on screen and the page is visible (a room built ahead of time waits off the page)
+  const running = () => visible && !document.hidden && !disposed && canvas.isConnected;
   function schedule() { if (!raf) raf = running() ? requestAnimationFrame(frame) : 0; }
-  const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) raf = requestAnimationFrame(frame); });
+  const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) { lastFrame = lastTick = 0; raf = requestAnimationFrame(frame); } });
   io.observe(canvas);
   // back on screen: a fresh look at the refresh rate (the window may be on another screen now)
   const onVis = () => { if (running() && !raf) { lastFrame = lastTick = 0; gaps.length = 0; dispBest = Infinity; dirty = true; raf = requestAnimationFrame(frame); } };
@@ -2238,8 +2386,13 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     setPlaying(on) { if (playOn !== !!on) dirty = true; playOn = !!on; },
     // shot changes wait for the beat of the music
     setBeatSync(v) { beatMode = syncMode(v); },
-    // swap the record (label and sleeve) for another cover
-    setCover(url, i = 0) {
+    // the light scene: one of ROOM_SCENES, or '' to follow the clock. Fades over into it
+    setScene(name) { const f = MOODS[name] ? name : ''; if (f === sceneFix) return; sceneFix = f; moodCheck = -1e9; dirty = true; },
+    get scene() { return moodKey; },
+    // the newest record: the one on the platter, or the one on its way there during a change
+    get track() { return tracks.length - 1; },
+    // swap the record (label and sleeve) for another cover; without an index the newest record
+    setCover(url, i = tracks.length - 1) {
       if (!url || !tracks[i] || tracks[i].cover === url) return;
       tracks[i].cover = url;
       const t = loadTex(url);
@@ -2292,6 +2445,27 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
       const sec = Math.floor(p);
       if (!jump && Math.abs(sec - np.sec) < (tier ? 1 : 2)) return;
       np.sec = sec; drawNp();
+    },
+    // a room built ahead of time: compiles every shader and draws one tiny frame off the page, so the first frame on screen
+    // comes at once. Resolves true once done (false: freed meanwhile)
+    async warm() {
+      let t0 = performance.now();
+      // in the background it waits (no work while the page is hidden; the time out does not run meanwhile)
+      const pause = async () => { const p0 = performance.now(); while (document.hidden && !disposed) await new Promise((r) => setTimeout(r, 500)); t0 += performance.now() - p0; };
+      // one mesh after the other, each waited for before the next starts: its shaders are prepared and linked on their own
+      // instead of all at once in one long task (which blocks where linking is not parallel). Slower in total, but it
+      // runs in the background and the page never stalls for long
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (const m of scene.meshes.slice()) {
+        if (disposed) return false;
+        if (m.isDisposed() || !m.isEnabled()) continue;
+        while (!disposed && !m.isReady(true) && performance.now() - t0 < 30000) { await wait(16); await pause(); }
+        await yieldNow();
+      }
+      while (!disposed && !scene.isReady(false) && performance.now() - t0 < 30000) { await wait(40); await pause(); }
+      if (disposed) return false;
+      if (!canvas.isConnected) { shadowsNow(); engine.beginFrame(); scene.render(); engine.endFrame(); }
+      return !disposed;
     },
     // frees every mesh, material, texture, shadow map and post process, then the WebGL context; also stops waiting for a
     // lost context to come back (no onLost after this)

@@ -1,9 +1,11 @@
+mod algo;
 mod api;
 mod auth;
 mod db;
 mod ext;
 mod invite;
 mod library;
+mod local;
 mod mixes;
 mod offline;
 mod podcast;
@@ -82,10 +84,13 @@ fn main() {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
     let base = std::env::current_dir().unwrap_or_else(|_| exe_dir.clone());
-    load_env_file(&base.join(".env"));
-    load_env_file(&exe_dir.join(".env"));
-    if let Some(f) = brand_env("ENV") {
-        load_env_file(Path::new(&f));
+    // the server on the device takes its settings only from the app that started it
+    if !local::enabled() {
+        load_env_file(&base.join(".env"));
+        load_env_file(&exe_dir.join(".env"));
+        if let Some(f) = brand_env("ENV") {
+            load_env_file(Path::new(&f));
+        }
     }
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let resolve = |p: &str| {
@@ -97,10 +102,12 @@ fn main() {
         }
     };
     let port: u16 = var("PORT").and_then(|p| p.parse().ok()).unwrap_or(8484);
-    let mut host = var("HOST").unwrap_or_else(|| if offline::enabled() { "127.0.0.1".into() } else { "0.0.0.0".into() });
-    // offline mode hands out sessions without a password: only ever reachable from this device
-    if offline::enabled() && !host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(host == "localhost") {
-        eprintln!("Offline mode listens on 127.0.0.1 only (HOST={host} ignored)");
+    let on_device = offline::enabled() || local::enabled();
+    let mut host = var("HOST").unwrap_or_else(|| if on_device { "127.0.0.1".into() } else { "0.0.0.0".into() });
+    // offline mode hands out sessions without a password, the local server belongs to this device alone:
+    // both are only ever reachable from this device
+    if on_device && !host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(host == "localhost") {
+        eprintln!("On-device mode listens on 127.0.0.1 only (HOST={host} ignored)");
         host = "127.0.0.1".into();
     }
     let data_dir = resolve(&var("DATA_DIR").unwrap_or_else(|| "data".into()));
@@ -146,6 +153,9 @@ fn main() {
     let public_port: u16 = var("PUBLIC_PORT").and_then(|p| p.parse().ok()).unwrap_or(8485);
     let public_host = var("PUBLIC_HOST").unwrap_or_else(|| "127.0.0.1".into());
 
+    if local::enabled() {
+        local::exit_with_app();
+    }
     for d in &music_dirs {
         std::fs::create_dir_all(d).ok();
     }
@@ -218,7 +228,7 @@ fn main() {
                 }
             });
         }
-        if public_port != 0 && public_port != port && !offline::enabled() {
+        if public_port != 0 && public_port != port && !on_device {
             let public_app = api::router(state.clone()).layer(axum::middleware::from_fn(api::public_guard));
             match bind(&public_host, public_port).await {
                 Ok(l) => {

@@ -148,25 +148,41 @@ fn apply(msg: &str) {
         let mut a = json!({
             "type": 2,
             "details": cut(m["title"].as_str().unwrap_or("Streyn"), 128),
-            "state": cut(m["artist"].as_str().unwrap_or(""), 128),
             "assets": { "large_image": m["cover"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("streyn"), "large_text": cut(m["album"].as_str().unwrap_or("Streyn"), 128) },
             "buttons": [{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": m["url"].as_str().unwrap_or("https://musik.labtoso.de") }]
         });
-        if let (Some(s), Some(e)) = (m["start"].as_i64(), m["end"].as_i64()) {
-            a["timestamps"] = json!({ "start": s, "end": e });
+        // an empty or one-letter text makes Discord refuse the whole status
+        let artist = m["artist"].as_str().unwrap_or("").trim();
+        if artist.chars().count() >= 2 {
+            a["state"] = json!(cut(artist, 128));
+        }
+        // with an unknown length only the time since the start is shown
+        match (m["start"].as_i64(), m["end"].as_i64()) {
+            (Some(s), Some(e)) if e > s => a["timestamps"] = json!({ "start": s, "end": e }),
+            (Some(s), _) => a["timestamps"] = json!({ "start": s }),
+            _ => {}
         }
         a
     };
     let body = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": activity }, "nonce": format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)) });
     // Discord not running: nothing to show it, and no second round of connection attempts
     let Some(c) = g.as_mut() else { return };
-    if send(&mut c.pipe, 1, &body).is_err() {
-        // Discord was restarted: connect again once
-        *g = connect(&client);
-        if let Some(c) = g.as_mut() {
-            if send(&mut c.pipe, 1, &body).is_err() {
-                *g = None;
+    let r = match send(&mut c.pipe, 1, &body) {
+        Ok(r) => Some(r),
+        Err(_) => {
+            // Discord was restarted: connect again once
+            *g = connect(&client);
+            match g.as_mut().map(|c| send(&mut c.pipe, 1, &body)) {
+                Some(Ok(r)) => Some(r),
+                _ => {
+                    *g = None;
+                    None
+                }
             }
         }
+    };
+    // a refused status (picture, button) would otherwise fail without a trace
+    if let Some(r) = r.filter(|r| r["evt"] == "ERROR") {
+        eprintln!("discord: status refused: {}", r["data"]["message"].as_str().unwrap_or("unknown"));
     }
 }
