@@ -3902,7 +3902,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id !== 'q') return;
   clearTimeout(searchTimer);
   const q = e.target.value;
-  history.replaceState(null, '', '#/search' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  history.replaceState(history.state, '', '#/search' + (q ? '?q=' + encodeURIComponent(q) : ''));
   searchTimer = setTimeout(() => runSearch(q).catch(() => {}), 180);
 });
 document.addEventListener('keydown', (e) => {
@@ -5936,7 +5936,7 @@ document.addEventListener('click', (e) => {
     list.insertAdjacentHTML('beforeend', add.map((x, k) => epRow(x, from + k, list.dataset.eplist, state.podPage, false)).join(''));
     if (eps.length > n) moreB.dataset.podmore = String(n + 50);
     else moreB.remove();
-    history.replaceState(null, '', `#/podcast/${state.podPage.id}?sort=${sort}&n=${n}`);
+    history.replaceState(history.state, '', `#/podcast/${state.podPage.id}?sort=${sort}&n=${n}`);
     paintEpisodes();
     return;
   }
@@ -6185,6 +6185,36 @@ function go(hash) {
   else location.hash = hash;
 }
 const TABS = ['home', 'search', 'library'];
+// which way a new page comes in (style.css, block "motion"): a new page or the next tab from the right ('next'), browser or
+// system back and the tab before from the left ('prev'). Every history entry carries a running number in its state, so back
+// and forward are read from the history itself. Search words, filters and sort don't make a new page
+const VIEW_PARAMS = new Set(['q', 'tab', 's', 'again', 'genre', 'sort', 'n', 'f']);
+function pageKey(pathPart, params) {
+  const keep = [...params].filter(([k]) => !VIEW_PARAMS.has(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return pathPart + (keep.length ? '?' + new URLSearchParams(keep) : '');
+}
+let navTop = 0, navAt = 0;
+function navNumber() {
+  let n = history.state?.pgi;
+  if (!Number.isFinite(n)) {
+    n = ++navTop;
+    try { history.replaceState({ ...(history.state || {}), pgi: n }, ''); } catch {}
+  }
+  navTop = Math.max(navTop, n);
+  return n;
+}
+function navDir(n, route, prevRoute, prevTab, tab) {
+  const was = navAt;
+  navAt = n;
+  if (!was) return 'fade';
+  if (n < was) return 'prev';
+  // a tab tapped: the way the tab bar moves; the tab it is on again (from a page deeper in it) comes back from the left
+  if (TABS.includes(route)) {
+    if (tab !== prevTab) return TABS.indexOf(tab) > TABS.indexOf(prevTab) ? 'next' : 'prev';
+    return TABS.includes(prevRoute) ? 'fade' : 'prev';
+  }
+  return 'next';
+}
 let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
@@ -6215,6 +6245,21 @@ async function render() {
     srDone('searching');
   }
   const fresh = state.route !== state.prevRoute;
+  // another page (not the same one drawn again, nor only a changed search or filter) moves in from its side (style.css)
+  const key = pageKey(pathPart, params);
+  const moved = key !== state.prevKey;
+  // every history entry gets its number, also one that shows the same page (filter, tab of the library)
+  const navN = navNumber();
+  if (!moved) navAt = navN;
+  if (moved) {
+    main.dataset.dir = navDir(navN, state.route, state.prevRoute, state.prevTab, tab);
+    main.style.removeProperty('--pg-skip');
+  }
+  state.prevTab = tab;
+  // the home skeleton already is the page's shape, so it starts the move and the page takes over; a loader does not move
+  const skel = moved && fresh && state.route === 'home';
+  main.classList.toggle('pg-in', skel);
+  state.prevKey = key;
   if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   const placeholderAt = performance.now();
   state.prevRoute = state.route;
@@ -6230,18 +6275,25 @@ async function render() {
     }
     // views may hand back a forward or their state with the html: both only count for the render that wins
     if (html && typeof html === 'object') {
-      if (html.redirect) return location.replace(html.redirect);
+      if (html.redirect) return main.classList.remove('pg-in'), location.replace(html.redirect);
       html.apply?.();
       html = html.html;
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
+    // the page takes over the skeleton's move where it is: from the start if it came at once, from that point if it came
+    // during the move, standing still if it came after
+    const late = skel ? performance.now() - placeholderAt : 0;
     spiceMod?.unmountApp();
     main.innerHTML = html;
     if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
-    // a new page fades in (look.css), a page drawn again in place does not; neither does one that replaces a skeleton or
-    // loader that was on screen (from it to an empty page and back would flash)
-    main.classList.toggle('pg-in', fresh && performance.now() - placeholderAt < 60);
+    if (moved) {
+      if (!skel) main.classList.add('pg-in');
+      else if (late >= 440) main.classList.remove('pg-in');
+      else if (late >= 60) main.style.setProperty('--pg-skip', `${-Math.round(late)}ms`);
+      // played in: what the page draws after the move (search results, rows added, a late shelf) must not move again
+      setTimeout(() => seq === renderSeq && main.classList.remove('pg-in'), 520 - Math.min(late, 440));
+    }
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
     warmSoon(200);
@@ -6261,6 +6313,7 @@ async function render() {
     }
   } catch (e) {
     if (seq !== renderSeq) return;
+    main.classList.remove('pg-in');
     srDone('loadingPage');
     main.innerHTML = `<p class="muted empty">${esc(errorText(e))}</p>`;
   }
@@ -6587,7 +6640,7 @@ function bindPlayer() {
     else if (e.key === 'Escape') {
       closeMenu();
       openFs(false);
-      if (!closeSetSub()) closeSettings();
+      if (!closeSetSub(true)) closeSettings();
     }
   });
 }
@@ -6686,7 +6739,7 @@ function openFs(open, fromHistory = false, animate = true) {
   paintBars();
   placeStage();
   setTimeout(placeStage, 350);
-  if (open && !was) history.pushState({ fs: 1 }, '');
+  if (open && !was) history.pushState({ ...(history.state || {}), fs: 1 }, '');
   // closed by a button, a swipe or a key: take back its history entry too, so the next back press is not a dead one
   if (!open && was && !fromHistory && history.state?.fs) history.back();
 }
@@ -6813,7 +6866,7 @@ async function openChill() {
   });
   wake();
   requestAnimationFrame(() => el.classList.add('open'));
-  history.pushState({ chill: 1 }, '');
+  history.pushState({ ...(history.state || {}), chill: 1 }, '');
   // full screen comes on by itself; the room does not wait for it (the canvas follows its size)
   try { el.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch {}
   if (chill === room) chillAwake(true);
@@ -7159,7 +7212,7 @@ window.musikBack = () => {
     return true;
   }
   if ($('.menu:not(.lg-ghost)')) return closeMenu(), true;
-  if ($('#settings').classList.contains('open')) return (closeSetSub() || closeSettings()), true;
+  if ($('#settings').classList.contains('open')) return (closeSetSub(true) || closeSettings()), true;
   if ($('#fs').classList.contains('open')) return openFs(false), true;
   if (location.hash && location.hash !== '#/home') return history.back(), true;
   return false;
@@ -8632,23 +8685,27 @@ function openSetSub(id) {
   if (!box || !sub) return;
   box.innerHTML = `<div class="set-top"><div class="set-head"><button class="icon-btn" data-setsubback title="${t('back')}">${icon('back')}</button><h2>${esc(sub.title)}</h2></div><p class="muted small set-sub-hint">${sub.hint}</p></div><div class="set-sub-body"><div class="set-cards">${sub.body}</div></div>`;
   box.hidden = false;
+  $('#settings').classList.remove('sub-back');
   $('#settings').classList.add('sub');
   sub.after?.(box);
   box.querySelector('[data-setsubback]')?.focus();
 }
-function closeSetSub() {
+function closeSetSub(back = false) {
   const box = $('#setsub');
   if (!box || box.hidden) return false;
   box.hidden = true;
   box.innerHTML = '';
-  $('#settings').classList.remove('sub');
+  const set = $('#settings');
+  // back to the list inside the panel: it comes in from the left (style.css); showing it again starts the move
+  set.classList.toggle('sub-back', back);
+  set.classList.remove('sub');
   $('[data-setsub]')?.focus();
   return true;
 }
 document.addEventListener('click', (e) => {
   const o = e.target.closest('[data-setsub]');
   if (o) return openSetSub(o.dataset.setsub);
-  if (e.target.closest('[data-setsubback]')) closeSetSub();
+  if (e.target.closest('[data-setsubback]')) closeSetSub(true);
 });
 function closeSettings() {
   // hidden by opacity only: inert keeps its buttons out of the Tab order while closed
@@ -10823,7 +10880,7 @@ async function showLogin(errorMsg = '') {
       // server on this device: only the app that started it may create the first account
       if (mode === 'setup') { let k = ''; try { k = window.musikDesktop?.localKey || window.MusikAndroid?.localKey?.() || ''; } catch {} if (k) body.key = k; }
       const r = await api('POST', mode === 'setup' ? '/api/setup' : mode === 'invite' ? `/api/invite/${invite}/signup` : '/api/login', body, { token: null });
-      if (mode === 'invite') history.replaceState(null, '', location.pathname + '#/home');
+      if (mode === 'invite') history.replaceState(history.state, '', location.pathname + '#/home');
       conn.token = r.token;
       conn.user = r.user;
       saveConn();

@@ -635,13 +635,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'] .detail-head.tinted::before { opacity: 0.6; }
 [data-theme='default'][data-mode='light'] .detail-head.tinted::before { opacity: 0.24; }
 
-/* pages fade in, sections one after another; opacity only: a translate would make the sticky and fixed parts inside
-   (headers, the toolbar) jump. Not when the page replaces a skeleton that was on screen (app.js). */
-[data-theme='default'] #view.pg-in > * { animation: v-page 0.28s var(--v-ease) backwards; }
-[data-theme='default'] #view.pg-in > :nth-child(2) { animation-delay: 0.03s; }
-[data-theme='default'] #view.pg-in > :nth-child(3) { animation-delay: 0.06s; }
-[data-theme='default'] #view.pg-in > :nth-child(n + 4) { animation-delay: 0.09s; }
-@keyframes v-page { from { opacity: 0; } }
+/* pages move in: style.css, block "motion" */
 
 /* buttons */
 [data-theme='default'] .btn { transition: background 0.18s, box-shadow 0.18s, color 0.18s, filter 0.18s, transform 0.18s var(--v-ease); }
@@ -837,7 +831,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'] .sk-cover.round { border-radius: 50%; }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-theme='default'] #view.pg-in > *, [data-theme='default'] .menu, [data-theme='default'] .modal:not(.devsheet):not(.reorder) { animation: none; }
+  [data-theme='default'] .menu, [data-theme='default'] .modal:not(.devsheet):not(.reorder) { animation: none; }
   [data-theme='default'] .card:hover .cover { transform: none; }
 }
 
