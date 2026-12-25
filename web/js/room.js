@@ -459,10 +459,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   const tier = qualityTier(gpu, touch, webgl2);
   // drawn pixels: the tier's pixel ratio and pixel budget, times a render scale that adapts while running (see load):
   // it starts below full, goes up only once frames prove fast and drops when they get slow
-  const maxDpr = Math.min(devicePixelRatio || 1, [1, 1.25, 1.5][tier]);
+  const maxDpr = Math.min(devicePixelRatio || 1, [1.25, 1.25, 1.5][tier]);
   const pixCap = [1.2e6, 1.8e6, 3e6][tier];
   const minK = 0.6;
-  let dpr = 0.85;
+  let dpr = tier ? 0.85 : 0.8;
   const det = tier ? 1 : 0.5; // resolution of the generated detail maps
   const maxLights = tier ? 8 : 6;
 
@@ -513,8 +513,9 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (o.map) m.albedoTexture = o.map;
     if (o.normal) m.bumpTexture = levelOf(o.normal, o.nl);
     if (o.roughMap) { m.metallicTexture = o.roughMap; m.useRoughnessFromMetallicTextureGreen = true; m.useRoughnessFromMetallicTextureAlpha = false; m.useMetallnessFromMetallicTextureBlue = false; m.roughness = 1; }
-    // the extra lobes (coat, brushed highlights, cloth sheen) cost shader time and variants: strong GPUs only, the record keeps its coat
-    if (o.cc && (tier === 2 || o.ccMap)) { m.clearCoat.isEnabled = true; m.clearCoat.intensity = o.cc; m.clearCoat.roughness = o.ccRough ?? 0.15; if (o.ccMap) { m.clearCoat.texture = o.ccMap; m.clearCoat.useRoughnessFromMainTexture = false; } }
+    // the extra lobes (coat, brushed highlights, cloth sheen) cost shader time and variants: strong GPUs only. The record
+    // (coat: true) keeps a thin coat on every tier, it is the one surface that has to look glossy
+    if (o.cc && (tier === 2 || o.coat)) { m.clearCoat.isEnabled = true; m.clearCoat.intensity = o.cc; m.clearCoat.roughness = o.ccRough ?? 0.15; if (o.ccMap) { m.clearCoat.texture = o.ccMap; m.clearCoat.useRoughnessFromMainTexture = false; } }
     if (o.aniso && tier === 2) { m.anisotropy.isEnabled = true; m.anisotropy.intensity = o.aniso; if (o.anisoMap) m.anisotropy.texture = o.anisoMap; }
     if (o.sheen && tier === 2) { m.sheen.isEnabled = true; m.sheen.intensity = o.sheen; m.sheen.color = lin(o.sheenColor ?? 0xffffff); m.sheen.roughness = o.sheenRough ?? 0.5; }
     if (o.emissive != null) { m.emissiveColor = lin(o.emissive).scale(o.ei ?? 1); if (o.emissiveMap) m.emissiveTexture = o.emissiveMap; }
@@ -665,9 +666,11 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   mk(cyl(0.035, 0.035, 0.18, 24), metal, platter, { p: [0, 0.15, 0] });
   // the grooves catch the light as a radial streak: anisotropy along the radius, a glossy coat; the paper label stays matte
   const vSurf = canvasTex(256, 256, (g, S) => { g.fillStyle = tier === 2 ? 'rgb(255,82,0)' : 'rgb(255,120,0)'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgb(0,200,0)'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.167, 0, TAU); g.fill(); }, null, { linear: true, mips: false });
+  if (await step()) return null;
   const VS = tier ? 1536 : 1024;
   const plainVinyl = canvasTex(vinylCanvas(accentHex, false, null, VS));
-  const vinylMat = pbr({ map: plainVinyl, roughMap: vSurf, cc: tier === 2 ? 0.35 : 0.22, ccRough: 0.32, ccMap: vSurf, aniso: 0.9, anisoMap: canvasTex(anisoCanvas(true, tier ? 256 : 128), 0, null, null, { linear: true, mips: false }) });
+  if (await step()) return null;
+  const vinylMat = pbr({ map: plainVinyl, roughMap: vSurf, cc: tier === 2 ? 0.35 : 0.22, ccRough: 0.32, ccMap: vSurf, coat: true, aniso: 0.9, anisoMap: canvasTex(anisoCanvas(true, tier ? 256 : 128), 0, null, null, { linear: true, mips: false }) });
   // without the groove streak (anisotropy, strong GPUs) a glossy record mirrors the bright window as a grey veil: less of it
   if (tier < 2) vinylMat.environmentIntensity = 0.5;
   const vinylSide = pbr({ color: 0x050506, rough: 0.3 });
@@ -704,6 +707,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
       }
       g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, y + 126, w, 2);
     } return c; })();
+  if (await step()) return null;
   const plankD = detailCanvases(plankC, { strength: 5, rough: [0.48, 0.85], size: det * 0.5 });
   mk(plane(80, 80), pbr({ map: canvasTex(plankC, 0, null, [5, 5]), normal: canvasTex(plankD.normal, 0, null, [5, 5], { linear: true }), nl: 0.6, roughMap: canvasTex(plankD.rough, 0, null, [5, 5], { linear: true }) }), root, { p: [0, FLOOR, 0], r: [-Math.PI / 2, 0, 0], name: 'floor' });
   if (await step()) return null;
@@ -1569,10 +1573,13 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // the room is merged in parts (the deck, left, middle, right), so parts out of view are skipped and the deck has its own shadow casters
   const inDeck = (c) => Math.abs(c.x - 0.6) < 4.5 && Math.abs(c.z) < 3.5 && c.y > -1.5 && c.y < 4;
   const region = (m) => { const c = m.getBoundingInfo().boundingSphere.centerWorld; return inDeck(c) ? 'deck' : c.x < -8 ? 'L' : c.x > 8 ? 'R' : 'M'; };
-  function bake() {
+  async function bake() {
     const buckets = new Map(), done = [];
     const tmpP = V(), tmpN = V();
+    let sl = performance.now();
     for (const m of scene.meshes.slice()) {
+      // breaks in between, so a room built in the background never holds the page for long
+      if (performance.now() - sl > 25) { if (await step()) return false; sl = performance.now(); }
       if (!(m instanceof Mesh) || m.billboardMode || m.hasThinInstances || !m.getIndices() || m.material instanceof ShaderMaterial) continue;
       if (dynMeshes.has(m) || m.name === 'glow' || m.name === 'screen') continue;
       const host = anchor(m);
@@ -1610,7 +1617,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // MultiMaterials left without meshes
     for (const mm of scene.multiMaterials.slice()) if (!scene.meshes.some((x) => x.material === mm)) mm.dispose(false, false);
   }
-  bake();
+  if ((await bake()) === false || disposed) return null;
   scene.meshes.forEach((m) => { m.isPickable = false; });
 
   if (await step()) return null;
@@ -1954,7 +1961,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     fx.bloomWeight = mood.bloom;
   }
   applyMood();
-  let moodCheck = 0, moodFrom = null, moodT0 = 0;
+  let moodCheck = 0, moodFrom = null, moodT0 = 0, moodFrames = 0;
   const snapMood = () => { const o = {}; for (const k in mood) o[k] = mood[k] instanceof Color3 ? mood[k].clone() : Array.isArray(mood[k]) ? mood[k].slice() : mood[k]; return o; };
   function moodTick(t) {
     if (t - moodCheck > 30) { moodCheck = t; const k = moodName(); if (k !== moodKey) { moodKey = k; moodFrom = snapMood(); moodT0 = t; } }
@@ -1966,6 +1973,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
       else mood[k] = lerp(moodFrom[k], to[k], e);
     }
     applyMood();
+    // the sun moves during the change: its shadows follow every 10th frame
+    if (++moodFrames % 10 === 0) shadowsNow();
     if (e >= 1) { moodFrom = null; bakeEnv(); shadowsNow(); }
   }
 
@@ -1994,7 +2003,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // the share of drawn frames that came later than the screen allows, and the real interval between drawn frames.
   const gaps = [];
   let lastTick = 0, dispInt = 16.7, dispBest = Infinity, every = 1, tickN = 0, lastFrame = 0;
-  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowKey = [], compileT = 0;
+  let cpuT = 4, miss = 0, frameInt = 16.7, paceHold = performance.now() + 3500, shadowKey = null, compileT = 0;
   // a frame that compiled shaders (a pipeline change, a new material) says nothing about the steady load
   const onCompile = engine.onBeforeShaderCompilationObservable?.add(() => { compileT = performance.now(); });
   offs.push(() => engine.onBeforeShaderCompilationObservable?.remove(onCompile));
@@ -2024,6 +2033,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (lastFrame && !reduced && performance.now() - compileT > 400) {
       const d = now - lastFrame;
       if (d < 250) { miss += ((d > dispInt * every * 1.6 ? 1 : 0) - miss) * 0.04; frameInt += (d - frameInt) * 0.05; }
+      // a very slow renderer (seconds per frame) counts as slow too, so the resolution never climbs there
+      else if (d < 5000) { miss += (1 - miss) * 0.04; frameInt += (250 - frameInt) * 0.05; }
     }
     lastFrame = now; dirty = false;
     return true;
@@ -2185,7 +2196,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (testTr !== null && testShot && ++testFrames > 30) { const m = +testTr; trn = { m: TRN[m][3], t0: t - (+roomParam('trp') || 0.5) * TRN[m][1], d: TRN[m][1], name: roomParam('from') || 'roomL', s: 0, e: 1 }; }
     // shadows: drawn again only when a caster moved (arm, record, sleeve); the turning platter and record are round
     const sk = [armY, up, vinyl.position.x, vinyl.position.y, vinyl.position.z, sleeve.position.x, sleeve.position.y, sleeve.position.z, recVis ? 1 : 0];
-    if (changing || sk.some((v, i) => Math.abs(v - shadowKey[i]) > 0.002)) { shadowKey = sk; shadowsNow(); }
+    if (!shadowKey || changing || sk.some((v, i) => Math.abs(v - shadowKey[i]) > 0.002)) { shadowKey = sk; shadowsNow(); }
     // transitions: a dip to black keeps the old shot moving into the dark; fades mix in the kept last frame
     let expK = 1, wantMix = false;
     if (trn && t - trn.t0 < trn.d && t >= trn.t0) {
@@ -2203,7 +2214,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   // frames run only while the room is on screen and the page is visible (a room built ahead of time waits off the page)
   const running = () => visible && !document.hidden && !disposed && canvas.isConnected;
   function schedule() { if (!raf) raf = running() ? requestAnimationFrame(frame) : 0; }
-  const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) raf = requestAnimationFrame(frame); });
+  const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (running() && !raf) { lastFrame = lastTick = 0; raf = requestAnimationFrame(frame); } });
   io.observe(canvas);
   // back on screen: a fresh look at the refresh rate (the window may be on another screen now)
   const onVis = () => { if (running() && !raf) { lastFrame = lastTick = 0; gaps.length = 0; dispBest = Infinity; dirty = true; raf = requestAnimationFrame(frame); } };
@@ -2252,10 +2263,10 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     setPlaying(on) { if (playOn !== !!on) dirty = true; playOn = !!on; },
     // shot changes wait for the beat of the music
     setBeatSync(v) { beatMode = syncMode(v); },
-    // the record that is on the platter (or on its way there)
-    get track() { return cur; },
-    // swap the record (label and sleeve) for another cover; without an index the one on the platter
-    setCover(url, i = cur) {
+    // the newest record: the one on the platter, or the one on its way there during a change
+    get track() { return tracks.length - 1; },
+    // swap the record (label and sleeve) for another cover; without an index the newest record
+    setCover(url, i = tracks.length - 1) {
       if (!url || !tracks[i] || tracks[i].cover === url) return;
       tracks[i].cover = url;
       const t = loadTex(url);
@@ -2312,15 +2323,20 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // a room built ahead of time: compiles every shader and draws one tiny frame off the page, so the first frame on screen
     // comes at once. Resolves true once done (false: freed meanwhile)
     async warm() {
-      const t0 = performance.now();
-      // mesh by mesh with breaks in between: where shaders compile synchronously, the page never stalls for long
-      let sl = performance.now();
+      let t0 = performance.now();
+      // in the background it waits (no work while the page is hidden; the time out does not run meanwhile)
+      const pause = async () => { const p0 = performance.now(); while (document.hidden && !disposed) await new Promise((r) => setTimeout(r, 500)); t0 += performance.now() - p0; };
+      // one mesh after the other, each waited for before the next starts: its shaders are prepared and linked on their own
+      // instead of all at once in one long task (which blocks where linking is not parallel). Slower in total, but it
+      // runs in the background and the page never stalls for long
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       for (const m of scene.meshes.slice()) {
         if (disposed) return false;
-        if (!m.isDisposed() && m.isEnabled()) m.isReady(true);
-        if (performance.now() - sl > 12) { await yieldNow(); sl = performance.now(); }
+        if (m.isDisposed() || !m.isEnabled()) continue;
+        while (!disposed && !m.isReady(true) && performance.now() - t0 < 30000) { await wait(16); await pause(); }
+        await yieldNow();
       }
-      while (!disposed && !scene.isReady(false) && performance.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 40));
+      while (!disposed && !scene.isReady(false) && performance.now() - t0 < 30000) { await wait(40); await pause(); }
       if (disposed) return false;
       if (!canvas.isConnected) { shadowsNow(); engine.beginFrame(); scene.render(); engine.endFrame(); }
       return !disposed;

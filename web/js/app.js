@@ -54,6 +54,7 @@ function rememberLang(lang) {
   prefs.lang = lang;
   prefs.langChosen = true;
   savePrefs();
+  roomStale();
   try {
     window.MusikAndroid?.setLang?.(lang);
   } catch {}
@@ -6245,6 +6246,8 @@ function chillRelease(m) {
 }
 async function openChill() {
   if (chill || !player.current) return;
+  // from now on this device builds the room ahead of time (touch devices only do that once it has been used)
+  if (!prefs.roomUsed) { prefs.roomUsed = 1; savePrefs(); }
   const el = document.createElement('div');
   el.className = 'chill';
   el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button>
@@ -6292,24 +6295,39 @@ async function openChill() {
 }
 // ---------- the room ahead of time: one room is kept off the page. It is built in idle time once a song plays (chillscreen
 // on, not on data saver, enough memory) and parked again when the chillscreen closes, so opening it is instant.
-let roomKept = null; // { canvas, ac, ready: Promise<room|null>, room, owner: the open chill screen or null, id, lost, failed }
-const roomKeepOk = () => chillOn() && !navigator.connection?.saveData && (navigator.deviceMemory || 8) >= 4;
+let roomKept = null; // { canvas, ac, ready: Promise<room|null>, room, owner: the open chill screen or null, lang, reduced, lost, failed }
+const roomReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const roomFine = () => matchMedia('(pointer: fine)').matches && !matchMedia('(pointer: coarse)').matches;
+// parked after closing: not on data saver or with little memory (unknown memory counts as little on phones)
+const roomKeepOk = () => chillOn() && !navigator.connection?.saveData && !matchMedia('(prefers-reduced-data: reduce)').matches
+  && (navigator.deviceMemory || (roomFine() ? 8 : 0)) >= 4;
+// built ahead of time only where it is likely used: desktops with a mouse, and touch devices whose owner opened the room before
+const roomPrebuildOk = () => roomKeepOk() && (roomFine() || !!prefs.roomUsed);
+// a kept room made for another language or motion setting is built again
+function roomStale() {
+  const k = roomKept;
+  if (k && !k.owner && (k.lang !== prefs.lang || k.reduced !== roomReduced())) roomDrop();
+}
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', roomStale);
 const chillAccent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4c8dff';
 /** The kept room, started now if there is none. */
 function roomPrep() {
   if (roomKept) return roomKept;
-  const k = { canvas: document.createElement('canvas'), ac: new AbortController(), room: null, owner: null, id: player.current?.id };
+  const k = { canvas: document.createElement('canvas'), ac: new AbortController(), room: null, owner: null, lang: prefs.lang, reduced: roomReduced() };
   roomKept = k;
   k.ready = (async () => {
     const { createTurntable } = await import('./room.js');
     if (k.ac.signal.aborted) return null;
     const r = await createTurntable(k.canvas, {
       accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
-      bands: (o) => player.spectrum(o), reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, signal: k.ac.signal, onLost: (restored) => roomLost(k, restored),
+      bands: (o) => player.spectrum(o), reduced: k.reduced, signal: k.ac.signal, onLost: (restored) => roomLost(k, restored),
       onTrack: (i) => { if (k.owner && k.owner === chill) { chillShow(chill.meta[i]); chillRelease(chill.meta[i]); } },
     });
-    if (!r) return null;
-    if (k.ac.signal.aborted) { r.dispose(); return null; }
+    if (!r || k.ac.signal.aborted) {
+      r?.dispose();
+      if (roomKept === k) roomKept = null;
+      return null;
+    }
     k.room = r;
     // built ahead of time: its shaders are compiled now, off the page, instead of on the first frame
     if (!k.owner) await r.warm();
@@ -6340,9 +6358,10 @@ function roomLost(k, restored) {
 // a song plays: build the room in idle time (a few seconds later, so the song's own start goes first)
 let roomIdleT = 0;
 function roomIdle() {
-  if (roomKept || roomIdleT || !player?.playing || document.hidden || !roomKeepOk()) return;
+  roomStale();
+  if (roomKept || roomIdleT || !player?.playing || document.hidden || !roomPrebuildOk()) return;
   roomIdleT = setTimeout(() => {
-    const go = () => { roomIdleT = 0; if (!roomKept && player.playing && !document.hidden && roomKeepOk()) { roomPreload(); roomPrep(); } };
+    const go = () => { roomIdleT = 0; if (!roomKept && player.playing && !document.hidden && roomPrebuildOk()) { roomPreload(); roomPrep(); } };
     if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 6000 }); else go();
   }, 3000);
 }
@@ -6357,6 +6376,7 @@ document.addEventListener('visibilitychange', () => {
  *  graphics context). The loader stays until the room has drawn; closing meanwhile leaves it to finish off the page. */
 async function chillBuild(room) {
   const el = room.el;
+  roomStale();
   const k = roomPrep();
   k.owner = room;
   room.kept = k;
@@ -6373,12 +6393,12 @@ async function chillBuild(room) {
   room.room = r;
   r.setAccent(chillAccent());
   r.setBeatSync?.(prefs.chillSync || 'beat');
-  // the song that plays now goes on the record right away (it may have changed since the room was built)
+  // the song that plays now goes on the record right away (it may have changed since the room was built or parked;
+  // the same cover again changes nothing)
   const now = player.current;
   const m = now ? chillNow(now) : room.last || room.first;
   if (m) {
-    if (m.id !== k.id && m.src) r.setCover(m.src);
-    k.id = m.id;
+    if (m.src) r.setCover(m.src);
     room.meta = [];
     room.meta[r.track] = m;
     r.setSong?.({ title: m.title, artist: m.artist, cover: m.src });
@@ -9422,6 +9442,7 @@ function carAuth() {
   } catch {}
 }
 function logout() {
+  roomDrop();
   conn.token = null;
   carAuth();
   dispSync();
