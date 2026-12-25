@@ -1,5 +1,5 @@
-// Embeds the two program files in the setup: streyn.exe (app) and streyn-server.exe (offline mode).
-// CI passes their paths in STREYN_APP_EXE and STREYN_SERVER_EXE. Without them (tests, local checks)
+// Embeds the three program files in the setup: streyn.exe (app), streyn-server.exe (offline mode) and
+// streyn-net.exe (built-in Tailscale). CI passes their paths in STREYN_APP_EXE, STREYN_SERVER_EXE and STREYN_NET_EXE. Without them (tests, local checks)
 // the setup is built with empty payloads and refuses to install.
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,8 @@ fn main() -> Result<(), String> {
     let out = PathBuf::from(std::env::var("OUT_DIR").map_err(|e| format!("OUT_DIR: {e}"))?);
     let app = pack("STREYN_APP_EXE", &out, "app.bin")?;
     let srv = pack("STREYN_SERVER_EXE", &out, "server.bin")?;
+    let net = pack("STREYN_NET_EXE", &out, "net.bin")?;
+    println!("cargo:rustc-env=STREYN_NET_SHA256={net}");
     println!("cargo:rustc-env=STREYN_APP_SHA256={app}");
     println!("cargo:rustc-env=STREYN_SERVER_SHA256={srv}");
     println!("cargo:rerun-if-env-changed=STREYN_VERSION");
