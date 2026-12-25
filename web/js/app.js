@@ -3902,7 +3902,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id !== 'q') return;
   clearTimeout(searchTimer);
   const q = e.target.value;
-  history.replaceState(null, '', '#/search' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  history.replaceState(history.state, '', '#/search' + (q ? '?q=' + encodeURIComponent(q) : ''));
   searchTimer = setTimeout(() => runSearch(q).catch(() => {}), 180);
 });
 document.addEventListener('keydown', (e) => {
@@ -5936,7 +5936,7 @@ document.addEventListener('click', (e) => {
     list.insertAdjacentHTML('beforeend', add.map((x, k) => epRow(x, from + k, list.dataset.eplist, state.podPage, false)).join(''));
     if (eps.length > n) moreB.dataset.podmore = String(n + 50);
     else moreB.remove();
-    history.replaceState(null, '', `#/podcast/${state.podPage.id}?sort=${sort}&n=${n}`);
+    history.replaceState(history.state, '', `#/podcast/${state.podPage.id}?sort=${sort}&n=${n}`);
     paintEpisodes();
     return;
   }
@@ -6185,24 +6185,34 @@ function go(hash) {
   else location.hash = hash;
 }
 const TABS = ['home', 'search', 'library'];
-// which way a new page comes in: deeper or the next tab from the right ('next'), back or the tab before from the left ('prev').
-// The trail holds the pages since the last tab, so going back to one of them reads as back, however it was reached
-let navTrail = [];
-function navDir(path, route) {
-  const at = navTrail.lastIndexOf(path);
+// which way a new page comes in (style.css, block "motion"): a new page or the next tab from the right ('next'), browser or
+// system back and the tab before from the left ('prev'). Every history entry carries a running number in its state, so back
+// and forward are read from the history itself. Search words, filters and sort don't make a new page
+const VIEW_PARAMS = new Set(['q', 'tab', 's', 'again', 'genre', 'sort', 'n', 'f', 'show']);
+function pageKey(pathPart, params) {
+  const keep = [...params].filter(([k]) => !VIEW_PARAMS.has(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return pathPart + (keep.length ? '?' + new URLSearchParams(keep) : '');
+}
+let navTop = 0, navAt = 0;
+function navNumber() {
+  let n = history.state?.pgi;
+  if (!Number.isFinite(n)) {
+    n = ++navTop;
+    try { history.replaceState({ ...(history.state || {}), pgi: n }, ''); } catch {}
+  }
+  navTop = Math.max(navTop, n);
+  return n;
+}
+function navDir(route, prevRoute, prevTab, tab) {
+  const n = navNumber(), was = navAt;
+  navAt = n;
+  if (!was) return 'fade';
+  if (n < was) return 'prev';
+  // a tab tapped: the way the tab bar moves; the tab it is on again (from a page deeper in it) comes back from the left
   if (TABS.includes(route)) {
-    const was = navTrail[0] ? TABS.indexOf(navTrail[0].split('/')[0]) : -1;
-    const deep = navTrail.length > 1;
-    navTrail = [path];
-    if (was < 0) return 'fade';
-    if (TABS.indexOf(route) === was) return deep ? 'prev' : 'fade';
-    return TABS.indexOf(route) >= was ? 'next' : 'prev';
+    if (tab !== prevTab) return TABS.indexOf(tab) > TABS.indexOf(prevTab) ? 'next' : 'prev';
+    return TABS.includes(prevRoute) ? 'fade' : 'prev';
   }
-  if (at >= 0) {
-    navTrail.length = at + 1;
-    return 'prev';
-  }
-  navTrail.push(path);
   return 'next';
 }
 let renderSeq = 0;
@@ -6235,18 +6245,18 @@ async function render() {
     srDone('searching');
   }
   const fresh = state.route !== state.prevRoute;
-  // another page (not the same one drawn again, nor only a changed search query) moves in from its side (style.css)
-  const moved = pathPart !== state.prevPath;
+  // another page (not the same one drawn again, nor only a changed search or filter) moves in from its side (style.css)
+  const key = pageKey(pathPart, params);
+  const moved = key !== state.prevKey;
   if (moved) {
-    if (state.prevPath === undefined) {
-      navTrail = [pathPart];
-      main.dataset.dir = 'fade';
-    } else main.dataset.dir = navDir(pathPart, state.route);
+    main.dataset.dir = navDir(state.route, state.prevRoute, state.prevTab, tab);
     main.style.removeProperty('--pg-skip');
   }
-  // the page on screen must not run the move again: it starts with the skeleton, or else with the new page itself
-  main.classList.toggle('pg-in', moved && fresh);
-  state.prevPath = pathPart;
+  state.prevTab = tab;
+  // the home skeleton already is the page's shape, so it starts the move and the page takes over; a loader does not move
+  const skel = moved && fresh && state.route === 'home';
+  main.classList.toggle('pg-in', skel);
+  state.prevKey = key;
   if (fresh) main.innerHTML = state.route === 'home' ? homeSkeleton() : loaderHtml('loadingPage');
   const placeholderAt = performance.now();
   state.prevRoute = state.route;
@@ -6268,16 +6278,19 @@ async function render() {
     }
     shownRender = { seq, detail: state.detail, spPending: state.spPending };
     srDone('loadingPage');
+    // the page takes over the skeleton's move where it is: from the start if it came at once, from that point if it came
+    // during the move, standing still if it came after
+    const late = skel ? performance.now() - placeholderAt : 0;
     spiceMod?.unmountApp();
     main.innerHTML = html;
     if (state.route === 'spice' && spiceMod) spiceMod.mountApp(main.querySelector('.spice-app'), main.querySelector('.spice-app')?.dataset.app || '');
-    // the page takes over the move where the skeleton or loader before it is: a page that came quickly runs it from the
-    // start, one that came later goes on from that point, one that came after the move was over just stands there
-    if (moved && fresh) {
-      const late = performance.now() - placeholderAt;
-      if (late >= 280) main.classList.remove('pg-in');
+    if (moved) {
+      if (!skel) main.classList.add('pg-in');
+      else if (late >= 440) main.classList.remove('pg-in');
       else if (late >= 60) main.style.setProperty('--pg-skip', `${-Math.round(late)}ms`);
-    } else main.classList.toggle('pg-in', moved);
+      // played in: what the page draws later (search results, rows added, a late shelf) must not move again
+      setTimeout(() => seq === renderSeq && main.classList.remove('pg-in'), 520 - Math.min(late, 440));
+    }
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
     warmSoon(200);
@@ -6623,7 +6636,7 @@ function bindPlayer() {
     else if (e.key === 'Escape') {
       closeMenu();
       openFs(false);
-      if (!closeSetSub()) closeSettings();
+      if (!closeSetSub(true)) closeSettings();
     }
   });
 }
@@ -7195,7 +7208,7 @@ window.musikBack = () => {
     return true;
   }
   if ($('.menu:not(.lg-ghost)')) return closeMenu(), true;
-  if ($('#settings').classList.contains('open')) return (closeSetSub() || closeSettings()), true;
+  if ($('#settings').classList.contains('open')) return (closeSetSub(true) || closeSettings()), true;
   if ($('#fs').classList.contains('open')) return openFs(false), true;
   if (location.hash && location.hash !== '#/home') return history.back(), true;
   return false;
@@ -8673,24 +8686,22 @@ function openSetSub(id) {
   sub.after?.(box);
   box.querySelector('[data-setsubback]')?.focus();
 }
-function closeSetSub() {
+function closeSetSub(back = false) {
   const box = $('#setsub');
   if (!box || box.hidden) return false;
   box.hidden = true;
   box.innerHTML = '';
   const set = $('#settings');
+  // back to the list inside the panel: it comes in from the left (style.css); showing it again starts the move
+  set.classList.toggle('sub-back', back);
   set.classList.remove('sub');
-  // back to the list: it comes in from the left, the way the sub page went out (style.css)
-  set.classList.remove('sub-back');
-  void set.offsetWidth;
-  set.classList.add('sub-back');
   $('[data-setsub]')?.focus();
   return true;
 }
 document.addEventListener('click', (e) => {
   const o = e.target.closest('[data-setsub]');
   if (o) return openSetSub(o.dataset.setsub);
-  if (e.target.closest('[data-setsubback]')) closeSetSub();
+  if (e.target.closest('[data-setsubback]')) closeSetSub(true);
 });
 function closeSettings() {
   // hidden by opacity only: inert keeps its buttons out of the Tab order while closed
