@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
  * transfers: the Tailscale login of this phone must never turn up on another one.
  */
 object StreynNet {
-    const val PORT = 8486
+    const val PORT = 8487
     const val ORIGIN = "http://127.0.0.1:$PORT"
     private const val PREFS = "streynnet"
 

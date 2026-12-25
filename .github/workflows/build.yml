@@ -131,21 +131,38 @@ jobs:
 
   android:
     name: Android APK
-    needs: [version, server, net]
+    needs: [version, test, net]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # the server for offline mode runs inside the app
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      # The server inside the app (offline mode and "On this device") is built for Android itself, so it uses
+      # Android's own name lookup (DNS) and runs from the app's library folder like any other part of the app.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          pattern: server-linux-*
-          path: srv
-          merge-multiple: true
-      - name: Server for offline mode
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server
+          key: android
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Protect web app
+        run: npm ci --prefix tools/protect --no-audit --no-fund && node tools/protect/protect.mjs web
+      - name: Server for the app
+        working-directory: server
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
-          cp srv/streyn-server-linux-arm64 android/app/src/main/jniLibs/arm64-v8a/libmusikserver.so
-          cp srv/streyn-server-linux-x64 android/app/src/main/jniLibs/x86_64/libmusikserver.so
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android26-clang" AR_aarch64_linux_android="$TC/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android26-clang"
+          export CC_x86_64_linux_android="$TC/x86_64-linux-android26-clang" AR_x86_64_linux_android="$TC/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$TC/x86_64-linux-android26-clang"
+          cargo build --release --target aarch64-linux-android --target x86_64-linux-android
+          mkdir -p ../android/app/src/main/jniLibs/arm64-v8a ../android/app/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/streyn-server ../android/app/src/main/jniLibs/arm64-v8a/libmusikserver.so
+          cp target/x86_64-linux-android/release/streyn-server ../android/app/src/main/jniLibs/x86_64/libmusikserver.so
+          file ../android/app/src/main/jniLibs/*/libmusikserver.so
       # the built-in Tailscale connection, a plain program like the offline server
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

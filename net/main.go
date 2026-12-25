@@ -10,7 +10,7 @@
 //
 //	STREYN_NET_DIR     folder for the node state (login is kept there)
 //	STREYN_NET_TARGET  the server's address in the tailnet, e.g. http://100.101.102.103:8484
-//	STREYN_NET_LISTEN  loopback address to serve on, e.g. 127.0.0.1:8486
+//	STREYN_NET_LISTEN  loopback address to serve on, e.g. 127.0.0.1:8487
 //	STREYN_NET_NAME    device name in the tailnet, e.g. streyn-pixel-9
 //	STREYN_NET_SECRET  random value per start; /.streyn-net/status echoes it, so the app knows it
 //	                   talks to its own helper and not to another program on the same port
@@ -60,7 +60,7 @@ func main() {
 	log.SetFlags(log.LstdFlags)
 	dir := env("STREYN_NET_DIR", "")
 	target := env("STREYN_NET_TARGET", "")
-	listen := env("STREYN_NET_LISTEN", "127.0.0.1:8486")
+	listen := env("STREYN_NET_LISTEN", "127.0.0.1:8487")
 	name := env("STREYN_NET_NAME", "streyn-app")
 	secret := os.Getenv("STREYN_NET_SECRET")
 	authKey := os.Getenv("TS_AUTHKEY")

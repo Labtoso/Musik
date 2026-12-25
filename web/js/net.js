@@ -6,7 +6,7 @@ import { conn, api, get, put } from './api.js';
 import { t } from './i18n.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const OWN = 'http://127.0.0.1:8486';
+const OWN = 'http://127.0.0.1:8487';
 const TRIED = 'streyn.netTried';
 let toast = () => {};
 let seq = 0;

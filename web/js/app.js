@@ -89,17 +89,28 @@ const WALLS = [
 // animated backgrounds (Standard and Liquid Glass): the scenes live in live.js; `fb` is a still stand-in for the picker
 // and for devices without WebGL
 const LIVE = [
-  { id: 'drift', de: 'Treiben', en: 'Drift', fb: 'radial-gradient(60% 70% at 25% 35%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%), radial-gradient(55% 65% at 78% 65%, color-mix(in srgb, var(--accent) 30%, #7b5cff), transparent 70%), #08080c' },
-  { id: 'borealis', de: 'Nordlicht', en: 'Borealis', fb: 'radial-gradient(80% 35% at 45% 62%, #1fe39a55, transparent 70%), radial-gradient(70% 30% at 65% 48%, #7b52ff44, transparent 70%), linear-gradient(0deg, #02040a, #050b16)' },
   { id: 'tide', de: 'Gezeiten', en: 'Tide', fb: 'linear-gradient(175deg, #02040a 0%, #04101f 45%, #0a2a45 70%, #0d4a55 100%)' },
-  { id: 'bloom', de: 'Blüte', en: 'Bloom', fb: 'radial-gradient(30% 40% at 50% 50%, #ff8aa055, transparent 70%), radial-gradient(45% 60% at 50% 50%, #a86bff33, transparent 72%), #0a060a' },
-  { id: 'silk', de: 'Seide', en: 'Silk', fb: 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, #050507), color-mix(in srgb, var(--accent) 36%, #050507) 50%, color-mix(in srgb, var(--accent) 10%, #050507))' },
-  { id: 'lagoon', de: 'Lagune', en: 'Lagoon', fb: 'radial-gradient(70% 60% at 50% 40%, #0f5a6044, transparent 70%), linear-gradient(0deg, #021012, #04181c)' },
-  { id: 'dusk', de: 'Dämmerung', en: 'Dusk', fb: 'radial-gradient(40% 35% at 50% 85%, #c0603399, transparent 70%), linear-gradient(0deg, #3a1610, #1d0812 45%, #07060f)' },
-  { id: 'orbit', de: 'Umlauf', en: 'Orbit', fb: 'radial-gradient(22% 30% at 30% 55%, color-mix(in srgb, var(--accent) 50%, transparent), transparent 70%), radial-gradient(18% 26% at 70% 42%, color-mix(in srgb, var(--accent) 30%, #ff5ca8), transparent 70%), #07070b' },
-  { id: 'prism', de: 'Prisma', en: 'Prism', fb: 'linear-gradient(120deg, #060608 20%, #ff5c7a22 35%, #ffd25c22 45%, #5cffb022 55%, #5c8dff22 65%, #060608 80%)' },
-  { id: 'nebula', de: 'Sternennebel', en: 'Nebula', fb: 'radial-gradient(55% 50% at 40% 45%, #5a249655, transparent 70%), radial-gradient(45% 45% at 68% 60%, #1a52aa44, transparent 70%), #030308' }
+  { id: 'dunes', de: 'Dünen', en: 'Dunes', fb: 'linear-gradient(180deg, #0d0914 0%, #331a17 55%, #6b3a22 100%)' },
+  { id: 'ridge', de: 'Bergkamm', en: 'Ridge', fb: 'linear-gradient(180deg, #05060f 0%, #1c2236 50%, #06070e 100%)' },
+  { id: 'ribbons', de: 'Bänder', en: 'Ribbons', fb: 'linear-gradient(150deg, #060609 30%, color-mix(in srgb, var(--accent) 30%, #060609) 60%, #060609 90%)' },
+  { id: 'sunrise', de: 'Morgenrot', en: 'Sunrise', fb: 'radial-gradient(60% 55% at 50% 110%, #9e4d2d, #3a1424 55%, #07050d 100%)' },
+  { id: 'contour', de: 'Höhenlinien', en: 'Contour', fb: 'radial-gradient(60% 60% at 40% 50%, color-mix(in srgb, var(--accent) 30%, #050608), #050608 75%)' },
+  { id: 'stratus', de: 'Wolkenmeer', en: 'Stratus', fb: 'linear-gradient(180deg, #08081a 0%, #2a2840 55%, #4e4a66 100%)' },
+  { id: 'current', de: 'Strömung', en: 'Current', fb: 'linear-gradient(90deg, #0f3836 0%, #08262a 50%, #02080a 100%)' },
+  { id: 'glimmer', de: 'Glimmer', en: 'Glimmer', fb: 'radial-gradient(12% 18% at 30% 40%, color-mix(in srgb, var(--accent) 30%, transparent), transparent), radial-gradient(10% 15% at 70% 65%, color-mix(in srgb, var(--accent) 22%, transparent), transparent), #07070c' },
+  { id: 'hush', de: 'Stille', en: 'Hush', fb: 'radial-gradient(80% 90% at 25% 35%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), #08080b' }
 ];
+// the five colours of Tide, picked with the dots on its tile
+const TIDE_COLS = [
+  { de: 'Ozean', en: 'Ocean', dot: '#1c8f98' },
+  { de: 'Abendrot', en: 'Sunset', dot: '#d0634f' },
+  { de: 'Moos', en: 'Moss', dot: '#5f9e66' },
+  { de: 'Lavendel', en: 'Lavender', dot: '#9a80d6' },
+  { de: 'Gold', en: 'Gold', dot: '#d8a040' }
+];
+// scenes of 2.3.0 that are gone: a chosen one becomes Tide
+if (prefs.wallLive && !LIVE.some((x) => x.id === prefs.wallLive)) prefs.wallLive = 'tide';
+const tideNow = () => (TIDE_COLS[prefs.tideCol] ? prefs.tideCol : 0);
 const LIVE_THEMES = ['default', 'glass'];
 /** The animated background shown now, or '' (only Standard and Liquid Glass have them). */
 const liveNow = () => (LIVE_THEMES.includes(curTheme()) && LIVE.some((x) => x.id === prefs.wallLive) ? prefs.wallLive : '');
@@ -119,6 +130,8 @@ function wallBg(id = prefs.wall) {
 function applyWall() {
   const root = document.documentElement;
   const live = liveNow();
+  // the animated background leaves the bars (player, tab bar, side) exactly as they are without a background
+  root.classList.toggle('live-wall', !!live && !liveFail.has(live));
   if (live && !liveFail.has(live)) {
     root.classList.add('has-wall');
     document.getElementById('wall')?.remove();
@@ -140,6 +153,7 @@ function applyWall() {
         applyWall();
         wallRefresh();
       };
+      m.setTide(tideNow());
       if (m.start(live, { speed: prefs.liveSpeed ?? 1, onFail: fail })) return liveCover();
       fail(live);
     });
@@ -4795,26 +4809,59 @@ function sourcesForm() {
     ${sourcesBody()}
     <div class="stack wizard-actions"><a class="btn primary" href="#/add">${icon('download')}${t('importAdd')}</a></div>`;
 }
-// ---------- first start: a setup assistant that asks one thing after another ----------
-const WIZ = ['hello', 'look', 'genres', 'artists', 'how', 'done'];
+// ---------- first start: the setup tour, one topic per step; Settings > General runs it again ----------
+// Steps with `when` only show where they apply. `where` (server, this device or download) gets its content with the install options.
+const WIZ_STEPS = [
+  { id: 'hello' },
+  { id: 'look' },
+  { id: 'where', when: () => false },
+  { id: 'genres' },
+  { id: 'artists' },
+  { id: 'play' },
+  { id: 'sound' },
+  // desktop app only; the choice waits in prefs.discord until Streyn's Discord app is known
+  { id: 'discord', when: () => typeof window.musikDesktop?.discord === 'function' },
+  { id: 'done' }
+];
+// fixed when the tour starts, so the count does not jump while it runs
+const wizSteps = () => (wiz.steps ||= WIZ_STEPS.filter((s) => !s.when || s.when()).map((s) => s.id));
 // genres of the public catalog, so the picked ones give real artists right away
 const GENRES = { pop: 132, rap: 116, rock: 152, alt: 85, dance: 113, electro: 106, rnb: 165, soul: 169, metal: 464, jazz: 129, classic: 98, latin: 197, reggae: 144, folk: 466, country: 84, blues: 153, film: 173, asia: 16, africa: 2, kids: 95 };
 const WIZ_SEARCH_DEFAULT = 'ytmusic';
 const ACCENTS = ['cover', 'blue', 'green', 'purple', 'orange', 'pink', 'red', 'teal'];
-const wiz = { list: null, listFor: '', found: null };
+const wiz = { list: null, listFor: '', again: false, at: -1, dir: 1, steps: null, focus: false };
+/** The step in the address: its name (#/welcome?s=look), an old step number still works. */
 function wizIndex(params) {
-  return Math.max(0, Math.min(WIZ.length - 1, Number(params?.get('s')) || 0));
+  const ids = wizSteps();
+  const s = params?.get('s') || '';
+  const n = ids.indexOf(s);
+  if (n >= 0) return n;
+  return Math.max(0, Math.min(ids.length - 1, Number(s) || 0));
 }
-function wizFrame(i, body, { next = true, skip = false } = {}) {
-  const dots = WIZ.map((_, n) => `<i class="${n < i ? 'done' : n === i ? 'on' : ''}"></i>`).join('');
-  return `<div class="wiz" data-wiz="${WIZ[i]}">
-    <div class="wiz-top"><div class="wiz-dots">${dots}</div><span class="muted small">${t('wizStep', { n: i + 1, total: WIZ.length })}</span></div>
-    <div class="wiz-body">${body}</div>
-    <div class="wiz-nav">${i > 0 ? `<button class="btn ghost" data-wizgo="${i - 1}">${icon('back')}${t('wizBack')}</button>` : '<span></span>'}
-      <div class="stack">${skip ? `<button class="btn ghost" data-wizgo="${i + 1}">${t('wizSkipStep')}</button>` : ''}${next ? `<button class="btn primary" data-wizgo="${i + 1}">${t('wizNext')}</button>` : ''}</div></div>
+const wizHash = (id) => `#/welcome?s=${id}${wiz.again ? '&again=1' : ''}`;
+function wizFrame(i, head, body, { next = true, skip = false } = {}) {
+  const ids = wizSteps();
+  // done steps can be opened again; in a tour started again every step can
+  const rail = ids.map((id, n) => {
+    const link = n !== i && (n < i || wiz.again);
+    return `<li class="${n < i ? 'done' : n === i ? 'on' : ''}"${n === i ? ' aria-current="step"' : ''}>${link ? `<button type="button" data-wizgo="${id}">` : '<span>'}<em>${n < i ? icon('check') : n + 1}</em><span>${t('wzN_' + id)}</span>${link ? '</button>' : '</span>'}</li>`;
+  }).join('');
+  const bar = ids.map((_, n) => `<i class="${n < i ? 'done' : n === i ? 'on' : ''}"></i>`).join('');
+  const out = wiz.again ? `<button type="button" class="wz-out" data-wizquit title="${t('close')}" aria-label="${t('close')}">${icon('close')}</button>` : ids[i] !== 'done' ? `<button type="button" class="wz-skipall" data-wizquit>${t('wzSkipAll')}</button>` : '';
+  const prev = ids[i - 1];
+  const nextId = ids[i + 1];
+  return `<div class="wiz wz2 ${wiz.dir < 0 ? 'back' : ''}" data-wiz="${ids[i]}">
+    <aside class="wz-rail"><div class="wz-brand"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span>${wiz.again ? out : ''}</div><nav aria-label="${esc(t('wzSteps'))}"><ol>${rail}</ol></nav>${wiz.again ? '' : out}</aside>
+    <div class="wz-main">
+      <div class="wz-top"><div class="wz-bar">${bar}</div><span class="wz-count">${t('wizStep', { n: i + 1, total: ids.length })}</span>${out}</div>
+      <div class="wz-body" role="region" aria-label="${esc(t('wzN_' + ids[i]))}"><header class="wz-head">${head}</header>${body}</div>
+      <div class="wiz-nav">${prev ? `<button class="btn ghost" data-wizgo="${prev}">${icon('back')}${t('wizBack')}</button>` : '<span></span>'}
+        <div class="stack">${skip && nextId ? `<button class="btn ghost" data-wizgo="${nextId}" data-wizskip>${t('wizSkipStep')}</button>` : ''}${next && nextId ? `<button class="btn primary" data-wizgo="${nextId}" data-wiznext${skip ? ' hidden' : ''}>${t('wizNext')}</button>` : ''}</div></div>
+    </div>
   </div>`;
 }
-const wizQ = (title, body, hint = '') => `<div class="wiz-q"><h2>${title}</h2>${hint ? `<p class="muted small">${hint}</p>` : ''}${body}</div>`;
+const wizHead = (title, text) => `<h1 tabindex="-1">${title}</h1>${text ? `<p class="lead">${text}</p>` : ''}`;
+const wizCard = (rows) => `<div class="set-card wz-card">${rows}</div>`;
 function wizArtistCards(list) {
   if (!list?.length) return `<p class="muted small">${t('wizArtistNone')}</p>`;
   return list
@@ -4822,7 +4869,7 @@ function wizArtistCards(list) {
       const id = 'dzartist:' + a.id;
       if (a.picture) extCovers.set(id, a.picture);
       const on = isFollowed('deezer', a.id);
-      return `<button type="button" class="wiz-artist ${on ? 'on' : ''}" data-wart="${esc(String(a.id))}" data-wname="${esc(a.name)}" data-wpic="${esc(a.picture || '')}">${coverImg(id, 'lg round')}<span class="wa-check">${icon('check')}</span><span class="c-title">${esc(a.name)}</span></button>`;
+      return `<button type="button" class="wiz-artist ${on ? 'on' : ''}" data-wart="${esc(String(a.id))}" data-wname="${esc(a.name)}" data-wpic="${esc(a.picture || '')}" aria-pressed="${on}">${coverImg(id, 'lg round')}<span class="wa-check">${icon('check')}</span><span class="c-title">${esc(a.name)}</span></button>`;
     })
     .join('');
 }
@@ -4835,64 +4882,123 @@ async function wizArtists() {
   }
   return wiz.list;
 }
+const wizSeg = (attr, opts, cur, label) => `<div class="seg wrap">${opts.map((o) => `<button type="button" data-${attr}="${o}" class="${cur === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
+/** What the Discord status looks like with the song that plays now (or an example). */
+function wizDiscordPreview() {
+  const tr = typeof player !== 'undefined' ? player?.current : null;
+  const title = tr ? esc(tr.title) : t('wzDcSong');
+  const artist = tr ? esc(artistName(tr)) : t('wzDcArtist');
+  return `<span class="wz-dc" aria-hidden="true"><span class="wz-dc-k">${t('wzDcListening')}</span><span class="wz-dc-row"><span class="wz-dc-art"><span class="brandmark"></span></span><span class="wz-dc-txt"><b>${title}</b><span>${artist}</span><span class="wz-dc-bar"><i></i></span></span></span></span>`;
+}
 views.welcome = async (params) => {
+  // the tour on screen goes on; coming from another page (or a rebuilt shell) starts it fresh
+  const fresh = !document.querySelector('#view .wz2');
+  wiz.again = params.get('again') === '1' && !!settings.setupDone;
+  if (fresh) {
+    wiz.steps = null;
+    wiz.at = -1;
+  }
+  const ids = wizSteps();
   const i = wizIndex(params);
-  const step = WIZ[i];
+  wiz.dir = wiz.at < 0 || i >= wiz.at ? 1 : -1;
+  wiz.at = i;
+  const step = ids[i];
+  const html = await wizStep(ids, i, step);
+  // the new step's heading takes the focus, so keyboard and screen reader users start there
+  const focus = wiz.focus;
+  wiz.focus = false;
+  return { html, apply: () => focus && setTimeout(() => $('.wz-head h1')?.focus({ preventScroll: true })) };
+};
+async function wizStep(ids, i, step) {
   if (step === 'hello') {
-    return wizFrame(i, `<div class="wiz-hero"><span class="brandmark big" aria-hidden="true"></span><h1>${t('wizHello')}</h1><p class="muted lead">${t('wizHelloText')}</p></div>
-      ${wizQ(t('wizLangAsk'), `<div class="seg">${['en', 'de'].map((l) => `<button data-wlang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`)}
-      ${wizQ(t('wizNameAsk'), `<input id="wizname" class="textin" maxlength="40" value="${esc(conn.user?.name || '')}" autocomplete="nickname">`)}`);
+    return wizFrame(i, `<span class="brandmark wz-mark" aria-hidden="true"></span>${wizHead(t(wiz.again ? 'wzAgainTitle' : 'wizHello'), t(wiz.again ? 'wzAgainText' : 'wizHelloText'))}`,
+      wizCard(
+        setRow(t('wizLangAsk'), `<div class="seg">${['en', 'de'].map((l) => `<button type="button" data-wlang="${l}" class="${getLang() === l ? 'on' : ''}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div>`) +
+        setRow(t('wizNameAsk'), `<input id="wizname" class="textin" maxlength="40" value="${esc(conn.user?.name || '')}" autocomplete="nickname" aria-label="${esc(t('wizNameAsk'))}">`, { hint: t('wzNameHint'), wide: true })));
   }
   if (step === 'look') {
-    return wizFrame(i, `<h1>${t('wizLookTitle')}</h1><p class="muted lead">${t('wizLookText')}</p>
-      ${wizQ(t('themeAsk'), themePicker(), t('themeHint'))}
-      ${wizQ(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`)}
-      <div class="oledrow">${wizQ(t('oled'), `<label class="wiz-sw">${sw('oledsw', !!prefs.oled)}<span>${t('oledHint')}</span></label>`)}</div>
-      ${wizQ(t('wizAccentAsk'), accentPicker(ACCENTS), t('accentHint'))}
-      ${wizQ(t('dynColor'), `<label class="wiz-sw">${sw('dyncolor', prefs.dynamic)}<span>${t('wizDynAsk')}</span></label>`)}`);
+    return wizFrame(i, wizHead(t('wizLookTitle'), t('wizLookText')),
+      wizCard(
+        setRow(t('themeAsk'), themePicker(), { hint: t('themeHint'), wide: true }) +
+        `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint') })}</div>` +
+        setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button type="button" data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`) +
+        setRow(t('oled'), sw('oledsw', !!prefs.oled, t('oled')), { hint: t('oledHint'), cls: 'oledrow' }) +
+        setRow(t('wizAccentAsk'), accentPicker(ACCENTS), { hint: t('accentHint'), wide: true }) +
+        setRow(t('dynColor'), sw('dyncolor', prefs.dynamic, t('dynColor')), { hint: t('wizDynAsk') })));
   }
   if (step === 'genres') {
     const on = new Set(settings.genres || []);
-    return wizFrame(i, `<h1>${t('wizGenreTitle')}</h1><p class="muted lead">${t('wizGenreText')}</p>
-      <div class="wiz-genres">${Object.keys(GENRES).map((g) => `<button type="button" class="chip ${on.has(g) ? 'on' : ''}" data-wgenre="${g}">${t('g_' + g)}</button>`).join('')}</div>`, { skip: !on.size });
+    return wizFrame(i, wizHead(t('wizGenreTitle'), t('wizGenreText')),
+      `<div class="wiz-genres">${Object.keys(GENRES).map((g) => `<button type="button" class="chip ${on.has(g) ? 'on' : ''}" data-wgenre="${g}" aria-pressed="${on.has(g)}">${t('g_' + g)}</button>`).join('')}</div>`, { skip: !on.size });
   }
   if (step === 'artists') {
     await loadFollows(true);
     const list = await wizArtists();
     const n = (follows || []).filter((f) => f.kind === 'deezer').length;
-    return wizFrame(i, `<h1>${t('wizArtistTitle')}</h1><p class="muted lead">${t('wizArtistText')}</p>
-      <div class="searchbar wiz-search">${icon('search')}<input id="wizq" type="search" placeholder="${t('wizArtistSearch')}" autocomplete="off"></div>
-      <p class="muted small wiz-count">${t('wizArtistPicked', { n })}</p>
+    return wizFrame(i, wizHead(t('wizArtistTitle'), t('wizArtistText')),
+      `<div class="searchbar wiz-search">${icon('search')}<input id="wizq" type="search" placeholder="${t('wizArtistSearch')}" autocomplete="off" aria-label="${esc(t('wizArtistSearch'))}"></div>
+      <p class="muted small wiz-count" aria-live="polite">${t('wizArtistPicked', { n })}</p>
       <div class="wiz-artists" id="wizartists">${wizArtistCards(list)}</div>`, { skip: !n });
   }
-  if (step === 'sources') return wizFrame(i, `<h1>${t('wizSrcTitle')}</h1><p class="muted lead">${t('welcomeText')}</p>${sourcesBody()}`);
-  if (step === 'how') {
+  if (step === 'play') {
     // YouTube Music is the suggested search; it is picked unless the user already chose something.
     // Kept on this device only: a failed settings load must never overwrite a choice saved on the server.
     if (!SMODES.includes(prefs.searchIn)) {
       prefs.searchIn = WIZ_SEARCH_DEFAULT;
       savePrefs();
     }
-    const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
-    return wizFrame(i, `<h1>${t('wizHowTitle')}</h1><p class="muted lead">${t('wizHowText')}</p>
-      ${wizQ(t('autoplayShort'), `<label class="wiz-sw">${sw('autoplay', prefs.autoplay)}<span>${t('wizAutoplayAsk')}</span></label>`)}
-      ${wizQ(t('wizSearchAsk'), `<div class="seg wiz-wrap">${SMODES.map((m) => `<button data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}${m === WIZ_SEARCH_DEFAULT ? `<span class="defbadge">${t('defaultBadge')}</span>` : ''}</button>`).join('')}</div>`, t('searchInHint'))}
-      ${wizQ(t('wizVizAsk'), `<div class="seg wiz-wrap">${VIZ_MODES.map((m) => `<button data-wviz="${m}" class="${(prefs.viz || 'off') === m ? 'on' : ''}">${t('viz_' + m)}</button>`).join('')}</div>`)}
-      ${wizQ(t('wizMiniVizAsk'), `<div class="seg wiz-wrap">${MINI_MODES.map((m) => `<button data-wminiviz="${m}" class="${(prefs.miniViz || 'off') === m ? 'on' : ''}">${t('mviz_' + m)}</button>`).join('')}</div>`, t('miniVizHint'))}
-      ${wizQ(t('wizEqAsk'), `<div class="seg wiz-wrap">${['flat', 'bass', 'treble', 'vocal', 'night'].map((k) => `<button data-weq="${k}" class="${eq === k ? 'on' : ''}">${t('eq_' + k)}</button>`).join('')}</div>`, t('eqHint'))}`);
+    return wizFrame(i, wizHead(t('wizHowTitle'), t('wizHowText')),
+      wizCard(
+        setRow(t('autoplayShort'), sw('autoplay', prefs.autoplay, t('autoplayShort')), { hint: t('wizAutoplayAsk') }) +
+        setRow(t('wizSearchAsk'), `<div class="seg wrap">${SMODES.map((m) => `<button type="button" data-smode="${m}" class="${searchMode() === m ? 'on' : ''}">${t('smode_' + m)}${m === WIZ_SEARCH_DEFAULT ? `<span class="defbadge">${t('defaultBadge')}</span>` : ''}</button>`).join('')}</div>`, { hint: t('searchInHint'), wide: true }) +
+        setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, PREF_FMT.crossfade), { hint: t('crossfadeHint') }) +
+        setRow(t('normalize'), psw('normalize', false), { hint: t('normalizeHint') })));
   }
+  if (step === 'sound') {
+    const eq = prefs.eq?.on ? prefs.eq.preset : 'flat';
+    return wizFrame(i, gPure() ? wizHead(t('equalizer'), t('wzSoundTextG')) : wizHead(t('wzSoundTitle'), t('wzSoundText')),
+      wizCard(
+        setRow(t('wizEqAsk'), wizSeg('weq', ['flat', 'bass', 'treble', 'vocal', 'night'], eq, (k) => t('eq_' + k)), { hint: t('eqHint'), wide: true }) +
+        setRow(t('wizVizAsk'), wizSeg('wviz', VIZ_MODES, prefs.viz || 'off', (m) => t('viz_' + m)), { wide: true, cls: 'gx' }) +
+        setRow(t('wizMiniVizAsk'), wizSeg('wminiviz', MINI_MODES, prefs.miniViz || 'off', (m) => t('mviz_' + m)), { hint: t('miniVizHint'), wide: true, cls: 'gx' }) +
+        setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx' })));
+  }
+  if (step === 'discord') {
+    const on = !!prefs.discord;
+    return wizFrame(i, wizHead(t('wzDcTitle'), t('wzDcText')),
+      `<div class="wz-opts" role="radiogroup" aria-label="${esc(t('wzDcTitle'))}">
+        <button type="button" class="wz-opt ${on ? 'on' : ''}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-wdiscord="1"><span class="wz-opt-h">${icon('discord')}<b>${t('wzDcOn')}</b></span><span class="muted small">${t('wzDcOnHint')}</span>${wizDiscordPreview()}</button>
+        <button type="button" class="wz-opt ${on ? '' : 'on'}" role="radio" aria-checked="${!on}" tabindex="${on ? -1 : 0}" data-wdiscord="0"><span class="wz-opt-h">${icon('eyeoff')}<b>${t('wzDcOff')}</b></span><span class="muted small">${t('wzDcOffHint')}</span><span class="wz-dc off" aria-hidden="true"><span class="wz-dc-k">${t('wzDcProfile')}</span><span class="wz-dc-row"><span class="wz-dc-art">${icon('user')}</span><span class="wz-dc-txt"><b>${esc(conn.user?.name || '')}</b><span>${t('wzDcNothing')}</span></span></span></span></button>
+      </div><p class="muted small wz-later">${t('wzDcLater')}</p>`);
+  }
+  // done: what was chosen, then where to start
+  await loadFollows(true).catch(() => {});
+  const theme = t('theme_' + curTheme());
+  const nGenres = (settings.genres || []).length;
+  const nArtists = (follows || []).filter((f) => f.kind === 'deezer').length;
+  const facts = [
+    [t('wzN_look'), `${theme} · ${t('mode_' + (prefs.mode === 'light' ? 'light' : 'dark'))}`],
+    [t('wzN_genres'), nGenres ? t('wzPicked', { n: nGenres }) : t('wzNone')],
+    [t('wzN_artists'), nArtists ? t('wzPicked', { n: nArtists }) : t('wzNone')],
+    [t('wizSearchAsk'), t('smode_' + searchMode())]
+  ];
+  if (ids.includes('discord')) facts.push(['Discord', prefs.discord ? t('wzOn') : t('off')]);
   const any = Object.entries(settings.sources || {}).some(([k, v]) => v && k !== 'local');
-  return wizFrame(i, `<div class="wiz-hero">${icon('check', 'big')}<h1>${t('wizDoneTitle')}</h1><p class="muted lead">${t('wizDoneText')}</p></div>
-    <div class="wiz-ends">
-      <button class="wiz-end primary" data-wizend="home">${icon('play')}<span>${t('wizStartListen')}</span></button>
-      ${any ? `<button class="wiz-end" data-wizend="add">${icon('download')}<span>${t('wizStartImport')}</span></button>` : ''}
-      <button class="wiz-end" data-wizend="search">${icon('search')}<span>${t('wizStartSearch')}</span></button>
-      <button class="wiz-end" data-wizend="upload">${icon('upload')}<span>${t('wizStartUpload')}</span></button>
-    </div>`, { next: false });
-};
+  const ends = wiz.again
+    ? `<button class="wiz-end primary" data-wizend="settings">${icon('gear')}<span>${t('wzBackSettings')}</span></button>
+       <button class="wiz-end" data-wizend="home">${icon('home')}<span>${t('home')}</span></button>`
+    : `<button class="wiz-end primary" data-wizend="home">${icon('play')}<span>${t('wizStartListen')}</span></button>
+       ${any ? `<button class="wiz-end" data-wizend="add">${icon('download')}<span>${t('wizStartImport')}</span></button>` : ''}
+       <button class="wiz-end" data-wizend="search">${icon('search')}<span>${t('wizStartSearch')}</span></button>
+       <button class="wiz-end" data-wizend="upload">${icon('upload')}<span>${t('wizStartUpload')}</span></button>`;
+  return wizFrame(i, `<span class="wz-tick" aria-hidden="true">${icon('check')}</span>${wizHead(t(wiz.again ? 'wzSaved' : 'wizDoneTitle'), t(wiz.again ? 'wzSavedText' : 'wizDoneText'))}`,
+    `<dl class="wz-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    <div class="wiz-ends">${ends}</div>
+    <p class="muted small wz-later">${t('wzRunAgainHint')}</p>`, { next: false });
+}
 async function wizLeave(from) {
   // what was typed on a step is kept when it is left
-  if (WIZ[from] === 'hello') {
+  if (from === 'hello') {
     const name = $('#wizname')?.value.trim();
     if (name && conn.user && name !== conn.user.name) {
       await put('/api/me', { name }).catch(() => {});
@@ -4902,13 +5008,47 @@ async function wizLeave(from) {
     }
   }
 }
+async function wizFinish(where) {
+  await wizLeave(wizSteps()[wiz.at]);
+  if (!settings.setupDone) {
+    // skipping the tour still gets the suggested search
+    if (!SMODES.includes(prefs.searchIn)) {
+      prefs.searchIn = WIZ_SEARCH_DEFAULT;
+      savePrefs();
+    }
+    await saveSettings({ setupDone: true }).catch(() => {});
+  }
+  const again = wiz.again;
+  wiz.again = false;
+  wiz.at = -1;
+  wiz.steps = null;
+  dropHome();
+  if (where === 'settings' || (where === 'quit' && again)) {
+    // the page change closes the settings, so they open once it has happened
+    addEventListener('hashchange', () => setTimeout(() => openSettings('general')), { once: true });
+    if (location.hash === '#/home') dispatchEvent(new HashChangeEvent('hashchange'));
+    else location.hash = '#/home';
+    return;
+  }
+  if (where === 'upload') {
+    go('#/home');
+    return pickUpload();
+  }
+  go('#/' + (where === 'quit' ? 'home' : where));
+}
+function wizNextAllowed(n) {
+  // a step that offers skipping shows "Skip" while nothing is picked, "Next" once something is
+  document.querySelectorAll('.wiz-nav [data-wizskip]').forEach((b) => b.toggleAttribute('hidden', n > 0));
+  document.querySelectorAll('.wiz-nav [data-wiznext]').forEach((b) => b.toggleAttribute('hidden', n === 0 && !!$('.wiz-nav [data-wizskip]')));
+}
 document.addEventListener('click', async (e) => {
   const go_ = e.target.closest('[data-wizgo]');
   if (go_) {
-    const from = wizIndex(new URLSearchParams(location.hash.split('?')[1] || ''));
-    await wizLeave(from);
-    return go('#/welcome?s=' + go_.dataset.wizgo);
+    await wizLeave(wizSteps()[wiz.at]);
+    wiz.focus = true;
+    return go(wizHash(go_.dataset.wizgo));
   }
+  if (e.target.closest('[data-wizquit]')) return wizFinish('quit');
   const wl = e.target.closest('[data-wlang]');
   if (wl) {
     const name = $('#wizname')?.value;
@@ -4924,14 +5064,16 @@ document.addEventListener('click', async (e) => {
     const set = new Set(settings.genres || []);
     set.has(g.dataset.wgenre) ? set.delete(g.dataset.wgenre) : set.add(g.dataset.wgenre);
     g.classList.toggle('on', set.has(g.dataset.wgenre));
+    g.setAttribute('aria-pressed', set.has(g.dataset.wgenre));
     saveSettings({ genres: [...set] }).catch(() => {});
-    document.querySelectorAll('.wiz-nav .stack [data-wizgo]').forEach((b) => b.classList.contains('primary') || b.toggleAttribute('hidden', set.size > 0));
+    wizNextAllowed(set.size);
     return;
   }
   const a = e.target.closest('[data-wart]');
   if (a) {
     const on = !a.classList.contains('on');
     a.classList.toggle('on', on);
+    a.setAttribute('aria-pressed', on);
     navigator.vibrate?.(6);
     const body = { kind: 'deezer', ref: a.dataset.wart, name: a.dataset.wname, cover: a.dataset.wpic };
     try {
@@ -4941,11 +5083,24 @@ document.addEventListener('click', async (e) => {
       dropHome();
     } catch {
       a.classList.toggle('on', !on);
+      a.setAttribute('aria-pressed', !on);
     }
     const n = (follows || []).filter((f) => f.kind === 'deezer').length;
     const c = $('.wiz-count');
     if (c) c.textContent = t('wizArtistPicked', { n });
-    document.querySelectorAll('.wiz-nav .stack [data-wizgo]').forEach((b) => b.classList.contains('primary') || b.toggleAttribute('hidden', n > 0));
+    wizNextAllowed(n);
+    return;
+  }
+  const dc = e.target.closest('[data-wdiscord]');
+  if (dc) {
+    prefs.discord = dc.dataset.wdiscord === '1';
+    savePrefs();
+    prefChanged('discord');
+    dc.parentElement.querySelectorAll('[data-wdiscord]').forEach((x) => {
+      x.classList.toggle('on', x === dc);
+      x.setAttribute('aria-checked', x === dc);
+      x.tabIndex = x === dc ? 0 : -1;
+    });
     return;
   }
   const mv = e.target.closest('[data-wminiviz]');
@@ -4971,15 +5126,31 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const end = e.target.closest('[data-wizend]');
-  if (end) {
-    await saveSettings({ setupDone: true }).catch(() => {});
-    dropHome();
-    const where = end.dataset.wizend;
-    if (where === 'upload') {
-      go('#/home');
-      return pickUpload();
-    }
-    go('#/' + where);
+  if (end) wizFinish(end.dataset.wizend);
+});
+// the two Discord answers behave like radio buttons: arrows move the choice
+document.addEventListener('keydown', (e) => {
+  const cur = e.target.closest?.('[data-wdiscord]');
+  if (!cur || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  e.preventDefault();
+  const other = [...cur.parentElement.querySelectorAll('[data-wdiscord]')].find((x) => x !== cur);
+  other?.focus();
+  other?.click();
+});
+// Enter moves on (not while typing a search or picking in a list), Escape leaves a tour that was started again
+document.addEventListener('keydown', (e) => {
+  if (state.route !== 'welcome' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Escape' && wiz.again && !document.querySelector('.menu, .msheet-wrap, .modal-wrap, .profile-wrap, #fs.open, #settings.open')) {
+    e.preventDefault();
+    return wizFinish('quit');
+  }
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const el = e.target;
+  if (el.closest?.('button, a, select, textarea') || (el.tagName === 'INPUT' && el.id !== 'wizname')) return;
+  const next = $('.wiz-nav [data-wiznext]:not([hidden])') || $('.wiz-nav [data-wizskip]:not([hidden])');
+  if (next) {
+    e.preventDefault();
+    next.click();
   }
 });
 // artist search on the "which artists" step
@@ -6394,6 +6565,8 @@ function bindPlayer() {
   player.addEventListener('error', () => toast(player.lastError && t(player.lastError) !== player.lastError ? t(player.lastError) : t('error'), 'err'));
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select')) return;
+    // in the setup tour Space presses the focused button (the Discord choice, Next …)
+    if (e.code === 'Space' && state.route === 'welcome' && e.target.closest('button, a, [role="radio"]')) return;
     if (e.code === 'Space') {
       e.preventDefault();
       player.toggle();
@@ -6508,6 +6681,8 @@ function openFs(open, fromHistory = false, animate = true) {
 // ---------- chillscreen: the room from the website, with its camera moves, around the song that plays ----------
 let chill = null;
 // on unless switched off in the settings (an old false only comes from the switch); Pure Green hides it
+const CHILL_SCENES = ['auto', 'golden', 'rain', 'blue', 'fire', 'snow'];
+const SCENE_ICON = { auto: 'clock', golden: 'sun', rain: 'rain', blue: 'dusk', fire: 'flame', snow: 'snow' };
 function chillOn() { return (prefs.chill ?? true) && !gPure(); }
 function chillSync() {
   const b = $('#fs-chill');
@@ -6588,7 +6763,7 @@ async function openChill() {
   if (!prefs.roomUsed) { prefs.roomUsed = 1; savePrefs(); }
   const el = document.createElement('div');
   el.className = 'chill';
-  el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button>
+  el.innerHTML = `<canvas></canvas><div class="ch-ui"><button class="icon-btn ch-close" data-chill="close" title="${t('close')}">${icon('close')}</button><button class="icon-btn ch-pin" data-chill="pin" title="${t('chillPin')}" aria-label="${t('chillPin')}"></button><button class="icon-btn ch-scene" data-chill="scene" title="${t('chillScene')}" aria-label="${t('chillScene')}"></button><span class="ch-scene-name" aria-live="polite"></span>
     <div class="ch-np"><div class="ch-cover"></div><div class="ch-meta"><b class="ch-title"></b><span class="ch-artist"></span></div>
     <div class="ch-ctl"><button class="icon-btn" data-chill="prev">${icon('prev')}</button><button class="icon-btn ch-play" data-chill="toggle"></button><button class="icon-btn" data-chill="next">${icon('next')}</button></div></div></div>`;
   document.body.appendChild(el);
@@ -6597,6 +6772,9 @@ async function openChill() {
   const room = chill; // this room, taken before any await
   const pinSync = () => { const on = !!prefs.chillPin; el.classList.toggle('pinned', on); const b = el.querySelector('.ch-pin'); b.innerHTML = icon('pin'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
   pinSync();
+  // light scene: the button shows the current choice, a tap moves on to the next one and names it for a moment
+  const sceneBtn = () => { const b = el.querySelector('.ch-scene'); b.innerHTML = icon(SCENE_ICON[prefs.chillScene] || 'clock'); b.title = `${t('chillScene')}: ${t('scene_' + (prefs.chillScene || 'auto'))}`; b.setAttribute('aria-label', b.title); };
+  sceneBtn();
   chillMeta();
   const wake = () => { el.classList.remove('calm'); clearTimeout(chill?.hide); if (chill) chill.hide = setTimeout(() => el.classList.add('calm'), 3500); };
   el.addEventListener('pointermove', wake);
@@ -6610,6 +6788,13 @@ async function openChill() {
     const k = b.dataset.chill;
     if (k === 'close') closeChill();
     else if (k === 'pin') { prefs.chillPin = !prefs.chillPin; savePrefs(); pinSync(); }
+    else if (k === 'scene') {
+      const i = CHILL_SCENES.indexOf(prefs.chillScene || 'auto');
+      prefs.chillScene = CHILL_SCENES[(i + 1) % CHILL_SCENES.length]; savePrefs(); sceneBtn();
+      chill.room?.setScene?.(prefs.chillScene);
+      const n = el.querySelector('.ch-scene-name'); n.textContent = t('scene_' + prefs.chillScene); n.classList.add('show');
+      clearTimeout(n._t); n._t = setTimeout(() => n.classList.remove('show'), 2200);
+    }
     else if (k === 'toggle') { if (chill.hold != null) { chill.hold = null; chillMeta(); } else player.toggle(); }
     else if (k === 'next') player.next();
     else if (k === 'prev') player.prev();
@@ -6657,7 +6842,7 @@ function roomPrep() {
     const { createTurntable } = await import('./room.js');
     if (k.ac.signal.aborted) return null;
     const r = await createTurntable(k.canvas, {
-      accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', labels: { nowPlaying: t('nowPlaying') },
+      accent: chillAccent(), tracks: [{ cover: chillCover() }], center: true, follow: false, manual: true, beatSync: prefs.chillSync || 'beat', scene: prefs.chillScene || 'auto', labels: { nowPlaying: t('nowPlaying') },
       bands: (o) => player.spectrum(o), reduced: k.reduced, signal: k.ac.signal, onLost: (restored) => roomLost(k, restored),
       onTrack: (i) => { if (k.owner && k.owner === chill) { chillShow(chill.meta[i]); chillRelease(chill.meta[i]); } },
     });
@@ -6731,6 +6916,7 @@ async function chillBuild(room) {
   room.room = r;
   r.setAccent(chillAccent());
   r.setBeatSync?.(prefs.chillSync || 'beat');
+  r.setScene?.(prefs.chillScene || 'auto');
   // the song that plays now goes on the record right away (it may have changed since the room was built or parked;
   // the same cover again changes nothing)
   const now = player.current;
@@ -9739,6 +9925,7 @@ function prefChanged(k) {
     gPureSync();
   }
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
+  if (k === 'chillScene') chill?.room?.setScene?.(prefs.chillScene || 'auto');
   if (k === 'mixStream') saveTaste();
   if (k === 'discord') discordSync();
   if (k === 'discordBtn') applyDiscordBtn();
@@ -9806,8 +9993,10 @@ function wallPicker() {
 const wallKind = () => `<div class="seg">${['still', 'live'].map((k) => `<button type="button" data-wallkind="${k}" class="${(liveNow() ? 'live' : 'still') === k ? 'on' : ''}">${t('wallKind_' + k)}</button>`).join('')}</div>`;
 function livePicker() {
   const cur = liveNow();
+  const name = (w) => esc(w[getLang()] || w.en);
+  const dots = () => `<em class="tide-cols">${TIDE_COLS.map((c, i) => `<b data-tidecol="${i}" class="${tideNow() === i ? 'on' : ''}" style="--c:${c.dot}" title="${name(c)}"></b>`).join('')}</em>`;
   const tile = (w) =>
-    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${esc(w[getLang()] || w.en)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}"></i><span>${esc(w[getLang()] || w.en)}</span></button>`;
+    `<button type="button" class="wall-t ${cur === w.id ? 'on' : ''}" data-wall-live="${w.id}" title="${name(w)}"><i data-live-thumb="${w.id}" style="${esc('background:' + w.fb)}">${w.id === 'tide' ? dots() : ''}</i><span>${name(w)}</span></button>`;
   return `<div class="wall-grid live-grid">${LIVE.map(tile).join('')}</div>`;
 }
 /** The pickers' tiles get real still frames of the scenes, in the current colours, once live.js is here. */
@@ -9815,7 +10004,8 @@ function liveThumbs() {
   if (!liveNow() || !document.querySelector('.wall-anim:not([hidden]) [data-live-thumb]')) return;
   import('./live.js').then((m) => {
     liveMod = m;
-    m.thumbs((id, u) => document.querySelectorAll(`[data-live-thumb="${id}"]`).forEach((el) => (el.style.background = `center / cover no-repeat url("${u}")`)));
+    m.setTide(tideNow());
+    m.previews();
   });
 }
 function wallRefresh() {
@@ -9884,6 +10074,14 @@ document.addEventListener('click', (e) => {
     applyWall();
     return wallRefresh();
   }
+  const tc = e.target.closest('[data-tidecol]');
+  if (tc) {
+    // a colour of Tide: picks Tide too
+    prefs.tideCol = Number(tc.dataset.tidecol);
+    document.querySelectorAll('[data-tidecol]').forEach((x) => x.classList.toggle('on', x === tc));
+    liveMod?.setTide?.(prefs.tideCol);
+    liveThumbs();
+  }
   const lv = e.target.closest('[data-wall-live]');
   if (lv) {
     prefs.wallLive = prefs.wallLiveLast = lv.dataset.wallLive;
@@ -9927,7 +10125,7 @@ async function renderSettings() {
       setGroup(t('sg_bg'),
         `<div class="wall-kind" ${LIVE_THEMES.includes(curTheme()) ? '' : 'hidden'}>${setRow(t('wallKind'), wallKind(), { hint: t('wallKindHint'), keys: 'hintergrund background animiert animated bewegt live bewegung motion wallpaper' })}</div>` +
         `<div class="wall-still" ${liveNow() ? 'hidden' : ''}>${setRow(t('wall'), wallPicker(), { hint: t('wallHint'), keys: 'hintergrund background wallpaper bild picture eigenes custom blur unschärfe deckkraft opacity streyn logo', wide: true, cls: 'gx' })}</div>` +
-        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt drift borealis nordlicht tide gezeiten bloom blüte silk seide lagoon lagune dusk dämmerung orbit umlauf prism prisma nebula sternennebel', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
+        `<div class="wall-anim" ${liveNow() ? '' : 'hidden'}>${setRow(t('wallLive'), livePicker(), { hint: t('wallLiveHint'), keys: 'hintergrund background animiert animated live bewegt tide gezeiten dunes dünen ridge bergkamm ribbons bänder sunrise morgenrot contour höhenlinien stratus wolkenmeer current strömung glimmer hush stille farbe color', wide: true })}${setRow(t('liveSpeed'), prng('liveSpeed', 0.25, 2, 0.05, 1, PREF_FMT.liveSpeed), { keys: 'hintergrund background animiert animated tempo speed geschwindigkeit langsam schnell' })}</div>` +
         `<div class="wall-only gx" ${prefs.wall || liveNow() ? '' : 'hidden'}>${setRow(t('wallOp'), prng('wallOp', 0.1, 1, 0.05, 0.7, pct), { keys: 'hintergrund background deckkraft opacity transparenz' })}<div class="wall-blur" ${liveNow() && !liveFail.has(liveNow()) ? 'hidden' : ''}>${setRow(t('wallBlur'), prng('wallBlur', 0, 40, 1, 0, PREF_FMT.wallBlur), { keys: 'hintergrund background blur unschärfe weich' })}</div></div>` +
         setRow(t('snow'), psw('snow', false), { hint: t('snowHint'), cls: 'gx', keys: 'snow schnee winter weihnachten christmas flocken snowflakes xmas effekt effect' }))),
     setCard('playback', 'play', t('playback'),
@@ -9938,7 +10136,8 @@ async function renderSettings() {
       setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
       setGroup(t('sg_chill'),
         setRow(t('chill'), psw('chill', true), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
-        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }))),
+        setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }) +
+        setRow(t('chillScene'), pseg('chillScene', CHILL_SCENES, 'auto', (o) => t('scene_' + o)), { hint: t('chillSceneHint'), cls: 'gx', wide: true, keys: 'chillscreen licht light szene scene kamin fire schnee snow regen rain goldene stunde golden hour blaue stunde blue hour' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
       setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer bars ring wave' }) +
@@ -9958,6 +10157,7 @@ async function renderSettings() {
       setRow(t('columns'), `<div class="colpick">${COLS.map((k) => `<button data-col="${k}" class="chip ${cols().has(k) ? 'on' : ''}">${t('col_' + k)}</button>`).join('')}</div>`, { hint: t('columnsHint'), keys: 'spalten columns artist album länge duration quelle source jahr genre', wide: true }) +
       setRow(t('logosShow'), psw('logos', true), { hint: t('logosShowHint'), cls: 'gx', keys: 'logo logos plattform platform spotify youtube quelle source' }) +
       setRow(t('toastStyle'), toastPicker(), { hint: t('toastStyleHint'), wide: true, cls: 'gx', keys: 'meldung meldungen nachricht benachrichtigung toast notification message popup animation preset stil style fehler error podcast leiste strip notiz note kante edge vorschau preview' }) +
+      setRow(t('wzRunAgain'), `<a class="btn" href="#/welcome?again=1" data-closesettings>${icon('refresh')}${t('wzRunAgainBtn')}</a>`, { hint: t('wzRunAgainRow'), keys: 'einrichtung setup tour assistent wizard erster start first start onboarding neu again wiederholen' }) +
       (typeof window.musikDesktop?.gpu === 'boolean' ? setRow(t('hwAccel'), sw('hwaccel', window.musikDesktop.gpu, t('hwAccel')), { hint: t('hwAccelHint'), keys: 'hardware acceleration beschleunigung hardwarebeschleunigung gpu grafik grafikkarte ruckeln stottern lag langsam slow stutter linux' }) : '')),
     setCard('discord', 'radio', 'Discord',
       setRow(t('discordBtnShow'), psw('discordBtn', true), { hint: t('discordBtnShowHint'), cls: 'gx', keys: 'discord knopf button oben top leiste bar server community einladung invite ausblenden hide' }) +
@@ -9986,8 +10186,9 @@ async function renderSettings() {
       setRow(esc(user.name || ''), `<button class="btn" data-logout>${t('logout')}</button>`, { hint: user.admin ? t('admin') : t('account'), keys: 'name abmelden logout' }) +
       setRow(t('editProfile'), `<button class="btn" data-editprofile>${t('change')}</button>`, { hint: t('profileNameHint'), keys: 'profil profile name bild picture avatar' }) +
       setRow(t('changePassword'), `<button class="btn" data-chpw>${t('change')}</button>`, { keys: 'passwort password' }) +
-      setRow(t('server'), sameOrigin && !window.musikDesktop && !window.MusikAndroid ? '' : `<button class="btn" data-chserver>${t('changeServer')}</button>`, { hint: esc(conn.server), keys: 'adresse address' })),
-    setCard('remote', 'radio', t('onTheGo'),
+      setRow(t('server'), sameOrigin && !window.musikDesktop && !window.MusikAndroid ? '' : `<button class="btn" data-chserver>${t('changeServer')}</button>`, { hint: info?.local ? t('onDevice') : esc(conn.server), keys: 'adresse address lokal local gerät device' })),
+    // the server on this device: no address for on the go, no public links, no other accounts
+    info?.local ? '' : setCard('remote', 'radio', t('onTheGo'),
       (conn.user?.admin
         ? setRow(t('remoteAddr'), `<div class="remoteedit"><input id="remoteurl" class="textin" value="${esc(info?.remote || '')}" placeholder="http://100.x.x.x:8484" autocomplete="off" spellcheck="false" inputmode="url"><button class="btn primary" data-saveremote>${t('save')}</button>${info?.remote ? `<button class="btn" data-copyremote="${esc(info.remote)}">${t('copy')}</button>` : ''}</div>`, { hint: `${info?.remote ? t('remoteOn') : t('remoteOff')} <a href="${GUIDE}" target="_blank" rel="noopener">${t('guide')}</a>`, keys: 'tailscale unterwegs remote', wide: true })
         : info?.remote
@@ -9998,7 +10199,7 @@ async function renderSettings() {
       (conn.user?.admin
         ? setRow(t('publicLinks'), `<div class="remoteedit"><input id="publicurl" class="textin" value="${esc(info?.public || '')}" placeholder="https://streyn.tail1234.ts.net:8443" autocomplete="off" spellcheck="false" inputmode="url"><button class="btn primary" data-savepublic>${t('save')}</button></div>`, { hint: `${info?.public ? t('publicOn') : t('publicOff')} <a href="${GUIDE}#public" target="_blank" rel="noopener">${t('guide')}</a>`, keys: 'öffentlich public teilen share funnel link', wide: true })
         : '')),
-    user.admin ? setCard('users', 'user', t('users'), setRow('', `<button class="btn" data-invite>${icon('share')}${t('inviteLink')}</button><button class="btn" data-adduser>${icon('plus')}${t('addUser')}</button>`, { hint: '<span id="userlist">…</span>', keys: 'nutzer users admin konto' })) : '',
+    user.admin && !info?.local ? setCard('users', 'user', t('users'), setRow('', `<button class="btn" data-invite>${icon('share')}${t('inviteLink')}</button><button class="btn" data-adduser>${icon('plus')}${t('addUser')}</button>`, { hint: '<span id="userlist">…</span>', keys: 'nutzer users admin konto' })) : '',
     experimentalCard(),
     setCard('updates', 'download', t('updates'),
       setRow('', `<button class="btn" data-updcheck>${icon('refresh')}${t('checkUpdates')}</button>`, { wide: true, hint: '<div id="updinfo" class="upd"></div>', keys: 'updates update version neu' }) +
@@ -10604,6 +10805,8 @@ async function showLogin(errorMsg = '') {
         return showLogin();
       }
       const body = { name: form.elements.name.value, password: form.elements.password.value, client: clientName() };
+      // server on this device: only the app that started it may create the first account
+      if (mode === 'setup') { let k = ''; try { k = window.musikDesktop?.localKey || window.MusikAndroid?.localKey?.() || ''; } catch {} if (k) body.key = k; }
       const r = await api('POST', mode === 'setup' ? '/api/setup' : mode === 'invite' ? `/api/invite/${invite}/signup` : '/api/login', body, { token: null });
       if (mode === 'invite') history.replaceState(null, '', location.pathname + '#/home');
       conn.token = r.token;

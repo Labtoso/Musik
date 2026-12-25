@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12 and newer: the session for the car and voice assistants and the built-in Tailscale login stay on this phone -->
+<!-- Android 12 and newer: the session for the car and voice assistants the server on the phone and the built-in Tailscale login stay on this phone -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="car.xml" />
+        <exclude domain="file" path="local/" />
         <exclude domain="sharedpref" path="streynnet.xml" />
         <exclude domain="file" path="tailscale/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="car.xml" />
+        <exclude domain="file" path="local/" />
         <exclude domain="sharedpref" path="streynnet.xml" />
         <exclude domain="file" path="tailscale/" />
     </device-transfer>

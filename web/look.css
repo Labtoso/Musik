@@ -199,8 +199,8 @@ html[data-theme='glass'][data-oled] { background: #000; }
 }
 [data-theme='glass'] .toast { background: rgba(20, 20, 26, 0.24); }
 /* over an own bright background picture the bars keep a little more veil so their labels stay readable */
-html.has-wall[data-theme='glass']:not([data-mode='light']) .player, html.has-wall[data-theme='glass']:not([data-mode='light']) .side, html.has-wall[data-theme='glass']:not([data-mode='light']) .bottomnav { background: linear-gradient(180deg, rgba(20, 20, 26, 0.2), rgba(10, 10, 14, 0.3)); }
-html.has-wall[data-theme='glass'][data-mode='light'] .player, html.has-wall[data-theme='glass'][data-mode='light'] .side, html.has-wall[data-theme='glass'][data-mode='light'] .bottomnav { background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(246, 246, 250, 0.36)); }
+html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .player, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .side, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .bottomnav { background: linear-gradient(180deg, rgba(20, 20, 26, 0.2), rgba(10, 10, 14, 0.3)); }
+html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .player, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .side, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .bottomnav { background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(246, 246, 250, 0.36)); }
 /* menus, sheets and dialogs are real Liquid Glass too: the page shows through and bends at the rim, a veil keeps the text readable */
 [data-theme='glass'] .menu { background: linear-gradient(180deg, rgba(34, 34, 42, 0.3), rgba(16, 16, 22, 0.4)); border-color: transparent; }
 [data-theme='glass'] .modal, [data-theme='glass'] .modal.devsheet { background: linear-gradient(180deg, rgba(30, 30, 38, 0.34), rgba(14, 14, 20, 0.46)); border-color: transparent; }
@@ -1025,15 +1025,15 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
     ========================================================================== */
 /* resting tints: OLED, wallpaper and the cover colour keep their own; once the glass has read what lies under it,
    light or dark wins everywhere (text and glass always turn together) */
-html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
-html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
-html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
-html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
+html[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
+html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
+html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
 html[data-theme='glass']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { background: rgba(255, 255, 255, 0.3); border-color: transparent; }
 html.dyn[data-theme='glass']:not(#_):not(#_) .player[data-under='light'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
 html[data-theme='glass'][data-mode='light']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); border-color: transparent; }
 html.dyn[data-theme='glass'][data-mode='light']:not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
-html.dyn[data-theme='glass']:not([data-mode='light']):not([data-oled]):not(.has-wall):not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
+html.dyn[data-theme='glass']:not([data-mode='light']):not([data-oled]):not(.has-wall:not(.live-wall)):not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
 html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35); }
 html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']), html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22); }
 html[data-theme='glass']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
@@ -1053,8 +1053,8 @@ html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player
 /* the moving light on the rim stays (pointer / tilt), only softer: it rides on the hairline instead of drawing its own */
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side)::after { opacity: 0.5; }
 @media (max-width: 899px) {
-html[data-theme='glass']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob, html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
-  html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob,
+html[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob, html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+  html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob,
 html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='light']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px -3px rgba(30, 36, 60, 0.2); }
 }
 /* engines without the lens (WebKit: the Linux app, Safari) get the same frost, only without the bend at the rim;

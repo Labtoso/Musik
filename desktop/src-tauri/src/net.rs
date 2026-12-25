@@ -12,8 +12,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
-pub const ORIGIN: &str = "http://127.0.0.1:8486";
-const LISTEN: &str = "127.0.0.1:8486";
+pub const ORIGIN: &str = "http://127.0.0.1:8487";
+const LISTEN: &str = "127.0.0.1:8487";
 
 struct Proc {
     child: Child,
