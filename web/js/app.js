@@ -1720,7 +1720,7 @@ document.addEventListener('click', (e) => {
 });
 // ---------- Discord: "Listening to Streyn" with the song and a button to the download page (desktop app) ----------
 // Streyn's own app on Discord's developer portal; links.json on the website can set or change it without an app update
-const DISCORD_APP_ID = '';
+const DISCORD_APP_ID = '1586059268753457203';
 const discordIdOk = (v) => /^\d{17,20}$/.test(String(v || '').trim());
 let discordApp = DISCORD_APP_ID;
 let discordT = 0, discordLast = '', discordStart = 0;
