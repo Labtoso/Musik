@@ -18,7 +18,7 @@
   --safe-t: env(safe-area-inset-top, 0px);
   color-scheme: dark;
 }
-/* corner rounding (Settings > Look, Standard and Minecraft only; Minecraft turns it into pixel corners via --mk in mc.css). --round is set from app.js, every
+/* corner rounding (Settings > Look, Standard and Pixel only; Pixel turns it into pixel corners via --mk in mc.css). --round is set from app.js, every
    radius in style.css/look.css is multiplied by --rk, pills use --pill (full pill from 100 %, about half a chip's height
    times the setting below); circles (50 %) stay round. Liquid Glass and Green keep 1. */
 :root[data-theme='default'] { --rk: var(--round, 1); --pill: var(--round-pill, 999px); }
@@ -2508,43 +2508,29 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 .ghome-head .ghchips { display: flex; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
 .ghome-head .ghchips::-webkit-scrollbar { display: none; }
 .ghome-head .ghchips .chip { flex: none; white-space: nowrap; }
-/* update screen (phone app update, server update): round logo in a ring that fills with the progress */
-.updscr { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) 24px calc(24px + var(--safe-b)); text-align: center; color: var(--text); background: radial-gradient(120% 80% at 50% 38%, color-mix(in srgb, var(--accent) 9%, var(--bg)) 0%, var(--bg) 58%, color-mix(in srgb, #000 30%, var(--bg)) 100%); animation: usIn 0.35s ease both; }
-.updscr.out { animation: usOut 0.3s ease both; }
-.updscr > div { display: grid; justify-items: center; width: min(420px, 100%); animation: usUp 0.5s cubic-bezier(.2, .8, .2, 1) both; }
-.us-ring { position: relative; width: 184px; height: 184px; display: grid; place-items: center; margin-bottom: 30px; }
-.us-ring::before { content: ''; position: absolute; inset: -40px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 24%, transparent), transparent 72%); animation: usGlow 3.2s ease-in-out infinite; }
-.us-ring svg.r { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
-.us-ring .tr { fill: none; stroke: color-mix(in srgb, var(--text) 11%, transparent); stroke-width: 4; }
-.us-ring .pr { fill: none; stroke: var(--text); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 534.07; stroke-dashoffset: 534.07; transition: stroke-dashoffset 0.45s cubic-bezier(.3, .7, .2, 1), stroke 0.3s; }
-.updscr.wait .us-ring svg.r { animation: usSpin 1.1s linear infinite; }
-.updscr.wait .pr { stroke-dashoffset: 400.55; }
-.updscr.fail .pr { stroke: var(--danger); }
-.us-logo { position: relative; width: 148px; height: 148px; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(90% 90% at 30% 22%, color-mix(in srgb, #fff 32%, var(--accent)) 0%, var(--accent) 46%, color-mix(in srgb, #000 28%, var(--accent)) 100%); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), inset 0 -10px 24px rgba(0, 0, 0, 0.25), 0 18px 40px -14px color-mix(in srgb, var(--accent) 60%, transparent); animation: usBeat 2.4s ease-in-out infinite; }
-.us-logo svg { width: 62%; height: 62%; fill: var(--accent-ink, #0b1220); transform: translate(-1%, 3%); }
-.updscr.fail .us-logo { filter: saturate(0.25) brightness(0.8); animation: none; }
-.updscr.fail .us-ring::before { display: none; }
-.updscr h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 6px; }
-.us-st { font-size: 14px; color: var(--muted); margin: 0; min-height: 20px; max-width: 36ch; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.us-st b { color: var(--text); font-weight: 600; }
-.us-steps { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 26px 0 0; padding: 0; }
-.us-steps li { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--text) 4%, transparent); border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); color: var(--muted); font-size: 12.5px; font-weight: 600; transition: color 0.3s, background 0.3s, border-color 0.3s; }
-.us-steps li i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.5; }
-.us-steps li.on { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); border-color: color-mix(in srgb, var(--text) 15%, transparent); }
-.us-steps li.on i { opacity: 1; background: var(--text); animation: usDot 1.2s ease-in-out infinite; }
-.us-steps li.ok i { opacity: 1; background: var(--accent); }
-.updscr.fail .us-steps { display: none; }
-.us-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
+/* update screen (phone app update, server update): the logo itself; its circle fills with the progress */
+.updscr { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) 24px calc(24px + var(--safe-b)); text-align: center; color: var(--text); background: var(--bg); animation: usIn 0.2s ease both; }
+.updscr.out { animation: usOut 0.2s ease both; }
+.updscr > div { display: grid; justify-items: center; width: min(360px, 100%); }
+.us-mark { position: relative; width: 132px; height: 132px; margin-bottom: 28px; }
+.us-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.us-mark svg + svg { inset: 16%; width: 68%; height: 68%; }
+.us-mark .r { transform: rotate(-90deg); }
+.us-mark .tr { fill: none; stroke: color-mix(in srgb, var(--text) 12%, transparent); stroke-width: 3; }
+.us-mark .pr { fill: none; stroke: var(--text); stroke-width: 3; stroke-dasharray: 389.56; stroke-dashoffset: 389.56; transition: stroke-dashoffset 0.35s ease-out; }
+.us-mark .note { fill: var(--text); }
+.updscr.wait .us-mark .r { animation: usSpin 1.6s linear infinite; }
+.updscr.wait .pr { stroke-dashoffset: 330; }
+.updscr.fail .pr { stroke: var(--danger); stroke-dashoffset: 0; }
+.updscr.fail .note { fill: var(--muted); }
+.updscr h2 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+.us-st { font-size: 13px; color: var(--muted); margin: 0; min-height: 19px; max-width: 34ch; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.us-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
 .us-acts:empty { display: none; }
-.us-acts .btn { min-width: 150px; }
-.us-logbtn { margin-top: 18px; }
+.us-acts .btn { min-width: 120px; }
+.us-logbtn { margin-top: 16px; }
 .us-log { width: 100%; max-height: 180px; margin-top: 10px; text-align: left; }
-[data-mode='light'] .updscr { background: radial-gradient(120% 80% at 50% 38%, color-mix(in srgb, var(--accent) 10%, var(--bg)) 0%, var(--bg) 62%); }
 @keyframes usIn { from { opacity: 0; } }
 @keyframes usOut { to { opacity: 0; } }
-@keyframes usUp { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
 @keyframes usSpin { to { transform: rotate(270deg); } }
-@keyframes usGlow { 50% { opacity: 0.55; transform: scale(0.94); } }
-@keyframes usBeat { 50% { transform: scale(0.975); } }
-@keyframes usDot { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .updscr, .updscr > div, .us-logo, .us-ring::before, .us-steps li.on i { animation: none !important; } .updscr.wait .us-ring svg.r { animation: none; } .updscr.wait .pr { opacity: 0; } .us-ring .pr { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .updscr { animation: none !important; } .updscr.wait .us-mark .r { animation: none; } .updscr.wait .pr { opacity: 0; } .us-mark .pr { transition: none; } }
