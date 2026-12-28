@@ -356,3 +356,5 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'].dyn .fs-cover .cover.huge { box-shadow: none; }
 /* the chosen cover colour: the outline outside would be cut off by the pixel circle, so the mark sits inside */
 [data-theme='mc'] .ce-dot.on { outline: none; box-shadow: inset 0 0 0 2px var(--bg2), inset 0 0 0 4px var(--text); }
+/* the year dial on the top songs cover is drawn with hard pixel edges */
+[data-theme='mc'] .cover.gen .gen-dial { shape-rendering: crispEdges; }
