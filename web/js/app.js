@@ -11,6 +11,7 @@ import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
 import { initNet, netDeviceRow, netAdminRow, fillNet, maybeEnroll } from './net.js';
 import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
+import { pxSky } from './pxsky.js';
 
 initNet((m, k) => toast(m, k));
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
@@ -202,7 +203,15 @@ function applyPrefs() {
   if (document.getElementById('gpanel')) gSync();
   applyWall();
   applyRound();
+  applySky();
 }
+/** Pixel theme: the little pixel landscape on top of the start page (pxsky.js), on unless switched off */
+function applySky() {
+  pxSky({ on: curTheme() === 'mc' && prefs.pxSky !== false, light: document.documentElement.dataset.mode === 'light' });
+}
+// the time of day moves on while the app stays open; drawing again only happens when the phase changed
+setInterval(() => curTheme() === 'mc' && !document.hidden && applySky(), 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => !document.hidden && curTheme() === 'mc' && applySky());
 /** Corner rounding of the Standard and Pixel themes: 0 = sharp, 1 = normal, 2 = very round. Pixel draws it as 2 px steps (pixelCorners). */
 function applyRound() {
   const raw = prefs.round;
@@ -217,21 +226,23 @@ function applyRound() {
     root.setProperty('--px-clip' + k, c.clip);
     root.setProperty('--px-ring' + k, c.ring + 'px');
   }
+  root.setProperty('--px-clip-t', px.full.top);
 }
 /** Pixel theme corners: every step stays one 2 px block, the slider only picks how many blocks the corner has.
- *  Each 20 % of the slider is one shape: pixel quarter circles, symmetric on the diagonal, from one block (20 %) over
- *  10 px (100 %) to 20 px (200 %). A row lists how many blocks are cut off, top row first.
+ *  The shapes are pixel quarter circles, symmetric on the diagonal, from one block up; a row lists how many blocks
+ *  are cut off, top row first. The three deepest are spare for a later wider slider.
  *  Every coordinate is also capped at 50 % as a last guard for things smaller than their corner. */
 const PX_STEP = 2;
 const PX_CORNERS = [[1], [2, 1], [3, 1, 1], [4, 2, 1, 1], [5, 3, 2, 1, 1], [6, 4, 2, 2, 1, 1], [7, 4, 3, 2, 1, 1, 1], [8, 5, 4, 3, 2, 1, 1, 1], [9, 6, 5, 3, 3, 2, 1, 1, 1], [10, 7, 5, 4, 3, 2, 2, 1, 1, 1]];
 function pixelCorners(v) {
-  const level = Math.min(Math.round(v * 5), PX_CORNERS.length);
+  // a new shape about every 29 % of the slider: 100 % = 8 px, 200 % = 14 px, close to Standard's radii
+  const level = Math.min(Math.round(v * 3.5), PX_CORNERS.length);
   // controls stop at 12 px, small marks at 6 px, so a corner never eats more than a thing can carry
   return { full: pixelCorner(level), m: pixelCorner(Math.min(level, 6)), s: pixelCorner(Math.min(level, 3)) };
 }
 function pixelCorner(level) {
   const cut = PX_CORNERS[level - 1];
-  if (!cut) return { clip: 'none', ring: 0 };
+  if (!cut) return { clip: 'none', top: 'none', ring: 0 };
   // top-left corner from the left edge up to the top edge, in px: one point per change of direction
   const tl = [[0, cut.length * PX_STEP]];
   for (let j = cut.length - 1; j >= 0; j--) {
@@ -253,7 +264,9 @@ function pixelCorner(level) {
   // where the diagonal meets the steps: a focus ring that far inside keeps its corners on the shape
   let d = 0;
   while (d < cut.length && cut[d] >= d + 1) d++;
-  return { clip: `polygon(${pts.join(', ')})`, ring: d * PX_STEP };
+  // sheets that rise from the bottom edge only round their top corners
+  const top = [...corner.map(([x, y]) => `${near(x)} ${near(y)}`), ...rev.map(([x, y]) => `${far(x)} ${near(y)}`), '100% 100%', '0 100%'];
+  return { clip: `polygon(${pts.join(', ')})`, top: `polygon(${top.join(', ')})`, ring: d * PX_STEP };
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-savepublic]')) return;
@@ -6262,7 +6275,11 @@ function navDir(n, route, prevRoute, prevTab, tab) {
   return 'next';
 }
 /** The setup tour fills the window and hides the app around it (style.css html.wz-on): a class instead of body:has(.wz2). */
-const wzFlag = (main) => document.documentElement.classList.toggle('wz-on', !!main.querySelector(':scope > .wz2'));
+const wzFlag = (main) => {
+  document.documentElement.classList.toggle('wz-on', !!main.querySelector(':scope > .wz2'));
+  // the start page gets the pixel sky in the Pixel theme (a class instead of :has, see the perf rules)
+  document.documentElement.classList.toggle('r-home', state.route === 'home');
+};
 let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
@@ -10080,6 +10097,7 @@ function prefChanged(k) {
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
+  if (k === 'pxSky') applySky();
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
   if (k.startsWith('glyph')) {
@@ -10262,7 +10280,7 @@ async function renderSettings() {
     setCard('look', 'palette', t('look'),
       setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
-      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}</div>` +
+      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}${setRow(t('pxSky'), psw('pxSky', true), { hint: t('pxSkyHint'), keys: 'pixel himmel sky landschaft landscape sterne stars wolken clouds tageszeit startseite home' })}</div>` +
       `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
