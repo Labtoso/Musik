@@ -2648,6 +2648,7 @@ const MIX_INK_DARK = new Set(['#b9862c', '#9c7f5c']);
 const mixInk = (c) => (MIX_INK_DARK.has(c) ? '#1d1a16' : '#f6efe4');
 const STREYN_MARK = '<svg viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M256 8a248 248 0 1 0 0 496 248 248 0 1 0 0-496Zm0 13a235 235 0 1 1 0 470 235 235 0 1 1 0-470Z"/><path fill="currentColor" transform="translate(-4 16)" d="M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z"/></svg>';
 const GROOVES = '<svg class="gen-grooves" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="49"/><circle cx="50" cy="50" r="43"/><circle cx="50" cy="50" r="38.5"/><circle cx="50" cy="50" r="34.5"/></svg>';
+const YEAR_DIAL = '<svg class="gen-dial" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48"/><path d="M50.00 7.00L50.00 2.00"/><path d="M71.50 12.76L74.00 8.43"/><path d="M87.24 28.50L91.57 26.00"/><path d="M93.00 50.00L98.00 50.00"/><path d="M87.24 71.50L91.57 74.00"/><path d="M71.50 87.24L74.00 91.57"/><path d="M50.00 93.00L50.00 98.00"/><path d="M28.50 87.24L26.00 91.57"/><path d="M12.76 71.50L8.43 74.00"/><path d="M7.00 50.00L2.00 50.00"/><path d="M12.76 28.50L8.43 26.00"/><path d="M28.50 12.76L26.00 8.43"/></svg>';
 /** id → { kind, label, picture, color, … } for the covers drawn here instead of loaded */
 const genCovers = new Map();
 function mixColor(id) {
@@ -2661,7 +2662,9 @@ function genCoverHtml(id, cls) {
   const style = `--gc:${g.color};--gi:${mixInk(g.color)}`;
   const mark = `<span class="gen-mark">${STREYN_MARK}</span>`;
   if (g.year && !g.kind) {
-    return `<div class="cover ${cls} gen year" style="${style}"><div class="gen-ov">${mark}<small>${esc(t('topSongsShort'))}</small><b>${g.year}</b></div></div>`;
+    // the year inside a dial of twelve months, set as two stacked halves so it reads at every size
+    const y = String(g.year);
+    return `<div class="cover ${cls} gen year" style="${style}">${YEAR_DIAL}<span class="gen-yr" aria-label="${y}"><b>${y.slice(0, 2)}</b><b>${y.slice(2)}</b></span><div class="gen-ov">${mark}<small>${esc(t('topSongsShort'))}</small></div></div>`;
   }
   if (g.kind === 'month') {
     // the month as a small calendar: a filled dot for each day with listening
