@@ -3,7 +3,7 @@ import { LOGOS } from './logos.js';
 import { Player, EQ_FREQS, warmSongs, streams } from './player.js';
 import { settings, loadSettings, saveSettings, resetSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
 import { placeStage } from './engines.js';
-import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune } from './viz.js';
+import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune, vizMode } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
@@ -45,6 +45,8 @@ const prefs = Object.assign({ lang: nativeLang || 'en', accent: 'cover', volume:
 // older versions stored the browser language without being asked: only a real choice counts
 if (!prefs.langChosen && !nativeLang) prefs.lang = 'en';
 if (nativeLang) prefs.lang = nativeLang;
+// the bars and wave visualizers were replaced: a stored choice moves to the nearest new style
+for (const k of ['viz', 'vizLast', 'dispViz']) if (prefs[k] && vizMode(prefs[k]) !== prefs[k]) prefs[k] = vizMode(prefs[k]);
 // 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
 if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
 // 2.12.0: the preload buttons and the mix slider are gone, so is what they kept
@@ -6638,7 +6640,7 @@ function bindPlayer() {
       const fsOpen = $('#fs').classList.contains('open');
       const cur = prefs.viz || 'off';
       if (!fsOpen) {
-        if (cur === 'off') prefs.viz = prefs.vizLast || 'bars';
+        if (cur === 'off') prefs.viz = prefs.vizLast || 'horizon';
         openFs(true);
         setViz(prefs.viz);
       } else {
@@ -9563,7 +9565,7 @@ async function moveTo(id) {
 // The phone or computer also picks what it shows: one of the app's visualizers, the room, or just the cover.
 const ECHO_SHOW = /Silk\//.test(navigator.userAgent) && /\bAEO[A-Z0-9]{2,4}\b/.test(navigator.userAgent);
 const DISP_URL = /[?&]display\b/.test(location.search) || /^#\/?display\b/.test(location.hash);
-const DISP_MODES = ['off', 'bars', 'ring', 'wave', 'room'];
+const DISP_MODES = ['off', 'ring', 'aura', 'horizon', 'room'];
 // opened with ?display: switched on once (leaving it later stays off until the next such link)
 if (DISP_URL && prefs.display !== true) {
   prefs.display = true;
@@ -9573,7 +9575,7 @@ if (DISP_URL && prefs.display !== true) {
 function isDisplay() {
   return prefs.display ?? ECHO_SHOW;
 }
-const dispViz = () => (DISP_MODES.includes(prefs.dispViz) ? prefs.dispViz : 'bars');
+const dispViz = () => (DISP_MODES.includes(prefs.dispViz) ? prefs.dispViz : 'horizon');
 let dispArmed = false; // tapped once: the browser lets this page play sound from now on
 let dispLock = null; // the screen wake lock taken with that tap
 /** The screen of a display stays on (the browser drops the lock when the page is hidden: asked again when back). */
@@ -9602,10 +9604,11 @@ let dispSig = '';
 let dispClockT = 0;
 function dispVizHtml(d) {
   if (!d?.display) return '';
-  const cur = DISP_MODES.includes(d.viz) ? d.viz : 'off';
+  const cur = DISP_MODES.includes(vizMode(d.viz)) ? vizMode(d.viz) : 'off';
   return `<span class="ds-viz" role="group" aria-label="${esc(t('dispShows'))}">${DISP_MODES.map((m) => `<button class="${cur === m ? 'on' : ''}" data-dispviz="${esc(d.device)}|${m}" aria-pressed="${cur === m}">${esc(m === 'off' ? t('dispCover') : t('viz_' + m))}</button>`).join('')}</span>`;
 }
 function setDispViz(mode) {
+  mode = vizMode(mode);
   if (!DISP_MODES.includes(mode)) return;
   prefs.dispViz = mode;
   savePrefs();
@@ -10355,7 +10358,7 @@ async function renderSettings() {
         setRow(t('chillScene'), pseg('chillScene', CHILL_SCENES, 'auto', (o) => t('scene_' + o)), { hint: t('chillSceneHint'), cls: 'gx', wide: true, keys: 'chillscreen licht light szene scene kamin fire schnee snow regen rain goldene stunde golden hour blaue stunde blue hour' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
-      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer bars ring wave' }) +
+      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer ring kreis aura horizon horizont bars balken wave welle' }) +
       setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), cls: 'gx', keys: 'mini player visualizer klein', wide: true }) +
       setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { cls: 'gx', keys: 'farbe color regenbogen rainbow akzent' }) +
       `<div class="rainbow-only gx" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { cls: 'gx', keys: 'regenbogen rainbow speed tempo' })}</div>` +
