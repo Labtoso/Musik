@@ -14,7 +14,7 @@ import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears }
 import { pxSky } from './pxsky.js';
 
 // The phone layout belongs to touch screens only. A mouse window stays the desktop layout at any width.
-const PHONE_MQ = '(max-width: 899px) and (pointer: coarse)';
+const PHONE_MQ = '(max-width: 599px), (max-width: 899px) and (pointer: coarse)';
 const phoneLayout = () => matchMedia(PHONE_MQ).matches;
 
 initNet((m, k) => toast(m, k));
@@ -11131,6 +11131,9 @@ var gCtx = { queue: null, name: '' }; // the page a song list was started from
 function gOn() {
   return curTheme() === 'green' && !phoneLayout();
 }
+// a narrow window folds the library to its covers by itself, like the original; opening it by hand wins
+var gAutoMin = innerWidth < 800;
+const gLibFolded = () => !!prefs.gLibMin || gAutoMin;
 function gPanelMode() {
   if (!gOn()) return null;
   const m = prefs.gPanel === undefined ? 'np' : prefs.gPanel;
@@ -11144,7 +11147,7 @@ function gSync() {
   // the playlist sort belongs to desktop Green: leaving it brings back the custom order
   if (!on) plSort = 'custom';
   gApplyZoom();
-  root.classList.toggle('glib-min', on && !!prefs.gLibMin);
+  root.classList.toggle('glib-min', on && gLibFolded());
   if (typeof rszApply === 'function') requestAnimationFrame(rszApply);
   const box = document.getElementById('gpanel');
   if (!box) return;
@@ -11160,15 +11163,27 @@ function gSync() {
   $('#player [data-act="queue"]')?.classList.toggle('on', mode === 'queue');
   $('#player .extra .devbtn')?.classList.toggle('on', mode === 'devices');
   const tog = $('[data-glibmin]');
-  if (tog) tog.title = t(prefs.gLibMin ? 'gShowLib' : 'gHideLib');
+  if (tog) tog.title = t(gLibFolded() ? 'gShowLib' : 'gHideLib');
   gChipFilter();
   // song lists get (or lose) the table head with the number column
   if (was !== on && $('#view')?.children.length) render();
   // the library writes its lines in Spotify's way while Green is on
   if (was !== on && $('#side-playlists')?.children.length) renderSidebarPlaylists();
 }
-addEventListener('resize', () => {
-  if (gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
+let gWasNarrow = innerWidth < 800;
+function gLayoutCheck() {
+  const narrow = innerWidth < 800;
+  const crossed = narrow !== gWasNarrow;
+  if (crossed) gAutoMin = narrow && !prefs.gLibMin;
+  gWasNarrow = narrow;
+  if (crossed || gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
+}
+addEventListener('resize', gLayoutCheck);
+// a convertible switching to tablet mode or a mouse plugged in changes the layout without a resize
+matchMedia(PHONE_MQ).addEventListener?.('change', () => {
+  gLayoutCheck();
+  if (typeof rszPlace === 'function') rszPlace();
+  if (typeof paintBand === 'function') paintBand();
 });
 function gSetPanel(mode) {
   prefs.gPanel = gPanelMode() === mode ? 'off' : mode;
@@ -11441,7 +11456,8 @@ document.addEventListener('click', (e) => {
   if (el.closest('[data-gmini]')) return gMiniOpen();
   const tog = el.closest('[data-glibmin]');
   if (tog) {
-    prefs.gLibMin = !prefs.gLibMin;
+    prefs.gLibMin = !gLibFolded();
+    gAutoMin = false;
     savePrefs();
     const side = $('.side');
     side?.classList.add('gmoving');
@@ -11619,7 +11635,7 @@ function gAppMenu(btn) {
       [t('gZoomOut'), () => gZoom(-0.1), 'Ctrl+−'],
       [t('gZoomReset'), () => gZoom(0), 'Ctrl+0'],
       '-',
-      [t(prefs.gLibMin ? 'gShowLib' : 'gHideLib'), () => gFire('glibmin')],
+      [t(gLibFolded() ? 'gShowLib' : 'gHideLib'), () => gFire('glibmin')],
       [t('gNpv'), () => gSetPanel('np')],
       [t('queue'), () => gSetPanel('queue')],
       [t('gFull'), () => gFire('gfull'), 'F11']
@@ -11948,7 +11964,7 @@ function buildShell() {
       <div class="side-top"><button class="icon-btn" data-settings title="${t('settings')}">${icon('gear')}</button><a class="logo home-logo" href="#/home" title="${t('home')}"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></a>${discordBtn('side-discord')}</div>
       <nav class="side-nav">${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}${nav('likes', 'heart', t('likes'))}${nav('queue', 'queue', t('queue'))}</nav>
       <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('plusTitle')}" aria-haspopup="menu">${icon('plus')}</button></div>
-      <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside', 'gl-min')}${icon('libopen', 'gl-max')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('gexpand')}</a></div>
+      <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(gLibFolded() ? 'gShowLib' : 'gHideLib')}">${icon('libside', 'gl-min')}${icon('libopen', 'gl-max')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('gexpand')}</a></div>
       <div class="glib-chips gonly"><button class="chip" data-glibchip="playlist">${t('gChipPl')}</button><button class="chip" data-glibchip="album">${t('gChipAl')}</button><button class="chip" data-glibchip="artist">${t('gChipAr')}</button><button class="chip" data-glibchip="podcast">${t('gChipPod')}</button></div>
       <div id="side-playlists" class="side-pls"></div>
     </aside>
@@ -12184,7 +12200,7 @@ function rszApply() {
   const set = (k, v) => (v ? root.setProperty(k, v + 'px') : root.removeProperty(k));
   set('--side', prefs.sideW);
   // Green: the folded library keeps its 72 px strip
-  set('--gside', prefs.gLibMin ? 0 : prefs.gSideW);
+  set('--gside', gLibFolded() ? 0 : prefs.gSideW);
   set('--gpw', prefs.gPanelW);
   rszPlace();
 }
@@ -12250,8 +12266,9 @@ document.addEventListener('pointerdown', (e) => {
       if (green) {
         // narrower than the smallest size folds the library to its covers, pulling it out opens it again
         const min = w < RSZ.gside[0] - 80;
-        if (min !== !!prefs.gLibMin) {
+        if (min !== gLibFolded()) {
           prefs.gLibMin = min;
+          gAutoMin = false;
           gSync();
         }
         if (!min) prefs.gSideW = Math.round(Math.min(Math.max(w, RSZ.gside[0]), Math.min(RSZ.gside[1], innerWidth * 0.4)));
@@ -12282,8 +12299,9 @@ document.addEventListener('dblclick', (e) => {
   if (h.dataset.rsz === 'side') {
     delete prefs.sideW;
     delete prefs.gSideW;
-    if (prefs.gLibMin) {
+    if (gLibFolded()) {
       prefs.gLibMin = false;
+      gAutoMin = false;
       gSync();
     }
   } else delete prefs.gPanelW;
