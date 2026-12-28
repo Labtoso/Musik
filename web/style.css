@@ -828,7 +828,7 @@ html.fs-on .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .tb-search:hover { background: var(--surface2); border-color: var(--line); }
 .tb-avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; margin-right: 8px; box-shadow: 0 0 0 6px var(--surface); }
 .tb-win { width: 46px; height: 100%; display: grid; place-items: center; color: var(--muted); }
-.tb-win svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1; }
+.tb-win svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 0.834; }
 .tb-win:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
 .tb-win.close:hover { background: #e81123; color: #fff; }
 .frameless .side-top .icon-btn[data-settings] { display: none; }

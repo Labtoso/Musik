@@ -139,8 +139,6 @@
 [data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: calc(var(--px-r, 0px) * -1 - 2px); }
 /* the search bar shows focus with its own underline; a ring on the field inside would be a square in the pixel bar */
 [data-theme='mc'] :is(.searchbar, .tb-search) input:focus-visible { outline: none; }
-/* window buttons become pixel circles on hover: keep the ring inside the circle */
-[data-theme='mc'] .tb-win:focus-visible { outline-offset: -8px; }
 /* on accent fills the accent ring would vanish */
 [data-theme='mc'] :is(.btn.primary, .chip.on, .seg button.on, .setnav button.on, .side-nav a.on, .bottomnav a.on):focus-visible { outline-color: var(--accent-ink); }
 

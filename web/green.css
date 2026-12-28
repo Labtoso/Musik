@@ -1237,4 +1237,4 @@ generic-modal.spice-modal .spicetify-popup-content { overflow-y: auto; padding: 
 [data-theme='green'][data-spice] :is(.msh-sub, .menu.msheet .msh-list button .ic) { color: var(--g-sub); }
 
 /* Green keeps the original glyph size of the window buttons */
-[data-theme='green'] .tb-win svg { width: 10px; height: 10px; }
+[data-theme='green'] .tb-win svg { width: 10px; height: 10px; stroke-width: 1; }
