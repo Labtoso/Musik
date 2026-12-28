@@ -113,7 +113,7 @@
   .prog i { position:absolute; left:0; top:11px; height:2px; width:0; background:var(--paper); border-radius:1px; }
 
   .state { min-height:calc(100svh - 300px); display:grid; place-items:center; text-align:center; padding:0 var(--gut); }
-  .state.small { min-height:30vh; }
+  .state.small { min-height:16vh; }
   .state p { font:400 clamp(22px,3vw,30px)/1.3 var(--serif); color:var(--muted); max-width:22ch; margin:0; }
   .loading { display:grid; place-items:center; }
   .loading::before, .loading::after { content:''; grid-area:1/1; }
@@ -151,7 +151,7 @@
     .row .al, .cols span:nth-child(3) { display:none; }
     .bar .in { grid-template-columns:minmax(0,1fr) auto; }
     .bar .time { grid-column:1 / -1; }
-    }
+  }
   @media (max-width:560px) {
     .wm { display:none; }
     .head { grid-template-columns:1fr; align-items:start; }
@@ -193,11 +193,11 @@
   try { pl = JSON.parse(localStorage.getItem('musik.prefs') || '{}').lang || localStorage.getItem('musik.site.lang') || ''; } catch {}
   const de = pl === 'de' || (!pl && /^de\b/i.test(navigator.language || ''));
   const T = de
-    ? { empty: 'Hier sind noch keine Songs.', play: 'Abspielen', pause: 'Pause', prev: 'Zurück', next: 'Weiter', pos: 'Position', get: 'Streyn holen', colTitle: 'Titel', colAlbum: 'Album', colTime: 'Zeit', min: 'Min.', hr: 'Std.', save: 'In meiner Bibliothek speichern', saved: 'Gespeichert', like: 'Zu Lieblingssongs hinzufügen', liked: 'In deinen Lieblingssongs', open: 'In der App öffnen', notFound: 'Dieser Link ist nicht (mehr) gültig.', offline: 'Der Server dieser Playlist ist gerade nicht erreichbar. Versuch es später noch einmal.', noPlay: 'Dieser Song lässt sich gerade nicht abspielen.', song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Melde dich in der App an, um zu speichern.', songs: 'Songs', on: 'Geteilt von', join: 'Mitwirken', joinHint: 'Du wurdest eingeladen, an dieser Playlist mitzuwirken. Du kannst Songs hinzufügen, entfernen und alles anhören.',
+    ? { by: 'von', empty: 'Hier sind noch keine Songs.', play: 'Abspielen', pause: 'Pause', prev: 'Zurück', next: 'Weiter', pos: 'Position', get: 'Streyn holen', colTitle: 'Titel', colAlbum: 'Album', colTime: 'Zeit', min: 'Min.', hr: 'Std.', save: 'In meiner Bibliothek speichern', saved: 'Gespeichert', like: 'Zu Lieblingssongs hinzufügen', liked: 'In deinen Lieblingssongs', open: 'In der App öffnen', notFound: 'Dieser Link ist nicht (mehr) gültig.', offline: 'Der Server dieser Playlist ist gerade nicht erreichbar. Versuch es später noch einmal.', noPlay: 'Dieser Song lässt sich gerade nicht abspielen.', song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Melde dich in der App an, um zu speichern.', songs: 'Songs', on: 'Geteilt von', join: 'Mitwirken', joinHint: 'Du wurdest eingeladen, an dieser Playlist mitzuwirken. Du kannst Songs hinzufügen, entfernen und alles anhören.',
         joinTitle: 'Mitwirken', joinText: 'Leg ein Konto auf diesem Streyn-Server an oder melde dich an. Danach öffnet sich die Playlist in der App.', joinAt: 'Name und Passwort gehen an den Server', newAcc: 'Neues Konto', haveAcc: 'Ich habe ein Konto', name: 'Name', pass: 'Passwort', create: 'Konto anlegen und mitwirken', signin: 'Anmelden und mitwirken',
         joinL: 'Als Zuhörer beitreten', joinHintL: 'Du wurdest als Zuhörer zu dieser Playlist eingeladen. Sie erscheint in deiner Bibliothek und bleibt immer aktuell, ändern kann sie nur der Besitzer und seine Mitwirkenden.', joinTitleL: 'Als Zuhörer beitreten', createL: 'Konto anlegen und beitreten', signinL: 'Anmelden und beitreten',
         e: { name_taken: 'Den Namen gibt es schon. Nimm einen anderen oder melde dich an.', invalid_name: 'Der Name braucht 2 bis 32 Zeichen (Buchstaben, Zahlen, Leerzeichen, . _ -).', password_short: 'Das Passwort braucht mindestens 4 Zeichen.', wrong_login: 'Name oder Passwort stimmt nicht.', local_only: 'Dieses Konto kann sich nur zuhause anmelden.', too_many: 'Zu viele Versuche. Warte eine Minute.', invite_used_up: 'Diese Einladung wurde schon zu oft benutzt.', not_found: 'Diese Einladung gilt nicht mehr.' } }
-    : { empty: 'No songs here yet.', play: 'Play', pause: 'Pause', prev: 'Previous', next: 'Next', pos: 'Position', get: 'Get Streyn', colTitle: 'Title', colAlbum: 'Album', colTime: 'Time', min: 'min', hr: 'h', save: 'Save to my library', saved: 'Saved', like: 'Add to Liked Songs', liked: 'In your Liked Songs', open: 'Open in the app', notFound: 'This link is not valid (anymore).', offline: "The server of this playlist can't be reached right now. Try again later.", noPlay: "This song can't be played right now.", song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Sign in in the app to save.', songs: 'songs', on: 'Shared from', join: 'Join as collaborator', joinHint: 'You were invited to work on this playlist. You can add and remove songs and listen to everything.',
+    : { by: 'by', empty: 'No songs here yet.', play: 'Play', pause: 'Pause', prev: 'Previous', next: 'Next', pos: 'Position', get: 'Get Streyn', colTitle: 'Title', colAlbum: 'Album', colTime: 'Time', min: 'min', hr: 'h', save: 'Save to my library', saved: 'Saved', like: 'Add to Liked Songs', liked: 'In your Liked Songs', open: 'Open in the app', notFound: 'This link is not valid (anymore).', offline: "The server of this playlist can't be reached right now. Try again later.", noPlay: "This song can't be played right now.", song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Sign in in the app to save.', songs: 'songs', on: 'Shared from', join: 'Join as collaborator', joinHint: 'You were invited to work on this playlist. You can add and remove songs and listen to everything.',
         joinTitle: 'Join as collaborator', joinText: 'Create an account on this Streyn server or sign in. The playlist then opens in the app.', joinAt: 'Your name and password go to the server', newAcc: 'New account', haveAcc: 'I have an account', name: 'Name', pass: 'Password', create: 'Create account and join', signin: 'Sign in and join',
         joinL: 'Join as listener', joinHintL: 'You were invited to listen to this playlist. It shows up in your library and stays up to date, only the owner and contributors can change it.', joinTitleL: 'Join as listener', createL: 'Create account and join', signinL: 'Sign in and join',
         e: { name_taken: 'That name is taken. Pick another one or sign in.', invalid_name: 'The name needs 2 to 32 characters (letters, digits, spaces, . _ -).', password_short: 'The password needs at least 4 characters.', wrong_login: 'Wrong name or password.', local_only: 'This account can only sign in at home.', too_many: 'Too many tries. Wait a minute.', invite_used_up: 'This invitation has been used too often.', not_found: 'This invitation is no longer valid.' } };
@@ -212,7 +212,7 @@
   // for url('...') in a style attribute: quotes, brackets and spaces are percent-encoded so the CSS stays valid
   const cssUrl = (u) => esc(String(u ?? '').replace(/['"()\\\s]/g, (c) => (c.charCodeAt(0) > 0x7f ? encodeURIComponent(c) : '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))));
   const total = (s) => { const m = Math.round(s / 60); return m >= 60 ? Math.floor(m / 60) + ' ' + T.hr + ' ' + (m % 60) + ' ' + T.min : m + ' ' + T.min; };
-  const NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
+  const NOTE = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const fmt = (s) => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   // public link: #<token>@<host> (download site), otherwise /s/<token> on the server itself
   const pub = location.hash.slice(1).match(/^([A-Za-z0-9]{6,32})@([a-z0-9.-]+(?::\d{1,5})?)$/i);
@@ -251,17 +251,18 @@
     document.title = d.title + ' · Streyn';
     // one list: songs from the server and platform songs (those play through the server too)
     list = d.tracks.map((t) => ({ title: t.title, artist: t.artist, album: t.album, duration: t.duration, cover: t.cover ? base + '/cover/' + t.i : '', src: base + '/stream/' + t.i }))
-      .concat(d.external.map((e, k) => ({ title: e.title, artist: e.artist, album: '', duration: e.duration, cover: /^https:\/\//.test(e.cover) ? e.cover : '', src: base + '/song/' + k, badge: e.source in SRC ? SRC[e.source] : e.source })));
+      .concat(d.external.map((e, k) => ({ title: e.title, artist: e.artist, album: '', duration: e.duration, cover: /^https:\/\//.test(e.cover) ? e.cover : '', src: base + '/song/' + k, badge: Object.hasOwn(SRC, e.source) ? SRC[e.source] : e.source })));
     const firstCover = list.find((x) => x.cover)?.cover || '';
     const single = d.kind === 'track';
     document.body.classList.toggle('one', single);
+    if (single && 'mediaSession' in navigator) { navigator.mediaSession.setActionHandler('nexttrack', null); navigator.mediaSession.setActionHandler('previoustrack', null); }
     const secs = list.reduce((n, x) => n + (+x.duration || 0), 0);
     const lab = [T[single ? 'song' : d.kind] || ''];
     if (single) { if (list[0]?.duration) lab.push(fmt(list[0].duration)); }
-    else { lab.push(list.length + ' ' + T.songs); if (secs) lab.push(total(secs)); }
+    else { lab.push(list.length === 1 ? (de ? '1 Song' : '1 song') : list.length + ' ' + T.songs); if (secs) lab.push(total(secs)); }
     let top = `<div class="head"><div class="cover" style="${firstCover ? `background-image:url('${cssUrl(firstCover)}')` : ''}">${firstCover ? '' : NOTE}</div><div>
-      <div class="lab">${lab.filter(Boolean).map((x) => esc(x)).join('<i aria-hidden="true">·</i>')}</div><h1>${esc(d.title)}</h1>
-      <div class="sub">${esc(String(d.sub || '').replace(/^(Playlist|Album) · /, ''))}${single && list[0]?.album ? ' · ' + esc(list[0].album) : ''}</div>${d.description ? `<p class="desc">${esc(d.description)}</p>` : ''}
+      <div class="lab">${lab.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<i aria-hidden="true">·</i><span class="vh">, </span>')}</div><h1>${esc(d.title)}</h1>
+      <div class="sub">${esc(String(d.sub || '').replace(/^(Playlist|Album) · /, d.kind === 'playlist' || d.kind === 'import' ? T.by + ' ' : ''))}${single && list[0]?.album ? ' · ' + esc(list[0].album) : ''}</div>${d.description ? `<p class="desc">${esc(d.description)}</p>` : ''}
       <div class="actions">${list.length ? `<button class="go-play" id="playall">${PLAY}<span>${T.play}</span></button>` : ''}
       ${d.collab ? `<button class="ib" id="join">${L('join')}</button>` : ''}${signedIn ? `<button class="ib" id="save">${single ? T.like : T.save}</button><a class="ib" href="/#/home">${T.open}</a>` : ''}</div></div></div>`;
     if (d.collab) top += `<p class="invite">${L('joinHint')}</p>
@@ -312,6 +313,7 @@
     $('bc').style.backgroundImage = x.cover ? 'url(' + JSON.stringify(x.cover) + ')' : '';
     $('bc').innerHTML = x.cover ? '' : NOTE;
     $('td').textContent = x.duration ? fmt(x.duration) : '0:00';
+    $('prog').setAttribute('aria-valuetext', '0:00 / ' + fmt(x.duration || 0));
     $('bar').classList.add('show');
     document.querySelectorAll('.row[data-i]').forEach((r) => r.classList.toggle('on', +r.dataset.i === i));
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: x.title, artist: x.artist, album: x.album, artwork: x.cover ? [{ src: x.cover }] : [] });
