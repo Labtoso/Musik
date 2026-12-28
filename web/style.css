@@ -1039,7 +1039,7 @@ html.lg-still[data-theme='glass'] body::before { animation-play-state: paused; }
 /* Linux app without a graphics card (html.nogpu): every frame is drawn by the processor. The lights stand still from
    the start and the soft blurred shadows go (the thin rims stay): together they cost the most while scrolling. */
 html.nogpu[data-theme='glass'] body::before { animation-play-state: paused; }
-html.nogpu[data-theme='glass'] :is(.side, .player, .bottomnav, .menu, .toast, .modal, .fs-queue, .devsheet) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
+html.nogpu[data-theme='glass'] :is(.side, .gpanel, .player, .bottomnav, .menu, .toast, .modal, .fs-queue, .devsheet) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
 html.nogpu[data-theme='glass'] :is(.player, .bottomnav) .ic { filter: none; }
 html.nogpu[data-theme='glass'] #content :not(:focus-visible) { box-shadow: none !important; }
 @keyframes lg-drift {
@@ -1051,12 +1051,12 @@ html[data-theme='glass'] { background: #090a0e; }
 [data-theme='glass'] body { background: transparent; }
 [data-theme='glass'] .shell, [data-theme='glass'] .topbar, [data-theme='glass'] #content, [data-theme='glass'].dyn #content { background: transparent; }
 /* glass panels: frosted, a bright rim on top where the light hits, soft shadow below */
-[data-theme='glass'] .side, [data-theme='glass'] .player, [data-theme='glass'] .menu, [data-theme='glass'] .modal, [data-theme='glass'] .toast, [data-theme='glass'] .fs-queue, [data-theme='glass'] .bottomnav {
+[data-theme='glass'] .side, [data-theme='glass'] .player, [data-theme='glass'] .menu, [data-theme='glass'] .modal, [data-theme='glass'] .toast, [data-theme='glass'] .fs-queue, [data-theme='glass'] .bottomnav, [data-theme='glass'] .gpanel {
   background: var(--lg-fill); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
   border: 1px solid rgba(255, 255, 255, 0.13); box-shadow: var(--lg-rim), var(--lg-shadow);
 }
 /* bars that lie over moving content are tinted darker, so their text stays readable whatever scrolls past */
-[data-theme='glass'] .player, [data-theme='glass'] .side { background: linear-gradient(135deg, rgba(52, 54, 68, 0.6), rgba(20, 21, 29, 0.66)); }
+[data-theme='glass'] .player, [data-theme='glass'] .side, [data-theme='glass'] .gpanel { background: linear-gradient(135deg, rgba(52, 54, 68, 0.6), rgba(20, 21, 29, 0.66)); }
 [data-theme='glass'].dyn .player { background: linear-gradient(135deg, color-mix(in srgb, var(--dyn-bg) 46%, rgba(40, 42, 54, 0.62)), rgba(20, 21, 29, 0.66) 70%); }
 [data-theme='glass'] .menu, [data-theme='glass'] .modal, [data-theme='glass'] .fs-queue { background: linear-gradient(135deg, rgba(58, 60, 76, 0.7), rgba(24, 25, 34, 0.76)); }
 [data-theme='glass'] .toast { background: linear-gradient(135deg, rgba(70, 72, 90, 0.78), rgba(30, 31, 42, 0.82)); }
@@ -1102,11 +1102,11 @@ html[data-theme='glass'] { background: #090a0e; }
 [data-theme='glass'] #content { grid-row: 1 / -1; z-index: 0; }
 [data-theme='glass'] .player { z-index: 5; }
 @media (min-width: 900px), (min-width: 600px) and (pointer: fine), (min-width: 600px) and (pointer: none) {
-  [data-theme='glass'] .side { margin: 10px 0 10px 10px; border-radius: var(--r-win); z-index: 5; grid-row: 1 / -1; margin-bottom: calc(var(--bar) + 20px); }
+  [data-theme='glass'] .side, [data-theme='glass'] .gpanel { margin: 10px 0 10px 10px; border-radius: var(--r-win); z-index: 5; grid-row: 1 / -1; margin-bottom: calc(var(--bar) + 20px); }
   [data-theme='glass'] .player { margin: 0 10px 10px; border-radius: var(--r-win); }
   [data-theme='glass'] #content { grid-column: 2; }
   [data-theme='glass'] #view { padding-bottom: calc(var(--bar) + 60px); }
-  [data-theme='glass'].frameless .side { margin-top: 4px; }
+  [data-theme='glass'].frameless .side, [data-theme='glass'].frameless .gpanel { margin-top: 4px; }
 }
 @media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='glass'] .shell { grid-template-rows: 1fr; grid-template-areas: 'main'; }
@@ -1207,7 +1207,7 @@ input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline
 html[data-theme='glass'][data-mode='light'] { background: #eef0f6; }
 [data-theme='glass'][data-mode='light'] body { background: transparent; }
 [data-theme='glass'][data-mode='light'] body::before { opacity: 0.55; filter: blur(60px) saturate(1.5); }
-[data-theme='glass'][data-mode='light'] .side, [data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player, [data-theme='glass'][data-mode='light'] .menu, [data-theme='glass'][data-mode='light'] .modal, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .profile {
+[data-theme='glass'][data-mode='light'] .side, [data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player, [data-theme='glass'][data-mode='light'] .menu, [data-theme='glass'][data-mode='light'] .modal, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .profile, [data-theme='glass'][data-mode='light'] .gpanel {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(244, 246, 252, 0.6)); border-color: rgba(255, 255, 255, 0.7);
 }
 [data-theme='glass'][data-mode='light'] .toast { background: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(244, 246, 252, 0.8)); color: var(--text); }
@@ -1711,9 +1711,9 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
   --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
   --lg-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), inset 0 -0.5px 0 rgba(255, 255, 255, 0.12);
 }
-[data-theme='glass'] .side, [data-theme='glass'] .player, [data-theme='glass'] .menu, [data-theme='glass'] .modal, [data-theme='glass'] .toast, [data-theme='glass'] .fs-queue, [data-theme='glass'] .bottomnav { border-color: transparent; }
+[data-theme='glass'] .side, [data-theme='glass'] .player, [data-theme='glass'] .menu, [data-theme='glass'] .modal, [data-theme='glass'] .toast, [data-theme='glass'] .fs-queue, [data-theme='glass'] .bottomnav, [data-theme='glass'] .gpanel { border-color: transparent; }
 /* thin tints only where text has to stay readable over moving content */
-[data-theme='glass'] .player, [data-theme='glass'] .side { background: linear-gradient(180deg, rgba(18, 19, 26, 0.34), rgba(10, 11, 16, 0.42)); }
+[data-theme='glass'] .player, [data-theme='glass'] .side, [data-theme='glass'] .gpanel { background: linear-gradient(180deg, rgba(18, 19, 26, 0.34), rgba(10, 11, 16, 0.42)); }
 [data-theme='glass'].dyn .player { background: linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg) 14%, rgba(18, 19, 26, 0.32)), rgba(10, 11, 16, 0.42)); }
 [data-theme='glass'] .menu, [data-theme='glass'] .modal, [data-theme='glass'] .fs-queue { background: linear-gradient(180deg, rgba(22, 23, 31, 0.6), rgba(12, 13, 18, 0.68)); -webkit-backdrop-filter: blur(10px) saturate(1.5); backdrop-filter: blur(10px) saturate(1.5); }
 [data-theme='glass'] .toast { background: rgba(14, 15, 21, 0.5); }
@@ -1723,13 +1723,13 @@ a.alink:hover { color: var(--text); text-decoration: underline; }
   [data-theme='glass'] .bottomnav { background: linear-gradient(180deg, rgba(14, 15, 21, 0.3), rgba(8, 9, 13, 0.4)); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); }
 }
 /* the specular rim: bright where the light hits, it follows the pointer or the tilt of the phone */
-[data-theme='glass'] .player::after, [data-theme='glass'] .bottomnav::after, [data-theme='glass'] .menu::after, [data-theme='glass'] .modal::after, [data-theme='glass'] .toast::after, [data-theme='glass'] .side::after, [data-theme='glass'] .navblob::after {
+[data-theme='glass'] .player::after, [data-theme='glass'] .bottomnav::after, [data-theme='glass'] .menu::after, [data-theme='glass'] .modal::after, [data-theme='glass'] .toast::after, [data-theme='glass'] .side::after, [data-theme='glass'] .navblob::after, [data-theme='glass'] .gpanel::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 3;
   background: linear-gradient(var(--lg-a, 135deg), rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.08) 28%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.08) 72%, rgba(255, 255, 255, 0.4));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-[data-theme='glass'] .side, [data-theme='glass'] .modal { position: relative; }
-[data-theme='glass'][data-mode='light'] .player::after, [data-theme='glass'][data-mode='light'] .bottomnav::after, [data-theme='glass'][data-mode='light'] .menu::after, [data-theme='glass'][data-mode='light'] .modal::after, [data-theme='glass'][data-mode='light'] .toast::after, [data-theme='glass'][data-mode='light'] .side::after {
+[data-theme='glass'] .side, [data-theme='glass'] .modal, [data-theme='glass'] .gpanel { position: relative; }
+[data-theme='glass'][data-mode='light'] .player::after, [data-theme='glass'][data-mode='light'] .bottomnav::after, [data-theme='glass'][data-mode='light'] .menu::after, [data-theme='glass'][data-mode='light'] .modal::after, [data-theme='glass'][data-mode='light'] .toast::after, [data-theme='glass'][data-mode='light'] .side::after, [data-theme='glass'][data-mode='light'] .gpanel::after {
   background: linear-gradient(var(--lg-a, 135deg), #fff, rgba(255, 255, 255, 0.3) 30%, rgba(255, 255, 255, 0.1) 50%, rgba(255, 255, 255, 0.3) 70%, rgba(255, 255, 255, 0.9));
 }
 .mixlbl { display: flex; align-items: center; gap: 10px; width: 100%; }
@@ -1943,7 +1943,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 
 /* ---------- 1.21.0: real Liquid Glass ---------- */
 /* the bars are clear glass now: barely tinted, almost no blur, the rim bends and splits what scrolls beneath (lens filter set from app.js) */
-[data-theme='glass'] .player, [data-theme='glass'] .side { background: linear-gradient(180deg, rgba(16, 17, 24, 0.2), rgba(10, 11, 16, 0.3)); }
+[data-theme='glass'] .player, [data-theme='glass'] .side, [data-theme='glass'] .gpanel { background: linear-gradient(180deg, rgba(16, 17, 24, 0.2), rgba(10, 11, 16, 0.3)); }
 [data-theme='glass'].dyn .player { background: linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg) 10%, rgba(16, 17, 24, 0.18)), rgba(10, 11, 16, 0.3)); }
 @media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='glass'] .bottomnav { background: linear-gradient(180deg, rgba(14, 15, 21, 0.16), rgba(8, 9, 13, 0.26)); }
@@ -1962,7 +1962,7 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 [data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .toast { text-shadow: 0 1px 2px rgba(255, 255, 255, 0.6); }
 [data-theme='glass'][data-mode='light'] .player .ic, [data-theme='glass'][data-mode='light'] .bottomnav .ic { filter: none; }
 /* light mode: clear glass too, only a thin white veil */
-[data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .side { background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(244, 246, 252, 0.28)); }
+[data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .side, [data-theme='glass'][data-mode='light'] .gpanel { background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(244, 246, 252, 0.28)); }
 [data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .toast, [data-theme='glass'][data-mode='light'] .menu { box-shadow: inset 0 1px 0.5px #fff, inset 0 -1px 0.5px rgba(255, 255, 255, 0.6), inset 0 10px 18px -12px rgba(255, 255, 255, 0.7), 0 14px 34px -16px rgba(40, 50, 90, 0.35); }
 
 /* ---------- 1.21.1: phone bars taller, same room above and below, everything centred ---------- */
@@ -2156,7 +2156,7 @@ html.has-wall body, html.has-wall .shell, html.has-wall #content, html.has-wall.
 html.has-wall[data-theme='glass'] body::before { display: none; }
 html.has-wall[data-oled] { background: #000; }
 @media (min-width: 900px), (min-width: 600px) and (pointer: fine), (min-width: 600px) and (pointer: none) {
-  html.has-wall:not(.live-wall):not([data-theme='glass']) .side, html.has-wall:not(.live-wall):not([data-theme='glass']) .player {
+  html.has-wall:not(.live-wall):not([data-theme='glass']) .side, html.has-wall:not(.live-wall):not([data-theme='glass']) .player, html.has-wall:not(.live-wall):not([data-theme='glass']) .gpanel {
     background: color-mix(in srgb, var(--bg2) 68%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.2); backdrop-filter: blur(22px) saturate(1.2);
   }
   html.has-wall:not(.live-wall).dyn:not([data-theme='glass']) .player { background: linear-gradient(90deg, color-mix(in srgb, var(--dyn-bg) 40%, transparent), color-mix(in srgb, var(--bg2) 68%, transparent) 60%); }
