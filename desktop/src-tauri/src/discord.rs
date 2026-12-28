@@ -158,6 +158,14 @@ fn apply(msg: &str) {
         // the button is optional (settings): only an https link gets one
         if let Some(url) = m["url"].as_str().filter(|u| u.starts_with("https://")) {
             a["buttons"] = json!([{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": url }]);
+            // Discord never shows a user their own buttons, so the logo (or the cover when there is
+            // no logo) links to the page as well: that link is visible and clickable for the user too
+            if a["assets"]["small_image"].is_string() {
+                a["assets"]["small_url"] = json!(url);
+                a["assets"]["small_text"] = json!(cut(&format!("Streyn · {}", url.trim_start_matches("https://").trim_end_matches('/')), 128));
+            } else {
+                a["assets"]["large_url"] = json!(url);
+            }
         }
         // an empty or one-letter text makes Discord refuse the whole status
         let artist = m["artist"].as_str().unwrap_or("").trim();

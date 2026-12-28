@@ -400,6 +400,10 @@ pub struct Taste {
     pub lib_genres: HashMap<u32, f64>,
     /// party / drinking songs are part of this person's taste (they play or like some)
     pub party_ok: bool,
+    /// real plays of the last ~10 weeks (time, song key, weight), for the monthly mixes
+    pub month_hist: Vec<(i64, String, f64)>,
+    /// the user's offset from UTC in minutes, so months start at local midnight
+    pub tz_min: i64,
     /// per folded main artist: (party songs, all songs) among the songs heard here
     party_counts: HashMap<String, (u32, u32)>,
 }
@@ -469,6 +473,9 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
         t.last.entry(key.clone()).or_insert(ts);
         if w > 0.5 && now - ts < 30 * DAY {
             *repeat.entry(key.clone()).or_insert(0.0) += w;
+        }
+        if w > 0.5 && now - ts < 70 * DAY {
+            t.month_hist.push((ts, key.clone(), w));
         }
         if !t.known.contains_key(&key) {
             if let Ok(v) = serde_json::from_str::<Value>(&data) {
@@ -1107,6 +1114,82 @@ fn artist_mixes(t: &Taste, infos: &[ArtistLike], user: i64, now: i64) -> Vec<Val
     out
 }
 
+/// (year, month) of a moment in the user's time zone.
+fn local_month(ts: i64, tz_min: i64) -> (i32, u32) {
+    let (y, m, _) = crate::wrapped::civil((ts + tz_min * 60_000).div_euclid(DAY));
+    (y, m)
+}
+
+/// Monthly mixes: "December Mix" = what someone plays most this month plus new songs around it
+/// (new every day while the month runs), and a look back at last month's most played songs.
+/// `days`: the days of that month with listening, drawn on the cover.
+fn monthly_mixes(t: &Taste, infos: &[ArtistLike], user: i64, now: i64) -> Vec<Value> {
+    let this = local_month(now, t.tz_min);
+    let last = if this.1 == 1 { (this.0 - 1, 12) } else { (this.0, this.1 - 1) };
+    let mut out = Vec::new();
+    for (ym, current) in [(this, true), (last, false)] {
+        let mut per: HashMap<&str, f64> = HashMap::new();
+        let mut days: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+        for (ts, key, w) in &t.month_hist {
+            if local_month(*ts, t.tz_min) != ym {
+                continue;
+            }
+            *per.entry(key.as_str()).or_insert(0.0) += w;
+            days.insert(crate::wrapped::civil((ts + t.tz_min * 60_000).div_euclid(DAY)).2);
+        }
+        let mut top: Vec<(&str, f64)> = per.into_iter().collect();
+        top.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(b.0)));
+        let heard: Vec<Song> = top
+            .iter()
+            .filter_map(|(k, _)| t.known.get(*k))
+            .filter(|v| t.party_ok || !is_party(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")))
+            .filter_map(|v| Song::from(as_catalog(v), 0.0))
+            .collect();
+        // a month needs a little listening before it gets a mix of its own
+        if heard.len() < if current { 6 } else { 10 } {
+            continue;
+        }
+        let songs: Vec<Song> = if current {
+            // the month's favourites lead (most played first), new songs from their corner fill up to 30
+            let mut pool: HashMap<String, Cand> = HashMap::new();
+            let n = heard.len().max(1) as f64;
+            for (i, s) in heard.iter().take(18).enumerate() {
+                pool.insert(s.key.clone(), Cand { s: s.clone(), score: 3.0 - i as f64 / n });
+            }
+            let month_artists: HashSet<&str> = heard.iter().take(18).map(|s| s.artist.as_str()).collect();
+            let mut rng = StdRng::seed_from_u64(day_seed(user, now, 1) ^ 0x30);
+            for inf in infos.iter().filter(|i| month_artists.contains(main_artist(&i.a.name).as_str())) {
+                let fresh: Vec<Song> = inf.radio.iter().filter(|s| !pool.contains_key(&s.key)).cloned().collect();
+                add_cands(&mut pool, t, fresh, 0.7, now, &mut rng);
+            }
+            let mut mt = HashSet::new();
+            spread(pool.into_values().collect(), 30, 3, &mut mt)
+        } else {
+            // last month as it was: the most played songs in order, still never one artist twice in a row
+            let mut pool: Vec<Cand> = Vec::new();
+            let n = heard.len().max(1) as f64;
+            for (i, s) in heard.into_iter().take(40).enumerate() {
+                pool.push(Cand { s, score: 3.0 - i as f64 / n });
+            }
+            let mut mt = HashSet::new();
+            spread(pool, 30, 4, &mut mt)
+        };
+        if songs.is_empty() {
+            continue;
+        }
+        let lead = songs.first().map(|s| s.artist.clone()).unwrap_or_default();
+        let picture = infos.iter().find(|i| main_artist(&i.a.name) == lead).map(|i| i.a.v["picture"].clone()).unwrap_or(Value::Null);
+        out.push(json!({
+            "id": format!("month-{}-{:02}", ym.0, ym.1), "kind": "month", "year": ym.0, "month": ym.1, "current": current,
+            "days": days.into_iter().collect::<Vec<_>>(),
+            "artists": mix_artists(&songs, None),
+            "picture": picture,
+            "tracks": songs.into_iter().map(|s| s.v).collect::<Vec<_>>(),
+        }));
+    }
+    out
+}
+
 /// What the mixes need to know about one favourite artist.
 pub struct ArtistLike {
     a: ArtistRef,
@@ -1141,7 +1224,7 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
         names.truncate(5);
     }
     if names.is_empty() {
-        return json!({ "rows": [], "artists": [], "playlists": [], "mixes": [], "genreMixes": [], "artistMixes": [], "discover": [], "onRepeat": on_repeat(t), "cold": cold });
+        return json!({ "rows": [], "artists": [], "playlists": [], "mixes": [], "genreMixes": [], "artistMixes": [], "monthMixes": [], "discover": [], "onRepeat": on_repeat(t), "cold": cold });
     }
     // per artist: who they are, similar artists, best songs and the radio
     type Info = ArtistLike;
@@ -1232,7 +1315,7 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
         }));
     }
 
-    let (genre_mixes, artist_mixes) = if streyn { (genre_mixes(cat, t, user, now), artist_mixes(t, &infos, user, now)) } else { (vec![], vec![]) };
+    let (genre_mixes, artist_mixes, month_mixes) = if streyn { (genre_mixes(cat, t, user, now), artist_mixes(t, &infos, user, now), monthly_mixes(t, &infos, user, now)) } else { (vec![], vec![], vec![]) };
     if !streyn {
         mixes.clear();
     }
@@ -1286,7 +1369,7 @@ pub fn for_you(cat: &dyn Catalog, t: &Taste, extra: &[String], user: i64, now: i
     }
     playlists.truncate(12);
     json!({
-        "mixes": mixes, "genreMixes": genre_mixes, "artistMixes": artist_mixes,
+        "mixes": mixes, "genreMixes": genre_mixes, "artistMixes": artist_mixes, "monthMixes": month_mixes,
         "discover": discover, "onRepeat": on_repeat(t), "rows": rows,
         "artists": artists, "playlists": playlists, "cold": cold,
     })
@@ -1546,7 +1629,8 @@ async fn foryou_route(State(st): State<St>, Auth(u, _): Auth, Query(q): Query<Ha
         // profile and settings under one lock, released before the catalog requests start
         let (t, streyn) = {
             let db = st.db.lock().unwrap();
-            let t = taste(&db, Some(&st.rec), uid, now);
+            let mut t = taste(&db, Some(&st.rec), uid, now);
+            t.tz_min = q.get("tz").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0).clamp(-840, 840);
             // the Streyn Mixes can be switched off in the settings (account setting "streynMixes")
             let streyn = db
                 .query_row("SELECT data FROM user_settings WHERE user_id = ?", [uid], |r| r.get::<_, String>(0))
@@ -1675,6 +1759,32 @@ mod tests {
         let out = radio(&Fake, &t, &seeds, &[], &HashSet::new(), 10, NOW, 3);
         let grunge = out.iter().take(5).filter(|v| v["artist"] == "Grunge").count();
         assert!(grunge >= 2, "{out:?}");
+    }
+
+    #[test]
+    fn monthly_mixes_this_month_and_last() {
+        let d = db();
+        let (y, m) = local_month(NOW, 0);
+        // the first day of this month, local midnight (UTC here)
+        let start = NOW - (crate::wrapped::civil(NOW.div_euclid(DAY)).2 as i64 - 1) * DAY - NOW.rem_euclid(DAY);
+        for i in 0..8 {
+            play(&d, &format!("Band {i}"), &format!("Now Song {i}"), "complete", 200.0, start + DAY / 2 + i);
+        }
+        for i in 0..12 {
+            play(&d, &format!("Old Band {}", i % 4), &format!("Old Song {i}"), "complete", 200.0, start - 3 * DAY + i);
+        }
+        let t = taste(&d, None, 1, NOW);
+        let v = monthly_mixes(&t, &[], 1, NOW);
+        let ids: Vec<&str> = v.iter().map(|x| x["id"].as_str().unwrap()).collect();
+        let last = if m == 1 { format!("month-{}-12", y - 1) } else { format!("month-{y}-{:02}", m - 1) };
+        assert_eq!(ids, vec![format!("month-{y}-{m:02}"), last], "{v:?}");
+        assert!(v[0]["current"].as_bool().unwrap() && !v[1]["current"].as_bool().unwrap());
+        assert_eq!(v[0]["days"].as_array().unwrap().len(), 1);
+        // last month's songs never leak into this month's mix
+        assert!(v[0]["tracks"].as_array().unwrap().iter().all(|x| x["title"].as_str().unwrap().starts_with("Now")));
+        // too little listening: no mix
+        let few = taste(&db(), None, 1, NOW);
+        assert!(monthly_mixes(&few, &[], 1, NOW).is_empty());
     }
 
     #[test]
