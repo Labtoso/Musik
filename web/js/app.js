@@ -13,6 +13,10 @@ import { initNet, netDeviceRow, netAdminRow, fillNet, maybeEnroll } from './net.
 import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 import { pxSky } from './pxsky.js';
 
+// The phone layout belongs to touch screens only. A mouse window stays the desktop layout at any width.
+const PHONE_MQ = '(max-width: 899px) and (pointer: coarse)';
+const phoneLayout = () => matchMedia(PHONE_MQ).matches;
+
 initNet((m, k) => toast(m, k));
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
 const GUIDE = 'https://github.com/Labtoso/Musik/blob/main/docs/tailscale.md';
@@ -1363,7 +1367,7 @@ function dialog({ title, text = '', fields = [], ok = t('save'), danger = false 
 // ---------- context menu ----------
 let menuClosed = { el: null, at: 0 };
 // on a phone every menu is a sheet that slides up from the bottom, like in the original phone app
-const sheetMode = () => matchMedia('(max-width: 899px) and (pointer: coarse)').matches;
+const sheetMode = () => matchMedia(PHONE_MQ).matches;
 /** opts.head = { cover: html, title, sub } shows what the menu is about above the list (phone sheet only). */
 function menu(anchor, items, opts = {}) {
   if (sheetMode()) return sheetMenu(items, opts);
@@ -6634,7 +6638,7 @@ function bindPlayer() {
     else if (a === 'repeat') player.cycleRepeat();
     else if (a === 'like' && player.current) toggleLike(player.current);
     else if (a === 'queue') {
-      if (innerWidth < 900) {
+      if (phoneLayout()) {
         $('#fs').classList.contains('open') ? toggleFsQueue() : go('#/queue');
       } else pageToggle('queue');
     } else if (a === 'mute') {
@@ -6728,7 +6732,7 @@ function bindPlayer() {
     const mini = e.target.closest('#mini');
     if (!mini || !player.current || e.target.closest('button, [data-devsheet]') || mini.dataset.swiped) return;
     // phone: a tap anywhere on the small player opens the big one (the artist too, it is tiny there)
-    if (innerWidth < 900) return void (e.preventDefault(), openFs(true));
+    if (phoneLayout()) return void (e.preventDefault(), openFs(true));
     // desktop: the cover or the song name open the big player, the artist name opens the artist
     if (e.target.closest('a.alink')) return;
     if (e.target.closest('#np-cover, #np-title, .np-text')) openFs(true);
@@ -6840,7 +6844,7 @@ function fitFsCover() {
   if (!box || !fs) return;
   const r = box.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  const cap = innerWidth >= 900 ? innerHeight * 0.52 : Infinity;
+  const cap = !phoneLayout() ? innerHeight * 0.52 : Infinity;
   fs.style.setProperty('--cov', Math.max(140, Math.floor(Math.min(r.width, r.height, cap))) + 'px');
 }
 function watchFsCover() {
@@ -6946,7 +6950,7 @@ function chillShow(m) {
   const ti = chill.el.querySelector('.ch-title'), ar = chill.el.querySelector('.ch-artist');
   ti.textContent = m.title;
   // phone like Spotify: every artist on its own link, long lines run in a loop; desktop stays as it is
-  if (matchMedia('(max-width: 899px)').matches && m.links) ar.innerHTML = m.links; else ar.textContent = m.artist;
+  if (matchMedia(PHONE_MQ).matches && m.links) ar.innerHTML = m.links; else ar.textContent = m.artist;
   chill.el.querySelector('.ch-cover').innerHTML = m.src ? `<img src="${esc(m.src)}" alt="">` : '';
   chill.room?.setSong?.({ title: m.title, artist: m.artist, cover: m.src });
   requestAnimationFrame(() => { spotMarquee(ti); spotMarquee(ar); });
@@ -7217,7 +7221,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && chill) c
   const fs = () => $('#fs');
   document.addEventListener('pointerdown', (e) => {
     d = null;
-    if (e.pointerType === 'mouse' || innerWidth >= 900 || !player?.current) return;
+    if (e.pointerType === 'mouse' || !phoneLayout() || !player?.current) return;
     const f = fs();
     if (!f) return;
     const open = f.classList.contains('open');
@@ -8082,7 +8086,7 @@ function likesArtKey() {
 /** Picture, name and description of a playlist (own or imported) are changed in one dialog. */
 async function editDetails(kind, id, info) {
   // phone: one edit screen for picture, name, description and the songs (pencil and the "…" menu alike)
-  if ((kind === 'playlist' || kind === 'import') && matchMedia('(max-width: 899px)').matches) return reorderDialog(`${kind}:${id}`);
+  if ((kind === 'playlist' || kind === 'import') && matchMedia(PHONE_MQ).matches) return reorderDialog(`${kind}:${id}`);
   if (kind === 'gen') {
     // Streyn Mixes and Your Top Songs: the list as it is shown now
     const list = id.startsWith('top~') ? (await loadTopSongs()).find((x) => x.key === id) : streynMixList(await (fyLoad?.p || loadForYou(null))).find((x) => x.key === id);
@@ -8171,7 +8175,7 @@ async function collectionMenu(anchor, ref) {
         run: () => editDetails(kind, id, info)
       },
       // the phone has no sidebar to pin to
-      innerWidth >= 900 && { label: t(pinned ? 'unpin' : 'pin'), icon: 'pin', run: () => togglePin(ref) },
+      !phoneLayout() && { label: t(pinned ? 'unpin' : 'pin'), icon: 'pin', run: () => togglePin(ref) },
       { label: t((settings.homePins || []).includes(ref) ? 'unpinHome' : 'pinHome'), icon: 'home', run: () => toggleHomePin(ref) },
       { label: tastePlExcluded(ref) ? t('tasteInclude') : t('tasteExclude'), icon: 'eyeOff', run: () => setTastePlExcluded(ref, name, !tastePlExcluded(ref)) },
       { label: t(kind === 'playlist' ? 'shareListen' : 'share'), icon: 'share', run: () => shareThing(kind, Number(id), name) },
@@ -9017,7 +9021,7 @@ function spotMarquee(el) {
   const old = el.querySelector(':scope > .smq');
   if (old) el.innerHTML = old.firstElementChild.innerHTML;
   el.classList.remove('smq-on');
-  if (!matchMedia('(max-width: 899px)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!matchMedia(PHONE_MQ).matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   if (el.scrollWidth - el.clientWidth <= 2) return;
   const html = el.innerHTML;
   el.innerHTML = `<span class="smq"><span>${html}</span><span aria-hidden="true" inert>${html}</span></span>`;
@@ -9032,7 +9036,7 @@ function playerMarquees() {
   requestAnimationFrame(() => ['#np-title', '#np-artist', '#fs-title', '#fs-artist'].forEach((s) => spotMarquee($(s))));
 }
 addEventListener('resize', () => playerMarquees());
-matchMedia('(max-width: 899px)').addEventListener?.('change', () => playerMarquees());
+matchMedia(PHONE_MQ).addEventListener?.('change', () => playerMarquees());
 function fillDevSheet() {
   const box = $('.devsheet .ds-body');
   if (!box) return;
@@ -9489,7 +9493,7 @@ function accountDevicesHtml(head = true) {
 }
 /** Phone: how far the floating bars (banner, mini player, tab bar) reach up from the bottom; the plain strip behind them follows it. */
 function paintBand() {
-  if (!matchMedia('(max-width: 899px) and (pointer: coarse)').matches) return;
+  if (!matchMedia(PHONE_MQ).matches) return;
   let top = innerHeight;
   ['#elsewhere', '#mini', '.bottomnav'].forEach((sel) => {
     const e = document.querySelector(sel);
@@ -11125,7 +11129,7 @@ async function showLogin(errorMsg = '') {
 // the window is wide; phones keep their own layout.
 var gCtx = { queue: null, name: '' }; // the page a song list was started from
 function gOn() {
-  return curTheme() === 'green' && innerWidth >= 900;
+  return curTheme() === 'green' && !phoneLayout();
 }
 function gPanelMode() {
   if (!gOn()) return null;
@@ -12212,7 +12216,7 @@ function rszWatch(shell) {
 function rszPlace() {
   const h = rszHandles();
   if (!h) return;
-  const wide = innerWidth >= 900;
+  const wide = !phoneLayout();
   const s = h.shell.getBoundingClientRect();
   const side = $('.side')?.getBoundingClientRect();
   const main = $('#content')?.getBoundingClientRect();
