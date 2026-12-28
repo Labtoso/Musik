@@ -55,6 +55,7 @@ export function pxSky(o) {
     if (drawnKey) {
       root.style.removeProperty('--px-sky');
       root.style.removeProperty('--px-clouds');
+      root.style.removeProperty('--px-sky-top');
       delete root.dataset.pxsky;
       drawnKey = '';
     }
@@ -125,7 +126,7 @@ export function pxSky(o) {
     disc(150, 12, 5, mix(col.bg, col.text, 0.9));
     disc(153, 10, 4, bands[0]);
   } else if (phase === 'dawn' || phase === 'dusk') {
-    disc(phase === 'dawn' ? 60 : 150, 13, 6, o.light ? '#f6c98d' : '#e3a07a');
+    disc(phase === 'dawn' ? 60 : 150, 22, 6, o.light ? '#f6c98d' : '#e3a07a');
   } else {
     disc(150, 12, 5, o.light ? mix(col.bg, '#f2b659', 0.75) : mix(col.s2, col.text, 0.45));
   }
@@ -134,11 +135,12 @@ export function pxSky(o) {
   const layers = [
     { y: ridge(44, 5, [2, 5, 11], 3), fill: o.light ? mix(col.s2, col.text, 0.12) : mix(horizon, col.s2, 0.75) },
     { y: ridge(52, 4, [3, 8, 17], 11), fill: o.light ? col.s2 : mix(col.s1, col.s2, 0.35) },
-    { y: ridge(60, 2, [5, 13], 19), fill: col.bg2 },
+    { y: ridge(60, 2, [5, 13], 19), fill: col.bg, open: true },
   ];
   for (const l of layers) {
     g.fillStyle = l.fill;
-    for (let x = 0; x < W; x++) px(x, l.y[x], 1, H - l.y[x]);
+    // the ground is left open: the page and its cover tint show through, so the sky has no bottom edge
+    for (let x = 0; x < W; x++) (l.open ? g.clearRect(x, l.y[x], 1, H - l.y[x]) : px(x, l.y[x], 1, H - l.y[x]));
   }
   // a few small trees on the near hills: a trunk and a stepped crown
   const near = layers[1];
@@ -149,11 +151,9 @@ export function pxSky(o) {
     px(tx - 1, ty - 4, 3, 2);
     px(tx, ty - 6, 1, 2);
   }
-  // the last rows are left open so the page (and its cover tint) shows through, joined by one dithered row
-  g.clearRect(0, H - 3, W, 3);
-  for (let x = 0; x < W; x += 2) g.clearRect(x, H - 4, 1, 1);
 
   root.style.setProperty('--px-sky', `url(${c.toDataURL()})`);
+  root.style.setProperty('--px-sky-top', bands[0]);
 
   // clouds: a strip of their own over the sky; none at night
   root.style.removeProperty('--px-clouds');

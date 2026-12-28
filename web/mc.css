@@ -280,7 +280,7 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
   75% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), 0px 18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), -18px 18px 0 var(--accent), -18px 0px 0 var(--px-ld); }
   87.5% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), -18px 18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), -18px 0px 0 var(--accent); }
 }
-@media (prefers-reduced-motion: reduce) { [data-theme='mc'] .loading::after { animation: none; box-shadow: -18px -18px 0 var(--accent), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 var(--px-ld), -18px 0px 0 var(--px-ld); } }
+@media (prefers-reduced-motion: reduce) { [data-theme='mc'] .loading::after { animation: none; box-shadow: -18px -18px 0 var(--accent), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), -18px 0px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)); } }
 [data-theme='mc'] .themeopt { border-color: transparent; }
 [data-theme='mc'] .themeopt.on { border-color: transparent; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); box-shadow: inset 0 -4px 0 var(--accent); }
 
@@ -304,13 +304,15 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'] .menu.msheet .msh-list button:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
 
 /* ---------- pixel sky on top of the start page (pxsky.js draws it, 2 px per pixel) ----------
-   It lies behind the page head and the first cards, below the status bar, and runs out into the page colour.
+   It lies behind the page head and the first cards, the art below the status bar, and runs out into the page colour.
    Still on purpose: no animation, so the start page costs nothing while it is open. Wider than #view, which stops
    at 1400 px; #content clips it sideways. */
-[data-theme='mc'][data-pxsky].r-home #content { overflow-x: hidden; }
+[data-theme='mc'][data-pxsky].r-home #content { overflow-x: clip; }
 [data-theme='mc'][data-pxsky].r-home #view::before {
-  content: ''; position: absolute; left: 0; top: var(--safe-t, 0px); width: max(100%, 100vw); height: 140px; z-index: -1; pointer-events: none;
-  background: var(--px-clouds, none) 0 14px / 1440px 60px repeat-x, var(--px-sky) 0 0 / 1440px 140px repeat-x;
+  content: ''; position: absolute; left: 0; top: 0; width: max(100%, 100vw); height: calc(140px + var(--safe-t, 0px)); z-index: -1; pointer-events: none;
+  /* the art starts below the status bar, the bar area above it takes the sky's top colour so there is no seam */
+  background: var(--px-clouds, none) 0 calc(14px + var(--safe-t, 0px)) / 1440px 60px repeat-x, var(--px-sky) 0 var(--safe-t, 0px) / 1440px 140px repeat-x,
+    linear-gradient(var(--px-sky-top, transparent) 0 0) 0 0 / 100% var(--safe-t, 0px) no-repeat;
   image-rendering: pixelated;
 }
 /* room for the sky above the page head, the same for the skeleton so nothing jumps when the page arrives */
