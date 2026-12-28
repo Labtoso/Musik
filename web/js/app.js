@@ -211,6 +211,7 @@ function applySky() {
 }
 // the time of day moves on while the app stays open; drawing again only happens when the phase changed
 setInterval(() => curTheme() === 'mc' && !document.hidden && applySky(), 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => !document.hidden && curTheme() === 'mc' && applySky());
 /** Corner rounding of the Standard and Pixel themes: 0 = sharp, 1 = normal, 2 = very round. Pixel draws it as 2 px steps (pixelCorners). */
 function applyRound() {
   const raw = prefs.round;
@@ -229,12 +230,12 @@ function applyRound() {
 }
 /** Pixel theme corners: every step stays one 2 px block, the slider only picks how many blocks the corner has.
  *  The shapes are pixel quarter circles, symmetric on the diagonal, from one block up; a row lists how many blocks
- *  are cut off, top row first. The two deepest are spare for a later wider slider.
+ *  are cut off, top row first. The three deepest are spare for a later wider slider.
  *  Every coordinate is also capped at 50 % as a last guard for things smaller than their corner. */
 const PX_STEP = 2;
 const PX_CORNERS = [[1], [2, 1], [3, 1, 1], [4, 2, 1, 1], [5, 3, 2, 1, 1], [6, 4, 2, 2, 1, 1], [7, 4, 3, 2, 1, 1, 1], [8, 5, 4, 3, 2, 1, 1, 1], [9, 6, 5, 3, 3, 2, 1, 1, 1], [10, 7, 5, 4, 3, 2, 2, 1, 1, 1]];
 function pixelCorners(v) {
-  // about every 15 % of the slider is a new shape: 100 % = 8 px, 200 % = 14 px, close to Standard's radii
+  // a new shape about every 29 % of the slider: 100 % = 8 px, 200 % = 14 px, close to Standard's radii
   const level = Math.min(Math.round(v * 3.5), PX_CORNERS.length);
   // controls stop at 12 px, small marks at 6 px, so a corner never eats more than a thing can carry
   return { full: pixelCorner(level), m: pixelCorner(Math.min(level, 6)), s: pixelCorner(Math.min(level, 3)) };

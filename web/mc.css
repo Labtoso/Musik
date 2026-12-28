@@ -246,9 +246,7 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
   [data-theme='mc'][data-mode='light'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 8%, var(--surface)); }
   [data-theme='mc'] #mini-progress { left: 8px; right: 8px; bottom: 4px; height: 2px; max-width: none; background: color-mix(in srgb, var(--text) 14%, transparent); }
   /* sheets rising from the bottom edge: pixel corners on top only, the bottom sits on the screen edge */
-  [data-theme='mc'] :is(.menu.msheet, .modal.devsheet, .fs-queue.full) { clip-path: var(--px-clip-t, none); }
-  /* tab labels: the pixel font needs a little more size to stay readable at phone sizes */
-  [data-theme='mc'] .bottomnav a { font-size: 12px; }
+  [data-theme='mc'] :is(.modal.devsheet, .fs-queue.full) { clip-path: var(--px-clip-t, none); }
 }
 
 /* ---------- scroll bars: square ---------- */
@@ -306,22 +304,22 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'] .menu.msheet .msh-list button:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
 
 /* ---------- pixel sky on top of the start page (pxsky.js draws it, 2 px per pixel) ----------
-   It lies behind the page head and the first cards and ends in the page colour. The clouds drift in steps;
-   with reduced motion they stand still. */
+   It lies behind the page head and the first cards, below the status bar, and runs out into the page colour.
+   Still on purpose: no animation, so the start page costs nothing while it is open. Wider than #view, which stops
+   at 1400 px; #content clips it sideways. */
+[data-theme='mc'][data-pxsky].r-home #content { overflow-x: hidden; }
 [data-theme='mc'][data-pxsky].r-home #view::before {
-  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 140px; z-index: -1; pointer-events: none;
+  content: ''; position: absolute; left: 0; top: var(--safe-t, 0px); width: max(100%, 100vw); height: 140px; z-index: -1; pointer-events: none;
   background: var(--px-clouds, none) 0 14px / 1440px 60px repeat-x, var(--px-sky) 0 0 / 1440px 140px repeat-x;
   image-rendering: pixelated;
-  animation: pxClouds 720s steps(720) infinite;
 }
-/* room for the sky above the page head */
-[data-theme='mc'][data-pxsky].r-home .ghome-head { margin-top: 56px; }
-@media (max-width: 899px) { [data-theme='mc'][data-pxsky].r-home .ghome-head { margin-top: 44px; } }
-@keyframes pxClouds { to { background-position: -1440px 14px, 0 0; } }
-@media (prefers-reduced-motion: reduce) { [data-theme='mc'][data-pxsky].r-home #view::before { animation: none; } }
+/* room for the sky above the page head, the same for the skeleton so nothing jumps when the page arrives */
+[data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 56px; }
+@media (max-width: 899px) { [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 44px; } }
 
 /* ---------- motion in steps: the like heart jumps in three frames, phone sheets rise in six ---------- */
-[data-theme='mc'] .like.on svg { animation: heartpop 0.3s steps(3, end); }
+[data-theme='mc'] .like.on svg { animation: pxHeart 0.27s steps(1, end); }
+@keyframes pxHeart { 0% { transform: scale(0.75); } 33% { transform: scale(1.2); } 67%, 100% { transform: scale(1); } }
 [data-theme='mc'] .menu.msheet { animation-timing-function: steps(6, end); }
 [data-theme='mc'] .msheet-wrap { -webkit-backdrop-filter: none; backdrop-filter: none; }
 @media (prefers-reduced-motion: reduce) { [data-theme='mc'] .like.on svg { animation: none; } }

@@ -1,6 +1,6 @@
 // Pixel theme: a small pixel landscape at the top of the start page. Drawn once in code on a 2 px grid in the
 // theme's own colours (ink and linen), no pictures and nothing taken from games. The sky follows the time of day,
-// nights have stars and a moon, days a few clouds that drift in steps. Drawn again only when the time of day,
+// nights have stars and a moon, days a few clouds. It stands still on purpose (no cost while the page is open). Drawn again only when the time of day,
 // the mode or the colours change. Tileable sideways, so it fills any width.
 
 const W = 720; // logical pixels; every pixel is a 2 x 2 block on screen, one tile is 1440 px wide
@@ -102,7 +102,7 @@ export function pxSky(o) {
   if (phase === 'night') {
     // stars: most dim, a few bright, some with a plus of light
     for (let i = 0; i < 130; i++) {
-      const x = Math.floor(r() * W);
+      const x = 1 + Math.floor(r() * (W - 2)); // never on the tile edge, where the plus would be cut
       const y = Math.floor(r() * 34);
       const b = r();
       g.fillStyle = mix(col.bg, col.text, b > 0.85 ? 0.95 : b > 0.5 ? 0.55 : 0.3);
@@ -125,7 +125,7 @@ export function pxSky(o) {
     disc(150, 12, 5, mix(col.bg, col.text, 0.9));
     disc(153, 10, 4, bands[0]);
   } else if (phase === 'dawn' || phase === 'dusk') {
-    disc(phase === 'dawn' ? 60 : 150, 33, 6, o.light ? '#f6c98d' : '#e3a07a');
+    disc(phase === 'dawn' ? 60 : 150, 13, 6, o.light ? '#f6c98d' : '#e3a07a');
   } else {
     disc(150, 12, 5, o.light ? mix(col.bg, '#f2b659', 0.75) : mix(col.s2, col.text, 0.45));
   }
@@ -155,7 +155,7 @@ export function pxSky(o) {
 
   root.style.setProperty('--px-sky', `url(${c.toDataURL()})`);
 
-  // clouds: their own strip so they can drift; none at night
+  // clouds: a strip of their own over the sky; none at night
   root.style.removeProperty('--px-clouds');
   if (phase !== 'night') {
     const k = document.createElement('canvas');
@@ -169,7 +169,7 @@ export function pxSky(o) {
         q.fillRect(x + 2, y, w - 6, 2);
         q.fillRect(x + 4, y - 2, Math.max(4, w - 14), 2);
       };
-      for (const [x, y, w] of [[14, 8, 26], [92, 16, 18], [150, 6, 32], [262, 14, 22], [340, 7, 28], [452, 17, 16], [520, 9, 30], [640, 15, 20]]) cloud(x, y, w);
+      for (const [x, y, w] of [[14, 8, 26], [92, 16, 18], [196, 6, 32], [262, 14, 22], [340, 7, 28], [452, 17, 16], [520, 9, 30], [640, 15, 20]]) cloud(x, y, w);
       root.style.setProperty('--px-clouds', `url(${k.toDataURL()})`);
     }
   }
