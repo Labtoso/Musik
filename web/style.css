@@ -827,25 +827,10 @@ html.fs-on .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .tb-search span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tb-search:hover { background: var(--surface2); border-color: var(--line); }
 .tb-avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; margin-right: 8px; box-shadow: 0 0 0 6px var(--surface); }
-/* window buttons: three quiet round keys with drawn glyphs; each answers in its own way on hover
-   (the line sinks, the corners spread, the cross turns), close warms up in a soft ember red */
-.tb-wins { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px 0 4px; }
-.tb-win { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); border-radius: calc(15px * var(--rk, 1)); transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease; }
-.tb-win svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
-.tb-win .w-new path { transition: transform 0.24s cubic-bezier(0.3, 0.7, 0.2, 1); transform-box: fill-box; transform-origin: center; }
-.tb-win .w-old { display: none; }
-.tb-win:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
-.tb-win:active { transform: scale(0.92); }
-.tb-win:last-child { margin-right: -4px; }
-.tb-win.min:hover .w-new path { transform: translateY(1.5px); }
-.tb-win.max:hover .c1 { transform: translate(-1px, -1px); }
-.tb-win.max:hover .c2 { transform: translate(1px, -1px); }
-.tb-win.max:hover .c3 { transform: translate(1px, 1px); }
-.tb-win.max:hover .c4 { transform: translate(-1px, 1px); }
-.tb-win.close .w-new { transition: transform 0.3s cubic-bezier(0.3, 0.7, 0.2, 1); }
-.tb-win.close:hover { background: #d9534a; color: #fff; }
-.tb-win.close:hover .w-new { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .tb-win, .tb-win svg, .tb-win .w-new path { transition: none; transform: none !important; } }
+.tb-win { width: 46px; height: 100%; display: grid; place-items: center; color: var(--muted); }
+.tb-win svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1; }
+.tb-win:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.tb-win.close:hover { background: #e81123; color: #fff; }
 .frameless .side-top .icon-btn[data-settings] { display: none; }
 @media (max-width: 899px) { .frameless { --tb: 40px; } .tb-mid, .tb-avatar { display: none; } .titlebar { grid-template-columns: 1fr auto; } }
 /* macOS: room for the traffic lights on the left; the bar keeps its height so they stay centred in it */
@@ -1194,7 +1179,7 @@ input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline
 [data-mode='light'] .qt { background: rgba(20, 22, 30, 0.06); }
 [data-mode='light'] .qt:hover { background: rgba(20, 22, 30, 0.11); }
 [data-mode='light'] .upd-row { background: rgba(20, 22, 30, 0.05); }
-[data-mode='light'] .tb-win.close:hover { background: #cf4238; }
+[data-mode='light'] .tb-win:hover { background: rgba(20, 22, 30, 0.1); }
 [data-mode='light'] .toast { background: #15161a; color: #fff; }
 [data-mode='light'] .modal { background: #fff; }
 [data-mode='light'] .field input, [data-mode='light'] .textin { background: #fff; }
@@ -2628,7 +2613,7 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 /* ---------- 2.2 setup tour: steps on the left (desktop), a thin bar on top (phone); the app around it steps aside ---------- */
 html.wz-on body .shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important; grid-template-areas: 'main' !important; }
 html.wz-on body :is(.side, .topbar, .player, .bottomnav, .navsearch, #gpanel, .tb-left, .tb-mid, .offbar) { display: none !important; }
-html.wz-on body .tb-right > :not(.tb-wins) { display: none !important; }
+html.wz-on body .tb-right > :not(.tb-win) { display: none !important; }
 html.wz-on body .titlebar.tb-web { display: none !important; }
 :root:not(.frameless).wz-on { --tb: 0px !important; }
 html.wz-on body .shell { height: calc(100dvh - var(--tb)) !important; }
