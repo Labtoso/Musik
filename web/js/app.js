@@ -44,9 +44,9 @@ const prefs = Object.assign({ lang: nativeLang || 'en', accent: 'cover', volume:
 // older versions stored the browser language without being asked: only a real choice counts
 if (!prefs.langChosen && !nativeLang) prefs.lang = 'en';
 if (nativeLang) prefs.lang = nativeLang;
-// 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
 // the bars and wave visualizers were replaced: a stored choice moves to the nearest new style
 for (const k of ['viz', 'vizLast', 'dispViz']) if (prefs[k] && vizMode(prefs[k]) !== prefs[k]) prefs[k] = vizMode(prefs[k]);
+// 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
 if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
 function savePrefs() {
   try {
@@ -6572,7 +6572,7 @@ function bindPlayer() {
       const fsOpen = $('#fs').classList.contains('open');
       const cur = prefs.viz || 'off';
       if (!fsOpen) {
-        if (cur === 'off') prefs.viz = prefs.vizLast || 'ring';
+        if (cur === 'off') prefs.viz = prefs.vizLast || 'horizon';
         openFs(true);
         setViz(prefs.viz);
       } else {
@@ -9507,7 +9507,7 @@ if (DISP_URL && prefs.display !== true) {
 function isDisplay() {
   return prefs.display ?? ECHO_SHOW;
 }
-const dispViz = () => (DISP_MODES.includes(prefs.dispViz) ? prefs.dispViz : 'ring');
+const dispViz = () => (DISP_MODES.includes(prefs.dispViz) ? prefs.dispViz : 'horizon');
 let dispArmed = false; // tapped once: the browser lets this page play sound from now on
 let dispLock = null; // the screen wake lock taken with that tap
 /** The screen of a display stays on (the browser drops the lock when the page is hidden: asked again when back). */
@@ -10291,7 +10291,7 @@ async function renderSettings() {
         setRow(t('chillScene'), pseg('chillScene', CHILL_SCENES, 'auto', (o) => t('scene_' + o)), { hint: t('chillSceneHint'), cls: 'gx', wide: true, keys: 'chillscreen licht light szene scene kamin fire schnee snow regen rain goldene stunde golden hour blaue stunde blue hour' }))),
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
-      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer ring kreis aura horizon' }) +
+      setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer ring kreis aura horizon horizont bars balken wave welle' }) +
       setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), cls: 'gx', keys: 'mini player visualizer klein', wide: true }) +
       setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { cls: 'gx', keys: 'farbe color regenbogen rainbow akzent' }) +
       `<div class="rainbow-only gx" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { cls: 'gx', keys: 'regenbogen rainbow speed tempo' })}</div>` +

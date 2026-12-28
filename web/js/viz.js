@@ -28,8 +28,13 @@ const sprites = new Map();
 function lightSprite(col, hot) {
   const key = hot ? col + '*' : col;
   let s = sprites.get(key);
-  if (s) return s;
-  if (sprites.size > 64) sprites.clear();
+  if (s) {
+    // most recently used last, so the oldest one goes first when the cache is full
+    sprites.delete(key);
+    sprites.set(key, s);
+    return s;
+  }
+  if (sprites.size >= 256) sprites.delete(sprites.keys().next().value);
   s = document.createElement('canvas');
   s.width = s.height = 128;
   const g = s.getContext('2d');
@@ -235,7 +240,9 @@ export class Visualizer {
     let bass = 0;
     for (let i = 0; i < 6; i++) bass += this.smooth[i];
     bass /= 6;
-    this.box.style.setProperty('--pulse', (1 + bass * (this.calm ? 0.02 : 0.06)).toFixed(4));
+    // horizon keeps the cover still on its line
+    if (this.mode === 'horizon') this.box.style.removeProperty('--pulse');
+    else this.box.style.setProperty('--pulse', (1 + bass * (this.calm ? 0.02 : 0.06)).toFixed(4));
     if (this.mode === 'ring') this.#ring(g, w, h, dpr, bass);
     else if (this.mode === 'aura') this.#aura(g, w, h, dpr);
     else if (this.mode === 'horizon') this.#horizon(g, w, h, dpr, bass);
@@ -303,10 +310,14 @@ export class Visualizer {
     return this.covSide || Math.min(w, h) / 1.36;
   }
 
-  /** Colour for part k of the sound (0 lows, 1 mids, 2 highs); rainbow hues are rounded so the light sprites stay cached. */
+  /** Colour for part k of the sound (0 lows, 1 mids, 2 highs). Moving hues (rainbow, gradient) are rounded to 6°, so the
+   *  light sprites and the dot field come from a cache instead of being drawn again every frame. */
   #tone(k) {
-    if (this.colors[2] != null) return `hsl(${Math.round(((this.colors[2] + k * 70) % 360) / 6) * 6} 90% 62%)`;
-    return this.colors[k === 1 ? 1 : 0];
+    const c = vizTune.color;
+    if (c !== 'rainbow' && c !== 'flow') return this.colors[k === 1 ? 1 : 0];
+    const h0 = ((performance.now() / 1000) * 40 * vizTune.speed) % 360;
+    const off = c === 'rainbow' ? k * 70 : k === 1 ? 110 : 0;
+    return `hsl(${(Math.round((h0 + off) / 6) * 6) % 360} 90% 62%)`;
   }
 
   // soft lights drifting around the cover: large slow ones for the bass, smaller ones for the mids, small bright ones for the highs
@@ -397,10 +408,11 @@ export class Visualizer {
   /** The full grid of dots, already coloured and faded, drawn off screen only when size or colours change. */
   #dotField(g, fw, h, hy, sp) {
     const geo = `${fw}|${h}|${hy}|${sp}`;
-    const col = this.colors.join('|');
+    const moving = vizTune.color === 'rainbow' || vizTune.color === 'flow';
+    const col = moving ? this.#tone(0) + this.#tone(1) : this.colors.join('|');
     if (this.hGeo === geo && this.hCol === col) return;
-    // moving colours (rainbow, gradient) change every frame: the field follows a few times a second, not every frame
-    if (this.hGeo === geo && this.frame - (this.hAt || 0) < 8) return;
+    // moving colours follow about twice a second, not every frame
+    if (this.hGeo === geo && moving && this.frame - (this.hAt || 0) < 30) return;
     this.hGeo = geo;
     this.hCol = col;
     this.hAt = this.frame;
@@ -412,23 +424,29 @@ export class Visualizer {
     const f = c.getContext('2d');
     f.globalCompositeOperation = 'source-over';
     f.clearRect(0, 0, fw, h);
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = sp;
-    const t = tile.getContext('2d');
-    t.fillStyle = '#fff';
-    t.beginPath();
-    t.arc(sp / 2, sp / 2, sp * 0.16, 0, Math.PI * 2);
-    t.fill();
-    f.fillStyle = f.createPattern(tile, 'repeat');
+    if (this.hTileSp !== sp) {
+      // one dot, repeated as a pattern: made once per dot size
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = sp;
+      const t = tile.getContext('2d');
+      t.fillStyle = '#fff';
+      t.beginPath();
+      t.arc(sp / 2, sp / 2, sp * 0.16, 0, Math.PI * 2);
+      t.fill();
+      this.hPat = f.createPattern(tile, 'repeat');
+      this.hTileSp = sp;
+    }
+    f.fillStyle = this.hPat;
     f.fillRect(0, 0, fw, h);
     const y0 = hy / h;
     f.globalCompositeOperation = 'source-in';
     if (this.colors[2] != null) f.fillStyle = this.#grad(f, 0, 0, fw, 0);
     else {
       const tint = f.createLinearGradient(0, 0, 0, h);
-      tint.addColorStop(0, this.colors[1]);
-      tint.addColorStop(y0, this.colors[0]);
-      tint.addColorStop(1, this.colors[0]);
+      const c0 = moving ? this.#tone(0) : this.colors[0];
+      tint.addColorStop(0, moving ? this.#tone(1) : this.colors[1]);
+      tint.addColorStop(y0, c0);
+      tint.addColorStop(1, c0);
       f.fillStyle = tint;
     }
     f.fillRect(0, 0, fw, h);
