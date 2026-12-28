@@ -32,6 +32,17 @@ const CAP_OVER = '.menu, .msheet, .modal, .toast, .tip, [role="menu"], [role="di
 let capRO = null, viewMO = null, viewEl = null, viewRaf = 0, capGrow = -1, capScrollT = 0, resizeAt = 0;
 // flakes stop at the snow on the mini player: they sink into it instead of falling over the player
 let floorY = Infinity;
+// the top of the mini player's snow, per 4 px column in screen coordinates: flakes vanish right where they touch it
+let floorCap = null, capScale = 1;
+const FLOOR_STEP = 4;
+/** Height of the snow surface at screen x (or the plain floor where there is no snow). */
+function floorAt(x) {
+  const f = floorCap;
+  if (!f) return floorY;
+  const i = Math.round((x - f.x) / FLOOR_STEP);
+  // while the layer still grows it is scaled up from the edge
+  return i >= 0 && i < f.tops.length ? f.edge - (f.top - f.tops[i]) * capScale : floorY;
+}
 let caps = [], capAt = 0, capDirty = true, capTimer = 0;
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -131,8 +142,8 @@ function draw(n = flakes.length, k = 1) {
   ctx.clearRect(0, 0, w, h);
   for (let i = 0; i < n; i++) {
     const f = flakes[i];
-    if (f.y > floorY) continue;
     const x = f.x + Math.sin(clock * f.freq + f.ph) * f.sway;
+    if (f.y + f.r * 0.8 > floorAt(x)) continue;
     ctx.globalAlpha = f.a * k;
     if (f.star) {
       const d = f.r * 5.2;
@@ -235,7 +246,16 @@ function capSprite(cw, radius, phone, light) {
   g.lineWidth = light ? 0.7 : 1;
   g.stroke(ridge);
   g.restore();
-  return { c, top, bottom, cw };
+  // where the snow's surface is in each 4 px column (css px from the picture's top), for the flakes to land on
+  const tops = [];
+  const data = g.getImageData(0, 0, c.width, c.height).data;
+  for (let cx = 0; cx < cw + CAP_PAD * 2; cx += FLOOR_STEP) {
+    const px = Math.min(c.width - 1, Math.round(cx * dpr));
+    let y = c.height;
+    for (let py = 0; py < c.height; py++) if (data[(py * c.width + px) * 4 + 3] > 140) { y = py; break; }
+    tops.push(y < c.height ? y / dpr : top);
+  }
+  return { c, top, bottom, cw, tops };
 }
 
 /** Puts one cap where its surface is, relative to the offset parent it lives in. */
@@ -273,7 +293,7 @@ function measureCaps() {
   const phone = w < 720;
   const light = document.documentElement.dataset.mode === 'light';
   const out = [];
-  let floor = Infinity;
+  let floor = Infinity, playerCap = null;
   for (const el of document.querySelectorAll(CAP_SEL)) {
     const par = el.offsetParent;
     if (!par || el.offsetWidth < CAP_MIN_W || el.offsetHeight < 40) continue;
@@ -317,7 +337,10 @@ function measureCaps() {
     c.show = show;
     c.par = par;
     out.push(c);
-    if (el.id === 'player' && show) floor = Math.min(floor, r.top + 1);
+    if (el.id === 'player' && show) {
+      floor = Math.min(floor, r.top + 1);
+      playerCap = { x: r.left - CAP_PAD, edge: r.top, top: c.pic.top, tops: c.pic.tops };
+    }
   }
   for (const c of caps) if (!out.includes(c)) {
     c.node.remove();
@@ -334,6 +357,7 @@ function measureCaps() {
   caps = out;
   placeCaps(out);
   floorY = floor;
+  floorCap = playerCap;
 }
 
 /** Keeps the caps up to date: a fresh check now and then, and the scale while the layer is still growing. */
@@ -343,7 +367,8 @@ function paintCaps() {
   if (Math.abs(grow - capGrow) < 0.01) return;
   capGrow = grow;
   // grows from a thin dusting to the full layer: scaled up from the edge
-  const t = grow >= 1 ? '' : `scaleY(${(0.25 + 0.75 * grow).toFixed(3)})`;
+  capScale = grow >= 1 ? 1 : 0.25 + 0.75 * grow;
+  const t = grow >= 1 ? '' : `scaleY(${capScale.toFixed(3)})`;
   for (const c of caps) c.node.style.transform = t;
 }
 
@@ -360,7 +385,7 @@ function step(dt) {
     f.y += f.vy * dt;
     f.rot += f.vr * dt;
     f.x += wind * dt * (0.4 + f.r * 0.25);
-    if (f.y - f.r * 2 > Math.min(h, floorY)) {
+    if (f.y + f.r * 0.8 > Math.min(h, floorAt(f.x + Math.sin(clock * f.freq + f.ph) * f.sway))) {
       Object.assign(f, flake(true));
       f.y = -f.r * 4;
     }
@@ -501,6 +526,7 @@ export function stop() {
   for (const c of caps) c.node.remove();
   document.documentElement.classList.remove('snowcapped-hidden');
   floorY = Infinity;
+  floorCap = null;
   window.removeEventListener('hashchange', onMoved);
   window.removeEventListener('resize', onResize);
   document.removeEventListener('scroll', onScroll, { capture: true });
