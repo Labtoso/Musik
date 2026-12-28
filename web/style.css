@@ -2027,12 +2027,50 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 .ce-fx { display: flex; flex-wrap: wrap; gap: 8px; }
 .ce-chip { padding: 7px 13px; border-radius: var(--pill, 999px); background: var(--surface2); color: var(--muted); font-weight: 700; font-size: 13px; }
 .ce-chip.on { background: var(--text); color: var(--bg); }
+/* 2.13: make a cover. One column on phones, preview left and tools right on wider screens */
+.modal-wrap .modal.ce { max-width: none; padding: 0; max-height: calc(100dvh - 24px - var(--tb, 0px)); }
+.ce-body { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.ce-side { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.ce-stage canvas { cursor: default; }
+.ce-stage canvas.grabbing { cursor: grabbing !important; }
+.ce-stage canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ce-hint { display: none; margin: 10px 0 0; text-align: center; }
+.ce-tabs { grid-template-columns: repeat(5, 1fr); }
+.ce-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ce-shapes, .ce-stickers { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 8px; }
+.ce-shape, .ce-stk { aspect-ratio: 1; padding: 9px; border-radius: calc(10px * var(--rk, 1)); background: var(--surface2); color: var(--muted); display: grid; place-items: center; }
+.ce-shape svg, .ce-stk svg { width: 100%; height: 100%; display: block; }
+.ce-shape.on { color: var(--text); box-shadow: inset 0 0 0 2px var(--accent); }
+.ce-stk { padding: 7px; }
+.ce-stk:hover, .ce-shape:hover { background: color-mix(in srgb, var(--text) 12%, var(--surface2)); }
+.ce-fxgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px; }
+.ce-fxbtn { display: grid; gap: 6px; padding: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 700; text-align: center; }
+.ce-fxbtn canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: calc(6px * var(--rk, 1)); box-shadow: inset 0 0 0 1px var(--line); }
+.ce-fxbtn.on { color: var(--text); }
+.ce-fxbtn.on canvas { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ce-chip .ic { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; }
+.ce-row .ce-zoom { flex: 1 1 100%; }
 @media (max-width: 520px) {
   .modal-wrap:has(.modal.ce) { padding: 0; align-items: stretch; }
-  .modal.ce { width: 100%; max-height: none; height: 100%; border-radius: 0; padding: var(--safe-t, 0px) 0 var(--safe-b, 0px); }
+  .modal-wrap .modal.ce { width: 100%; max-height: none; height: 100%; border-radius: 0; padding: var(--safe-t, 0px) 0 var(--safe-b, 0px); }
   .ce-stage { padding: 4px 34px 12px; }
   .ce-panel { flex: 1; }
 }
+@media (min-width: 900px) {
+  .modal-wrap .modal.ce { width: min(1100px, calc(100vw - 48px)); height: min(760px, calc(100dvh - 48px - var(--tb, 0px))); max-height: none; }
+  .ce-top { padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .ce-top h2 { font-size: 18px; }
+  .ce-body { flex-direction: row; }
+  /* the preview takes all the height it can get, the tools keep a fixed column */
+  .ce-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px; background: color-mix(in srgb, var(--text) 3%, transparent); }
+  .ce-stage canvas { width: auto; height: auto; max-width: 100%; max-height: calc(100% - 34px); aspect-ratio: 1; flex: 0 1 auto; min-height: 0; }
+  .ce-hint { display: block; max-width: 520px; }
+  .ce-side { flex: 0 0 380px; border-left: 1px solid var(--line); }
+  .ce-tabs { border-top: 0; }
+  .ce-panel { flex: 1; padding: 18px 20px 24px; }
+  .ce-panel .ce-thumbs { flex-wrap: wrap; overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { .ce-stk, .ce-shape { transition: none; } }
 
 /* ---------- 1.25.1 / 1.26.1: on phones the strip from the floating bars down to the screen edge is plain page colour in every theme
    (Liquid Glass too): nothing shows or reacts through it. Its height follows the highest bar (--band-h, set in app.js). ---------- */
