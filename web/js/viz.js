@@ -618,9 +618,9 @@ export class MiniViz extends Visualizer {
     if (mode !== this.mode) {
       this.mode = mode;
       this.#reset();
-      this.box?.setAttribute('data-miniviz', mode);
       if (this.canvas) this.#fit();
     }
+    this.box?.setAttribute('data-miniviz', mode);
     if (mode === 'off') this.stop();
   }
   start() {
