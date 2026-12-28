@@ -18,6 +18,8 @@ struct Conn {
     client: String,
 }
 
+/// Set once a Discord refused the link fields on the status pictures (older clients).
+static NO_ASSET_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
 
 #[cfg(windows)]
@@ -158,6 +160,16 @@ fn apply(msg: &str) {
         // the button is optional (settings): only an https link gets one
         if let Some(url) = m["url"].as_str().filter(|u| u.starts_with("https://")) {
             a["buttons"] = json!([{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": url }]);
+            // Discord never shows a user their own buttons, so the logo (or the cover when there is
+            // no logo) links to the page as well: that link is visible and clickable for the user too
+            if NO_ASSET_LINKS.load(std::sync::atomic::Ordering::Relaxed) {
+                // this Discord refused the links on the pictures once: the button alone then
+            } else if a["assets"]["small_image"].is_string() {
+                a["assets"]["small_url"] = json!(url);
+                a["assets"]["small_text"] = json!(cut(&format!("Streyn · {}", url.trim_start_matches("https://").trim_end_matches('/')), 128));
+            } else {
+                a["assets"]["large_url"] = json!(url);
+            }
         }
         // an empty or one-letter text makes Discord refuse the whole status
         let artist = m["artist"].as_str().unwrap_or("").trim();
@@ -192,5 +204,24 @@ fn apply(msg: &str) {
     // a refused status (picture, button) would otherwise fail without a trace
     if let Some(r) = r.filter(|r| r["evt"] == "ERROR") {
         eprintln!("discord: status refused: {}", r["data"]["message"].as_str().unwrap_or("unknown"));
+        // an older Discord that does not know the link fields on the pictures: once more without them
+        let mut body = body;
+        let assets = &mut body["args"]["activity"]["assets"];
+        if let Some(o) = assets.as_object_mut() {
+            let had_small = o.remove("small_url").is_some();
+            let had_large = o.remove("large_url").is_some();
+            if had_small || had_large {
+                if let Some(c) = g.as_mut() {
+                    if let Ok(r) = send(&mut c.pipe, 1, &body) {
+                        if r["evt"] == "ERROR" {
+                            eprintln!("discord: status refused again: {}", r["data"]["message"].as_str().unwrap_or("unknown"));
+                        } else {
+                            // the links were the reason: leave them out from now on instead of a refused try each time
+                            NO_ASSET_LINKS.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

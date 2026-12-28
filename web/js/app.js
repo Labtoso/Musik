@@ -1,6 +1,6 @@
 import { audioOut, audioPrefs, conn, saveConn, normalizeServer, detectSameOrigin, sameInfo, api, get, post, put, del, coverUrl, upload, setUnauthorizedHandler, ApiError, extCovers, keepPodArt } from './api.js';
 import { LOGOS } from './logos.js';
-import { Player, EQ_FREQS, warmSongs, preloadSongs, streams } from './player.js';
+import { Player, EQ_FREQS, warmSongs, streams } from './player.js';
 import { settings, loadSettings, saveSettings, resetSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
 import { placeStage } from './engines.js';
 import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune, vizMode } from './viz.js';
@@ -11,6 +11,7 @@ import { lensSettle, morphIn, morphOut, fsMorph, fsStop } from './liquid.js';
 import './wall.js';
 import { initNet, netDeviceRow, netAdminRow, fillNet, maybeEnroll } from './net.js';
 import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
+import { pxSky } from './pxsky.js';
 
 initNet((m, k) => toast(m, k));
 const RELEASES = 'https://github.com/Labtoso/Musik/releases/latest';
@@ -48,6 +49,9 @@ if (nativeLang) prefs.lang = nativeLang;
 for (const k of ['viz', 'vizLast', 'dispViz']) if (prefs[k] && vizMode(prefs[k]) !== prefs[k]) prefs[k] = vizMode(prefs[k]);
 // 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
 if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
+// 2.12.0: the preload buttons and the mix slider are gone, so is what they kept
+if ('preloadAll' in prefs || 'mixStream' in prefs) { delete prefs.preloadAll; delete prefs.mixStream; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
+try { localStorage.removeItem('musik.preloaded'); } catch {}
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -204,7 +208,15 @@ function applyPrefs() {
   if (document.getElementById('gpanel')) gSync();
   applyWall();
   applyRound();
+  applySky();
 }
+/** Pixel theme: the little pixel landscape on top of the start page (pxsky.js), on unless switched off */
+function applySky() {
+  pxSky({ on: curTheme() === 'mc' && prefs.pxSky !== false, light: document.documentElement.dataset.mode === 'light' });
+}
+// the time of day moves on while the app stays open; drawing again only happens when the phase changed
+setInterval(() => curTheme() === 'mc' && !document.hidden && applySky(), 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => !document.hidden && curTheme() === 'mc' && applySky());
 /** Corner rounding of the Standard and Pixel themes: 0 = sharp, 1 = normal, 2 = very round. Pixel draws it as 2 px steps (pixelCorners). */
 function applyRound() {
   const raw = prefs.round;
@@ -219,21 +231,23 @@ function applyRound() {
     root.setProperty('--px-clip' + k, c.clip);
     root.setProperty('--px-ring' + k, c.ring + 'px');
   }
+  root.setProperty('--px-clip-t', px.full.top);
 }
 /** Pixel theme corners: every step stays one 2 px block, the slider only picks how many blocks the corner has.
- *  Each 20 % of the slider is one shape: pixel quarter circles, symmetric on the diagonal, from one block (20 %) over
- *  10 px (100 %) to 20 px (200 %). A row lists how many blocks are cut off, top row first.
+ *  The shapes are pixel quarter circles, symmetric on the diagonal, from one block up; a row lists how many blocks
+ *  are cut off, top row first. The three deepest are spare for a later wider slider.
  *  Every coordinate is also capped at 50 % as a last guard for things smaller than their corner. */
 const PX_STEP = 2;
 const PX_CORNERS = [[1], [2, 1], [3, 1, 1], [4, 2, 1, 1], [5, 3, 2, 1, 1], [6, 4, 2, 2, 1, 1], [7, 4, 3, 2, 1, 1, 1], [8, 5, 4, 3, 2, 1, 1, 1], [9, 6, 5, 3, 3, 2, 1, 1, 1], [10, 7, 5, 4, 3, 2, 2, 1, 1, 1]];
 function pixelCorners(v) {
-  const level = Math.min(Math.round(v * 5), PX_CORNERS.length);
+  // a new shape about every 29 % of the slider: 100 % = 8 px, 200 % = 14 px, close to Standard's radii
+  const level = Math.min(Math.round(v * 3.5), PX_CORNERS.length);
   // controls stop at 12 px, small marks at 6 px, so a corner never eats more than a thing can carry
   return { full: pixelCorner(level), m: pixelCorner(Math.min(level, 6)), s: pixelCorner(Math.min(level, 3)) };
 }
 function pixelCorner(level) {
   const cut = PX_CORNERS[level - 1];
-  if (!cut) return { clip: 'none', ring: 0 };
+  if (!cut) return { clip: 'none', top: 'none', ring: 0 };
   // top-left corner from the left edge up to the top edge, in px: one point per change of direction
   const tl = [[0, cut.length * PX_STEP]];
   for (let j = cut.length - 1; j >= 0; j--) {
@@ -255,7 +269,9 @@ function pixelCorner(level) {
   // where the diagonal meets the steps: a focus ring that far inside keeps its corners on the shape
   let d = 0;
   while (d < cut.length && cut[d] >= d + 1) d++;
-  return { clip: `polygon(${pts.join(', ')})`, ring: d * PX_STEP };
+  // sheets that rise from the bottom edge only round their top corners
+  const top = [...corner.map(([x, y]) => `${near(x)} ${near(y)}`), ...rev.map(([x, y]) => `${far(x)} ${near(y)}`), '100% 100%', '0 100%'];
+  return { clip: `polygon(${pts.join(', ')})`, top: `polygon(${top.join(', ')})`, ring: d * PX_STEP };
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-savepublic]')) return;
@@ -1812,12 +1828,6 @@ function discordSeekCheck() {
     discordSync();
   }
 }
-// the slider reports every step of a drag: only the value it stops at goes to the server, so no late answer of an older step wins
-let tasteT = 0;
-function saveTaste() {
-  clearTimeout(tasteT);
-  tasteT = setTimeout(() => conn.token && saveSettings({ mixStream: Number(prefs.mixStream ?? 0.3) }).catch(() => {}), 400);
-}
 async function startRadio(tr) {
   try {
     const list = await get(`/api/recommend/radio/${tr.id}?limit=40`);
@@ -2536,7 +2546,7 @@ async function favouriteArtists(h) {
 const fyLists = new Map();
 let fyLoad = null;
 function loadForYou(h) {
-  if (!fyLoad || fyLoad.h !== h) fyLoad = { h, p: favouriteArtists(h).then((names) => get('/api/catalog/foryou?artists=' + encodeURIComponent(names.join('|')))).catch(() => null) };
+  if (!fyLoad || fyLoad.h !== h) fyLoad = { h, p: favouriteArtists(h).then((names) => get('/api/catalog/foryou?tz=' + -new Date().getTimezoneOffset() + '&artists=' + encodeURIComponent(names.join('|')))).catch(() => null) };
   return fyLoad.p;
 }
 /** "Mix für dich" on the start page: the first ten songs, the rest behind "See more" (phone and desktop). */
@@ -2611,21 +2621,42 @@ document.addEventListener('click', (e) => {
 // ---------- Streyn Mixes and "Your Top Songs <year>" ----------
 // Made by the server from what someone plays. Each one gets a cover, a name and a description of its own,
 // like the mixes on Spotify. Both can be switched off in the settings (account settings, so on every device).
-const MIX_COLORS = ['#e8115b', '#1e3264', '#8d67ab', '#e13300', '#148a08', '#509bf5', '#b49bc8', '#ba5d07', '#0d73ec', '#27856a', '#dc148c', '#477d95'];
+// Covers: a flat colour field like a printed sleeve. Mixes carry the artist photo as a record label with its grooves,
+// the monthly mixes a small calendar of the days someone listened, the years one big number. No gradients, no glow.
+// Field colours: Ember, Harbor, Moss, Plum, Saffron, Tidewater, Rosewood, Slate, Sandstone, Lagoon, Fig, Copper.
+const MIX_COLORS = ['#b4532f', '#2d5873', '#56683a', '#6a4567', '#b9862c', '#2c6a66', '#8a3646', '#3a4150', '#9c7f5c', '#2f7488', '#5a3d5c', '#a0602f'];
+const MIX_INK_DARK = new Set(['#b9862c', '#9c7f5c']);
+const mixInk = (c) => (MIX_INK_DARK.has(c) ? '#1d1a16' : '#f6efe4');
 const STREYN_MARK = '<svg viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M256 8a248 248 0 1 0 0 496 248 248 0 1 0 0-496Zm0 13a235 235 0 1 1 0 470 235 235 0 1 1 0-470Z"/><path fill="currentColor" transform="translate(-4 16)" d="M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z"/></svg>';
-/** id → { label, picture, color, year } for the covers drawn here instead of loaded */
+const GROOVES = '<svg class="gen-grooves" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="49"/><circle cx="50" cy="50" r="43"/><circle cx="50" cy="50" r="38.5"/><circle cx="50" cy="50" r="34.5"/></svg>';
+/** id → { kind, label, picture, color, … } for the covers drawn here instead of loaded */
 const genCovers = new Map();
 function mixColor(id) {
   let h = 0;
   for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return MIX_COLORS[h % MIX_COLORS.length];
 }
+const monthName = (m, form = 'long') => new Intl.DateTimeFormat(getLang() === 'de' ? 'de-DE' : 'en-GB', { month: form, timeZone: 'UTC' }).format(new Date(Date.UTC(2020, m - 1, 1)));
 function genCoverHtml(id, cls) {
   const g = genCovers.get(id);
-  if (g.year) {
-    return `<div class="cover ${cls} gen year" style="--gc:${g.color};--gc2:${g.color2}"><i class="gen-tint"></i><div class="gen-ov"><span class="gen-mark">${STREYN_MARK}</span><small>${esc(t('topSongsShort'))}</small><b>${g.year}</b></div></div>`;
+  const style = `--gc:${g.color};--gi:${mixInk(g.color)}`;
+  const mark = `<span class="gen-mark">${STREYN_MARK}</span>`;
+  if (g.year && !g.kind) {
+    return `<div class="cover ${cls} gen year" style="${style}"><div class="gen-ov">${mark}<small>${esc(t('topSongsShort'))}</small><b>${g.year}</b></div></div>`;
   }
-  return `<div class="cover ${cls} gen" style="--gc:${g.color}">${g.picture ? `<img loading="lazy" alt="" src="${esc(g.picture)}" onerror="this.remove()">` : ''}<i class="gen-tint"></i><div class="gen-ov"><span class="gen-mark">${STREYN_MARK}</span><b>${esc(g.label)}</b></div></div>`;
+  if (g.kind === 'month') {
+    // the month as a small calendar: a filled dot for each day with listening
+    const first = (new Date(Date.UTC(g.year, g.month - 1, 1)).getUTCDay() + 6) % 7;
+    const len = new Date(Date.UTC(g.year, g.month, 0)).getUTCDate();
+    const on = new Set(g.days || []);
+    let cells = '<i></i>'.repeat(first);
+    for (let d = 1; d <= len; d++) cells += `<i class="${on.has(d) ? 'on' : 'd'}"></i>`;
+    return `<div class="cover ${cls} gen month" style="${style}"><div class="gen-ov">${mark}<div class="gen-cal" aria-hidden="true">${cells}</div><div class="gen-foot"><b>${esc(monthName(g.month, 'short').replace('.', ''))}</b><small>${g.year}</small></div></div></div>`;
+  }
+  // mixes: the photo as the label of a record, its grooves around it, the name set small and calm
+  const label = g.picture ? `<span class="gen-rec">${GROOVES}<img loading="lazy" alt="" src="${esc(g.picture)}" onerror="this.remove()"></span>` : `<span class="gen-rec">${GROOVES}</span>`;
+  const big = g.kind === 'daily' ? `<b class="gen-num">${g.n || ''}</b>` : '';
+  return `<div class="cover ${cls} gen ${g.kind || 'mix'}" style="${style}">${label}<div class="gen-ov">${mark}<div class="gen-foot">${big}<span class="gen-name">${esc(g.label)}</span></div></div></div>`;
 }
 const userName = () => conn.user?.name || '';
 // Own name, description and cover for a generated list (kept in the account settings, so on every device).
@@ -2654,22 +2685,37 @@ function mixInfo(m) {
   } else if (m.kind === 'artist') {
     title = label = t('mixArtist', { name: m.artist });
     desc = t('mixDescArtist', { name: m.artist, names: names.filter((n) => n !== m.artist).slice(0, 3).join(', ') || m.artist });
+  } else if (m.kind === 'month') {
+    const month = monthName(m.month);
+    title = label = m.current ? t('mixMonth', { month }) : t('mixMonthBack', { month, year: m.year });
+    desc = m.current && names.length ? t('mixDescMonth', { month, names: names.slice(0, 3).join(', ') }) : t('mixDescMonthBack', { month });
   } else {
-    title = label = m.title;
+    title = m.title;
+    label = t('dailyMix');
     desc = namesText(names);
   }
   const cover = 'gen:mix:' + m.id;
   const picture = m.picture || m.tracks?.[0]?.cover || '';
-  genCovers.set(cover, { label, picture, color: mixColor(m.id) });
+  genCovers.set(cover, { kind: m.kind, label, picture, color: mixColor(m.id), n: m.n, year: m.year, month: m.month, days: m.days });
+  if (m.kind === 'month' && !m.current) staticGen.add('mix~' + m.id);
+  else staticGen.delete('mix~' + m.id);
   if (picture) extCovers.set(cover, picture);
   return withGenEdit({ slug: m.id, title, desc, cover, tracks: (m.tracks || []).map(extTrack) }, 'mix~' + m.id);
 }
 function streynMixList(r) {
   if (!r || settings.streynMixes === false) return [];
-  // like Spotify: Daily Mixes first, then the genres, then the artists
-  return [...(r.mixes || []), ...(r.genreMixes || []), ...(r.artistMixes || [])].filter((m) => m.id && m.tracks?.length).map(mixInfo);
+  // this month's mix first (it is new), then the Daily Mixes, last month, the genres and the artists
+  const months = r.monthMixes || [];
+  return [...months.filter((m) => m.current), ...(r.mixes || []), ...months.filter((m) => !m.current), ...(r.genreMixes || []), ...(r.artistMixes || [])].filter((m) => m.id && m.tracks?.length).map(mixInfo);
 }
-const mixCard = (m) => `<a class="card" href="#/mix/${encodeURIComponent(m.slug)}">${coverImg(m.cover, 'lg')}<div class="c-title">${esc(m.title)}</div><div class="c-sub">${esc(m.desc)}</div></a>`;
+const mixIndex = new Map();
+function mixCard(m) {
+  mixIndex.set(m.slug, m);
+  const kept = !!genSavedAt(m.key);
+  // a span, not a button: a button may not sit inside the card's link; Enter and Space work through the key handler
+  const save = `<span class="card-save${kept ? ' on' : ''}" role="button" tabindex="0" data-cardsave="${esc(m.slug)}" title="${t(kept ? 'saved' : 'saveAsPlaylist')}" aria-label="${t(kept ? 'saved' : 'saveAsPlaylist')}">${icon(kept ? 'check' : 'plus')}</span>`;
+  return `<a class="card mixcard" href="#/mix/${encodeURIComponent(m.slug)}"><span class="mc-cv">${coverImg(m.cover, 'lg')}${save}</span><div class="c-title">${esc(m.title)}</div><div class="c-sub">${esc(m.desc)}</div></a>`;
+}
 
 let topLoad = null;
 /** The yearly top song lists, newest year first. Fetched again after a few minutes. */
@@ -2682,10 +2728,9 @@ function loadTopSongs() {
 function topInfo(y) {
   const cover = 'gen:top:' + y.year;
   // every year its own colours, always the same ones
-  const hue = (y.year * 67) % 360;
-  const color = `hsl(${hue} 85% 58%)`, color2 = `hsl(${(hue + 140) % 360} 80% 42%)`;
-  genCovers.set(cover, { year: y.year, color, color2 });
-  extCovers.set(cover, `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color2}"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>`)}`);
+  const color = MIX_COLORS[(y.year * 7) % MIX_COLORS.length];
+  genCovers.set(cover, { year: y.year, color });
+  extCovers.set(cover, `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="${color}"/></svg>`)}`);
   return withGenEdit({
     year: y.year,
     title: t('topSongsTitle', { year: y.year }),
@@ -2697,12 +2742,47 @@ function topInfo(y) {
 }
 const topCard = (y) => `<a class="card" href="#/topsongs/${y.year}">${coverImg(y.cover, 'lg')}<div class="c-title">${esc(y.title)}</div><div class="c-sub">${esc(t('playlist'))} · ${esc(t('forUser', { name: userName() }))}</div></a>`;
 
-function genListActions(key, name) {
+// a mix kept as a playlist is remembered per day (the mix changes daily): the button then opens the kept copy
+// daily mixes change at UTC midnight on the server; lists that no longer change (a past year, last month) need no day
+const savedDay = () => new Date().toISOString().slice(0, 10);
+// last month's mix is static as the server says (current: false); a past year of top songs too
+const staticGen = new Set();
+const genStatic = (gkey) => staticGen.has(gkey) || (/^top~\d+$/.test(gkey) && Number(gkey.slice(4)) < new Date().getFullYear());
+const genSavedKey = (gkey) => (genStatic(gkey) ? gkey : `${gkey}@${savedDay()}`);
+const KEPT_ROUTE = /^#\/(playlist|imported)\/\d+$/;
+/** Where the kept copy of a list lives, or '' (only routes the app made itself count: the settings can be imported). */
+function genSavedAt(gkey) {
+  const r = settings.genSaved?.[genSavedKey(gkey)];
+  return typeof r === 'string' && KEPT_ROUTE.test(r) ? r : '';
+}
+function genListActions(key, name, gkey) {
+  const kept = genSavedAt(gkey);
   return `<button class="btn primary" data-playkey="${key}">${icon('play')}${t('playAll')}</button>` +
     `<button class="icon-btn lg" data-shufflekey="${key}" title="${t('shuffle')}">${icon('shuffle')}</button>` +
-    `<button class="icon-btn lg" data-preload="${key}" title="${t('preload')}">${icon('bolt')}</button>` +
     offBtn(key + ':' + location.hash, key, name) +
-    `<button class="icon-btn lg" data-savegen="${key}" title="${t('saveAsPlaylist')}">${icon('plus')}</button>`;
+    (kept
+      ? `<a class="btn saved" href="${esc(kept)}" title="${t('savedOpen')}">${icon('check')}${t('saved')}</a>`
+      : `<button class="btn" data-savegen="${key}" data-gkey="${esc(gkey)}" title="${t('saveMixHint')}">${icon('plus')}${t('save')}</button>`);
+}
+/** Keeps a mix or a year as an own playlist; returns the route of the kept copy. */
+async function saveGen(list, name, gkey) {
+  let route;
+  // same as "Add to playlist → New playlist": own files only = a normal playlist, else a kept import
+  if (list.every((x) => !x.ext && typeof x.id === 'number')) route = '#/playlist/' + (await post('/api/playlists', { name, trackIds: list.map((x) => x.id) })).id;
+  else {
+    const im = await post('/api/imports', { source: list.find((x) => x.ext)?.ext.source || 'files', name, items: list.map(itemOf) });
+    await post(`/api/imports/${im.id}/playlist`, {});
+    route = '#/imported/' + im.id;
+  }
+  if (gkey) {
+    // only the last few weeks are worth remembering
+    const keep = Object.entries(settings.genSaved || {}).slice(-80);
+    saveSettings({ genSaved: Object.fromEntries([...keep.filter(([, r]) => typeof r === 'string' && KEPT_ROUTE.test(r)), [genSavedKey(gkey), route]]) }).catch(() => {});
+  }
+  state.cache.playlists = null;
+  renderSidebarPlaylists();
+  toast(t('savedAsPlaylist', { name }));
+  return route;
 }
 views.mix = async (params, id) => {
   const r = await (fyLoad?.p || loadForYou(null));
@@ -2716,7 +2796,7 @@ views.mix = async (params, id) => {
     title: m.title,
     edit: 'gen:' + m.key,
     sub: `<span class="pl-desc">${esc(m.desc)}</span>${esc(t('forUser', { name: userName() }))} · ${songCount(m.tracks.length)} · ${fmtTime(m.tracks.reduce((s, x) => s + (x.duration || 0), 0))}`,
-    actions: genListActions('mix', m.title) + `<button class="icon-btn lg" data-edit="gen:${m.key}" title="${t('editDetails')}">${icon('edit')}</button>`
+    actions: genListActions('mix', m.title, m.key) + `<button class="icon-btn lg" data-edit="gen:${m.key}" title="${t('editDetails')}">${icon('edit')}</button>`
   }) + trackList(m.tracks);
 };
 views.topsongs = async (params, id) => {
@@ -2730,7 +2810,7 @@ views.topsongs = async (params, id) => {
     title: y.title,
     edit: 'gen:' + y.key,
     sub: `<span class="pl-desc">${esc(y.desc)}</span>${esc(t('forUser', { name: userName() }))} · ${songCount(y.tracks.length)} · ${fmtTime(y.tracks.reduce((s, x) => s + (x.duration || 0), 0))}`,
-    actions: genListActions('top', y.title) + `<button class="icon-btn lg" data-edit="gen:${y.key}" title="${t('editDetails')}">${icon('edit')}</button>` +
+    actions: genListActions('top', y.title, y.key) + `<button class="icon-btn lg" data-edit="gen:${y.key}" title="${t('editDetails')}">${icon('edit')}</button>` +
       (settings.wrapped !== false ? `<a class="btn wr-btn-open" href="#/wrapped/${y.year}">${icon('sparkle')}Wrapped</a>` : '')
   }) + trackList(y.tracks);
 };
@@ -2772,22 +2852,47 @@ document.addEventListener('click', (e) => {
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-savegen]');
   const list = b && state.detail?.[b.dataset.savegen];
-  if (!list?.length) return;
-  const name = state.genName || t('streynMix');
+  if (!list?.length || b.disabled) return;
+  b.disabled = true;
   try {
-    // same as "Add to playlist → New playlist": own files only = a normal playlist, else a kept import
-    if (list.every((x) => !x.ext && typeof x.id === 'number')) await post('/api/playlists', { name, trackIds: list.map((x) => x.id) });
-    else {
-      const im = await post('/api/imports', { source: list.find((x) => x.ext)?.ext.source || 'files', name, items: list.map(itemOf) });
-      await post(`/api/imports/${im.id}/playlist`, {});
-    }
-    state.cache.playlists = null;
-    renderSidebarPlaylists();
-    toast(t('savedAsPlaylist', { name: state.genName || '' }));
+    const route = await saveGen(list, state.genName || t('streynMix'), b.dataset.gkey);
+    b.outerHTML = `<a class="btn saved" href="${esc(route)}" title="${t('savedOpen')}">${icon('check')}${t('saved')}</a>`;
   } catch (err) {
+    b.disabled = false;
     toast(errorText(err));
   }
 });
+// the small save key on a mix card (PC: shows on hover, phone: always there)
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-cardsave]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const m = mixIndex.get(b.dataset.cardsave);
+  if (!m?.tracks.length || b.dataset.busy) return;
+  const kept = genSavedAt(m.key);
+  if (kept) return go(kept);
+  if (b.classList.contains('on')) return;
+  b.dataset.busy = '1';
+  try {
+    await saveGen(m.tracks, m.title, m.key);
+    b.classList.add('on');
+    b.innerHTML = icon('check');
+    b.title = t('saved');
+    b.setAttribute('aria-label', t('saved'));
+  } catch (err) {
+    toast(errorText(err));
+  } finally {
+    delete b.dataset.busy;
+  }
+}, true);
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-cardsave]')) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.target.click();
+  }
+}, true);
 // the switches in the settings
 document.addEventListener('change', (e) => {
   const k = e.target.dataset?.aset;
@@ -3165,13 +3270,13 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-upload]')) pickUpload();
 });
 
-/** Your mix: own songs and streaming songs in the share set in the settings (Mix slider). */
+/** Your mix: own songs and streaming songs. The share follows what there is: a big own library
+ * carries most of the mix, a few own files only season it with the catalog. */
 async function blendedMix() {
-  const share = Math.min(1, Math.max(0, Number(prefs.mixStream ?? 0.3)));
   const streaming = navigator.onLine !== false;
   const [own, ext] = await Promise.all([
-    share < 1 || !streaming ? get('/api/recommend/mix?limit=60').catch(() => []) : [],
-    share > 0 && streaming
+    get('/api/recommend/mix?limit=60').catch(() => []),
+    streaming
       ? favouriteArtists(null).then((names) => (names.length ? get('/api/catalog/foryou?artists=' + encodeURIComponent(names.join('|'))) : null)).then((r) => {
           const rows = (r?.rows || []).map((row) => row.tracks.map(extTrack));
           const out = [];
@@ -3182,6 +3287,7 @@ async function blendedMix() {
   ]);
   if (!ext.length) return own;
   if (!own.length) return ext.slice(0, 60);
+  const share = own.length >= 50 ? 0.3 : own.length >= 20 ? 0.5 : 0.7;
   const out = [];
   let a = 0, b = 0;
   while (out.length < 60 && (a < own.length || b < ext.length)) {
@@ -3846,7 +3952,7 @@ views.cplaylist = async (params) => {
   state.detail = { cplaylist: tracks };
   state.spPending = { source: 'deezer', name: r.name, cover: r.cover || '', items: r.items || [], url: 'https://www.deezer.com/playlist/' + params.get('id') };
   const total = tracks.reduce((n, x) => n + (x.duration || 0), 0);
-  return detailHeader({ coverId: cid, kind: t('playlist'), title: r.name, sub: `${songCount(tracks.length)}${total ? ', ' + fmtLong(total) : ''}`, actions: tracks.length ? listActions('cplaylist') + `<button class="icon-btn lg" data-preload="cplaylist" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('cp' + String(params.get('id') || '').replace(/\W/g, ''), 'cplaylist', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>` : '' }) + trackList(tracks, { playlist: true });
+  return detailHeader({ coverId: cid, kind: t('playlist'), title: r.name, sub: `${songCount(tracks.length)}${total ? ', ' + fmtLong(total) : ''}`, actions: tracks.length ? listActions('cplaylist') + offBtn('cp' + String(params.get('id') || '').replace(/\W/g, ''), 'cplaylist', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>` : '' }) + trackList(tracks, { playlist: true });
 };
 views.spartist = async (params) => {
   const id = params.get('id') || '';
@@ -3917,7 +4023,7 @@ views.spplaylist = async (params) => {
     kind: t('playlist'),
     title: r.name,
     sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge('spotify')} ${ownerName(m.owner) ? `<b>${esc(ownerName(m.owner))}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(tracks.length)}, ${fmtLong(total)}`,
-    actions: listActions('sppl') + `<button class="icon-btn lg" data-preload="sppl" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('sp_' + id, 'sppl', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>`
+    actions: listActions('sppl') + offBtn('sp_' + id, 'sppl', r.name || '') + `<button class="btn" data-spsave>${icon('plus')}${t('saveToLibrary')}</button>`
   }) + trackList(tracks, { playlist: true });
 };
 document.addEventListener('click', async (e) => {
@@ -4085,7 +4191,7 @@ views.library = async (params) => {
   // the Imported tab only while something is still being imported, the rest lives under Playlists
   const openImports = await get('/api/imports').then((l) => l.filter((im) => !im.kept).length).catch(() => 0);
   const tabs = LIB_TABS.filter((x) => x !== 'imported' || x === tab || openImports);
-  return `${pageHead(t('yourLibrary'), `<button class="icon-btn" data-newpl title="${t('newPlaylist')}">${icon('plus')}</button>`)}<div class="tabs">${tabs.map((x) => `<a class="tab ${x === tab ? 'on' : ''}" href="#/library?tab=${x}">${t(x)}</a>`).join('')}</div>${body}`;
+  return `${pageHead(t('yourLibrary'), `<button class="icon-btn" data-newpl title="${t('plusTitle')}" aria-haspopup="menu">${icon('plus')}</button>`)}<div class="tabs">${tabs.map((x) => `<a class="tab ${x === tab ? 'on' : ''}" href="#/library?tab=${x}">${t(x)}</a>`).join('')}</div>${body}`;
 };
 document.addEventListener('change', (e) => {
   if (e.target.id === 'sort') go(`#/library?tab=tracks&sort=${e.target.value}`);
@@ -4099,13 +4205,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-playlib]') && state.libTracks) player.playList(state.libTracks, 0);
   if (e.target.closest('[data-shufflelib]') && state.libTracks) player.playList(state.libTracks, 0, { shuffle: true });
-  if (e.target.closest('[data-newpl]')) {
-    const p = await playlistDialog();
-    if (p) {
-      renderSidebarPlaylists();
-      go('#/playlist/' + p.id);
-    }
-  }
+  const np = e.target.closest('[data-newpl]');
+  if (np) plusMenu(np);
 });
 
 function detailHeader({ coverId, kind, title, sub, round = false, actions = '', edit = '', badge = '' }) {
@@ -4238,7 +4339,7 @@ views.likes = async () => {
   const tracks = [...[...extLikes.values()].map((x) => ({ ...histTrack(x), added: x.liked_at })), ...local];
   state.detail = { likes: tracks };
   return (
-    detailHeader({ coverId: likesArtKey(), kind: t('playlist'), title: settings.likesName || t('likes'), edit: `likes:${conn.user?.id || 0}`, sub: (settings.likesDesc ? `<span class="dh-desc">${esc(settings.likesDesc)}</span>` : '') + songCount(tracks.length), actions: listActions('likes') + `<button class="icon-btn lg" data-preload="likes" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('likes', 'likes', t('likes')) }).replace(
+    detailHeader({ coverId: likesArtKey(), kind: t('playlist'), title: settings.likesName || t('likes'), edit: `likes:${conn.user?.id || 0}`, sub: (settings.likesDesc ? `<span class="dh-desc">${esc(settings.likesDesc)}</span>` : '') + songCount(tracks.length), actions: listActions('likes') + offBtn('likes', 'likes', t('likes')) }).replace(
       `<div class="cover xl ph">${icon('note')}</div>`,
       `<div class="cover xl liked">${icon('heartFill')}</div>`
     ) + trackList(tracks, { playlist: true, likes: true })
@@ -4292,7 +4393,6 @@ views.playlist = async (params, id) => {
       actions: `<button class="btn primary" data-playkey="pl">${icon('play')}${t('playAll')}</button>` +
         `<button class="icon-btn lg" data-shufflekey="pl" title="${t('shuffle')}">${icon('shuffle')}</button>` +
         (edit ? `<button class="icon-btn lg" data-pladd="${pl.id}" title="${t('addSongs')}">${icon('plus')}</button>` : '') +
-        `<button class="icon-btn lg" data-preload="pl" title="${t('preload')}">${icon('bolt')}</button>` +
         offBtn('pl' + pl.id, 'pl', pl.name) +
         `<button class="icon-btn lg" data-plshare="${pl.id}" title="${t('share')}">${icon(gOn() ? 'userPlus' : 'share')}</button>` +
         (pl.mine !== false ? `<button class="icon-btn lg" data-edit="playlist:${pl.id}" title="${t('editDetails')}">${icon('edit')}</button>` : '') +
@@ -4334,45 +4434,8 @@ document.addEventListener('input', (e) => {
   const none = $('#view .g-plnone');
   if (none) none.hidden = shown > 0;
 });
-// songs preloaded before: the button then only fetches what was added since
-const preloadedIds = (() => {
-  try { return new Set(JSON.parse(localStorage.getItem('musik.preloaded') || '[]')); } catch { return new Set(); }
-})();
-function savePreloaded() {
-  try { localStorage.setItem('musik.preloaded', JSON.stringify([...preloadedIds].slice(-6000))); } catch {}
-}
-/** Marks the preload button as done while every song of the list is preloaded already. */
-function paintPreload() {
-  const b = $('[data-preload]');
-  if (!b) return;
-  const list = state.detail?.[b.dataset.preload] || [];
-  const done = !prefs.preloadAll && list.length > 0 && list.every((tr) => preloadedIds.has(String(tr.id)));
-  b.classList.toggle('on', done);
-  b.title = done ? t('preloadDone') : t('preload');
-}
-// ---------- playlist tools: preload, add songs, drag to reorder (PC) and an edit mode (phone) ----------
+// ---------- playlist tools: add songs, drag to reorder (PC) and an edit mode (phone) ----------
 document.addEventListener('click', async (e) => {
-  const pre = e.target.closest('[data-preload]');
-  if (pre) {
-    if (pre.classList.contains('busy')) return;
-    const all = state.detail?.[pre.dataset.preload] || [];
-    // only the songs that are new since the last time, unless the setting says to load everything again
-    const list = prefs.preloadAll ? all : all.filter((tr) => !preloadedIds.has(String(tr.id)));
-    if (!list.length) return toast(t('preloadDone'));
-    pre.classList.add('busy');
-    const { n, failed } = await preloadSongs(list, (d, total) => {
-      setP(pre, total ? (d / total) * 100 + '%' : '0%');
-      pre.title = t('preloading', { n: d, total });
-    });
-    pre.classList.remove('busy');
-    // songs of a batch that failed (offline) stay new, so the next press tries them again
-    list.forEach((tr) => !failed.includes(tr) && preloadedIds.add(String(tr.id)));
-    savePreloaded();
-    pre.classList.add('on');
-    pre.title = t('preload');
-    toast(n ? t('preloaded', { n }) : t('preloadNothing'), n ? 'ok' : 'info');
-    return;
-  }
   const add = e.target.closest('[data-pladd]');
   if (add) return addSongsDialog(Number(add.dataset.pladd));
   const ed = e.target.closest('[data-pledit]');
@@ -4382,8 +4445,8 @@ document.addEventListener('click', async (e) => {
 function addSongsDialog(id) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
-  wrap.innerHTML = `<div class="modal addsongs"><div class="modal-head"><h2>${t('addSongs')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
-    <div class="searchbar">${icon('search')}<input type="search" placeholder="${t('addSongsPh')}" autocomplete="off"></div><div class="as-list"><p class="muted small">${t('addSongsHint')}</p></div></div>`;
+  wrap.innerHTML = `<div class="modal addsongs" data-pl="${Number(id) || 0}"><div class="modal-head"><h2>${t('addSongs')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
+    <div class="as-top"><div class="searchbar">${icon('search')}<input type="search" placeholder="${t('addSongsPh')}" autocomplete="off"></div><button class="btn" data-asup title="${t('addOwnMusicHint')}">${icon('upload')}${t('fromDevice')}</button></div><div class="as-list"><p class="muted small">${t('addSongsHint')}</p></div></div>`;
   document.body.appendChild(wrap);
   const input = wrap.querySelector('input');
   const box = wrap.querySelector('.as-list');
@@ -4400,6 +4463,7 @@ function addSongsDialog(id) {
   };
   wrap.addEventListener('click', async (e) => {
     if (e.target === wrap || e.target.closest('[data-x]')) return close();
+    if (e.target.closest('[data-asup]')) return pickUpload({ playlistId: id });
     const b = e.target.closest('[data-asadd]');
     if (!b || b.disabled) return;
     const tr = found[Number(b.dataset.asadd)];
@@ -5431,7 +5495,7 @@ views.imported = async (params, id) => {
       title: r.name,
       sub: `${m.description ? `<span class="dh-desc">${esc(m.description)}</span>` : ''}${srcBadge(r.source)} ${ownerName(m.owner) ? `<b>${esc(ownerName(m.owner))}</b> · ` : ''}${m.followers ? t('likesN', { n: m.followers.toLocaleString() }) + ' · ' : ''}${songCount(r.items.length)}${dur ? ', ' + fmtLong(dur) : ''} · <span data-implocal="${r.id}">${t('importedOf', { local, total: r.items.length })}</span>`,
       edit: `import:${r.id}`,
-      actions: listActions('imp') + `<button class="icon-btn lg" data-preload="imp" title="${t('preload')}">${icon('bolt')}</button>` + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
+      actions: listActions('imp') + offBtn('imp' + r.id, 'imp', r.name) + (r.kept ? '' : `<button class="btn" data-saveimp="${r.id}" title="${t('saveAsPlaylist')}">${icon('plus')}${t('saveAsPlaylist')}</button>`) + shareBtn('import', r.id, r.name) + `<button class="icon-btn lg" data-edit="import:${r.id}" title="${t('editDetails')}">${icon('edit')}</button>` + `<button class="icon-btn" data-cmenu="import:${r.id}" title="…">${icon('more')}</button>`
     }) + trackList(Object.assign(tracks, { items: r.items }), { playlist: true, importId: r.id })
   );
 };
@@ -6264,7 +6328,11 @@ function navDir(n, route, prevRoute, prevTab, tab) {
   return 'next';
 }
 /** The setup tour fills the window and hides the app around it (style.css html.wz-on): a class instead of body:has(.wz2). */
-const wzFlag = (main) => document.documentElement.classList.toggle('wz-on', !!main.querySelector(':scope > .wz2'));
+const wzFlag = (main) => {
+  document.documentElement.classList.toggle('wz-on', !!main.querySelector(':scope > .wz2'));
+  // the start page gets the pixel sky in the Pixel theme (a class instead of :has, see the perf rules)
+  document.documentElement.classList.toggle('r-home', state.route === 'home');
+};
 let renderSeq = 0;
 let shownRender = { seq: 0, detail: undefined, spPending: undefined }; // the render on screen and the song lists (and save data) its buttons use
 async function render() {
@@ -6348,9 +6416,9 @@ async function render() {
     }
     main.classList.toggle('detail', !!main.querySelector('.detail-head'));
     tintAll(main);
+    fitSoon();
     warmSoon(200);
     if (main.querySelector('[data-offpl]')) paintOffline();
-    if (main.querySelector('[data-preload]')) paintPreload();
     paintPlayButtons();
     paintEpisodes();
     main.scrollTop = 0;
@@ -10054,7 +10122,7 @@ function prngShow(inp) {
   const r = inp.parentElement.querySelector('[data-prefreset]');
   if (r) r.hidden = Number(inp.value) === Number(inp.dataset.d);
 }
-const PREF_FMT = { liveSpeed: (v) => +Number(v).toFixed(2) + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct, mixStream: (v) => `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` };
+const PREF_FMT = { liveSpeed: (v) => +Number(v).toFixed(2) + '×', round: pct, glyphBright: pct, glyphSens: pct, wallOp: pct, wallBlur: (v) => (Number(v) ? v + ' px' : t('off')), crossfade: (v) => (Number(v) ? v + ' s' : t('off')), vizSpeed: (v) => Number(v).toFixed(1) + '×', vizSens: pct, vizBass: pct, vizMid: pct, vizHigh: pct };
 const pseg = (k, opts, d, label) => `<div class="seg wrap">${opts.map((o) => `<button data-prefseg="${k}" data-v="${o}" class="${pv(k, d) === o ? 'on' : ''}">${label(o)}</button>`).join('')}</div>`;
 /** What has to follow a changed setting. */
 function prefChanged(k) {
@@ -10077,12 +10145,12 @@ function prefChanged(k) {
   }
   if (k === 'chillSync') chill?.room?.setBeatSync?.(prefs.chillSync || 'beat');
   if (k === 'chillScene') chill?.room?.setScene?.(prefs.chillScene || 'auto');
-  if (k === 'mixStream') saveTaste();
   if (k === 'discord' || k === 'discordTime' || k === 'discordCover' || k === 'discordLink') discordSync();
   if (k === 'discordBtn') applyDiscordBtn();
   if (k === 'wallOp' || k === 'wallBlur') applyWall();
   if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
+  if (k === 'pxSky') applySky();
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
   if (k.startsWith('glyph')) {
@@ -10265,7 +10333,7 @@ async function renderSettings() {
     setCard('look', 'palette', t('look'),
       setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
-      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}</div>` +
+      `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}${setRow(t('pxSky'), psw('pxSky', true), { hint: t('pxSkyHint'), keys: 'pixel himmel sky landschaft landscape sterne stars wolken clouds tageszeit startseite home' })}</div>` +
       `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
@@ -10284,7 +10352,6 @@ async function renderSettings() {
       setRow(t('crossfade'), prng('crossfade', 0, 12, 1, 0, (v) => (Number(v) ? v + ' s' : t('off'))), { hint: t('crossfadeHint'), keys: 'crossfade überblendung übergang fade gapless' }) +
       setRow(t('normalize'), psw('normalize', false), { hint: t('normalizeHint'), keys: 'lautstärke normalisieren normalize volume loudness gleiche' }) +
       setRow(t('streamQ'), pseg('streamQ', ['auto', 'low', 'normal', 'high', 'veryhigh'], 'auto', (v) => t('q_' + v)), { hint: t('streamQHint'), keys: 'qualität quality streaming bitrate', wide: true }) +
-      setRow(t('preloadAll'), psw('preloadAll', false), { hint: t('preloadAllHint'), keys: 'vorladen preload laden neu alles' }) +
       setGroup(t('sg_chill'),
         setRow(t('chill'), psw('chill', true), { hint: t('chillHint'), cls: 'gx', keys: 'chillscreen raum room zimmer vollbild fullscreen kamera camera plattenspieler' }) +
         setRow(t('chillBeat'), pseg('chillSync', ['off', 'beat', 'bar'], 'beat', (o) => t('chillSync_' + o)), { hint: t('chillBeatHint'), cls: 'gx', keys: 'chillscreen beat takt bar übergänge transitions rhythmus' }) +
@@ -10317,10 +10384,9 @@ async function renderSettings() {
         setRow(t('discordTime'), psw('discordTime', true), { hint: t('discordTimeHint'), keys: 'discord status zeit fortschritt restzeit time progress elapsed' }) +
         setRow(t('discordLink'), psw('discordLink', true), { hint: t('discordLinkHint'), keys: 'discord status knopf button download link herunterladen' }) : '')) +
     setCard('taste', 'mix', t('taste'),
-      setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
+      setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate monat month monatlich monthly' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
-      setRow(t('mixStream'), `<div class="mixlbl"><small>${t('mixOwn')}</small>${prng('mixStream', 0, 1, 0.05, 0.3, PREF_FMT.mixStream)}<small>${t('mixStreaming')}</small></div>`, { hint: t('mixStreamHint'), keys: 'mix geschmack taste lokal local streaming spotify anteil', wide: true }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
       setRow(t('tasteReset'), `<button class="btn danger" data-tastereset>${t('tasteResetBtn')}</button>`, { hint: t('tasteResetHint'), keys: 'algorithmus algorithm algo zurücksetzen reset neu anfangen start over verlauf history geschmack taste' }) +
       setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' }) +
@@ -10333,7 +10399,7 @@ async function renderSettings() {
       setRow(t('importAdd'), `<a class="btn" href="#/add" data-closesettings>${icon('download')}${t('importAdd')}</a>`, { hint: t('importHint'), keys: 'import playlist csv m3u' })),
     setCard('library', 'library', t('library'),
       setRow(t('libraryNow'), user.admin ? `<button class="btn" data-scan>${icon('refresh')}${t('scan')}</button>` : '', { hint: (lib ? t('stats', { tracks: lib.tracks, artists: lib.artists, albums: lib.albums }) : '') + '<span id="scaninfo"></span>', keys: 'scan einlesen' }) +
-      setRow(t('upload'), `<button class="btn" data-upload>${icon('upload')}${t('upload')}</button>`, { hint: '<span id="upload-progress"></span>', keys: 'hochladen dateien files' }) +
+      setRow(t('upload'), `<button class="btn" data-upload>${icon('upload')}${t('upload')}</button>`, { hint: `${t('uploadHint')} <span id="upload-progress"></span>`, keys: 'hochladen dateien files' }) +
       setRow(t('dlRecent'), asw('dlRecent', true), { hint: t('dlRecentHint'), keys: 'herunterladen download playlist zuletzt hinzugefügt recently added bibliothek library server speichern store' }) +
       (user.admin && lib ? setRow(t('folders'), '', { hint: lib.dirs.map(esc).join(', '), keys: 'ordner folder' }) : '')),
     setCard('account', 'user', t('account'),
@@ -10826,37 +10892,101 @@ document.addEventListener('change', (e) => {
   }
 });
 
-function pickUpload() {
+const AUDIO_ACCEPT = '.mp3,.flac,.m4a,.mp4,.aac,.ogg,.oga,.opus,.wav,.webm';
+// the same list as the server's (library.rs AUDIO_TYPES): anything else it refuses
+const AUDIO_EXT = /\.(mp3|flac|m4a|mp4|aac|ogg|oga|opus|wav|webm)$/i;
+/** Opens the file picker for own music. `playlistId`: the new songs also go into that playlist. */
+function pickUpload(opts = {}) {
   const inp = document.createElement('input');
   inp.type = 'file';
   inp.multiple = true;
-  inp.accept = 'audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,.webm';
-  inp.onchange = async () => {
-    const files = [...inp.files];
-    if (!files.length) return;
-    let ok = 0;
-    const box = () => $('#upload-progress');
-    for (const f of files) {
-      const show = (p) => {
-        const msg = `${t('uploading', { name: f.name })} ${Math.round(p * 100)} %`;
-        if (box()) box().textContent = msg;
-        else toast(msg);
-      };
-      try {
-        await upload(f, show);
-        ok++;
-      } catch {
-        toast(t('uploadFailed', { name: f.name }), 'err');
-      }
-    }
-    if (box()) box().textContent = '';
-    toast(t('uploaded', { n: ok }));
-    state.cache = {};
-    if ($('#settings').classList.contains('open')) renderSettings();
-    render();
-  };
+  inp.accept = AUDIO_ACCEPT;
+  inp.onchange = () => uploadFiles([...inp.files], opts);
   inp.click();
 }
+/** Puts own music files on the server; returns the ids of the songs that made it. */
+async function uploadFiles(files, { playlistId = 0 } = {}) {
+  const all = files.length;
+  files = files.filter((f) => AUDIO_EXT.test(f.name));
+  if (files.length < all) toast(t('skippedFiles', { n: all - files.length }), 'info');
+  if (!files.length) return [];
+  const ids = [];
+  const box = () => $('#upload-progress');
+  for (const [i, f] of files.entries()) {
+    const show = (p) => {
+      const msg = files.length > 1 ? t('uploadingN', { n: i + 1, total: files.length, p: Math.round(p * 100) }) : `${t('uploading', { name: f.name })} ${Math.round(p * 100)} %`;
+      if (box()) box().textContent = msg;
+      else toast(msg, 'info', 'upload');
+    };
+    try {
+      const r = await upload(f, show);
+      if (r?.id) ids.push(r.id);
+    } catch (err) {
+      toast(err?.message === 'no_upload_dir' ? t('uploadNoDir') : t('uploadFailed', { name: f.name }), 'err');
+    }
+  }
+  if (box()) box().textContent = '';
+  let inPl = !!playlistId;
+  if (playlistId && ids.length) await post(`/api/playlists/${playlistId}/tracks`, { trackIds: ids }).catch((err) => ((inPl = false), toast(`${t('uploaded', { n: ids.length })} ${errorText(err)}`, 'err')));
+  if (ids.length && (inPl || !playlistId)) toast(inPl ? t(ids.length === 1 ? 'uploadedToPl1' : 'uploadedToPl', { n: ids.length }) : t('uploaded', { n: ids.length }), 'ok');
+  state.cache = {};
+  if ($('#settings').classList.contains('open')) renderSettings();
+  // the page behind stays where it was scrolled; an open "Add songs" dialog redraws the playlist when it closes
+  if (!document.querySelector('.addsongs')) {
+    const sc = $('#view')?.scrollTop || 0;
+    await render();
+    const v = $('#view');
+    if (v) v.scrollTop = sc;
+  }
+  return ids;
+}
+/** The plus next to "Playlists": a new playlist, own music or a playlist from elsewhere, in one place. */
+function plusMenu(anchor) {
+  menu(anchor, [
+    { label: t('newPlaylist'), icon: 'plus', run: async () => {
+      const p = await playlistDialog();
+      if (p) {
+        renderSidebarPlaylists();
+        go('#/playlist/' + p.id);
+      }
+    } },
+    { label: t('addOwnMusic'), icon: 'upload', run: () => pickUpload() },
+    { label: t('importPlaylist'), icon: 'download', run: () => go('#/add') }
+  ]);
+}
+// own music can also simply be dropped onto the window (onto "Add songs" it goes into that playlist)
+let dropDepth = 0;
+const dragHasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+function dropOk(e) {
+  if (!dragHasFiles(e) || !conn.token || offlineMode || e.target.closest?.('.ce, [data-nodrop]')) return false;
+  const modal = e.target.closest?.('.modal-wrap');
+  return !modal || !!modal.querySelector('.addsongs');
+}
+const dropOff = () => {
+  dropDepth = 0;
+  document.body.classList.remove('drop-music');
+};
+// every enter and leave of a file drag counts, so the frame never stays on or goes off over the wrong place
+document.addEventListener('dragenter', (e) => {
+  if (!dragHasFiles(e)) return;
+  dropDepth++;
+  const ok = dropOk(e);
+  if (ok) document.body.dataset.drop = t(document.querySelector('.addsongs') ? 'dropHerePl' : 'dropHere');
+  document.body.classList.toggle('drop-music', !!ok);
+});
+document.addEventListener('dragleave', (e) => {
+  if (!dragHasFiles(e)) return;
+  dropDepth = Math.max(0, dropDepth - 1);
+  if (!dropDepth) dropOff();
+});
+addEventListener('dragend', dropOff);
+document.addEventListener('drop', (e) => {
+  dropOff();
+  if (!dropOk(e)) return;
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.some((f) => AUDIO_EXT.test(f.name))) uploadFiles(files, { playlistId: Number(document.querySelector('.addsongs')?.dataset.pl) || 0 });
+  else toast(t('dropOnlyMusic'), 'info');
+});
 
 // ---------- login / connect ----------
 function clientName() {
@@ -11792,15 +11922,15 @@ function buildShell() {
     <div class="tb-left"><button class="tb-more gonly" data-appmenu title="${t('gAppMenu')}">${icon('more')}</button><a class="tb-logo home-logo" href="#/home" title="${t('home')}" aria-label="${t('home')}"><span class="brandmark" aria-hidden="true"></span></a><button class="tb-btn" data-hist="-1" title="${t('back')}">${icon('back')}</button><button class="tb-btn fwd" data-hist="1" title="${t('forward')}">${icon('back')}</button></div>
     <div class="tb-mid"><a class="tb-home" href="#/home" title="${t('home')}">${icon('home')}</a><label class="tb-search">${icon('search')}<input id="tbq" type="search" placeholder="${t('tbSearch')}" autocomplete="off" spellcheck="false"><a class="tb-browse gonly" href="#/search" title="${t('gBrowse')}">${icon('browse')}</a></label></div>
     <div class="tb-right">${discordBtn('tb-discord')}<a class="tb-icon gonly" href="#/gnew" title="${t('gWhatsNew')}">${icon('bell')}</a><button class="tb-icon gonly" data-gpanel="friends" title="${t('gFriends')}">${icon('friends')}</button><button class="tb-avatar" data-profile title="${t('profile')}">${avatarInner()}</button>
-      ${frameless && !macWin ? `<button class="tb-win" data-win="min" title="${t('minimize')}"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
-      <button class="tb-win" data-win="max" title="${t('maximize')}"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
-      <button class="tb-win close" data-win="close" title="${t('close')}"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>` : ''}</div>
+      ${frameless && !macWin ? `<span class="tb-wins"><button class="tb-win min" data-win="min" title="${t('minimize')}"><svg class="w-new" viewBox="0 0 16 16"><path d="M4.5 8.5h7"/></svg><svg class="w-old" viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+      <button class="tb-win max" data-win="max" title="${t('maximize')}"><svg class="w-new" viewBox="0 0 16 16"><path class="c1" d="M4.5 7V4.5H7"/><path class="c2" d="M9 4.5h2.5V7"/><path class="c3" d="M11.5 9v2.5H9"/><path class="c4" d="M7 11.5H4.5V9"/></svg><svg class="w-old" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+      <button class="tb-win close" data-win="close" title="${t('close')}"><svg class="w-new" viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg><svg class="w-old" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></span>` : ''}</div>
   </div>`}
   <div class="shell">
     <aside class="side">
       <div class="side-top"><button class="icon-btn" data-settings title="${t('settings')}">${icon('gear')}</button><a class="logo home-logo" href="#/home" title="${t('home')}"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></a>${discordBtn('side-discord')}</div>
       <nav class="side-nav">${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}${nav('likes', 'heart', t('likes'))}${nav('queue', 'queue', t('queue'))}</nav>
-      <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('newPlaylist')}">${icon('plus')}</button></div>
+      <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('plusTitle')}" aria-haspopup="menu">${icon('plus')}</button></div>
       <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside', 'gl-min')}${icon('libopen', 'gl-max')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('gexpand')}</a></div>
       <div class="glib-chips gonly"><button class="chip" data-glibchip="playlist">${t('gChipPl')}</button><button class="chip" data-glibchip="album">${t('gChipAl')}</button><button class="chip" data-glibchip="artist">${t('gChipAr')}</button><button class="chip" data-glibchip="podcast">${t('gChipPod')}</button></div>
       <div id="side-playlists" class="side-pls"></div>
@@ -12146,6 +12276,85 @@ document.addEventListener('dblclick', (e) => {
 addEventListener('resize', () => rszPlace());
 new MutationObserver(() => requestAnimationFrame(rszApply)).observe($('#app'), { childList: true });
 requestAnimationFrame(rszApply);
+
+// ---------- card rows on a PC: one line that fits, "Show more" opens the rest in place ----------
+// On a phone the rows stay a finger swipe. Wider screens show as many cards as fit, without sideways scrolling.
+var openRows = new Set();
+function rowKey(sec) {
+  return `${state.route}|${sec.querySelector('.sec-head h2')?.textContent || ''}`;
+}
+// the same conditions as the CSS: a mouse screen wider than a phone, not Green
+const FOLD_MQ = matchMedia('(min-width: 761px) and (hover: hover)');
+const foldable = () => FOLD_MQ.matches && document.documentElement.dataset.theme !== 'green';
+function fitRows(root = $('#view')) {
+  for (const row of root?.querySelectorAll('.sec .cards.srow') || []) {
+    const sec = row.closest('.sec');
+    // one foldable row per section; nested sections fold on their own
+    if (sec.querySelector('.cards.srow') !== row) continue;
+    const cs = getComputedStyle(row);
+    // the phone layout flows the cards in one swiping line: nothing to fold there
+    const cols = !foldable() || cs.gridAutoFlow.startsWith('column') || cs.display !== 'grid' ? 0 : cs.gridTemplateColumns.split(' ').filter(Boolean).length;
+    let over = 0, shown = 0;
+    for (const c of row.children) {
+      // cards a filter took out do not take a place in the line
+      const out = c.hidden || c.classList.contains('gone');
+      const hide = !out && cols > 0 && shown >= cols;
+      if (!out) shown++;
+      over += hide;
+      if (c.classList.contains('over') !== hide) c.classList.toggle('over', hide);
+    }
+    const head = sec.querySelector('.sec-head');
+    let btn = head?.querySelector('[data-secmore]');
+    if (!over) {
+      btn?.remove();
+      sec.classList.remove('open');
+      row.classList.remove('folded');
+      continue;
+    }
+    const open = openRows.has(rowKey(sec));
+    if (sec.classList.contains('open') !== open) sec.classList.toggle('open', open);
+    if (row.classList.contains('folded') === open) row.classList.toggle('folded', !open);
+    if (!btn && head) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'link sec-more';
+      btn.dataset.secmore = '';
+      // right after the title: a "Show all" link the head already has stays at the end, next to it
+      const h2 = head.querySelector('h2');
+      if (h2) h2.after(btn);
+      else head.appendChild(btn);
+    }
+    const label = open ? t('showLess') : t('showMore');
+    if (btn && btn.textContent !== label) btn.textContent = label;
+    btn?.setAttribute('aria-expanded', String(open));
+  }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-secmore]');
+  if (!b) return;
+  const sec = b.closest('.sec');
+  const k = rowKey(sec);
+  if (openRows.has(k)) openRows.delete(k);
+  else openRows.add(k);
+  fitRows(sec.parentElement);
+});
+// var: render() may call this before the module has run this far
+var fitQ = 0, fitView = null, fitMO = null, fitRO = null;
+/** Folds the rows of the page in the next frame; pages fill in late shelves after the first paint, those fold too. */
+function fitSoon() {
+  const view = $('#view');
+  if (view && view !== fitView) {
+    fitMO ||= new MutationObserver(() => fitSoon());
+    fitMO.disconnect();
+    fitMO.observe((fitView = view), { childList: true, subtree: true });
+    // the sidebar, the queue or a side panel change the page's width without a window resize
+    fitRO ||= typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitSoon()) : null;
+    fitRO?.disconnect();
+    fitRO?.observe(view);
+  }
+  if (!fitQ) fitQ = requestAnimationFrame(() => ((fitQ = 0), fitRows()));
+}
+addEventListener('resize', fitSoon);
 
 // ---------- focus rings only for the keyboard: a click or tap never leaves a frame ----------
 addEventListener('keydown', (e) => { if (e.key === 'Tab') document.documentElement.classList.add('kbd'); }, true);
