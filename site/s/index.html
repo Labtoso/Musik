@@ -1,106 +1,198 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111214">
+<meta name="theme-color" content="#0b0b0c">
 <meta name="color-scheme" content="dark">
 <title>Streyn</title>
 <link rel="icon" href="/icon.svg?v=1352" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png?v=1352" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1352">
+<link rel="preload" href="/fonts/fraunces-v40-6NU78FyLNQOQZAnv9bYEvDiIdE9Ea92uemAk_WBq8U_9v0c2Wa0KxC9TeA.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/schibstedgrotesk-v7-Jqz55SSPQuCQF3t8uOwiUL-taUTtap9Gayo.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { --bg:#111214; --surface:#1d1f23; --surface2:#25272c; --line:#2c2f35; --text:#ececee; --muted:#9a9ca3; --accent:#4c8dff; --ink:#0b1220; color-scheme:dark; }
+  /* same type and colours as the download site (site/index.html, site/fonts) */
+  @font-face { font-family:'Fraunces'; font-style:normal; font-weight:400 700; font-display:swap; src:url(/fonts/fraunces-v40-6NU78FyLNQOQZAnv9bYEvDiIdE9Ea92uemAk_WBq8U_9v0c2Wa0KxCFTeO-U.woff2) format('woff2'); unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+  @font-face { font-family:'Fraunces'; font-style:normal; font-weight:400 700; font-display:swap; src:url(/fonts/fraunces-v40-6NU78FyLNQOQZAnv9bYEvDiIdE9Ea92uemAk_WBq8U_9v0c2Wa0KxC9TeA.woff2) format('woff2'); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family:'Schibsted Grotesk'; font-style:normal; font-weight:400 700; font-display:swap; src:url(/fonts/schibstedgrotesk-v7-Jqz55SSPQuCQF3t8uOwiUL-taUTtap9Iayoxdg.woff2) format('woff2'); unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+  @font-face { font-family:'Schibsted Grotesk'; font-style:normal; font-weight:400 700; font-display:swap; src:url(/fonts/schibstedgrotesk-v7-Jqz55SSPQuCQF3t8uOwiUL-taUTtap9Gayo.woff2) format('woff2'); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family:'JetBrains Mono'; font-style:normal; font-weight:400 500; font-display:swap; src:url(/fonts/jetbrainsmono-v24-tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2) format('woff2'); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  :root {
+    --bg:#0b0b0c; --bg2:#131315; --bg3:#1a1a1d; --line:#222225; --line2:#2e2e33;
+    --paper:#ededee; --muted:#a1a1a8; --dim:#6c6c74; --accent:#5b84ff; --ink:#060c22; --tint:#16161a;
+    --serif:Fraunces,Georgia,serif; --sans:'Schibsted Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+    --gut:clamp(16px,4vw,40px); --max:1040px; color-scheme:dark;
+  }
   * { box-sizing:border-box; }
   html, body { margin:0; min-height:100%; }
-  body { background:var(--bg); color:var(--text); font:15px/1.45 'Segoe UI Variable Text','Segoe UI',Roboto,system-ui,-apple-system,sans-serif; -webkit-font-smoothing:antialiased; }
+  body { background:var(--bg); color:var(--paper); font:16px/1.55 var(--sans); -webkit-font-smoothing:antialiased; -webkit-tap-highlight-color:transparent; }
   a { color:inherit; text-decoration:none; }
   button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; }
-  .wrap { max-width:760px; margin:0 auto; padding:calc(24px + env(safe-area-inset-top,0px)) 16px calc(120px + env(safe-area-inset-bottom,0px)); }
-  .head { display:flex; gap:22px; align-items:flex-end; margin-bottom:22px; position:relative; }
-  .head::before { content:''; position:fixed; inset:0 0 auto 0; height:340px; background:linear-gradient(var(--tint,#2a3550), transparent); opacity:.55; z-index:-1; }
-  .cover { width:200px; height:200px; border-radius:8px; background:var(--surface2) center/cover; flex:none; box-shadow:0 12px 40px #0008; }
-  .kind { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-  h1 { font-size:clamp(26px,6vw,46px); line-height:1.05; margin:6px 0 8px; letter-spacing:-.02em; }
-  .sub { color:var(--muted); }
-  .actions { display:flex; gap:12px; align-items:center; margin:8px 0 18px; flex-wrap:wrap; }
-  .play { width:56px; height:56px; border-radius:50%; background:var(--accent); color:var(--ink); display:grid; place-items:center; }
-  .play svg { width:26px; height:26px; }
-  .btn { height:38px; padding:0 16px; border-radius:20px; border:1px solid var(--line); font-weight:600; display:inline-flex; align-items:center; gap:8px; text-decoration:none; }
-  .btn:hover { border-color:var(--muted); }
-  .btn.join { background:#fff; color:#111; border-color:#fff; }
-  .invite { margin:0 0 14px; padding:10px 14px; border-radius:12px; background:rgba(255,255,255,.07); font-size:14px; }
-  .row { display:grid; grid-template-columns:28px 44px 1fr auto; gap:12px; align-items:center; padding:7px 8px; border-radius:6px; }
-  .row:hover { background:var(--surface); }
-  .row.on .t { color:var(--accent); }
-  .row .n { color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
-  .row .c { width:44px; height:44px; border-radius:4px; background:var(--surface2) center/cover; }
+  ::selection { background:var(--accent); color:var(--ink); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:6px; }
+  .in { max-width:var(--max); margin:0 auto; }
+
+  /* the band on top takes a quiet, flat shade of the cover */
+  .band { background:color-mix(in srgb, var(--tint) 20%, var(--bg)); border-bottom:1px solid var(--line); padding:0 var(--gut); transition:background-color .8s ease; }
+  .top { height:64px; display:flex; align-items:center; gap:10px; }
+  .word { display:inline-flex; align-items:center; gap:10px; margin-right:auto; }
+  .disc { width:28px; height:28px; flex:none; background:var(--paper); -webkit-mask:url(/logo.svg) center/contain no-repeat; mask:url(/logo.svg) center/contain no-repeat; }
+  .wm { display:block; height:22px; aspect-ratio:5486/1990; background:var(--paper); -webkit-mask:url(/wordmark.svg) center/contain no-repeat; mask:url(/wordmark.svg) center/contain no-repeat; }
+  .ib { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:36px; padding:0 14px; border-radius:8px; font-size:14px; font-weight:600; border:1px solid var(--line2); white-space:nowrap; transition:border-color .2s, background-color .2s; }
+  .ib:hover { border-color:var(--dim); }
+  .ib:disabled { opacity:.6; cursor:default; }
+
+  .head { display:grid; grid-template-columns:auto 1fr; gap:clamp(20px,4vw,44px); align-items:end; padding:clamp(18px,4vw,40px) 0 28px; }
+  .cover { width:clamp(160px,24vw,248px); aspect-ratio:1; border-radius:10px; background:var(--bg3) center/cover; box-shadow:0 30px 60px -30px #000; display:grid; place-items:center; color:var(--dim); }
+  .cover svg { width:34%; height:34%; }
+  .lab { font:500 12px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 14px; }
+  .lab span + span::before { content:'·'; margin-right:14px; color:var(--dim); }
+  h1 { margin:10px 0 12px; font:500 clamp(34px,6.2vw,72px)/1.02 var(--serif); font-variation-settings:'opsz' 144; letter-spacing:-.028em; overflow-wrap:anywhere; }
+  .sub { color:var(--muted); font-size:16.5px; }
+  .desc { color:var(--dim); margin:10px 0 0; max-width:60ch; font-size:15px; }
+  .actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 0 28px; }
+  .go-play { display:inline-flex; align-items:center; gap:10px; height:48px; padding:0 22px 0 18px; border-radius:10px; background:var(--paper); color:#0b0b0c; font-weight:600; font-size:15.5px; transition:background-color .2s; }
+  .go-play:hover { background:#fff; }
+  .go-play svg { width:20px; height:20px; }
+  .actions .ib { height:48px; padding:0 18px; border-radius:10px; font-size:15px; }
+  .invite { margin:0 0 24px; max-width:62ch; color:var(--muted); font-size:15px; padding-left:14px; border-left:2px solid var(--line2); }
+
+  /* songs */
+  main { padding:8px var(--gut) calc(140px + env(safe-area-inset-bottom,0px)); }
+  .cols, .row { display:grid; grid-template-columns:34px 44px minmax(0,1fr) minmax(0,30%) 52px; gap:14px; align-items:center; }
+  .cols { padding:14px 10px 10px; border-bottom:1px solid var(--line2); font:500 11.5px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
+  .cols span:first-child { text-align:right; }
+  .cols span:nth-child(2) { grid-column:span 2; }
+  .cols span:last-child { text-align:right; }
+  .row { padding:9px 10px; border-bottom:1px solid var(--line); cursor:pointer; transition:background-color .15s; animation:up .5s cubic-bezier(.2,.8,.2,1) both; animation-delay:calc(var(--i,0) * 28ms); }
+  .row:hover { background:var(--bg2); }
+  .row .n { font:12.5px var(--mono); color:var(--dim); text-align:right; font-variant-numeric:tabular-nums; }
+  .row .c { width:44px; height:44px; border-radius:5px; background:var(--bg3) center/cover; }
   .row .t { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .row .a { color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .row .d { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
-  .src { font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:4px; background:var(--surface2); color:var(--muted); margin-right:6px; }
-  h3 { font-size:13px; color:var(--muted); margin:26px 8px 8px; font-weight:600; }
-  .bar { position:fixed; left:0; right:0; bottom:0; background:#17181bf2; backdrop-filter:blur(12px); border-top:1px solid var(--line); padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px)); display:none; }
-  .bar.show { display:block; }
-  .bar .in { max-width:760px; margin:0 auto; display:flex; align-items:center; gap:12px; }
-  .bar .meta { flex:1; min-width:0; }
-  .bar .meta div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .bar .ctl { width:40px; height:40px; border-radius:50%; display:grid; place-items:center; }
-  .bar .ctl.main { background:var(--text); color:var(--bg); }
-  .bar svg { width:20px; height:20px; }
-  .prog { height:3px; background:var(--line); border-radius:2px; margin-top:8px; cursor:pointer; }
-  .prog i { display:block; height:100%; width:0; background:var(--accent); border-radius:2px; }
-  .msg { text-align:center; color:var(--muted); margin-top:30vh; }
-  .toast { position:fixed; left:50%; bottom:110px; transform:translateX(-50%); background:var(--surface2); padding:10px 16px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; }
-  .toast.on { opacity:1; }
-  .foot { margin-top:30px; color:var(--muted); font-size:13px; text-align:center; }
-  .foot a { color:inherit; text-decoration:underline; text-underline-offset:3px; }
-  .join-box { margin:0 0 18px; padding:16px; border-radius:12px; background:var(--surface); border:1px solid var(--line); display:none; }
+  .row .a, .row .al { color:var(--muted); font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .al { color:var(--dim); }
+  .row .d { font:12.5px var(--mono); color:var(--dim); text-align:right; font-variant-numeric:tabular-nums; }
+  .row.on .t { color:var(--accent); }
+  .src { font:500 10.5px var(--mono); letter-spacing:.04em; padding:1px 6px; border-radius:4px; border:1px solid var(--line2); color:var(--muted); margin-right:7px; vertical-align:1px; }
+  /* playing row: three small bars instead of the number */
+  .eq { display:none; justify-content:flex-end; align-items:flex-end; gap:2px; height:12px; }
+  .eq i { width:2px; height:100%; background:var(--accent); transform-origin:bottom; animation:eq .9s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay:-.3s; } .eq i:nth-child(3) { animation-delay:-.6s; }
+  .row.on .num { display:none; } .row.on .eq { display:flex; }
+  body:not(.playing) .eq i { animation-play-state:paused; transform:scaleY(.35); }
+  @keyframes eq { 0%,100% { transform:scaleY(.3); } 50% { transform:scaleY(1); } }
+  @keyframes up { from { opacity:0; transform:translateY(6px); } }
+
+  .foot { margin-top:40px; display:flex; flex-wrap:wrap; justify-content:center; gap:6px 20px; font:12.5px var(--mono); color:var(--dim); }
+  .foot a { text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--line2); }
+  .foot a:hover { color:var(--paper); }
+
+  /* player */
+  .bar { position:fixed; left:0; right:0; bottom:0; z-index:10; background:rgba(19,19,21,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); border-top:1px solid var(--line2); padding:12px var(--gut) calc(12px + env(safe-area-inset-bottom,0px)); transform:translateY(105%); transition:transform .45s cubic-bezier(.2,.8,.2,1); }
+  .bar.show { transform:none; }
+  .bar .in { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:16px; }
+  .now { display:flex; align-items:center; gap:12px; min-width:0; }
+  .now .c { width:46px; height:46px; border-radius:6px; flex:none; background:var(--bg3) center/cover; }
+  .now div { min-width:0; }
+  .now b, .now small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .now b { font-weight:600; font-size:15px; }
+  .now small { color:var(--muted); font-size:13.5px; }
+  .ctls { display:flex; align-items:center; gap:6px; }
+  .ctl { width:40px; height:40px; border-radius:8px; display:grid; place-items:center; color:var(--muted); transition:color .15s; }
+  .ctl:hover { color:var(--paper); }
+  .ctl.main { width:44px; height:44px; border-radius:50%; background:var(--paper); color:#0b0b0c; }
+  .ctl svg { width:20px; height:20px; }
+  .time { display:flex; align-items:center; gap:12px; font:12px var(--mono); color:var(--dim); font-variant-numeric:tabular-nums; }
+  .prog { flex:1; height:16px; display:flex; align-items:center; cursor:pointer; }
+  .prog::before { content:''; flex:1; height:2px; background:var(--line2); border-radius:1px; }
+  .prog { position:relative; }
+  .prog i { position:absolute; left:0; top:7px; height:2px; width:0; background:var(--paper); border-radius:1px; }
+
+  .state { min-height:70vh; display:grid; place-items:center; text-align:center; padding:0 var(--gut); }
+  .state p { font:400 clamp(22px,3vw,30px)/1.3 var(--serif); color:var(--muted); max-width:22ch; margin:0; }
+  .loading { display:grid; place-items:center; }
+  .loading::before, .loading::after { content:''; grid-area:1/1; }
+  .loading::before { width:46px; height:46px; background:var(--paper); -webkit-mask:url(/logo.svg) center/contain no-repeat; mask:url(/logo.svg) center/contain no-repeat; animation:bootp 1.4s ease-in-out infinite; }
+  .loading::after { width:86px; height:86px; border-radius:50%; border:2px solid var(--line2); border-top-color:var(--paper); animation:boots .9s linear infinite; }
+  @keyframes boots { to { transform:rotate(360deg); } }
+  @keyframes bootp { 50% { transform:scale(.9); opacity:.7; } }
+  .vh { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+  .toast { position:fixed; left:50%; bottom:118px; z-index:20; transform:translate(-50%,6px); background:var(--bg3); border:1px solid var(--line2); padding:10px 16px; border-radius:10px; font-size:14px; opacity:0; transition:opacity .2s, transform .2s; pointer-events:none; max-width:calc(100vw - 32px); }
+  .toast.on { opacity:1; transform:translate(-50%,0); }
+
+  .join-box { margin:0 0 28px; padding:22px; max-width:440px; border-radius:12px; background:var(--bg2); border:1px solid var(--line2); display:none; }
   .join-box.on { display:block; }
-  .join-box h2 { font-size:17px; margin:0 0 4px; }
-  .join-box p { margin:0 0 12px; color:var(--muted); font-size:14px; }
-  .seg { display:inline-flex; background:var(--surface2); border-radius:20px; padding:3px; margin-bottom:12px; }
-  .seg button { height:32px; padding:0 14px; border-radius:16px; font-weight:600; font-size:14px; color:var(--muted); }
-  .seg button.on { background:var(--text); color:var(--bg); }
+  .join-box h2 { margin:0 0 6px; font:600 20px/1.2 var(--sans); }
+  .join-box p { margin:0 0 14px; color:var(--muted); font-size:14px; }
+  .seg { display:flex; border:1px solid var(--line2); border-radius:9px; padding:3px; margin-bottom:14px; }
+  .seg button { flex:1; height:34px; border-radius:6px; font-weight:600; font-size:14px; color:var(--muted); }
+  .seg button.on { background:var(--bg3); color:var(--paper); }
   .join-box label { display:block; margin-bottom:10px; }
-  .join-box label span { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
-  .join-box input { width:100%; height:42px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); padding:0 12px; font:inherit; }
-  .join-box input:focus { outline:2px solid var(--accent); outline-offset:-1px; }
-  .join-box .err { color:#ff7a7a; font-size:14px; min-height:20px; margin:2px 0 8px; }
-  .join-box .go { width:100%; height:44px; border-radius:22px; background:var(--accent); color:var(--ink); font-weight:700; }
+  .join-box label span { display:block; font-size:13px; color:var(--dim); margin-bottom:6px; }
+  .join-box input { width:100%; height:44px; border-radius:10px; border:1px solid var(--line2); background:var(--bg); color:var(--paper); padding:0 14px; font:15px var(--sans); outline:none; }
+  .join-box input:focus { border-color:var(--accent); }
+  .join-box .err { color:#ff8a8a; font-size:14px; min-height:20px; margin:2px 0 8px; }
+  .join-box .go { width:100%; height:46px; border-radius:10px; background:var(--paper); color:#0b0b0c; font-weight:600; }
   .join-box .go:disabled { opacity:.6; }
-  .desc { color:var(--muted); margin:8px 0 0; max-width:60ch; }
+
+  /* a single song: no list, the band carries it */
+  .one .band > .in { min-height:calc(100svh - 92px); display:flex; flex-direction:column; }
+  .one #hd { margin:auto 0; padding-bottom:4vh; }
+
+  @media (max-width:720px) {
+    .cols, .row { grid-template-columns:28px 44px minmax(0,1fr) 46px; gap:12px; }
+    .row .al, .cols span:nth-child(3) { display:none; }
+    .bar .in { grid-template-columns:minmax(0,1fr) auto; }
+    .bar .time { grid-column:1 / -1; }
+    .ctls .side { display:none; }
+  }
   @media (max-width:560px) {
-    .head { flex-direction:column; align-items:flex-start; }
-    .cover { width:min(62vw,240px); height:min(62vw,240px); align-self:center; }
-    .row { grid-template-columns:44px 1fr auto; }
+    .wm { display:none; }
+    .head { grid-template-columns:1fr; align-items:start; }
+    .cover { width:min(68vw,280px); justify-self:center; }
+    .cols { display:none; }
+    .row { grid-template-columns:44px minmax(0,1fr) 46px; padding:8px 4px; }
     .row .n { display:none; }
+    .go-play { flex:1; justify-content:center; }
+  }
+  @media (prefers-reduced-motion:reduce) {
+    *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
   }
 </style>
 </head>
 <body>
-<div class="wrap" id="root"><p class="msg" id="msg">…</p></div>
+<header class="band" id="band"><div class="in">
+  <nav class="top"><a class="word" href="https://musik.labtoso.de/" aria-label="Streyn"><span class="disc"></span><span class="wm"></span></a><a class="ib" id="get" href="https://musik.labtoso.de/">Streyn</a></nav>
+  <div id="hd"></div>
+</div></header>
+<main id="root"><div class="in"><div class="state"><div class="loading" aria-hidden="true"></div><span class="vh" id="msg" role="status">…</span></div></div></main>
 <div class="bar" id="bar"><div class="in">
-  <div class="meta"><div id="bt" style="font-weight:600"></div><div id="ba" class="sub" style="font-size:13px"></div></div>
-  <button class="ctl" id="prev" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
-  <button class="ctl main" id="tog" aria-label="Play"></button>
-  <button class="ctl" id="next" aria-label="Weiter"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
-</div><div class="in" style="display:block"><div class="prog" id="prog" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="pi"></i></div></div></div>
+  <div class="now"><span class="c" id="bc"></span><div><b id="bt"></b><small id="ba"></small></div></div>
+  <div class="ctls">
+    <button class="ctl" id="prev"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+    <button class="ctl main" id="tog"></button>
+    <button class="ctl" id="next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+  </div>
+  <div class="time"><span id="tc">0:00</span><div class="prog" id="prog" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="pi"></i></div><span id="td">0:00</span></div>
+</div></div>
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <audio id="au" preload="none"></audio>
 <!-- The same page is served by every Streyn server at /s/<token> and by the download site at
-     musik.labtoso.de/s/#<token>@<public host>. Keep web/share.html and site/s/index.html equal. -->
+     musik.labtoso.de/s/#<token>@<public host>. Keep web/share.html and site/s/index.html equal
+     (fonts: web/fonts and site/fonts hold the same files). -->
 <script>
 (() => {
   let pl = '';
   try { pl = JSON.parse(localStorage.getItem('musik.prefs') || '{}').lang || localStorage.getItem('musik.site.lang') || ''; } catch {}
   const de = pl === 'de' || (!pl && /^de\b/i.test(navigator.language || ''));
   const T = de
-    ? { play: 'Abspielen', save: 'In meiner Bibliothek speichern', saved: 'Gespeichert', like: 'Zu Lieblingssongs hinzufügen', liked: 'In deinen Lieblingssongs', open: 'In der App öffnen', notFound: 'Dieser Link ist nicht (mehr) gültig.', offline: 'Der Server dieser Playlist ist gerade nicht erreichbar. Versuch es später noch einmal.', noPlay: 'Dieser Song lässt sich gerade nicht abspielen.', song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Melde dich in der App an, um zu speichern.', songs: 'Songs', on: 'Geteilt von', join: 'Mitwirken', joinHint: 'Du wurdest eingeladen, an dieser Playlist mitzuwirken. Du kannst Songs hinzufügen, entfernen und alles anhören.',
+    ? { play: 'Abspielen', pause: 'Pause', prev: 'Zurück', next: 'Weiter', pos: 'Position', get: 'Streyn holen', colTitle: 'Titel', colAlbum: 'Album', colTime: 'Zeit', min: 'Min.', hr: 'Std.', save: 'In meiner Bibliothek speichern', saved: 'Gespeichert', like: 'Zu Lieblingssongs hinzufügen', liked: 'In deinen Lieblingssongs', open: 'In der App öffnen', notFound: 'Dieser Link ist nicht (mehr) gültig.', offline: 'Der Server dieser Playlist ist gerade nicht erreichbar. Versuch es später noch einmal.', noPlay: 'Dieser Song lässt sich gerade nicht abspielen.', song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Melde dich in der App an, um zu speichern.', songs: 'Songs', on: 'Geteilt von', join: 'Mitwirken', joinHint: 'Du wurdest eingeladen, an dieser Playlist mitzuwirken. Du kannst Songs hinzufügen, entfernen und alles anhören.',
         joinTitle: 'Mitwirken', joinText: 'Leg ein Konto auf diesem Streyn-Server an oder melde dich an. Danach öffnet sich die Playlist in der App.', joinAt: 'Name und Passwort gehen an den Server', newAcc: 'Neues Konto', haveAcc: 'Ich habe ein Konto', name: 'Name', pass: 'Passwort', create: 'Konto anlegen und mitwirken', signin: 'Anmelden und mitwirken',
         joinL: 'Als Zuhörer beitreten', joinHintL: 'Du wurdest als Zuhörer zu dieser Playlist eingeladen. Sie erscheint in deiner Bibliothek und bleibt immer aktuell, ändern kann sie nur der Besitzer und seine Mitwirkenden.', joinTitleL: 'Als Zuhörer beitreten', createL: 'Konto anlegen und beitreten', signinL: 'Anmelden und beitreten',
         e: { name_taken: 'Den Namen gibt es schon. Nimm einen anderen oder melde dich an.', invalid_name: 'Der Name braucht 2 bis 32 Zeichen (Buchstaben, Zahlen, Leerzeichen, . _ -).', password_short: 'Das Passwort braucht mindestens 4 Zeichen.', wrong_login: 'Name oder Passwort stimmt nicht.', local_only: 'Dieses Konto kann sich nur zuhause anmelden.', too_many: 'Zu viele Versuche. Warte eine Minute.', invite_used_up: 'Diese Einladung wurde schon zu oft benutzt.', not_found: 'Diese Einladung gilt nicht mehr.' } }
-    : { play: 'Play', save: 'Save to my library', saved: 'Saved', like: 'Add to Liked Songs', liked: 'In your Liked Songs', open: 'Open in the app', notFound: 'This link is not valid (anymore).', offline: "The server of this playlist can't be reached right now. Try again later.", noPlay: "This song can't be played right now.", song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Sign in in the app to save.', songs: 'songs', on: 'Shared from', join: 'Join as collaborator', joinHint: 'You were invited to work on this playlist. You can add and remove songs and listen to everything.',
+    : { play: 'Play', pause: 'Pause', prev: 'Previous', next: 'Next', pos: 'Position', get: 'Get Streyn', colTitle: 'Title', colAlbum: 'Album', colTime: 'Time', min: 'min', hr: 'h', save: 'Save to my library', saved: 'Saved', like: 'Add to Liked Songs', liked: 'In your Liked Songs', open: 'Open in the app', notFound: 'This link is not valid (anymore).', offline: "The server of this playlist can't be reached right now. Try again later.", noPlay: "This song can't be played right now.", song: 'Song', album: 'Album', playlist: 'Playlist', import: 'Playlist', login: 'Sign in in the app to save.', songs: 'songs', on: 'Shared from', join: 'Join as collaborator', joinHint: 'You were invited to work on this playlist. You can add and remove songs and listen to everything.',
         joinTitle: 'Join as collaborator', joinText: 'Create an account on this Streyn server or sign in. The playlist then opens in the app.', joinAt: 'Your name and password go to the server', newAcc: 'New account', haveAcc: 'I have an account', name: 'Name', pass: 'Password', create: 'Create account and join', signin: 'Sign in and join',
         joinL: 'Join as listener', joinHintL: 'You were invited to listen to this playlist. It shows up in your library and stays up to date, only the owner and contributors can change it.', joinTitleL: 'Join as listener', createL: 'Create account and join', signinL: 'Sign in and join',
         e: { name_taken: 'That name is taken. Pick another one or sign in.', invalid_name: 'The name needs 2 to 32 characters (letters, digits, spaces, . _ -).', password_short: 'The password needs at least 4 characters.', wrong_login: 'Wrong name or password.', local_only: 'This account can only sign in at home.', too_many: 'Too many tries. Wait a minute.', invite_used_up: 'This invitation has been used too often.', not_found: 'This invitation is no longer valid.' } };
@@ -109,9 +201,13 @@
   const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
   const PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
   const $ = (id) => document.getElementById(id);
+  $('get').textContent = T.get;
+  $('prev').setAttribute('aria-label', T.prev); $('next').setAttribute('aria-label', T.next); $('prog').setAttribute('aria-label', T.pos);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   // for url('...') in a style attribute: quotes, brackets and spaces are percent-encoded so the CSS stays valid
   const cssUrl = (u) => esc(String(u ?? '').replace(/['"()\\\s]/g, (c) => (c.charCodeAt(0) > 0x7f ? encodeURIComponent(c) : '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))));
+  const total = (s) => { const m = Math.round(s / 60); return m >= 60 ? Math.floor(m / 60) + ' ' + T.hr + ' ' + (m % 60) + ' ' + T.min : m + ' ' + T.min; };
+  const NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const fmt = (s) => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   // public link: #<token>@<host> (download site), otherwise /s/<token> on the server itself
   const pub = location.hash.slice(1).match(/^([A-Za-z0-9]{6,32})@([a-z0-9.-]+(?::\d{1,5})?)$/i);
@@ -152,20 +248,31 @@
     list = d.tracks.map((t) => ({ title: t.title, artist: t.artist, album: t.album, duration: t.duration, cover: t.cover ? base + '/cover/' + t.i : '', src: base + '/stream/' + t.i }))
       .concat(d.external.map((e, k) => ({ title: e.title, artist: e.artist, album: '', duration: e.duration, cover: /^https:\/\//.test(e.cover) ? e.cover : '', src: base + '/song/' + k, badge: SRC[e.source] || e.source })));
     const firstCover = list.find((x) => x.cover)?.cover || '';
-    let h = `<div class="head"><div class="cover" style="${firstCover ? `background-image:url('${cssUrl(firstCover)}')` : ''}"></div><div>
-      <div class="kind">${T[d.kind] || ''}</div><h1>${esc(d.title)}</h1>
-      <div class="sub">${esc(d.sub)}${d.kind !== 'track' ? ` · ${list.length} ${T.songs}` : ''}</div>${d.description ? `<p class="desc">${esc(d.description)}</p>` : ''}</div></div>
-      <div class="actions">${list.length ? `<button class="play" id="playall" aria-label="${T.play}">${PLAY}</button>` : ''}
-      ${d.collab ? `<button class="btn join" id="join">${L('join')}</button>` : ''}${signedIn ? `<button class="btn" id="save">${d.kind === 'track' ? T.like : T.save}</button><a class="btn" href="/#/home">${T.open}</a>` : ''}</div>`;
-    if (d.collab) h += `<p class="invite">${L('joinHint')}</p>
+    const single = d.kind === 'track';
+    document.body.classList.toggle('one', single);
+    const secs = list.reduce((n, x) => n + (+x.duration || 0), 0);
+    const lab = [T[single ? 'song' : d.kind] || ''];
+    if (single) { if (list[0]?.duration) lab.push(fmt(list[0].duration)); }
+    else { lab.push(list.length + ' ' + T.songs); if (secs) lab.push(total(secs)); }
+    let top = `<div class="head"><div class="cover" style="${firstCover ? `background-image:url('${cssUrl(firstCover)}')` : ''}">${firstCover ? '' : NOTE}</div><div>
+      <div class="lab">${lab.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</div><h1>${esc(d.title)}</h1>
+      <div class="sub">${esc(d.sub)}${single && list[0]?.album ? ' · ' + esc(list[0].album) : ''}</div>${d.description ? `<p class="desc">${esc(d.description)}</p>` : ''}</div></div>
+      <div class="actions">${list.length ? `<button class="go-play" id="playall">${PLAY}<span>${T.play}</span></button>` : ''}
+      ${d.collab ? `<button class="ib" id="join">${L('join')}</button>` : ''}${signedIn ? `<button class="ib" id="save">${single ? T.like : T.save}</button><a class="ib" href="/#/home">${T.open}</a>` : ''}</div>`;
+    if (d.collab) top += `<p class="invite">${L('joinHint')}</p>
       <form class="join-box" id="joinbox" autocomplete="on"><h2>${L('joinTitle')}</h2><p>${T.joinText}${remote ? ` ${T.joinAt} <b>${esc(new URL(origin).host)}</b>.` : ''}</p>
         <div class="seg"><button type="button" class="on" data-m="new">${T.newAcc}</button><button type="button" data-m="have">${T.haveAcc}</button></div>
         <label><span>${T.name}</span><input name="name" autocomplete="username" required minlength="2" maxlength="32"></label>
         <label><span>${T.pass}</span><input name="password" type="password" autocomplete="new-password" required minlength="4"></label>
         <div class="err" id="jerr"></div><button class="go" id="jgo">${L('create')}</button></form>`;
-    h += list.map((x, i) => `<div class="row" data-i="${i}" role="button" tabindex="0"><span class="n">${i + 1}</span><span class="c" style="${x.cover ? `background-image:url('${cssUrl(x.cover)}')` : ''}"></span>
-      <div style="min-width:0"><div class="t">${esc(x.title)}</div><div class="a">${x.badge ? `<span class="src">${esc(x.badge)}</span>` : ''}${esc(x.artist)}</div></div><span class="d">${x.duration ? fmt(x.duration) : ''}</span></div>`).join('');
-    h += `<div class="foot">${T.on} ${esc(d.server || 'Streyn')} · <a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a></div>`;
+    $('hd').innerHTML = top;
+    let h = '<div class="in">';
+    if (!single) {
+      h += `<div class="cols" aria-hidden="true"><span>#</span><span>${T.colTitle}</span><span>${T.colAlbum}</span><span>${T.colTime}</span></div>`;
+      h += list.map((x, i) => `<div class="row" data-i="${i}" role="button" tabindex="0" style="--i:${Math.min(i, 16)}"><span class="n"><span class="num">${i + 1}</span><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></span><span class="c" style="${x.cover ? `background-image:url('${cssUrl(x.cover)}')` : ''}"></span>
+        <div style="min-width:0"><div class="t">${esc(x.title)}</div><div class="a">${x.badge ? `<span class="src">${esc(x.badge)}</span>` : ''}${esc(x.artist)}</div></div><span class="al">${esc(x.album)}</span><span class="d">${x.duration ? fmt(x.duration) : ''}</span></div>`).join('');
+    }
+    h += `<div class="foot"><span>${T.on} ${esc(d.server || 'Streyn')}</span><a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a></div></div>`;
     $('root').innerHTML = h;
     if (firstCover) tint(firstCover);
     $('playall')?.addEventListener('click', () => (cur >= 0 ? toggle() : play(0)));
@@ -196,6 +303,8 @@
     au.src = x.src;
     start();
     $('bt').textContent = x.title; $('ba').textContent = x.artist;
+    $('bc').style.backgroundImage = x.cover ? 'url(' + JSON.stringify(x.cover) + ')' : '';
+    $('td').textContent = x.duration ? fmt(x.duration) : '0:00';
     $('bar').classList.add('show');
     document.querySelectorAll('.row[data-i]').forEach((r) => r.classList.toggle('on', +r.dataset.i === i));
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: x.title, artist: x.artist, album: x.album, artwork: x.cover ? [{ src: x.cover }] : [] });
@@ -205,7 +314,14 @@
     au.play().catch((e) => { if (e?.name !== 'AbortError' && e?.name !== 'NotAllowedError') toast(T.noPlay); });
   }
   const toggle = () => (au.paused ? start() : au.pause());
-  const icons = () => { $('tog').innerHTML = au.paused ? PLAY : PAUSE; const p = $('playall'); if (p) p.innerHTML = au.paused || cur < 0 ? PLAY : PAUSE; };
+  const icons = () => {
+    const on = !au.paused && cur >= 0;
+    $('tog').innerHTML = au.paused ? PLAY : PAUSE;
+    $('tog').setAttribute('aria-label', au.paused ? T.play : T.pause);
+    document.body.classList.toggle('playing', on);
+    const p = $('playall');
+    if (p) p.innerHTML = (on ? PAUSE : PLAY) + `<span>${on ? T.pause : T.play}</span>`;
+  };
   au.addEventListener('play', icons); au.addEventListener('pause', icons);
   au.addEventListener('ended', () => (cur + 1 < list.length ? play(cur + 1) : icons()));
   // a platform song that can't be found: go on with the next one
@@ -219,6 +335,8 @@
     const p = au.duration ? (au.currentTime / au.duration) * 100 : 0;
     $('pi').style.width = p + '%';
     $('prog').setAttribute('aria-valuenow', Math.round(p));
+    $('tc').textContent = fmt(au.currentTime);
+    if (au.duration && isFinite(au.duration)) $('td').textContent = fmt(au.duration);
   });
   // keyboard: arrows jump 5 seconds, Home/End to start and end
   $('prog').addEventListener('keydown', (e) => {
@@ -305,11 +423,12 @@
 
   // another link opened in the same tab only changes the #part
   addEventListener('hashchange', () => location.reload());
-  if (!token) { $('msg').textContent = T.notFound; return; }
+  const say = (m) => ($('root').innerHTML = `<div class="in"><div class="state"><p role="status">${esc(m)}</p></div></div>`);
+  if (!token) return say(T.notFound);
   fetch(base)
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
     .then((d) => { data = d; render(); })
-    .catch((st) => ($('msg').textContent = typeof st === 'number' ? T.notFound : T.offline));
+    .catch((st) => say(typeof st === 'number' ? T.notFound : T.offline));
 })();
 </script>
 </body>
