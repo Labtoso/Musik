@@ -233,7 +233,7 @@ function applyRound() {
 }
 /** Pixel theme corners: every step stays one 2 px block, the slider only changes how many blocks the corner has.
  *  A corner is the quarter circle of Standard's radius drawn on a 2 px grid: a block is cut when its middle lies
- *  outside the circle, so the shape is symmetric and never takes more than the round corner it stands for.
+ *  outside the circle, so the shape is symmetric and about as deep as the round corner it stands for.
  *  Every coordinate is also capped at 50 % as a last guard for things smaller than their corner. */
 const PX_STEP = 2;
 function pixelCut(r) {
@@ -248,10 +248,10 @@ function pixelCut(r) {
   return cut;
 }
 function pixelCorners(v) {
-  // radii at 100 % like Standard: surfaces 10 px, pill controls 12 px (at most 16), rows and small covers 7 px
+  // radii at 100 % like Standard: surfaces 12 px, pill controls 12 px (at most 16), rows and small covers 7 px
   // (at most 12), small marks 4 px (at most 6)
   return {
-    full: pixelCorner(pixelCut(10 * v)),
+    full: pixelCorner(pixelCut(12 * v)),
     m: pixelCorner(pixelCut(Math.min(12 * v, 16))),
     r: pixelCorner(pixelCut(Math.min(7 * v, 12))),
     s: pixelCorner(pixelCut(Math.min(4 * v, 6))),

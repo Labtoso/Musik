@@ -442,7 +442,7 @@ html .toast-grid { margin: 6px 0 4px; }
 /* Green always shows its own plain message, so there is nothing to pick (search leaves it out too: rowOff in app.js) */
 [data-theme='green'] .set-row:has(> .sr-ctl > .toast-grid) { display: none; }
 /* Pixel: Note and Edge carry their own coloured side, the theme's stripe would double it */
-[data-theme='mc'] .toast:is([data-style='note'], [data-style='edge']) { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
+[data-theme='mc'] .toast:is([data-style='note'], [data-style='edge']) { box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25); }
 .tp { --tpi: var(--text); isolation: isolate; }
 .tp .tp-nav { position: absolute; left: 6%; right: 6%; bottom: 7%; height: 12%; border-radius: calc(4px * var(--rk, 1)); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .tp .tp-msg { position: absolute; display: flex; align-items: center; gap: 4px; padding: 0 6px; height: 14%; background: var(--tpi); border-radius: calc(5px * var(--rk, 1)); box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.5); animation: 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite both; }
