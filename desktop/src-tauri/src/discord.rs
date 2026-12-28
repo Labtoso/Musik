@@ -18,6 +18,8 @@ struct Conn {
     client: String,
 }
 
+/// Set once a Discord refused the link fields on the status pictures (older clients).
+static NO_ASSET_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
 
 #[cfg(windows)]
@@ -160,7 +162,9 @@ fn apply(msg: &str) {
             a["buttons"] = json!([{ "label": cut(m["label"].as_str().unwrap_or("Download Streyn"), 32), "url": url }]);
             // Discord never shows a user their own buttons, so the logo (or the cover when there is
             // no logo) links to the page as well: that link is visible and clickable for the user too
-            if a["assets"]["small_image"].is_string() {
+            if NO_ASSET_LINKS.load(std::sync::atomic::Ordering::Relaxed) {
+                // this Discord refused the links on the pictures once: the button alone then
+            } else if a["assets"]["small_image"].is_string() {
                 a["assets"]["small_url"] = json!(url);
                 a["assets"]["small_text"] = json!(cut(&format!("Streyn · {}", url.trim_start_matches("https://").trim_end_matches('/')), 128));
             } else {
@@ -211,6 +215,9 @@ fn apply(msg: &str) {
                     if let Ok(r) = send(&mut c.pipe, 1, &body) {
                         if r["evt"] == "ERROR" {
                             eprintln!("discord: status refused again: {}", r["data"]["message"].as_str().unwrap_or("unknown"));
+                        } else {
+                            // the links were the reason: leave them out from now on instead of a refused try each time
+                            NO_ASSET_LINKS.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                     }
                 }

@@ -2682,6 +2682,8 @@ function mixInfo(m) {
   const cover = 'gen:mix:' + m.id;
   const picture = m.picture || m.tracks?.[0]?.cover || '';
   genCovers.set(cover, { kind: m.kind, label, picture, color: mixColor(m.id), n: m.n, year: m.year, month: m.month, days: m.days });
+  if (m.kind === 'month' && !m.current) staticGen.add('mix~' + m.id);
+  else staticGen.delete('mix~' + m.id);
   if (picture) extCovers.set(cover, picture);
   return withGenEdit({ slug: m.id, title, desc, cover, tracks: (m.tracks || []).map(extTrack) }, 'mix~' + m.id);
 }
@@ -2728,7 +2730,9 @@ const topCard = (y) => `<a class="card" href="#/topsongs/${y.year}">${coverImg(y
 // a mix kept as a playlist is remembered per day (the mix changes daily): the button then opens the kept copy
 // daily mixes change at UTC midnight on the server; lists that no longer change (a past year, last month) need no day
 const savedDay = () => new Date().toISOString().slice(0, 10);
-const genStatic = (gkey) => /^top~(\d+)$/.test(gkey) ? Number(gkey.slice(4)) < new Date().getFullYear() : /^mix~month-/.test(gkey) && !gkey.endsWith(new Date().toISOString().slice(0, 7));
+// last month's mix is static as the server says (current: false); a past year of top songs too
+const staticGen = new Set();
+const genStatic = (gkey) => staticGen.has(gkey) || (/^top~\d+$/.test(gkey) && Number(gkey.slice(4)) < new Date().getFullYear());
 const genSavedKey = (gkey) => (genStatic(gkey) ? gkey : `${gkey}@${savedDay()}`);
 const KEPT_ROUTE = /^#\/(playlist|imported)\/\d+$/;
 /** Where the kept copy of a list lives, or '' (only routes the app made itself count: the settings can be imported). */
@@ -2850,15 +2854,17 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   e.stopPropagation();
   const m = mixIndex.get(b.dataset.cardsave);
-  if (!m?.tracks.length || b.classList.contains('on') || b.dataset.busy) return;
+  if (!m?.tracks.length || b.dataset.busy) return;
   const kept = genSavedAt(m.key);
   if (kept) return go(kept);
+  if (b.classList.contains('on')) return;
   b.dataset.busy = '1';
   try {
     await saveGen(m.tracks, m.title, m.key);
     b.classList.add('on');
     b.innerHTML = icon('check');
     b.title = t('saved');
+    b.setAttribute('aria-label', t('saved'));
   } catch (err) {
     toast(errorText(err));
   } finally {
@@ -10865,7 +10871,7 @@ document.addEventListener('change', (e) => {
   }
 });
 
-const AUDIO_ACCEPT = 'audio/*,.mp3,.flac,.m4a,.mp4,.aac,.ogg,.oga,.opus,.wav,.webm';
+const AUDIO_ACCEPT = '.mp3,.flac,.m4a,.mp4,.aac,.ogg,.oga,.opus,.wav,.webm';
 // the same list as the server's (library.rs AUDIO_TYPES): anything else it refuses
 const AUDIO_EXT = /\.(mp3|flac|m4a|mp4|aac|ogg|oga|opus|wav|webm)$/i;
 /** Opens the file picker for own music. `playlistId`: the new songs also go into that playlist. */
@@ -10879,7 +10885,9 @@ function pickUpload(opts = {}) {
 }
 /** Puts own music files on the server; returns the ids of the songs that made it. */
 async function uploadFiles(files, { playlistId = 0 } = {}) {
+  const all = files.length;
   files = files.filter((f) => AUDIO_EXT.test(f.name));
+  if (files.length < all) toast(t('skippedFiles', { n: all - files.length }), 'info');
   if (!files.length) return [];
   const ids = [];
   const box = () => $('#upload-progress');
@@ -12279,10 +12287,12 @@ function fitRows(root = $('#view')) {
     if (!over) {
       btn?.remove();
       sec.classList.remove('open');
+      row.classList.remove('folded');
       continue;
     }
     const open = openRows.has(rowKey(sec));
     if (sec.classList.contains('open') !== open) sec.classList.toggle('open', open);
+    if (row.classList.contains('folded') === open) row.classList.toggle('folded', !open);
     if (!btn && head) {
       btn = document.createElement('button');
       btn.type = 'button';
