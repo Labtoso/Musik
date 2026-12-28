@@ -227,27 +227,40 @@ function applyRound() {
   // pills (chips, pill buttons, search field) are fully round from 100 % up and get sharper below, like everything else
   root.setProperty('--round-pill', v >= 1 ? '999px' : Math.round(18 * v * 10) / 10 + 'px');
   const px = pixelCorners(v);
-  for (const [k, c] of [['', px.full], ['-m', px.m], ['-s', px.s]]) {
+  for (const [k, c] of [['', px.full], ['-m', px.m], ['-r', px.r], ['-s', px.s]]) {
     root.setProperty('--px-clip' + k, c.clip);
     root.setProperty('--px-ring' + k, c.ring + 'px');
   }
   root.setProperty('--px-clip-t', px.full.top);
 }
-/** Pixel theme corners: every step stays one 2 px block, the slider only picks how many blocks the corner has.
- *  The shapes are pixel quarter circles, symmetric on the diagonal, from one block up; a row lists how many blocks
- *  are cut off, top row first. The three deepest are spare for a later wider slider.
+/** Pixel theme corners: every step stays one 2 px block, the slider only changes how many blocks the corner has.
+ *  A corner is the quarter circle of Standard's radius drawn on a 2 px grid: a block is cut when its middle lies
+ *  outside the circle, so the shape is symmetric and about as deep as the round corner it stands for.
  *  Every coordinate is also capped at 50 % as a last guard for things smaller than their corner. */
 const PX_STEP = 2;
-const PX_CORNERS = [[1], [2, 1], [3, 1, 1], [4, 2, 1, 1], [5, 3, 2, 1, 1], [6, 4, 2, 2, 1, 1], [7, 4, 3, 2, 1, 1, 1], [8, 5, 4, 3, 2, 1, 1, 1], [9, 6, 5, 3, 3, 2, 1, 1, 1], [10, 7, 5, 4, 3, 2, 2, 1, 1, 1]];
-function pixelCorners(v) {
-  // a new shape about every 29 % of the slider: 100 % = 8 px, 200 % = 14 px, close to Standard's radii
-  const level = Math.min(Math.round(v * 3.5), PX_CORNERS.length);
-  // controls stop at 12 px, small marks at 6 px, so a corner never eats more than a thing can carry
-  return { full: pixelCorner(level), m: pixelCorner(Math.min(level, 6)), s: pixelCorner(Math.min(level, 3)) };
+function pixelCut(r) {
+  const cut = [];
+  for (let j = 0; (j + 0.5) * PX_STEP < r; j++) {
+    const y = r - (j + 0.5) * PX_STEP;
+    const w = r - Math.sqrt(r * r - y * y);
+    const n = Math.ceil(w / PX_STEP - 0.5);
+    if (n <= 0) break;
+    cut.push(n);
+  }
+  return cut;
 }
-function pixelCorner(level) {
-  const cut = PX_CORNERS[level - 1];
-  if (!cut) return { clip: 'none', top: 'none', ring: 0 };
+function pixelCorners(v) {
+  // radii at 100 % like Standard: surfaces 12 px, pill controls 12 px (at most 16), rows and small covers 7 px
+  // (at most 12), small marks 4 px (at most 6)
+  return {
+    full: pixelCorner(pixelCut(12 * v)),
+    m: pixelCorner(pixelCut(Math.min(12 * v, 16))),
+    r: pixelCorner(pixelCut(Math.min(7 * v, 12))),
+    s: pixelCorner(pixelCut(Math.min(4 * v, 6))),
+  };
+}
+function pixelCorner(cut) {
+  if (!cut.length) return { clip: 'none', top: 'none', ring: 0 };
   // top-left corner from the left edge up to the top edge, in px: one point per change of direction
   const tl = [[0, cut.length * PX_STEP]];
   for (let j = cut.length - 1; j >= 0; j--) {

@@ -2801,11 +2801,10 @@ html.nogpu .wz2 :is(.wiz-nav, .wz-top) { -webkit-backdrop-filter: none !importan
    - sections follow 30ms apart, the first 8 rows and cards of a list fade in one after another, the rest come with them
    - drawn again in place (search words, filter, refresh) or added later: no move
    Green keeps the original's behaviour and gets none of this. Liquid Glass only slides: a fading parent would cut the glass
-   off from what lies behind it. Pixel steps instead of gliding. Linux without graphics card: no row cascade. Reduced
+   off from what lies behind it. Linux without graphics card: no row cascade. Reduced
    motion: nothing moves. :where() keeps it at no weight, so a row's own animation (removed from a list) still wins. */
 :root { --pg-dx: 24px; --pg-dur: 0.28s; --pg-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
 @media (min-width: 900px) { :root { --pg-dx: 16px; } }
-:root[data-theme='mc'] { --pg-ease: steps(4, end); --pg-dur: 0.24s; }
 #view[data-dir='next'] { --pg-x: var(--pg-dx); }
 #view[data-dir='prev'] { --pg-x: calc(var(--pg-dx) * -1); }
 :where(:root:not([data-theme='green']) #view.pg-in) > :where(:not(.wiz)) {
