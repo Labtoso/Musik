@@ -5,7 +5,9 @@
 export const VIZ_MODES = ['off', 'ring', 'aura', 'horizon'];
 /** Styles of older versions (bars, wave) map to the nearest current one. */
 export const vizMode = (m) => (m === 'bars' ? 'horizon' : m === 'wave' ? 'aura' : m);
-export const MINI_MODES = ['off', 'bars', 'wave', 'glow'];
+export const MINI_MODES = ['off', 'pulse', 'shine', 'sparks', 'ripples', 'aurora'];
+/** Mini player styles of older versions (bars, wave, glow) map to the nearest current one. */
+export const miniVizMode = (m) => (m === 'bars' ? 'sparks' : m === 'wave' ? 'pulse' : m === 'glow' ? 'shine' : m);
 const N = 64;
 // cover size in the aura and horizon styles, and how far the horizon lifts it (share of the cover; the CSS uses the same)
 const AURA_SCALE = 0.76;
@@ -481,13 +483,138 @@ export function toBands(bins, sampleRate, out) {
   return out;
 }
 
-/** Small visualizer in the mini player: bars, a wave or a soft glow, behind the song name. */
+
+// ---------- mini player ----------
+// canvas pixels per CSS pixel for each style: soft light needs few, the fine line and dots more
+const MINI_DPR = { pulse: 2, shine: 0.5, sparks: 1.5, ripples: 1.5, aurora: 1 };
+// moving hues (rainbow, gradient) in 6° steps: the colour strings are made once, never per frame
+const HUES = Array.from({ length: 60 }, (_, i) => `hsl(${i * 6} 90% 62%)`);
+const RING_MAX = 8;
+const FRONT_MAX = 8;
+// aurora: [share of the ribbon's thickness, opacity]; drawn on top of each other they add up to about 0.27 in the core
+const AURORA_LAYERS = [
+  [1, 0.08],
+  [0.55, 0.1],
+  [0.2, 0.12]
+];
+const glows = new Map();
+/** A soft round light in one colour (bell curve, optionally a bright core), drawn once and then only scaled. */
+function miniGlow(col, hot) {
+  const key = hot ? col + '*' : col;
+  let s = glows.get(key);
+  if (s) {
+    glows.delete(key);
+    glows.set(key, s);
+    return s;
+  }
+  // room for every 6° hue of all three parts of the sound, so moving colours never draw a new one per frame
+  if (glows.size >= 240) glows.delete(glows.keys().next().value);
+  s = document.createElement('canvas');
+  s.width = s.height = 64;
+  const g = s.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [o, a] of [[0, 1], [0.25, 0.78], [0.5, 0.4], [0.7, 0.15], [0.85, 0.05], [1, 0]]) gr.addColorStop(o, `rgba(255,255,255,${a})`);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = col;
+  g.fillRect(0, 0, 64, 64);
+  if (hot) {
+    g.globalCompositeOperation = 'source-over';
+    const c = g.createRadialGradient(32, 32, 0, 32, 32, 10);
+    c.addColorStop(0, 'rgba(255,255,255,0.7)');
+    c.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = c;
+    g.fillRect(0, 0, 64, 64);
+  }
+  glows.set(key, s);
+  return s;
+}
+let probe = null;
+/** A colour turned by dh degrees, its saturation scaled and its lightness capped (only when the colours change). */
+function shade(col, dh, sMul, maxL) {
+  probe ||= document.createElement('canvas').getContext('2d');
+  probe.fillStyle = '#000';
+  probe.fillStyle = col;
+  const v = probe.fillStyle;
+  let r, g, b;
+  if (v[0] === '#') [r, g, b] = [1, 3, 5].map((k) => parseInt(v.slice(k, k + 2), 16) / 255);
+  else [r, g, b] = (v.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map((x) => x / 255);
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const l = (mx + mn) / 2;
+  const d = mx - mn;
+  let h = 0;
+  const sa = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + dh + 720) % 360;
+  return `hsl(${Math.round(h)} ${Math.round(Math.min(1, sa * sMul) * 100)}% ${Math.round(Math.min(l, maxL) * 100)}%)`;
+}
+/** White pulse head, facing right or left: bright at the front, a long fading trail, a soft glow under the line. */
+function cometShape(left) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 32;
+  const g = c.getContext('2d');
+  const x = g.createLinearGradient(left ? 256 : 0, 0, left ? 0 : 256, 0);
+  for (const [o, a] of [[0, 0], [0.45, 0.12], [0.8, 0.45], [0.96, 1], [1, 0]]) x.addColorStop(o, `rgba(255,255,255,${a})`);
+  g.fillStyle = x;
+  g.fillRect(0, 0, 256, 32);
+  g.globalCompositeOperation = 'destination-in';
+  const y = g.createLinearGradient(0, 0, 0, 32);
+  for (const [o, a] of [[0, 1], [0.14, 1], [0.24, 0.32], [0.55, 0.1], [1, 0]]) y.addColorStop(o, `rgba(0,0,0,${a})`);
+  g.fillStyle = y;
+  g.fillRect(0, 0, 256, 32);
+  return c;
+}
+let cometWhite = null;
+
+/** Small visualizer in the mini player, drawn behind the song name and buttons:
+ *  pulse (a line on the top edge that beats with the bass), shine (soft light in the cover colours),
+ *  sparks (fine dots, a mirrored spectrum), ripples (rings from the cover on bass hits), aurora (a ribbon behind the seek bar). */
 export class MiniViz extends Visualizer {
   constructor(player, big) {
     super(player);
     this.shared = big ? (big.shared = big.shared || { at: 0, smooth: big.smooth, peaks: big.peaks, real: false }) : null;
     this.big = big;
+    this.css = { w: 0, h: 0 };
     this.dim = { w: 0, h: 0, dpr: 1 };
+    this.vis = true;
+    this.raf = 0;
+    // pools, so a beat never allocates
+    this.rings = Array.from({ length: RING_MAX }, () => ({ t: -1e9, s: 0, k: 0 }));
+    this.fronts = Array.from({ length: FRONT_MAX }, () => ({ t: -1e9, s: 0 }));
+    this.pk = new Float32Array(512);
+    this.gl = new Float32Array(512);
+    this.ys = new Float32Array(64);
+    this.ts = new Float32Array(64);
+    this.lv = new Float32Array(3);
+    this.ph = new Float32Array(2);
+    // colours of this moment and everything made from them (rebuilt only when they change)
+    this.t0 = this.t1 = this.t2 = '';
+    this.pv = 0;
+    this.gc = [{}, {}];
+    this.hi = 0;
+    this.#reset();
+  }
+  #reset() {
+    for (const r of this.rings) r.t = -1e9;
+    for (const f of this.fronts) f.t = -1e9;
+    this.pk.fill(0);
+    this.gl.fill(0);
+    this.lv.fill(0);
+    this.env = 0;
+    this.lvl = 0;
+    this.bMin = 0;
+    this.bTop = 0;
+    this.bPrev = 0;
+    this.armed = true;
+    this.lastBeat = 0;
+    this.t = 0;
+    this.bt = 0;
+    this.ph[0] = 0;
+    this.ph[1] = 2.1;
+    this.ringK = 0;
   }
   attach(box) {
     if (this.box === box && this.canvas?.isConnected) return;
@@ -499,106 +626,487 @@ export class MiniViz extends Visualizer {
     // the size is measured only when it changes, never per frame (no layout work while it runs)
     this.ro?.disconnect();
     this.ro = new ResizeObserver(([e]) => {
-      const dpr = Math.min(devicePixelRatio || 1, 2);
-      const w = Math.round(e.contentRect.width * dpr), h = Math.round(e.contentRect.height * dpr);
-      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
-      this.dim = { w, h, dpr };
-      this.grad = null;
+      this.css = { w: e.contentRect.width, h: e.contentRect.height };
+      this.#fit();
     });
     this.ro.observe(this.canvas);
+    // hidden (no song yet on the phone, or scrolled away): no frames at all
+    this.io?.disconnect();
+    this.io = new IntersectionObserver(([e]) => {
+      this.vis = e.isIntersecting;
+      this.#kick();
+    });
+    this.io.observe(this.canvas);
+    // theme or light / dark changed: other dots, other blending, maybe another layout
+    this.mo?.disconnect();
+    this.mo = new MutationObserver(() => this.refresh());
+    this.mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-mode'] });
     this.g = this.canvas.getContext('2d');
+    this.refresh();
+  }
+  /** Read theme and light / dark again and measure the layout. */
+  refresh() {
+    const root = document.documentElement;
+    this.light = root.dataset.mode === 'light';
+    const px = root.dataset.theme === 'mc';
+    if (px !== this.px) {
+      this.px = px;
+      this.sGeo = '';
+    }
+    this.#layout();
+  }
+  #fit() {
+    const dpr = Math.min(devicePixelRatio || 1, MINI_DPR[this.mode] || 1);
+    const w = Math.round(this.css.w * dpr);
+    const h = Math.round(this.css.h * dpr);
+    if (this.canvas && (this.canvas.width !== w || this.canvas.height !== h)) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    this.dim = { w, h, dpr };
+    this.pv++;
+    this.fk = '';
+    this.#layout();
+  }
+  /** Where the small cover and the seek bar sit, in canvas pixels (on resize, style or theme change, and at start). */
+  #layout() {
+    if (!this.canvas || !this.box) return;
+    const r = this.canvas.getBoundingClientRect();
+    const d = this.dim.dpr;
+    const c = this.box.querySelector('#np-cover')?.getBoundingClientRect();
+    this.cov = c && c.width ? { x: (c.left - r.left + c.width / 2) * d, y: (c.top - r.top + c.height / 2) * d, r: (c.width / 2) * d } : { x: 34 * d, y: this.dim.h / 2, r: 22 * d };
+    const t = this.box.querySelector('.controls .timeline .seek')?.getBoundingClientRect();
+    this.tl = t && t.width ? { x0: (t.left - r.left) * d, x1: (t.right - r.left) * d, y: (t.top - r.top + t.height / 2) * d } : null;
   }
   setMode(mode) {
-    this.mode = MINI_MODES.includes(mode) ? mode : 'off';
-    this.box?.setAttribute('data-miniviz', this.mode);
-    if (this.mode === 'off') this.stop();
+    mode = miniVizMode(mode);
+    mode = MINI_MODES.includes(mode) ? mode : 'off';
+    // the attribute first: it sets the canvas size the new style is measured with
+    this.box?.setAttribute('data-miniviz', mode);
+    if (mode !== this.mode) {
+      this.mode = mode;
+      this.#reset();
+      if (this.canvas) this.#fit();
+    }
+    if (mode === 'off') this.stop();
+  }
+  start() {
+    if (this.running || this.mode === 'off' || !this.canvas) return;
+    this.running = true;
+    this.t = 0;
+    this.bt = 0;
+    // the cover may have appeared or moved while it was stopped
+    this.#layout();
+    this.#kick();
+  }
+  #kick() {
+    if (this.raf || !this.running || !this.vis) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      if (!this.running || !this.vis) return;
+      this.drawFrame();
+      this.#kick();
+    });
+  }
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    for (const r of this.rings) r.t = -1e9;
+    for (const f of this.fronts) f.t = -1e9;
+    this.env = 0;
   }
   size() {
     return this.dim;
   }
-  gradient(g, x0, y0, x1, y1) {
-    // one gradient per size and colour, not a new one every frame
-    const key = this.colors[0] + this.colors[1] + this.dim.w;
-    if (this.colors[2] != null || !this.grad || this.gradKey !== key) { this.grad = super.gradient(g, x0, y0, x1, y1); this.gradKey = key; }
-    return this.grad;
+  /** Colour for part k of the sound (0 lows, 1 mids, 2 highs); no new string per frame. */
+  #tone(k) {
+    const c = vizTune.color;
+    if (c !== 'rainbow' && c !== 'flow') return this.colors[k === 1 ? 1 : 0];
+    const off = c === 'rainbow' ? k * 70 : k === 1 ? 110 : 0;
+    return HUES[(this.hi + Math.round(off / 6)) % 60];
+  }
+  /** Take the colours of this frame; whatever is made from them (shades, gradients, the pulse head) is rebuilt only on a change. */
+  #colours() {
+    const c = vizTune.color;
+    this.hi = c === 'rainbow' || c === 'flow' ? Math.round((((performance.now() / 1000) * 40 * vizTune.speed) % 360) / 6) % 60 : 0;
+    const t0 = this.#tone(0);
+    const t1 = this.#tone(1);
+    const t2 = this.#tone(2);
+    if (t0 === this.t0 && t1 === this.t1 && t2 === this.t2 && this.light === this.cLight) return;
+    this.t0 = t0;
+    this.t1 = t1;
+    this.t2 = t2;
+    this.cLight = this.light;
+    this.pv++;
+    const rainbow = c === 'rainbow';
+    // a gradient that runs from the middle out: lows in the middle, mids at the ends (rainbow: hues side by side)
+    this.mainStops = rainbow ? [0, 1, 2, 3, 2, 1, 0].map((k) => HUES[(this.hi + k * 7) % 60]) : [t1, t0, t1];
+    // shine: lightness capped, so even a white or yellow cover gives a tint, never a bright patch behind the text
+    const maxL = this.light ? 0.6 : 0.55;
+    this.shineCols = [shade(t0, 0, 1, maxL), shade(t1, 0, 1, maxL), shade(t2, 0, 1, maxL)];
+    // aurora: hue turned and softer, so it never takes the colour of the seek bar it lies behind
+    this.auroraStops = this.mainStops.map((x) => shade(x, 35, 0.75, this.light ? 0.5 : 0.6));
+    // pulse head in the current colour: two fixed canvases painted again, no new canvas
+    cometWhite ||= [cometShape(false), cometShape(true)];
+    this.comets ||= [0, 1].map(() => {
+      const k = document.createElement('canvas');
+      k.width = 256;
+      k.height = 32;
+      return k;
+    });
+    for (let i = 0; i < 2; i++) {
+      const g = this.comets[i].getContext('2d');
+      g.globalCompositeOperation = 'copy';
+      g.drawImage(cometWhite[i], 0, 0);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = t0;
+      g.fillRect(0, 0, 256, 32);
+    }
+  }
+  /** Horizontal gradient from x0 to x1 through the given stops; slot 0 for the main colours, 1 for the aurora. */
+  #grad(g, slot, stops, x0, x1) {
+    const c = this.gc[slot];
+    if (c.v === this.pv && c.x0 === x0 && c.x1 === x1) return c.gr;
+    const gr = g.createLinearGradient(x0, 0, x1, 0);
+    const n = stops.length - 1;
+    for (let k = 0; k <= n; k++) gr.addColorStop(k / n, stops[k]);
+    c.v = this.pv;
+    c.x0 = x0;
+    c.x1 = x1;
+    c.gr = gr;
+    return gr;
+  }
+  #avg(a, b) {
+    let v = 0;
+    for (let i = a; i < b; i++) v += this.smooth[i];
+    return v / (b - a);
+  }
+  /** Bass hits from the real sound: the bass jumps clearly above its last low point, at most about four a second.
+   *  Read from the unsmoothed bands, so kicks stand out even when the music is loud all the time. */
+  #beat(now, raw) {
+    // its own clock: with reduced motion the drawing skips frames, the reading does not
+    const dt = this.bt ? Math.min(0.05, (now - this.bt) / 1000) : 1 / 60;
+    this.bt = now;
+    let b = 0;
+    const src = raw ? this.bands : this.smooth;
+    for (let i = 0; i < 6; i++) b += src[i];
+    b /= 6;
+    this.bMin = Math.min(b, this.bMin + dt * 0.6);
+    let hit = 0;
+    if (this.armed && this.real && b > 0.2 && b - this.bMin > 0.16 && b > this.bPrev && now - this.lastBeat > 230) {
+      hit = Math.min(1, 0.45 + (b - this.bMin) * 1.2);
+      this.armed = false;
+      this.lastBeat = now;
+      this.bTop = b;
+    } else if (!this.armed) {
+      this.bTop = Math.max(this.bTop, b);
+      // ready again once the bass has fallen back a little
+      if (b < this.bTop - 0.08) {
+        this.armed = true;
+        this.bMin = b;
+      }
+    }
+    this.bPrev = b;
+    const lo = this.#avg(0, 6);
+    this.lvl += (lo - this.lvl) * Math.min(1, dt * (lo > this.lvl ? 9 : 3));
+    return this.calm ? 0 : hit;
   }
   drawFrame() {
     // while the big player is open it does the reading; the mini player just copies it
-    if (this.big?.running && this.shared) {
+    const copied = !!(this.big?.running && this.shared);
+    if (copied) {
       this.smooth.set(this.big.smooth);
+      this.peaks.set(this.big.peaks);
+      this.real = this.big.real;
       this.colors = this.big.colors;
+      this.frame++;
     } else {
       this.readFrame();
       // the time stamp is set by the reading itself (only when it really measured)
       if (this.shared) this.shared.smooth = this.smooth;
     }
+    const now = performance.now();
+    const hit = this.#beat(now, !copied);
+    // reduced motion: a still picture that changes slowly, redrawn three times less often
+    if (this.calm && this.frame % 3) return;
+    const dt = this.t ? Math.min(0.05, (now - this.t) / 1000) : 1 / 60;
+    this.t = now;
     const { w, h, dpr } = this.dim;
     const g = this.g;
     if (!w || !h || !g) return;
+    this.#colours();
     g.clearRect(0, 0, w, h);
-    if (this.mode === 'bars') {
-      const n = Math.max(24, Math.min(96, Math.round(w / (7 * dpr))));
-      const gap = 2 * dpr;
-      const bw = (w - gap * (n - 1)) / n;
-      g.fillStyle = this.gradient(g, 0, 0, w, 0);
-      for (let i = 0; i < n; i++) {
-        // mirrored around the middle like an equalizer strip: lows in the centre
-        const m = Math.abs(i - (n - 1) / 2) / (n / 2);
-        const v = Math.sqrt(this.smooth[Math.min(59, Math.floor(m * 60))]);
-        const bh = v * h;
-        if (bh < 2.5 * dpr) continue; // silence draws nothing
-        g.fillRect(i * (bw + gap), h - bh, bw, bh);
+    this.env = Math.max(hit, this.env * Math.exp(-dt * 4.5));
+    if (this.mode === 'pulse') this.#pulse(g, w, h, dpr, now, hit);
+    else if (this.mode === 'shine') this.#shine(g, w, h, dt);
+    else if (this.mode === 'sparks') this.#sparks(g, w, h, dpr, dt);
+    else if (this.mode === 'ripples') this.#ripples(g, w, dpr, now, hit);
+    else if (this.mode === 'aurora') this.#aurora(g, w, h, dpr, dt);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  // a fine line on the top edge: each bass hit starts in the middle and runs to both ends with a fading trail
+  #pulse(g, w, h, dpr, now, hit) {
+    const cx = w / 2;
+    if (hit) {
+      let f = this.fronts[0];
+      for (const x of this.fronts) if (x.t < f.t) f = x;
+      f.t = now;
+      f.s = hit;
+    }
+    const lh = Math.max(1, Math.round(1.5 * dpr));
+    // the line itself: faint in silence, brighter with the bass; it fades out towards both ends (and rounded corners)
+    g.globalAlpha = Math.min(1, (this.light ? 0.3 : 0.22) + this.lvl * 0.55);
+    g.fillStyle = this.#grad(g, 0, this.mainStops, 0, w);
+    g.fillRect(0, 0, w, lh);
+    g.globalCompositeOperation = 'destination-out';
+    g.globalAlpha = 1;
+    g.fillStyle = this.#edgeFade(g, w);
+    g.fillRect(0, 0, w, lh);
+    g.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
+    // the heart of the beat: a glow in the middle that swells and fades
+    if (this.env > 0.02) {
+      g.globalAlpha = this.env * (this.light ? 0.5 : 0.7);
+      const gw = w * 0.22;
+      g.drawImage(miniGlow(this.t0, false), cx - gw / 2, -h * 0.9, gw, h * 1.8);
+    }
+    const speed = cx / 0.95;
+    const right = this.comets[0];
+    const left = this.comets[1];
+    for (const f of this.fronts) {
+      const d = ((now - f.t) / 1000) * speed;
+      if (d >= cx) continue;
+      const p = d / cx;
+      g.globalAlpha = f.s * (1 - p) ** 1.4;
+      const len = Math.min(d, w * 0.26) + 6 * dpr;
+      g.drawImage(right, cx + d - len, 0, len, h);
+      g.drawImage(left, cx - d, 0, len, h);
+    }
+  }
+  /** Mask that takes the line away at both ends: 6 % on each side, at least the width of a rounded corner. */
+  #edgeFade(g, w) {
+    if (this.fk === w) return this.fm;
+    const e = Math.min(0.2, Math.max(0.06, (24 * this.dim.dpr) / w));
+    const m = g.createLinearGradient(0, 0, w, 0);
+    m.addColorStop(0, 'rgba(0,0,0,1)');
+    m.addColorStop(e, 'rgba(0,0,0,0)');
+    m.addColorStop(1 - e, 'rgba(0,0,0,0)');
+    m.addColorStop(1, 'rgba(0,0,0,1)');
+    this.fk = w;
+    this.fm = m;
+    return m;
+  }
+
+  // soft light from below: the lows glow around the cover, the mids in the middle, the highs at the right end
+  #shine(g, w, h, dt) {
+    const lv = this.lv;
+    for (let k = 0; k < 3; k++) {
+      const v = Math.sqrt(k === 0 ? this.#avg(0, 8) : k === 1 ? this.#avg(10, 30) : this.#avg(32, 56));
+      // slow breath: up in about a quarter second, down in about a second
+      lv[k] += (v - lv[k]) * Math.min(1, dt * (v > lv[k] ? (this.calm ? 1.5 : 4) : this.calm ? 0.8 : 1.4));
+    }
+    // the text stays readable: plain blending (no adding up), a capped opacity and colours no lighter than 55 %
+    const max = this.light ? 0.24 : 0.3;
+    const c = this.cov;
+    const wide = w > h * 8;
+    const y = h * 0.92;
+    const sc = this.shineCols;
+    for (let k = 0; k < 3; k++) {
+      const v = lv[k];
+      const x = k === 0 ? c.x : w * (k === 1 ? (wide ? 0.5 : 0.56) : wide ? 0.86 : 0.9);
+      const rx = (k === 0 ? Math.max(h * 1.4, c.r * 4.2) : k === 1 ? w * (wide ? 0.2 : 0.3) : wide ? w * 0.12 : h * 1.5) * (1 + v * (k === 1 ? 0.3 : 0.4));
+      const ry = h * ((k === 0 ? 0.85 : k === 1 ? 0.7 : 0.75) + v * 0.4);
+      g.globalAlpha = Math.min(max, 0.06 + v * 0.4);
+      g.drawImage(miniGlow(sc[k], false), x - rx, y - ry, rx * 2, ry * 2);
+    }
+  }
+
+  // fine dots along the bottom edge: the lows rise in the middle, the highs towards both ends; new peaks glimmer
+  #sparks(g, w, h, dpr, dt) {
+    const sp = Math.max(4, Math.round(5 * dpr));
+    const cols = Math.min(512, Math.floor(w / sp));
+    const rowsMax = Math.max(1, Math.floor(h / sp));
+    const fw = cols * sp;
+    const ox = Math.round((w - fw) / 2);
+    const fh = rowsMax * sp;
+    const field = this.#sparkField(fw, fh, sp);
+    // the resting row: a faint dotted line, also in silence
+    g.globalAlpha = this.light ? 0.4 : 0.3;
+    g.drawImage(field, 0, fh - sp, fw, sp, ox, h - sp, fw, sp);
+    g.globalAlpha = 1;
+    const half = (cols - 1) / 2 || 1;
+    const decay = Math.exp(-dt * 6);
+    const pk = this.pk;
+    const gl = this.gl;
+    let any = false;
+    for (let i = 0; i < cols; i++) {
+      const m = Math.abs(i - half) / half;
+      const k = Math.min(N - 1, Math.floor(m ** 0.9 * 56));
+      const v = Math.min(1, this.smooth[k] ** 0.8 * (0.85 + m * 0.5));
+      const rows = Math.max(0, Math.ceil(v * rowsMax - 0.3));
+      if (rows) g.drawImage(field, i * sp, fh - rows * sp, sp, rows * sp, ox + i * sp, h - rows * sp, sp, rows * sp);
+      // a clear new high for this column makes its top dot flash
+      if (!this.calm && rows >= 2 && v > pk[i] + 0.07) gl[i] = 1;
+      pk[i] = Math.max(v, pk[i] - dt * 0.45);
+      gl[i] *= decay;
+      if (gl[i] >= 0.06) any = true;
+    }
+    if (this.calm || !any) return;
+    g.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
+    const glint = miniGlow(this.t1, !this.light);
+    const s = sp * 2.6;
+    for (let i = 0; i < cols; i++) {
+      if (gl[i] < 0.06) continue;
+      const m = Math.abs(i - half) / half;
+      const k = Math.min(N - 1, Math.floor(m ** 0.9 * 56));
+      const rows = Math.max(1, Math.ceil(Math.min(1, this.smooth[k] ** 0.8 * (0.85 + m * 0.5)) * rowsMax - 0.3));
+      g.globalAlpha = gl[i];
+      g.drawImage(glint, ox + i * sp + sp / 2 - s / 2, h - Math.min(rows, rowsMax) * sp + sp / 2 - s / 2, s, s);
+    }
+  }
+  /** All dots of the strip, coloured and faded at the ends, drawn off screen only when size or colours change. */
+  #sparkField(fw, fh, sp) {
+    const moving = vizTune.color === 'rainbow' || vizTune.color === 'flow';
+    if (this.sGeo === fw * 1e6 + fh * 100 + sp && (this.sV === this.pv || (moving && this.frame - this.sAt < 30))) return this.sField;
+    this.sGeo = fw * 1e6 + fh * 100 + sp;
+    this.sV = this.pv;
+    this.sAt = this.frame;
+    const c = (this.sField ||= document.createElement('canvas'));
+    if (c.width !== fw || c.height !== fh) {
+      c.width = fw;
+      c.height = fh;
+    }
+    const f = c.getContext('2d');
+    f.globalCompositeOperation = 'source-over';
+    f.clearRect(0, 0, fw, fh);
+    if (this.tileSp !== sp || this.tilePx !== this.px) {
+      // one dot, repeated as a pattern: made once per dot size and theme
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = sp;
+      const t = tile.getContext('2d');
+      t.fillStyle = '#fff';
+      if (this.px) {
+        // Pixel: square dots on whole pixels
+        const q = Math.max(2, Math.round(sp * 0.34));
+        t.fillRect(Math.round((sp - q) / 2), Math.round((sp - q) / 2), q, q);
+      } else {
+        t.beginPath();
+        t.arc(sp / 2, sp / 2, sp * 0.18, 0, Math.PI * 2);
+        t.fill();
       }
-    } else if (this.mode === 'wave') {
-      const pts = 14;
-      const ys = [];
-      for (let p = 0; p <= pts; p++) {
-        const v = Math.sqrt(this.smooth[Math.floor((p / pts) * 56)]);
-        ys.push(h * (1 - (0.12 + v * 0.8)));
-      }
-      // only the curve: each caller sets its own start, so the fill stays one closed shape down to the bottom edge
-      const path = () => {
-        for (let p = 0; p < pts; p++) {
-          const x0 = (p / pts) * w;
-          const x1 = ((p + 1) / pts) * w;
-          const xm = (x0 + x1) / 2;
-          g.bezierCurveTo(xm, ys[p], xm, ys[p + 1], x1, ys[p + 1]);
-        }
-      };
+      this.tile = f.createPattern(tile, 'repeat');
+      this.tileSp = sp;
+      this.tilePx = this.px;
+    }
+    f.fillStyle = this.tile;
+    f.fillRect(0, 0, fw, fh);
+    f.globalCompositeOperation = 'source-in';
+    const gr = f.createLinearGradient(0, 0, fw, 0);
+    const st = this.mainStops;
+    for (let k = 0; k < st.length; k++) gr.addColorStop(k / (st.length - 1), st[k]);
+    f.fillStyle = gr;
+    f.fillRect(0, 0, fw, fh);
+    // fades: the upper dots a little, both ends fully (no dots poking out of rounded corners)
+    f.globalCompositeOperation = 'destination-out';
+    const v = f.createLinearGradient(0, 0, 0, fh);
+    v.addColorStop(0, 'rgba(0,0,0,0.35)');
+    v.addColorStop(1, 'rgba(0,0,0,0)');
+    f.fillStyle = v;
+    f.fillRect(0, 0, fw, fh);
+    const e = Math.min(0.2, Math.max(0.05, (26 * this.dim.dpr) / fw));
+    const x = f.createLinearGradient(0, 0, fw, 0);
+    x.addColorStop(0, 'rgba(0,0,0,1)');
+    x.addColorStop(e, 'rgba(0,0,0,0)');
+    x.addColorStop(1 - e, 'rgba(0,0,0,0)');
+    x.addColorStop(1, 'rgba(0,0,0,1)');
+    f.fillStyle = x;
+    f.fillRect(0, 0, fw, fh);
+    f.globalCompositeOperation = 'source-over';
+    return c;
+  }
+
+  // calm rings: each bass hit sends one out from the small cover, it grows across the bar and fades
+  #ripples(g, w, dpr, now, hit) {
+    const c = this.cov;
+    if (hit) {
+      let r = this.rings[0];
+      for (const x of this.rings) if (x.t < r.t) r = x;
+      r.t = now;
+      r.s = hit;
+      r.k = this.ringK = (this.ringK + 1) % 2;
+    }
+    g.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
+    // a soft halo behind the cover, with the bass
+    const hr = c.r * (1.7 + this.lvl * 0.5 + this.env * 0.5);
+    g.globalAlpha = Math.min(0.6, 0.1 + this.lvl * 0.3 + this.env * 0.25);
+    g.drawImage(miniGlow(this.t0, false), c.x - hr * 1.6, c.y - hr, hr * 3.2, hr * 2);
+    const far = Math.max(c.x, w - c.x) * 0.8;
+    const life = 2.4;
+    for (const r of this.rings) {
+      const p = (now - r.t) / 1000 / life;
+      if (p < 0 || p >= 1) continue;
+      // fast at first, then slower and slower
+      const rad = c.r * 1.05 + (far - c.r) * (1 - (1 - p) ** 2.4);
+      g.globalAlpha = r.s * (1 - p) ** 1.7 * (this.light ? 0.75 : 0.85);
+      g.strokeStyle = r.k ? this.t1 : this.t0;
+      g.lineWidth = Math.max(1, dpr * (1.8 - p));
       g.beginPath();
-      g.moveTo(0, h);
-      g.lineTo(0, ys[0]);
-      path();
-      g.lineTo(w, h);
-      g.closePath();
-      g.globalAlpha = 0.45;
-      g.fillStyle = this.gradient(g, 0, 0, w, 0);
-      g.fill();
-      g.globalAlpha = 1;
-      g.lineWidth = 2 * dpr;
-      g.strokeStyle = this.gradient(g, 0, 0, w, 0);
-      g.beginPath();
-      g.moveTo(0, ys[0]);
-      path();
+      g.arc(c.x, c.y, rad, 0, Math.PI * 2);
       g.stroke();
-    } else if (this.mode === 'glow') {
-      // soft lights that swell with lows, mids and highs
-      const parts = [[0, 12], [14, 34], [36, 60]];
-      parts.forEach(([a, b], k) => {
-        let v = 0;
-        for (let i = a; i < b; i++) v += this.smooth[i];
-        v = Math.sqrt(v / (b - a));
-        const cx = w * (0.18 + k * 0.32);
-        const r = h * (0.5 + v * 1.6);
-        const col = this.colors[2] != null ? `hsl(${(this.colors[2] + k * 80) % 360} 90% 62%)` : this.colors[k % 2];
-        const gr = g.createRadialGradient(cx, h, 0, cx, h, r);
-        gr.addColorStop(0, col);
-        gr.addColorStop(1, 'rgba(0,0,0,0)');
-        g.globalAlpha = 0.25 + v * 0.6;
-        g.fillStyle = gr;
-        g.fillRect(0, 0, w, h);
-      });
-      g.globalAlpha = 1;
+    }
+  }
+
+  // a flowing ribbon of colour behind the seek bar: it waves with the mids, ripples with the highs.
+  // Kept soft (about a quarter opacity in the core) and in a turned hue, so the seek bar and the times stay clear.
+  #aurora(g, w, h, dpr, dt) {
+    const tl = this.tl;
+    // desktop: only the length of the seek bar, the times beside it stay free; phone: above the progress line at the bottom
+    const x0 = tl ? tl.x0 : 0;
+    const x1 = tl ? tl.x1 : w;
+    const floor = tl ? h : h - 4 * dpr;
+    const yc = tl ? tl.y : h - 12 * dpr;
+    const amp = (tl ? 7 : 4) * dpr;
+    const thick = (tl ? 10 : 6) * dpr;
+    const mid = Math.sqrt(this.#avg(12, 34));
+    const hi = Math.sqrt(this.#avg(34, 58));
+    const ph = this.ph;
+    if (!this.calm) {
+      ph[0] += dt * (0.5 + mid * 2.2);
+      ph[1] += dt * (0.7 + hi * 3);
+    }
+    const n = 40;
+    const ys = this.ys;
+    const ts = this.ts;
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = this.#grad(g, 1, this.auroraStops, x0, x1);
+    for (let rb = 0; rb < 2; rb++) {
+      const o = rb * 1.9;
+      const sc = rb ? 0.6 : 1;
+      for (let j = 0; j <= n; j++) {
+        const u = j / n;
+        const k = 12 + Math.round(u * 44);
+        const v = Math.sqrt((this.smooth[k - 1] + this.smooth[k] + this.smooth[k + 1]) / 3);
+        const taper = Math.sin(Math.PI * u) ** 0.7;
+        ys[j] = yc + taper * (amp * (0.3 + mid) * Math.sin(u * 5.4 + ph[0] + o) + amp * 0.45 * hi * Math.sin(u * 13 - ph[1] - o));
+        ts[j] = thick * sc * taper * (0.3 + v * 1.1);
+      }
+      // three layers from a wide faint veil to the core look soft without any blur; the second ribbon at half strength
+      for (let L = 0; L < AURORA_LAYERS.length; L++) {
+        const s = AURORA_LAYERS[L][0];
+        g.globalAlpha = AURORA_LAYERS[L][1] * (rb ? 0.5 : 1);
+        g.beginPath();
+        for (let j = 0; j <= n; j++) {
+          const x = x0 + ((x1 - x0) * j) / n;
+          const y = Math.min(floor, ys[j] - ts[j] * s);
+          if (j) g.lineTo(x, y);
+          else g.moveTo(x, y);
+        }
+        for (let j = n; j >= 0; j--) g.lineTo(x0 + ((x1 - x0) * j) / n, Math.min(floor, ys[j] + ts[j] * s));
+        g.closePath();
+        g.fill();
+      }
     }
   }
 }
