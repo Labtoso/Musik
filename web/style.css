@@ -2115,18 +2115,18 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 :root .cover.gen.month .gen-cal i { width: 5.2cqw; height: 5.2cqw; border-radius: 50%; }
 :root .cover.gen.month .gen-cal i.d { box-shadow: inset 0 0 0 .5cqw color-mix(in srgb, var(--gi) 45%, transparent); }
 :root .cover.gen.month .gen-cal i.on { background: var(--gi); }
-:root .cover.gen.month .gen-foot b { font-family: 'Streyn Wide', var(--font, sans-serif); font-weight: 600; font-size: 22cqw; line-height: .85; letter-spacing: -.04em; }
+:root .cover.gen.month .gen-foot b { font-family: 'Streyn Wide', var(--font, sans-serif); white-space: nowrap; font-weight: 600; font-size: 19cqw; line-height: .85; letter-spacing: -.04em; }
 :root .cover.gen.month .gen-foot small { font-size: 7.5cqw; font-weight: 600; letter-spacing: .08em; opacity: .85; }
 /* yearly top songs: the year, big, on the flat field */
 :root .cover.gen.year .gen-ov { justify-content: space-between; }
 :root .cover.gen.year .gen-ov small { margin-top: auto; font-size: 8.5cqw; font-weight: 600; letter-spacing: -.005em; line-height: 1.05; }
-:root .cover.gen.year .gen-ov b { font-family: 'Streyn Wide', var(--font, sans-serif); font-size: 29cqw; font-weight: 600; line-height: .86; letter-spacing: -.05em; margin-top: 1.5cqw; }
+:root .cover.gen.year .gen-ov b { font-family: 'Streyn Wide', var(--font, sans-serif); white-space: nowrap; font-size: 22cqw; font-weight: 600; line-height: .86; letter-spacing: -.05em; margin-top: 1.5cqw; }
 @container (max-width: 80px) {
   :root .cover.gen .gen-ov { padding: 10cqw; justify-content: flex-end; }
-  :root .cover.gen .gen-name, :root .cover.gen.year small, :root .cover.gen .gen-mark, :root .cover.gen.month .gen-cal { display: none; }
+  :root .cover.gen .gen-name, :root .cover.gen.year small, :root .cover.gen.month small, :root .cover.gen .gen-mark, :root .cover.gen.month .gen-cal { display: none; }
   :root .cover.gen.daily .gen-num { font-size: 44cqw; }
-  :root .cover.gen.month .gen-foot b { font-size: 30cqw; }
-  :root .cover.gen.year .gen-ov b { font-size: 34cqw; }
+  :root .cover.gen.month .gen-foot b { font-size: 21cqw; }
+  :root .cover.gen.year .gen-ov b { font-size: 21cqw; margin-top: auto; }
   :root .cover.gen .gen-rec { width: 130cqw; height: 130cqw; right: -40cqw; top: -40cqw; }
 }
 /* save key on a mix card */
