@@ -232,24 +232,13 @@ p.subp { margin: 8px 0 0; color: var(--muted); font-size: 16px; max-width: 520px
 .way .d p { margin: 0; color: var(--muted); font-size: 16px; max-width: 460px; }
 .way .d small { display: block; margin-top: 6px; font: 12.5px var(--mono); color: var(--muted); }
 .way .acts { justify-content: flex-end; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
-.way .qs { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 9px; background: var(--accent); color: var(--ink); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: filter .2s; }
-.way .qs:hover { filter: brightness(1.1); }
-.way .man { font-size: 14.5px; color: var(--muted); }
-.way .man:hover { color: var(--paper); }
+.way .gs { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 9px; background: var(--accent); color: var(--ink); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: filter .2s; }
+.way .gs:hover { filter: brightness(1.1); }
 .way .wd { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line2); font-size: 14.5px; font-weight: 600; white-space: nowrap; transition: background .2s, color .2s, border-color .2s; }
 .way .wd svg { width: 16px; height: 16px; flex: none; }
 .way .wd:hover, .way .wd:focus-visible { background: var(--paper); color: #0b0b0c; border-color: var(--paper); }
-.way.srv.open { border-bottom: 0; padding-bottom: 22px; }
-.qsp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 280px; gap: 24px; padding: 0 0 30px; border-bottom: 1px solid var(--line2); }
-.qsp[hidden] { display: none; }
-.qsp .term { grid-column: 2 / -1; }
-.qsp > p { margin: 0; padding-top: 12px; font-size: 14px; line-height: 1.5; color: var(--muted); }
 @media (max-width: 760px) {
   .way { grid-template-columns: 1fr; gap: 14px; padding: 26px 0; }
-  .way.srv.open { padding-bottom: 18px; }
-  .qsp .term { grid-column: auto; }
-  .qsp { grid-template-columns: 1fr; gap: 12px; }
-  .qsp > p { padding-top: 0; }
   .way .acts { justify-content: flex-start; }
 }
 .dlh { margin: 0 0 18px; font: 500 clamp(24px, 2.4vw, 30px)/1.1 var(--serif); letter-spacing: -.015em; scroll-margin-top: 90px; }
@@ -617,12 +606,7 @@ footer .word .disc { width: 26px; height: 26px; background: var(--dim); }
       <div class="way srv">
         <div class="n"><span data-t="wServer"></span><span class="tag" data-t="wRec"></span><span class="need" data-t="wNeed"></span></div>
         <div class="d"><p data-t="wSd"></p><small>Proxmox · Debian · ZimaOS · Docker · Windows</small></div>
-        <div class="acts"><a class="qs" href="#server" data-t="wQuick" aria-controls="qsp" aria-expanded="false"></a><a class="man" href="docs/#/install" data-t="wManual"></a></div>
-      </div>
-      <div class="qsp" id="qsp" hidden>
-        <p data-t="wQd"></p>
-        <div class="term"><div class="term-h">root@pve<button data-copy="qs" data-t="copy"></button></div>
-<pre><span class="p">#</span> <span data-cmd="qs">bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</span></pre></div>
+        <div class="acts"><a class="gs" href="docs/#/install" data-t="wStart"></a></div>
       </div>
       <div class="way">
         <div class="n" data-t="wLocal"></div>
@@ -749,10 +733,9 @@ const T = {
     b1h: 'Three ways to run Streyn.', b1p: 'Same app, same look. What changes is where your songs live and which devices share them.',
     wRec: 'Recommended', wServer: 'Server', wLocal: 'On this device', wApp: 'App only', wNeed: 'Needs the app',
     wSd: 'Runs on a home server, NAS or always-on PC. Phone and desktop share one library, one taste profile and remote control, even when your laptop is off.',
-    wQd: 'One command on your Proxmox node. It creates the container, installs Streyn. Then open the app and enter the address it shows. To update, run it again or use the app.',
     wLd: 'No server to set up. The app starts its own server in the background when you open it and stops it when you close the app completely. Updates come with the app.',
     wAd: 'Someone already runs a Streyn server, you or a friend. Install the app and enter its address once.',
-    wQuick: 'Quick setup', wManual: 'Manual install', wDl: 'Download', wPick: 'All downloads',
+    wStart: 'Get started', wDl: 'Download', wPick: 'All downloads',
     android: 'Keeps playing in the background, with controls on the lock screen and in the notification.',
     windows: 'Installs without admin rights. The media keys on your keyboard work.',
     linux: 'AppImage. Make it executable and run it.',
@@ -822,10 +805,9 @@ const T = {
     b1h: 'Drei Wege, Streyn zu nutzen.', b1p: 'Gleiche App, gleicher Look. Anders ist nur, wo deine Songs liegen und welche Geräte sie teilen.',
     wRec: 'Empfohlen', wServer: 'Server', wLocal: 'Auf diesem Gerät', wApp: 'Nur die App', wNeed: 'Braucht die App',
     wSd: 'Läuft auf einem Homeserver, NAS oder PC, der immer an ist. Handy und PC teilen eine Bibliothek, einen Geschmack und die Fernsteuerung, auch wenn dein Laptop aus ist.',
-    wQd: 'Ein Befehl auf deinem Proxmox-Node. Er legt den Container an, installiert Streyn. Danach die App öffnen und die angezeigte Adresse eintragen. Zum Aktualisieren erneut ausführen oder die App nutzen.',
     wLd: 'Kein Server einzurichten. Die App startet ihren eigenen Server im Hintergrund, sobald du sie öffnest, und beendet ihn, wenn du sie komplett schließt. Updates kommen mit der App.',
     wAd: 'Jemand betreibt schon einen Streyn-Server, du oder ein Freund. App installieren und einmal die Adresse eintragen.',
-    wQuick: 'Quick setup', wManual: 'Manuell installieren', wDl: 'Herunterladen', wPick: 'Alle Downloads',
+    wStart: 'Loslegen', wDl: 'Herunterladen', wPick: 'Alle Downloads',
     android: 'Spielt im Hintergrund weiter, mit Steuerung im Sperrbildschirm und in der Benachrichtigung.',
     windows: 'Installation ohne Admin-Rechte. Die Medientasten der Tastatur funktionieren.',
     linux: 'AppImage. Ausführbar machen und starten.',
@@ -1011,7 +993,6 @@ $$('.tabs button').forEach((b) => b.addEventListener('click', () => {
   $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
   $$('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === b.dataset.tab));
 }));
-{ const q = $('.way .qs'), panel = $('#qsp'); q.addEventListener('click', (e) => { e.preventDefault(); const open = panel.hidden; panel.hidden = !open; q.setAttribute('aria-expanded', String(open)); q.closest('.way').classList.toggle('open', open); if (open) panel.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }); }
 $$('[data-copy]').forEach((b) => b.addEventListener('click', () => {
   const el = $(`[data-cmd="${b.dataset.copy}"]`);
   const r = document.createRange();
