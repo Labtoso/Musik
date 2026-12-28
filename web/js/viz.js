@@ -1,9 +1,63 @@
-// Music visualizer for the full screen player: bars, ring around the cover, or layered waves.
+// Music visualizer for the full screen player: a ring around the cover, soft lights around it (aura),
+// or a horizon of dots the cover sits on.
 // Data comes from player.spectrum(): the real sound that plays, read with WebAudio in the browser /
-// desktop and from the player itself on Android (songs and podcasts). Without sound the bars rest.
-export const VIZ_MODES = ['off', 'bars', 'ring', 'wave'];
+// desktop and from the player itself on Android (songs and podcasts). Without sound the visualizer rests.
+export const VIZ_MODES = ['off', 'ring', 'aura', 'horizon'];
+/** Styles of older versions (bars, wave) map to the nearest current one. */
+export const vizMode = (m) => (m === 'bars' ? 'horizon' : m === 'wave' ? 'aura' : m);
 export const MINI_MODES = ['off', 'bars', 'wave', 'glow'];
 const N = 64;
+// cover size in the aura and horizon styles, and how far the horizon lifts it (share of the cover; the CSS uses the same)
+const AURA_SCALE = 0.76;
+const HORIZON_SCALE = 0.64;
+const HORIZON_LIFT = 0.1;
+// aura lights: [first band, last band, distance from the centre, size, growth with the sound, turn speed, colour, start angle];
+// distance and size are shares of half the cover
+const AURA = [
+  [0, 6, 0.5, 1.25, 0.5, 0.05, 0, 0.4],
+  [3, 10, 0.55, 1.15, 0.5, 0.05, 0, 3.5],
+  [12, 22, 0.85, 0.8, 0.45, -0.08, 1, 1.2],
+  [20, 30, 0.85, 0.75, 0.45, -0.08, 1, 3.3],
+  [28, 38, 0.85, 0.75, 0.45, -0.08, 1, 5.4],
+  [38, 48, 1.05, 0.45, 0.4, 0.13, 2, 0.2],
+  [46, 56, 1.05, 0.42, 0.4, 0.13, 2, 2.3],
+  [54, 63, 1.05, 0.4, 0.4, 0.13, 2, 4.4]
+];
+const sprites = new Map();
+/** A soft round light in one colour, drawn once and then only scaled (no blur filter or shadow per frame). */
+function lightSprite(col, hot) {
+  const key = hot ? col + '*' : col;
+  let s = sprites.get(key);
+  if (s) {
+    // most recently used last, so the oldest one goes first when the cache is full
+    sprites.delete(key);
+    sprites.set(key, s);
+    return s;
+  }
+  if (sprites.size >= 256) sprites.delete(sprites.keys().next().value);
+  s = document.createElement('canvas');
+  s.width = s.height = 128;
+  const g = s.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  // falls off close to a bell curve, so lights on top of each other show no edges
+  for (const [o, a] of [[0, 1], [0.25, 0.78], [0.5, 0.4], [0.7, 0.15], [0.85, 0.05], [1, 0]]) gr.addColorStop(o, `rgba(255,255,255,${a})`);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = col;
+  g.fillRect(0, 0, 128, 128);
+  if (hot) {
+    // a small bright core for the highs
+    g.globalCompositeOperation = 'source-over';
+    const c = g.createRadialGradient(64, 64, 0, 64, 64, 20);
+    c.addColorStop(0, 'rgba(255,255,255,0.7)');
+    c.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = c;
+    g.fillRect(0, 0, 128, 128);
+  }
+  sprites.set(key, s);
+  return s;
+}
 
 /** Settings shared by both visualizers: how strong they react, which part of the sound counts most, colours. */
 export const vizTune = { sens: 1, bass: 1, mid: 1, high: 1, color: 'accent', speed: 1, delay: 0 };
@@ -42,6 +96,8 @@ export class Visualizer {
     this.colors = ['#4c8dff', '#9b7bff'];
     this.frame = 0;
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.covSide = 0;
+    this.covAt = 0;
   }
 
   attach(box) {
@@ -54,7 +110,9 @@ export class Visualizer {
   }
 
   setMode(mode) {
+    mode = vizMode(mode);
     this.mode = VIZ_MODES.includes(mode) ? mode : 'off';
+    this.covSide = 0;
     this.box?.closest('.fs')?.setAttribute('data-viz', this.mode);
     if (this.mode === 'off') this.stop();
   }
@@ -95,10 +153,10 @@ export class Visualizer {
     return this.#size();
   }
 
-  #size() {
+  #size(cap = 2) {
     const c = this.canvas;
     const r = c.getBoundingClientRect();
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const dpr = Math.min(devicePixelRatio || 1, cap);
     const w = Math.round(r.width * dpr);
     const h = Math.round(r.height * dpr);
     if (c.width !== w || c.height !== h) {
@@ -174,17 +232,20 @@ export class Visualizer {
     }
     this.colors = palette(this.base || this.colors);
     this.#read();
-    const { w, h, dpr } = this.#size();
+    // the aura is only soft light: few pixels look the same once the browser scales it up; fine dots need no more than 1.5
+    const { w, h, dpr } = this.#size(this.mode === 'aura' ? 0.5 : this.mode === 'horizon' ? 1.5 : 2);
     const g = this.canvas.getContext('2d');
     g.clearRect(0, 0, w, h);
     if (!w || !h) return;
     let bass = 0;
     for (let i = 0; i < 6; i++) bass += this.smooth[i];
     bass /= 6;
-    this.box.style.setProperty('--pulse', (1 + bass * (this.calm ? 0.02 : 0.06)).toFixed(4));
-    if (this.mode === 'bars') this.#bars(g, w, h, dpr);
-    else if (this.mode === 'ring') this.#ring(g, w, h, dpr, bass);
-    else if (this.mode === 'wave') this.#wave(g, w, h, dpr);
+    // horizon keeps the cover still on its line
+    if (this.mode === 'horizon') this.box.style.removeProperty('--pulse');
+    else this.box.style.setProperty('--pulse', (1 + bass * (this.calm ? 0.02 : 0.06)).toFixed(4));
+    if (this.mode === 'ring') this.#ring(g, w, h, dpr, bass);
+    else if (this.mode === 'aura') this.#aura(g, w, h, dpr);
+    else if (this.mode === 'horizon') this.#horizon(g, w, h, dpr, bass);
   }
 
   #grad(g, x0, y0, x1, y1) {
@@ -197,36 +258,6 @@ export class Visualizer {
     gr.addColorStop(0, this.colors[0]);
     gr.addColorStop(1, this.colors[1]);
     return gr;
-  }
-
-  // mirrored rounded bars around the middle line, with slowly falling peak caps
-  #bars(g, w, h, dpr) {
-    const n = 48;
-    const gap = 3 * dpr;
-    const bw = Math.max(2 * dpr, (w - gap * (n - 1)) / n);
-    const mid = h / 2;
-    const maxH = h * 0.46;
-    g.fillStyle = this.#grad(g, 0, mid - maxH, w, mid + maxH);
-    g.shadowColor = this.colors[0];
-    g.shadowBlur = 18 * dpr;
-    for (let i = 0; i < n; i++) {
-      const k = Math.floor((i / n) * N);
-      const v = Math.min(1, Math.sqrt(this.smooth[k]) * (0.8 + (i / n) * 0.35));
-      const bh = Math.max(bw * 0.6, v * maxH);
-      const x = i * (bw + gap);
-      round(g, x, mid - bh, bw, bh * 2, bw / 2);
-      g.fill();
-    }
-    g.shadowBlur = 0;
-    g.globalAlpha = 0.7;
-    for (let i = 0; i < n; i++) {
-      const k = Math.floor((i / n) * N);
-      const p = Math.min(1, Math.sqrt(this.peaks[k]) * (0.8 + (i / n) * 0.35)) * maxH;
-      const x = i * (bw + gap);
-      g.fillRect(x, mid - p - 5 * dpr, bw, 2 * dpr);
-      g.fillRect(x, mid + p + 3 * dpr, bw, 2 * dpr);
-    }
-    g.globalAlpha = 1;
   }
 
   // spectrum radiating from a circle around the (shrunken) cover
@@ -269,67 +300,168 @@ export class Visualizer {
     g.globalAlpha = 1;
   }
 
-  // three soft filled waves: bass, mids, highs
-  #wave(g, w, h, dpr) {
-    const layers = [
-      [30, 64, 0.5, 0.55],
-      [12, 36, 0.62, 0.7],
-      [0, 16, 0.75, 0.9]
-    ];
-    layers.forEach(([a, b, amp, alpha], li) => {
-      const pts = 9;
-      const ys = [];
-      for (let p = 0; p <= pts; p++) {
-        const k = a + Math.floor((p / pts) * (b - a - 1));
-        const v = this.smooth[k];
-        ys.push(h * (0.96 - (Math.sqrt(v) * amp + 0.1 + (2 - li) * 0.05)));
-      }
-      g.beginPath();
-      g.moveTo(0, h);
-      g.lineTo(0, ys[0]);
-      for (let p = 0; p < pts; p++) {
-        const x0 = (p / pts) * w;
-        const x1 = ((p + 1) / pts) * w;
-        const xm = (x0 + x1) / 2;
-        g.bezierCurveTo(xm, ys[p], xm, ys[p + 1], x1, ys[p + 1]);
-      }
-      g.lineTo(w, h);
-      g.closePath();
-      const gr = g.createLinearGradient(0, h * 0.15, 0, h);
-      gr.addColorStop(0, this.colors[li % 2]);
-      gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.globalAlpha = alpha;
-      g.fillStyle = gr;
-      g.fill();
-      g.globalAlpha = Math.min(1, alpha + 0.2);
-      g.lineWidth = 2 * dpr;
-      g.strokeStyle = this.colors[li % 2];
-      g.shadowColor = this.colors[li % 2];
-      g.shadowBlur = 14 * dpr;
-      g.beginPath();
-      g.moveTo(0, ys[0]);
-      for (let p = 0; p < pts; p++) {
-        const x0 = (p / pts) * w;
-        const x1 = ((p + 1) / pts) * w;
-        const xm = (x0 + x1) / 2;
-        g.bezierCurveTo(xm, ys[p], xm, ys[p + 1], x1, ys[p + 1]);
-      }
-      g.stroke();
-      g.shadowBlur = 0;
-    });
+  /** Size of the cover in canvas pixels, measured now and then (not every frame: that would force a layout). */
+  #cover(w, h, dpr) {
+    if (!this.covSide || this.covAt++ % 30 === 0) {
+      const cov = this.box?.querySelector('.cover.huge');
+      this.covSide = cov ? Math.min(cov.offsetWidth, cov.offsetHeight) * dpr : 0;
+      this.light = document.documentElement.dataset.mode === 'light';
+    }
+    return this.covSide || Math.min(w, h) / 1.36;
+  }
+
+  /** Colour for part k of the sound (0 lows, 1 mids, 2 highs). Moving hues (rainbow, gradient) are rounded to 6°, so the
+   *  light sprites and the dot field come from a cache instead of being drawn again every frame. */
+  #tone(k) {
+    const c = vizTune.color;
+    if (c !== 'rainbow' && c !== 'flow') return this.colors[k === 1 ? 1 : 0];
+    const h0 = ((performance.now() / 1000) * 40 * vizTune.speed) % 360;
+    const off = c === 'rainbow' ? k * 70 : k === 1 ? 110 : 0;
+    return `hsl(${(Math.round((h0 + off) / 6) * 6) % 360} 90% 62%)`;
+  }
+
+  // soft lights drifting around the cover: large slow ones for the bass, smaller ones for the mids, small bright ones for the highs
+  #aura(g, w, h, dpr) {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - (this.auraT || now)) / 1000);
+    this.auraT = now;
+    const hc = (this.#cover(w, h, dpr) * AURA_SCALE) / 2;
+    const cx = w / 2;
+    const cy = h / 2;
+    const lim = Math.min(w, h) / 2;
+    const ph = (this.auraPh ||= AURA.map((l) => l[7]));
+    let energy = 0;
+    for (let i = 0; i < N; i++) energy += this.smooth[i];
+    energy /= N;
+    g.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
+    for (let j = 0; j < AURA.length; j++) {
+      const [a, b, dist, size, swell, speed, slot] = AURA[j];
+      let v = 0;
+      for (let i = a; i < b; i++) v += this.smooth[i];
+      v = Math.sqrt(v / (b - a));
+      // the lights move faster when the music is louder and stand still with reduced motion
+      if (!this.calm) ph[j] += dt * speed * (0.4 + energy * 2.2);
+      const d = hc * dist * (1 + v * 0.18);
+      const x = cx + Math.cos(ph[j]) * d;
+      const y = cy + Math.sin(ph[j]) * d;
+      // never past the canvas edge, where the soft light would be cut off
+      const r = Math.min(hc * (size + swell * v), lim - d);
+      if (r <= 0) continue;
+      g.globalAlpha = Math.min(1, (0.2 + v * 0.65) * (this.light ? 0.9 : 0.72));
+      g.drawImage(lightSprite(this.#tone(slot), slot === 2), x - r, y - r, r * 2, r * 2);
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  // a row of fine dots the cover sits on: the lows rise at the outer ends, the highs towards the middle, with a mirror below
+  #horizon(g, w, h, dpr, bass) {
+    const sp = Math.max(6, Math.round(9 * dpr));
+    const cs = this.#cover(w, h, dpr);
+    const hcv = (cs * HORIZON_SCALE) / 2;
+    const hy = Math.round((h / 2 - cs * HORIZON_LIFT + hcv) / sp) * sp;
+    const cols = Math.min(256, Math.floor(w / sp));
+    const ox = Math.round((w - cols * sp) / 2);
+    const maxRows = Math.max(1, Math.floor((hy / sp) * 0.8));
+    const reflRows = Math.max(0, Math.floor((h - hy) / sp));
+    this.#dotField(g, cols * sp, h, hy, sp);
+    // a pool of light on the horizon under the cover, brighter with the bass (drawn first, so it lies behind the dots)
+    g.globalAlpha = Math.min(1, (this.light ? 0.22 : 0.16) + bass * 0.5);
+    const gw = Math.min(w, hcv * 4.2);
+    const gh = Math.min(h - hy, hcv * 0.5) * 2;
+    g.drawImage(lightSprite(this.#tone(0), false), w / 2 - gw / 2, hy - gh / 2, gw, gh);
+    g.globalAlpha = 1;
+    const half = (cols - 1) / 2 || 1;
+    const lv = (this.hLv ||= new Float32Array(256));
+    const field = this.hField;
+    for (let i = 0; i < cols; i++) {
+      const m = Math.min(i, cols - 1 - i) / half;
+      const k = Math.min(N - 1, Math.floor(m * 56));
+      const tilt = 0.85 + m * 0.45;
+      const v = Math.min(1, this.smooth[k] ** 0.8 * tilt);
+      lv[i] = Math.min(1, this.peaks[k] ** 0.8 * tilt);
+      // the first row always stays: it draws the horizon itself, also in silence
+      const rows = Math.max(1, Math.round(v * maxRows));
+      const x = i * sp;
+      // each column is copied from the coloured dot field: two image copies per column, no per-dot drawing
+      g.drawImage(field, x, hy - rows * sp, sp, rows * sp, ox + x, hy - rows * sp, sp, rows * sp);
+      const rr = Math.min(reflRows, Math.round(rows * 0.6));
+      if (rr) g.drawImage(field, x, hy, sp, rr * sp, ox + x, hy, sp, rr * sp);
+    }
+    // the highest point of each column floats up with the sound and sinks back slowly
+    g.globalAlpha = 0.9;
+    g.fillStyle = this.colors[2] != null ? this.#grad(g, 0, 0, w, 0) : this.colors[1];
+    g.beginPath();
+    const pr = sp * 0.2;
+    for (let i = 0; i < cols; i++) {
+      const p = lv[i] * maxRows;
+      if (p < 1.6) continue;
+      const x = ox + i * sp + sp / 2;
+      const y = hy - p * sp - sp / 2;
+      g.moveTo(x + pr, y);
+      g.arc(x, y, pr, 0, Math.PI * 2);
+    }
+    g.fill();
     g.globalAlpha = 1;
   }
-}
 
-function round(g, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  g.beginPath();
-  g.moveTo(x + r, y);
-  g.arcTo(x + w, y, x + w, y + h, r);
-  g.arcTo(x + w, y + h, x, y + h, r);
-  g.arcTo(x, y + h, x, y, r);
-  g.arcTo(x, y, x + w, y, r);
-  g.closePath();
+  /** The full grid of dots, already coloured and faded, drawn off screen only when size or colours change. */
+  #dotField(g, fw, h, hy, sp) {
+    const geo = `${fw}|${h}|${hy}|${sp}`;
+    const moving = vizTune.color === 'rainbow' || vizTune.color === 'flow';
+    const col = moving ? this.#tone(0) + this.#tone(1) : this.colors.join('|');
+    if (this.hGeo === geo && this.hCol === col) return;
+    // moving colours follow about twice a second, not every frame
+    if (this.hGeo === geo && moving && this.frame - (this.hAt || 0) < 30) return;
+    this.hGeo = geo;
+    this.hCol = col;
+    this.hAt = this.frame;
+    const c = (this.hField ||= document.createElement('canvas'));
+    if (c.width !== fw || c.height !== h) {
+      c.width = fw;
+      c.height = h;
+    }
+    const f = c.getContext('2d');
+    f.globalCompositeOperation = 'source-over';
+    f.clearRect(0, 0, fw, h);
+    if (this.hTileSp !== sp) {
+      // one dot, repeated as a pattern: made once per dot size
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = sp;
+      const t = tile.getContext('2d');
+      t.fillStyle = '#fff';
+      t.beginPath();
+      t.arc(sp / 2, sp / 2, sp * 0.16, 0, Math.PI * 2);
+      t.fill();
+      this.hPat = f.createPattern(tile, 'repeat');
+      this.hTileSp = sp;
+    }
+    f.fillStyle = this.hPat;
+    f.fillRect(0, 0, fw, h);
+    const y0 = hy / h;
+    f.globalCompositeOperation = 'source-in';
+    if (this.colors[2] != null) f.fillStyle = this.#grad(f, 0, 0, fw, 0);
+    else {
+      const tint = f.createLinearGradient(0, 0, 0, h);
+      const c0 = moving ? this.#tone(0) : this.colors[0];
+      tint.addColorStop(0, moving ? this.#tone(1) : this.colors[1]);
+      tint.addColorStop(y0, c0);
+      tint.addColorStop(1, c0);
+      f.fillStyle = tint;
+    }
+    f.fillRect(0, 0, fw, h);
+    // fades: a little towards the top, the mirror below the horizon more and more
+    f.globalCompositeOperation = 'destination-out';
+    const fade = f.createLinearGradient(0, 0, 0, h);
+    fade.addColorStop(0, 'rgba(0,0,0,0.8)');
+    fade.addColorStop(y0 * 0.55, 'rgba(0,0,0,0.25)');
+    fade.addColorStop(y0, 'rgba(0,0,0,0)');
+    fade.addColorStop(Math.min(1, y0 + sp / h), 'rgba(0,0,0,0.5)');
+    fade.addColorStop(1, 'rgba(0,0,0,1)');
+    f.fillStyle = fade;
+    f.fillRect(0, 0, fw, h);
+    f.globalCompositeOperation = 'source-over';
+  }
 }
 
 /** Turn a linear FFT (0..255 per bin, bin 0 = 0 Hz) into N log-spaced bands from 40 Hz to 16 kHz, 0..1. */
