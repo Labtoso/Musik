@@ -200,5 +200,21 @@ fn apply(msg: &str) {
     // a refused status (picture, button) would otherwise fail without a trace
     if let Some(r) = r.filter(|r| r["evt"] == "ERROR") {
         eprintln!("discord: status refused: {}", r["data"]["message"].as_str().unwrap_or("unknown"));
+        // an older Discord that does not know the link fields on the pictures: once more without them
+        let mut body = body;
+        let assets = &mut body["args"]["activity"]["assets"];
+        if let Some(o) = assets.as_object_mut() {
+            let had_small = o.remove("small_url").is_some();
+            let had_large = o.remove("large_url").is_some();
+            if had_small || had_large {
+                if let Some(c) = g.as_mut() {
+                    if let Ok(r) = send(&mut c.pipe, 1, &body) {
+                        if r["evt"] == "ERROR" {
+                            eprintln!("discord: status refused again: {}", r["data"]["message"].as_str().unwrap_or("unknown"));
+                        }
+                    }
+                }
+            }
+        }
     }
 }

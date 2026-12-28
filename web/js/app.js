@@ -46,6 +46,9 @@ if (!prefs.langChosen && !nativeLang) prefs.lang = 'en';
 if (nativeLang) prefs.lang = nativeLang;
 // 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
 if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
+// 2.11.0: the preload buttons and the mix slider are gone, so is what they kept
+if ('preloadAll' in prefs || 'mixStream' in prefs) { delete prefs.preloadAll; delete prefs.mixStream; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
+try { localStorage.removeItem('musik.preloaded'); } catch {}
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -2684,14 +2687,16 @@ function mixInfo(m) {
 }
 function streynMixList(r) {
   if (!r || settings.streynMixes === false) return [];
-  // Daily Mixes first, then the months, the genres and the artists
-  return [...(r.mixes || []), ...(r.monthMixes || []), ...(r.genreMixes || []), ...(r.artistMixes || [])].filter((m) => m.id && m.tracks?.length).map(mixInfo);
+  // this month's mix first (it is new), then the Daily Mixes, last month, the genres and the artists
+  const months = r.monthMixes || [];
+  return [...months.filter((m) => m.current), ...(r.mixes || []), ...months.filter((m) => !m.current), ...(r.genreMixes || []), ...(r.artistMixes || [])].filter((m) => m.id && m.tracks?.length).map(mixInfo);
 }
 const mixIndex = new Map();
 function mixCard(m) {
   mixIndex.set(m.slug, m);
   const kept = !!genSavedAt(m.key);
-  const save = `<button class="card-save${kept ? ' on' : ''}" data-cardsave="${esc(m.slug)}" title="${t(kept ? 'saved' : 'saveAsPlaylist')}" aria-label="${t(kept ? 'saved' : 'saveAsPlaylist')}">${icon(kept ? 'check' : 'plus')}</button>`;
+  // a span, not a button: a button may not sit inside the card's link; Enter and Space work through the key handler
+  const save = `<span class="card-save${kept ? ' on' : ''}" role="button" tabindex="0" data-cardsave="${esc(m.slug)}" title="${t(kept ? 'saved' : 'saveAsPlaylist')}" aria-label="${t(kept ? 'saved' : 'saveAsPlaylist')}">${icon(kept ? 'check' : 'plus')}</span>`;
   return `<a class="card mixcard" href="#/mix/${encodeURIComponent(m.slug)}"><span class="mc-cv">${coverImg(m.cover, 'lg')}${save}</span><div class="c-title">${esc(m.title)}</div><div class="c-sub">${esc(m.desc)}</div></a>`;
 }
 
@@ -2721,8 +2726,16 @@ function topInfo(y) {
 const topCard = (y) => `<a class="card" href="#/topsongs/${y.year}">${coverImg(y.cover, 'lg')}<div class="c-title">${esc(y.title)}</div><div class="c-sub">${esc(t('playlist'))} · ${esc(t('forUser', { name: userName() }))}</div></a>`;
 
 // a mix kept as a playlist is remembered per day (the mix changes daily): the button then opens the kept copy
-const savedDay = () => new Date().toLocaleDateString('sv');
-const genSavedAt = (gkey) => settings.genSaved?.[`${gkey}@${savedDay()}`] || '';
+// daily mixes change at UTC midnight on the server; lists that no longer change (a past year, last month) need no day
+const savedDay = () => new Date().toISOString().slice(0, 10);
+const genStatic = (gkey) => /^top~(\d+)$/.test(gkey) ? Number(gkey.slice(4)) < new Date().getFullYear() : /^mix~month-/.test(gkey) && !gkey.endsWith(new Date().toISOString().slice(0, 7));
+const genSavedKey = (gkey) => (genStatic(gkey) ? gkey : `${gkey}@${savedDay()}`);
+const KEPT_ROUTE = /^#\/(playlist|imported)\/\d+$/;
+/** Where the kept copy of a list lives, or '' (only routes the app made itself count: the settings can be imported). */
+function genSavedAt(gkey) {
+  const r = settings.genSaved?.[genSavedKey(gkey)];
+  return typeof r === 'string' && KEPT_ROUTE.test(r) ? r : '';
+}
 function genListActions(key, name, gkey) {
   const kept = genSavedAt(gkey);
   return `<button class="btn primary" data-playkey="${key}">${icon('play')}${t('playAll')}</button>` +
@@ -2745,7 +2758,7 @@ async function saveGen(list, name, gkey) {
   if (gkey) {
     // only the last few weeks are worth remembering
     const keep = Object.entries(settings.genSaved || {}).slice(-80);
-    saveSettings({ genSaved: Object.fromEntries([...keep, [`${gkey}@${savedDay()}`, route]]) }).catch(() => {});
+    saveSettings({ genSaved: Object.fromEntries([...keep.filter(([, r]) => typeof r === 'string' && KEPT_ROUTE.test(r)), [genSavedKey(gkey), route]]) }).catch(() => {});
   }
   state.cache.playlists = null;
   renderSidebarPlaylists();
@@ -2837,8 +2850,10 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   e.stopPropagation();
   const m = mixIndex.get(b.dataset.cardsave);
-  if (!m?.tracks.length || b.classList.contains('on') || b.disabled) return;
-  b.disabled = true;
+  if (!m?.tracks.length || b.classList.contains('on') || b.dataset.busy) return;
+  const kept = genSavedAt(m.key);
+  if (kept) return go(kept);
+  b.dataset.busy = '1';
   try {
     await saveGen(m.tracks, m.title, m.key);
     b.classList.add('on');
@@ -2847,7 +2862,14 @@ document.addEventListener('click', async (e) => {
   } catch (err) {
     toast(errorText(err));
   } finally {
-    b.disabled = false;
+    delete b.dataset.busy;
+  }
+}, true);
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-cardsave]')) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.target.click();
   }
 }, true);
 // the switches in the settings
@@ -4148,7 +4170,7 @@ views.library = async (params) => {
   // the Imported tab only while something is still being imported, the rest lives under Playlists
   const openImports = await get('/api/imports').then((l) => l.filter((im) => !im.kept).length).catch(() => 0);
   const tabs = LIB_TABS.filter((x) => x !== 'imported' || x === tab || openImports);
-  return `${pageHead(t('yourLibrary'), `<button class="icon-btn" data-newpl title="${t('newPlaylist')}">${icon('plus')}</button>`)}<div class="tabs">${tabs.map((x) => `<a class="tab ${x === tab ? 'on' : ''}" href="#/library?tab=${x}">${t(x)}</a>`).join('')}</div>${body}`;
+  return `${pageHead(t('yourLibrary'), `<button class="icon-btn" data-newpl title="${t('plusTitle')}" aria-haspopup="menu">${icon('plus')}</button>`)}<div class="tabs">${tabs.map((x) => `<a class="tab ${x === tab ? 'on' : ''}" href="#/library?tab=${x}">${t(x)}</a>`).join('')}</div>${body}`;
 };
 document.addEventListener('change', (e) => {
   if (e.target.id === 'sort') go(`#/library?tab=tracks&sort=${e.target.value}`);
@@ -4402,7 +4424,7 @@ document.addEventListener('click', async (e) => {
 function addSongsDialog(id) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
-  wrap.innerHTML = `<div class="modal addsongs"><div class="modal-head"><h2>${t('addSongs')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
+  wrap.innerHTML = `<div class="modal addsongs" data-pl="${Number(id) || 0}"><div class="modal-head"><h2>${t('addSongs')}</h2><button class="icon-btn" data-x>${icon('close')}</button></div>
     <div class="as-top"><div class="searchbar">${icon('search')}<input type="search" placeholder="${t('addSongsPh')}" autocomplete="off"></div><button class="btn" data-asup title="${t('addOwnMusicHint')}">${icon('upload')}${t('fromDevice')}</button></div><div class="as-list"><p class="muted small">${t('addSongsHint')}</p></div></div>`;
   document.body.appendChild(wrap);
   const input = wrap.querySelector('input');
@@ -10335,7 +10357,7 @@ async function renderSettings() {
         setRow(t('discordTime'), psw('discordTime', true), { hint: t('discordTimeHint'), keys: 'discord status zeit fortschritt restzeit time progress elapsed' }) +
         setRow(t('discordLink'), psw('discordLink', true), { hint: t('discordLinkHint'), keys: 'discord status knopf button download link herunterladen' }) : '')) +
     setCard('taste', 'mix', t('taste'),
-      setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate' }) +
+      setRow(t('streynMixes'), asw('streynMixes', true), { hint: t('streynMixesHint'), keys: 'streyn mix mixes daily genre künstler artist cover generieren generate monat month monatlich monthly' }) +
       setRow(t('wrappedSet'), `<button class="btn" data-wropen>${t('wrOpen')}</button>` + asw('wrapped', true), { hint: t('wrappedSetHint'), keys: 'wrapped rückblick jahresrückblick year review story teilen share' }) +
       setRow(t('topSongsSet'), asw('topSongs', true), { hint: t('topSongsSetHint'), keys: 'top songs jahr year wrapped rückblick playlist generieren generate' }) +
       setRow(t('tasteExcludedList'), `<button class="btn sub-open" data-setsub="taste" aria-label="${esc(t('tasteExcludedList'))}"><b data-tastecount>${tasteCount()}</b>${icon('back', 'fwd')}</button>`, { hint: t('tasteExcludedHint'), keys: 'geschmack taste ausschließen exclude profil profile ausgeschlossen excluded songs playlists', cls: 'sub-row' }) +
@@ -10843,8 +10865,9 @@ document.addEventListener('change', (e) => {
   }
 });
 
-const AUDIO_ACCEPT = 'audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,.webm';
-const AUDIO_EXT = /\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|webm|wma|aiff?|alac)$/i;
+const AUDIO_ACCEPT = 'audio/*,.mp3,.flac,.m4a,.mp4,.aac,.ogg,.oga,.opus,.wav,.webm';
+// the same list as the server's (library.rs AUDIO_TYPES): anything else it refuses
+const AUDIO_EXT = /\.(mp3|flac|m4a|mp4|aac|ogg|oga|opus|wav|webm)$/i;
 /** Opens the file picker for own music. `playlistId`: the new songs also go into that playlist. */
 function pickUpload(opts = {}) {
   const inp = document.createElement('input');
@@ -10856,7 +10879,7 @@ function pickUpload(opts = {}) {
 }
 /** Puts own music files on the server; returns the ids of the songs that made it. */
 async function uploadFiles(files, { playlistId = 0 } = {}) {
-  files = files.filter((f) => AUDIO_EXT.test(f.name) || /^audio\//.test(f.type));
+  files = files.filter((f) => AUDIO_EXT.test(f.name));
   if (!files.length) return [];
   const ids = [];
   const box = () => $('#upload-progress');
@@ -10874,11 +10897,18 @@ async function uploadFiles(files, { playlistId = 0 } = {}) {
     }
   }
   if (box()) box().textContent = '';
-  if (playlistId && ids.length) await post(`/api/playlists/${playlistId}/tracks`, { trackIds: ids }).catch((err) => toast(errorText(err), 'err'));
-  if (ids.length) toast(playlistId ? t('uploadedToPl', { n: ids.length }) : t('uploaded', { n: ids.length }), 'ok');
+  let inPl = !!playlistId;
+  if (playlistId && ids.length) await post(`/api/playlists/${playlistId}/tracks`, { trackIds: ids }).catch((err) => ((inPl = false), toast(`${t('uploaded', { n: ids.length })} ${errorText(err)}`, 'err')));
+  if (ids.length && (inPl || !playlistId)) toast(inPl ? t(ids.length === 1 ? 'uploadedToPl1' : 'uploadedToPl', { n: ids.length }) : t('uploaded', { n: ids.length }), 'ok');
   state.cache = {};
   if ($('#settings').classList.contains('open')) renderSettings();
-  render();
+  // the page behind stays where it was scrolled; an open "Add songs" dialog redraws the playlist when it closes
+  if (!document.querySelector('.addsongs')) {
+    const sc = $('#view')?.scrollTop || 0;
+    await render();
+    const v = $('#view');
+    if (v) v.scrollTop = sc;
+  }
   return ids;
 }
 /** The plus next to "Playlists": a new playlist, own music or a playlist from elsewhere, in one place. */
@@ -10895,28 +10925,37 @@ function plusMenu(anchor) {
     { label: t('importPlaylist'), icon: 'download', run: () => go('#/add') }
   ]);
 }
-// own music can also simply be dropped onto the window
+// own music can also simply be dropped onto the window (onto "Add songs" it goes into that playlist)
 let dropDepth = 0;
 const dragHasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-const dropOk = (e) => dragHasFiles(e) && conn.token && !offlineMode && !e.target.closest?.('.modal-wrap, .ce, [data-nodrop]');
+function dropOk(e) {
+  if (!dragHasFiles(e) || !conn.token || offlineMode || e.target.closest?.('.ce, [data-nodrop]')) return false;
+  const modal = e.target.closest?.('.modal-wrap');
+  return !modal || !!modal.querySelector('.addsongs');
+}
+const dropOff = () => {
+  dropDepth = 0;
+  document.body.classList.remove('drop-music');
+};
+// every enter and leave of a file drag counts, so the frame never stays on or goes off over the wrong place
 document.addEventListener('dragenter', (e) => {
-  if (!dropOk(e)) return;
+  if (!dragHasFiles(e)) return;
   dropDepth++;
-  document.body.dataset.drop = t('dropHere');
-  document.body.classList.add('drop-music');
+  const ok = dropOk(e);
+  if (ok) document.body.dataset.drop = t(document.querySelector('.addsongs') ? 'dropHerePl' : 'dropHere');
+  document.body.classList.toggle('drop-music', !!ok);
 });
 document.addEventListener('dragleave', (e) => {
   if (!dragHasFiles(e)) return;
   dropDepth = Math.max(0, dropDepth - 1);
-  if (!dropDepth) document.body.classList.remove('drop-music');
+  if (!dropDepth) dropOff();
 });
+addEventListener('dragend', dropOff);
 document.addEventListener('drop', (e) => {
-  const on = document.body.classList.contains('drop-music');
-  dropDepth = 0;
-  document.body.classList.remove('drop-music');
-  if (!on || !dropOk(e)) return;
+  dropOff();
+  if (!dropOk(e)) return;
   const files = [...(e.dataTransfer?.files || [])];
-  if (files.some((f) => AUDIO_EXT.test(f.name) || /^audio\//.test(f.type))) uploadFiles(files);
+  if (files.some((f) => AUDIO_EXT.test(f.name))) uploadFiles(files, { playlistId: Number(document.querySelector('.addsongs')?.dataset.pl) || 0 });
   else toast(t('dropOnlyMusic'), 'info');
 });
 
@@ -11854,15 +11893,15 @@ function buildShell() {
     <div class="tb-left"><button class="tb-more gonly" data-appmenu title="${t('gAppMenu')}">${icon('more')}</button><a class="tb-logo home-logo" href="#/home" title="${t('home')}" aria-label="${t('home')}"><span class="brandmark" aria-hidden="true"></span></a><button class="tb-btn" data-hist="-1" title="${t('back')}">${icon('back')}</button><button class="tb-btn fwd" data-hist="1" title="${t('forward')}">${icon('back')}</button></div>
     <div class="tb-mid"><a class="tb-home" href="#/home" title="${t('home')}">${icon('home')}</a><label class="tb-search">${icon('search')}<input id="tbq" type="search" placeholder="${t('tbSearch')}" autocomplete="off" spellcheck="false"><a class="tb-browse gonly" href="#/search" title="${t('gBrowse')}">${icon('browse')}</a></label></div>
     <div class="tb-right">${discordBtn('tb-discord')}<a class="tb-icon gonly" href="#/gnew" title="${t('gWhatsNew')}">${icon('bell')}</a><button class="tb-icon gonly" data-gpanel="friends" title="${t('gFriends')}">${icon('friends')}</button><button class="tb-avatar" data-profile title="${t('profile')}">${avatarInner()}</button>
-      ${frameless && !macWin ? `<span class="tb-wins"><button class="tb-win min" data-win="min" title="${t('minimize')}"><svg viewBox="0 0 16 16"><path d="M4.5 8.5h7"/></svg></button>
-      <button class="tb-win max" data-win="max" title="${t('maximize')}"><svg viewBox="0 0 16 16"><path class="c1" d="M4.5 7V4.5H7"/><path class="c2" d="M9 4.5h2.5V7"/><path class="c3" d="M11.5 9v2.5H9"/><path class="c4" d="M7 11.5H4.5V9"/><rect class="sq" x="4.5" y="4.5" width="7" height="7"/></svg></button>
-      <button class="tb-win close" data-win="close" title="${t('close')}"><svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button></span>` : ''}</div>
+      ${frameless && !macWin ? `<span class="tb-wins"><button class="tb-win min" data-win="min" title="${t('minimize')}"><svg class="w-new" viewBox="0 0 16 16"><path d="M4.5 8.5h7"/></svg><svg class="w-old" viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+      <button class="tb-win max" data-win="max" title="${t('maximize')}"><svg class="w-new" viewBox="0 0 16 16"><path class="c1" d="M4.5 7V4.5H7"/><path class="c2" d="M9 4.5h2.5V7"/><path class="c3" d="M11.5 9v2.5H9"/><path class="c4" d="M7 11.5H4.5V9"/></svg><svg class="w-old" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+      <button class="tb-win close" data-win="close" title="${t('close')}"><svg class="w-new" viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg><svg class="w-old" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></span>` : ''}</div>
   </div>`}
   <div class="shell">
     <aside class="side">
       <div class="side-top"><button class="icon-btn" data-settings title="${t('settings')}">${icon('gear')}</button><a class="logo home-logo" href="#/home" title="${t('home')}"><span class="brandmark" aria-hidden="true"></span><span class="wordmark" role="img" aria-label="Streyn"></span></a>${discordBtn('side-discord')}</div>
       <nav class="side-nav">${nav('home', 'home', t('home'))}${nav('search', 'search', t('search'))}${nav('library', 'library', t('library'))}${nav('likes', 'heart', t('likes'))}${nav('queue', 'queue', t('queue'))}</nav>
-      <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('newPlaylist')}">${icon('plus')}</button></div>
+      <div class="side-head">${t('playlists')}<button class="icon-btn sm" data-newpl title="${t('plusTitle')}" aria-haspopup="menu">${icon('plus')}</button></div>
       <div class="glib-head gonly"><button class="glib-tog" data-glibmin title="${t(prefs.gLibMin ? 'gShowLib' : 'gHideLib')}">${icon('libside', 'gl-min')}${icon('libopen', 'gl-max')}<span>${t('gLibrary')}</span></button><button class="glib-create" data-gcreate title="${t('gCreate')}">${icon('plus')}<span>${t('gCreate')}</span></button><a class="icon-btn glib-open" href="#/library" title="${t('gOpenLib')}">${icon('gexpand')}</a></div>
       <div class="glib-chips gonly"><button class="chip" data-glibchip="playlist">${t('gChipPl')}</button><button class="chip" data-glibchip="album">${t('gChipAl')}</button><button class="chip" data-glibchip="artist">${t('gChipAr')}</button><button class="chip" data-glibchip="podcast">${t('gChipPod')}</button></div>
       <div id="side-playlists" class="side-pls"></div>
@@ -12215,18 +12254,25 @@ var openRows = new Set();
 function rowKey(sec) {
   return `${state.route}|${sec.querySelector('.sec-head h2')?.textContent || ''}`;
 }
+// the same conditions as the CSS: a mouse screen wider than a phone, not Green
+const FOLD_MQ = matchMedia('(min-width: 761px) and (hover: hover)');
+const foldable = () => FOLD_MQ.matches && document.documentElement.dataset.theme !== 'green';
 function fitRows(root = $('#view')) {
-  for (const row of root?.querySelectorAll('.sec > .cards.srow') || []) {
-    const sec = row.parentElement;
+  for (const row of root?.querySelectorAll('.sec .cards.srow') || []) {
+    const sec = row.closest('.sec');
+    // one foldable row per section; nested sections fold on their own
+    if (sec.querySelector('.cards.srow') !== row) continue;
     const cs = getComputedStyle(row);
     // the phone layout flows the cards in one swiping line: nothing to fold there
-    const cols = cs.gridAutoFlow.startsWith('column') || cs.display !== 'grid' ? 0 : cs.gridTemplateColumns.split(' ').filter(Boolean).length;
-    const cards = row.children;
-    let over = 0;
-    for (let i = 0; i < cards.length; i++) {
-      const hide = cols > 0 && i >= cols;
+    const cols = !foldable() || cs.gridAutoFlow.startsWith('column') || cs.display !== 'grid' ? 0 : cs.gridTemplateColumns.split(' ').filter(Boolean).length;
+    let over = 0, shown = 0;
+    for (const c of row.children) {
+      // cards a filter took out do not take a place in the line
+      const out = c.hidden || c.classList.contains('gone');
+      const hide = !out && cols > 0 && shown >= cols;
+      if (!out) shown++;
       over += hide;
-      if (cards[i].classList.contains('over') !== hide) cards[i].classList.toggle('over', hide);
+      if (c.classList.contains('over') !== hide) c.classList.toggle('over', hide);
     }
     const head = sec.querySelector('.sec-head');
     let btn = head?.querySelector('[data-secmore]');
@@ -12242,7 +12288,10 @@ function fitRows(root = $('#view')) {
       btn.type = 'button';
       btn.className = 'link sec-more';
       btn.dataset.secmore = '';
-      head.appendChild(btn);
+      // right after the title: a "Show all" link the head already has stays at the end, next to it
+      const h2 = head.querySelector('h2');
+      if (h2) h2.after(btn);
+      else head.appendChild(btn);
     }
     const label = open ? t('showLess') : t('showMore');
     if (btn && btn.textContent !== label) btn.textContent = label;
@@ -12259,7 +12308,7 @@ document.addEventListener('click', (e) => {
   fitRows(sec.parentElement);
 });
 // var: render() may call this before the module has run this far
-var fitQ = 0, fitView = null, fitMO = null;
+var fitQ = 0, fitView = null, fitMO = null, fitRO = null;
 /** Folds the rows of the page in the next frame; pages fill in late shelves after the first paint, those fold too. */
 function fitSoon() {
   const view = $('#view');
@@ -12267,6 +12316,10 @@ function fitSoon() {
     fitMO ||= new MutationObserver(() => fitSoon());
     fitMO.disconnect();
     fitMO.observe((fitView = view), { childList: true, subtree: true });
+    // the sidebar, the queue or a side panel change the page's width without a window resize
+    fitRO ||= typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitSoon()) : null;
+    fitRO?.disconnect();
+    fitRO?.observe(view);
   }
   if (!fitQ) fitQ = requestAnimationFrame(() => ((fitQ = 0), fitRows()));
 }

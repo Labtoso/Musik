@@ -820,22 +820,23 @@ html.fs-on .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .tb-avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; margin-right: 8px; box-shadow: 0 0 0 6px var(--surface); }
 /* window buttons: three quiet round keys with drawn glyphs; each answers in its own way on hover
    (the line sinks, the corners spread, the cross turns), close warms up in a soft ember red */
-.tb-wins { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 10px 0 4px; }
+.tb-wins { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px 0 4px; }
 .tb-win { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); border-radius: calc(15px * var(--rk, 1)); transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease; }
 .tb-win svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
 .tb-win svg path { transition: transform 0.24s cubic-bezier(0.3, 0.7, 0.2, 1); transform-box: fill-box; transform-origin: center; }
-.tb-win .sq { display: none; }
+.tb-win .w-old { display: none; }
 .tb-win:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
 .tb-win:active { transform: scale(0.92); }
+.tb-win:last-child { margin-right: -4px; }
 .tb-win.min:hover path { transform: translateY(1.5px); }
 .tb-win.max:hover .c1 { transform: translate(-1px, -1px); }
 .tb-win.max:hover .c2 { transform: translate(1px, -1px); }
 .tb-win.max:hover .c3 { transform: translate(1px, 1px); }
 .tb-win.max:hover .c4 { transform: translate(-1px, 1px); }
-.tb-win.close svg { transition: transform 0.3s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.tb-win.close .w-new { transition: transform 0.3s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .tb-win.close:hover { background: #d9534a; color: #fff; }
-.tb-win.close:hover svg { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .tb-win svg, .tb-win svg path { transition: none; transform: none !important; } }
+.tb-win.close:hover .w-new { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .tb-win, .tb-win svg, .tb-win svg path { transition: none; transform: none !important; } }
 .frameless .side-top .icon-btn[data-settings] { display: none; }
 @media (max-width: 899px) { .frameless { --tb: 40px; } .tb-mid, .tb-avatar { display: none; } .titlebar { grid-template-columns: 1fr auto; } }
 /* macOS: room for the traffic lights on the left; the bar keeps its height so they stay centred in it */
@@ -2838,19 +2839,20 @@ body.drop-music::after {
   background: color-mix(in srgb, var(--bg) 55%, transparent);
   font-weight: 600; font-size: 15px; color: var(--text);
 }
-.addsongs .as-top { display: flex; gap: 8px; align-items: center; margin: 4px 0 10px; }
+.addsongs .as-top { display: flex; gap: 8px; align-items: stretch; margin: 4px 0 10px; }
 .modal.addsongs .as-top .searchbar { flex: 1; min-width: 0; margin: 0; }
-.addsongs .as-top .btn { flex: none; height: 46px; border-radius: var(--r-ctl); }
+.addsongs .as-top .btn { flex: none; height: auto; border-radius: var(--r-ctl); }
 [data-theme='glass'] .addsongs .as-top .btn { border-radius: var(--pill, 999px); }
 
-/* card rows on a PC: one line that fits, no sideways scrolling; "Show more" folds the rest open */
-@media (min-width: 761px) {
-  .cards.srow { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
-  .sec:not(.open) > .cards.srow > .over { display: none; }
-  .sec-head .sec-more { color: var(--muted); font-weight: 700; font-size: 13px; padding: 4px 2px; transition: opacity 0.18s ease, color 0.18s ease; }
-  .sec-head .sec-more:hover { color: var(--text); text-decoration: underline; }
-}
+/* card rows on a PC: one line that fits, no sideways scrolling; "Show more" folds the rest open.
+   Touch screens keep the swipe, Green keeps the rows of the original. */
 @media (min-width: 761px) and (hover: hover) {
-  .sec-head .sec-more { opacity: 0; }
+  :root:not([data-theme='green']) .sec .cards.srow { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
+  :root:not([data-theme='green']) .sec:not(.open) .cards.srow > .over { display: none; }
+  .sec-head .sec-more { color: var(--muted); font-weight: 700; font-size: 13px; padding: 4px 2px; opacity: 0; transition: opacity 0.18s ease, color 0.18s ease; }
+  .sec-head .sec-more:hover { color: var(--text); text-decoration: underline; }
   .sec:hover .sec-more, .sec.open .sec-more, .sec-head .sec-more:focus-visible { opacity: 1; }
+  /* next to a "Show all" the head already has: both sit together at the end */
+  .sec-head .sec-more:not(:last-child) { margin: 0 18px 0 auto; }
 }
+@media (prefers-reduced-motion: reduce) { .sec-head .sec-more { transition: none; } }
