@@ -149,10 +149,9 @@ export function pxSky(o) {
     px(tx - 1, ty - 4, 3, 2);
     px(tx, ty - 6, 1, 2);
   }
-  // the last rows are the page itself, joined by one dithered row
-  g.fillStyle = col.bg;
-  px(0, H - 3, W, 3);
-  for (let x = 0; x < W; x += 2) px(x, H - 4);
+  // the last rows are left open so the page (and its cover tint) shows through, joined by one dithered row
+  g.clearRect(0, H - 3, W, 3);
+  for (let x = 0; x < W; x += 2) g.clearRect(x, H - 4, 1, 1);
 
   root.style.setProperty('--px-sky', `url(${c.toDataURL()})`);
 

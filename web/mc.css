@@ -233,6 +233,8 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
   /* the mini player floats like in Standard: a card with the same pixel corners, a lip instead of the top line */
   [data-theme='mc'] .player { border: 0; background: var(--surface2); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
   [data-theme='mc'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 40%, var(--surface2)); }
+  /* on linen the cover colour only tints, so the ink text keeps its contrast */
+  [data-theme='mc'][data-mode='light'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 8%, var(--surface)); }
   [data-theme='mc'] #mini-progress { left: 8px; right: 8px; bottom: 4px; height: 2px; max-width: none; background: color-mix(in srgb, var(--text) 14%, transparent); }
   /* sheets rising from the bottom edge: pixel corners on top only, the bottom sits on the screen edge */
   [data-theme='mc'] :is(.menu.msheet, .modal.devsheet, .fs-queue.full) { clip-path: var(--px-clip-t, none); }
