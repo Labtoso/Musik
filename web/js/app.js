@@ -7820,8 +7820,8 @@ function makeCover(name = '', covers = []) {
       const shape = path(SHAPES[p.shape]);
       g.save();
       g.shadowColor = 'rgba(0,0,0,.28)';
-      g.shadowBlur = 24 * Z;
-      g.shadowOffsetY = 6 * Z;
+      g.shadowBlur = 12 * Z;
+      g.shadowOffsetY = 4 * Z;
       g.fillStyle = '#000';
       g.fill(shape);
       g.restore();
@@ -7882,10 +7882,11 @@ function makeCover(name = '', covers = []) {
       }
       const lh = px * 1.02, h = lines.length * lh, w = Math.max(...lines.map((l) => g.measureText(l).width));
       // x/y is the anchor: left/centre/right edge and the bottom of the block
-      // the middle of the block stays on the cover, so it can always be grabbed again
+      // the whole block stays on the cover
       const off = T.align === 'left' ? 0 : T.align === 'center' ? w / 2 : w;
-      T.x = Math.min(S - 24 + off - w / 2, Math.max(24 + off - w / 2, T.x));
-      T.y = Math.min(S - 24 + h / 2, Math.max(24 + h / 2, T.y));
+      const m = 16;
+      T.x = Math.min(S - m - w + off, Math.max(m + off, T.x));
+      T.y = Math.min(S - m, Math.max(m + h, T.y));
       const left = T.x - off;
       return { lines, px, lh, w, h, left, top: T.y - h, font: g.font };
     };
@@ -7929,12 +7930,18 @@ function makeCover(name = '', covers = []) {
     // soft copy without ctx.filter (WebKitGTK and Safari ignore it): down and up again
     const soften = (src, N, k) => {
       const n = Math.max(4, Math.min(N, Math.round(S / k))); // same softness at every size
-      const a = document.createElement('canvas');
-      a.width = a.height = n;
-      const ga = a.getContext('2d');
-      ga.imageSmoothingQuality = 'high';
-      ga.drawImage(src, 0, 0, n, n);
-      return a;
+      // halving steps so engines without high quality smoothing do not shimmer
+      let cur = src, w = src.width;
+      do {
+        w = Math.max(n, Math.round(w / 2));
+        const a = document.createElement('canvas');
+        a.width = a.height = w;
+        const ga = a.getContext('2d');
+        ga.imageSmoothingQuality = 'high';
+        ga.drawImage(cur, 0, 0, w, w);
+        cur = a;
+      } while (w > n);
+      return cur;
     };
     const lens = (g) => {
       const f = st.fx, N = g.canvas.width;
@@ -7956,9 +7963,10 @@ function makeCover(name = '', covers = []) {
         const copy = document.createElement('canvas');
         copy.width = copy.height = N;
         copy.getContext('2d').drawImage(g.canvas, 0, 0);
-        for (let i = 1; i <= 9; i++) {
-          const k = 1 + i * 0.018;
-          g.globalAlpha = 0.22;
+        const passes = busy ? 4 : 9;
+        for (let i = 1; i <= passes; i++) {
+          const k = 1 + i * (0.162 / passes);
+          g.globalAlpha = busy ? 0.4 : 0.22;
           g.drawImage(copy, (N - N * k) / 2, (N - N * k) / 2, N * k, N * k);
         }
       } else {
@@ -8147,6 +8155,7 @@ function makeCover(name = '', covers = []) {
       else if ('ssize' in d) st.stickers[sel].s = v;
       else if ('srot' in d) st.stickers[sel].r = (v * Math.PI) / 180;
       else return;
+      if (el.type === 'range') { busy = true; settle(); }
       draw();
     });
 
@@ -8177,7 +8186,7 @@ function makeCover(name = '', covers = []) {
       else if (typeof who === 'number') st.stickers[who].s = Math.min(420, Math.max(60, st.stickers[who].s * k));
     };
     const pts = new Map();
-    let grab = null, last = null, pinch = 0;
+    let grab = null, last = null, pinch = 0, moved = false;
     // after a finger lifts or lands the drag goes on from where the remaining finger is
     const regrip = () => { const q = [...pts.values()][0]; last = q ? at({ clientX: q[0], clientY: q[1] }) : null; };
     cv.addEventListener('pointerdown', (e) => {
@@ -8195,7 +8204,7 @@ function makeCover(name = '', covers = []) {
         if (grab !== null && tabOf(grab) !== tab) { tab = tabOf(grab); paint(); }
         else if (was !== sel && tab === 'stk') paint();
         cv.classList.toggle('grabbing', grab !== null);
-        busy = grab !== null;
+        moved = false;
         draw();
       }
     });
@@ -8207,6 +8216,9 @@ function makeCover(name = '', covers = []) {
         return;
       }
       pts.set(e.pointerId, [e.clientX, e.clientY]);
+      // only the first finger drags, two pinch, more are ignored
+      if (pts.size > 2 || (pts.size === 1 && e.pointerId !== [...pts.keys()][0])) return;
+      if (grab !== null && !moved) { moved = true; busy = true; }
       if (pts.size === 2 && grab !== null) {
         const [a, b] = [...pts.values()];
         const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -8224,12 +8236,13 @@ function makeCover(name = '', covers = []) {
       pinch = 0;
       regrip();
       if (!pts.size) {
-        const moved = grab !== null;
+        const changed = moved || grab !== null && tab === 'stk';
         grab = null;
+        moved = false;
         cv.classList.remove('grabbing');
         busy = false;
         draw();
-        if (moved) paint();
+        if (changed) paint();
       }
     };
     cv.addEventListener('pointerup', up);
@@ -8241,8 +8254,8 @@ function makeCover(name = '', covers = []) {
       if (who === null || !e.deltaY) return;
       e.preventDefault();
       grow(who, e.deltaY < 0 ? 1.06 : 1 / 1.06);
-      busy = true;
-      settle();
+      if (who !== 'photo' && who !== sel) { sel = who; if (tabOf(who) !== tab) tab = tabOf(who); paint(); }
+      if (grab === null) { busy = true; settle(); }
       draw();
     }, { passive: false });
     // keyboard: arrows move what is selected, + and - resize, Delete removes a sticker
@@ -8258,6 +8271,8 @@ function makeCover(name = '', covers = []) {
       else return;
       e.preventDefault();
       e.stopPropagation();
+      busy = true;
+      settle();
       draw();
     });
 
@@ -8271,7 +8286,10 @@ function makeCover(name = '', covers = []) {
       res(v);
     };
     // Escape closes only this editor, not the dialog under it
-    const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(null); } };
+    const onEsc = (e) => {
+      if (!wrap.isConnected) return document.removeEventListener('keydown', onEsc, true);
+      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); close(null); }
+    };
     document.addEventListener('keydown', onEsc, true);
     wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
     wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
