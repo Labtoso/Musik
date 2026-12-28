@@ -7720,8 +7720,8 @@ function cropImage(file) {
 function makeCover(name = '', covers = []) {
   return new Promise((res) => {
     const S = 640;
-    const SOLIDS = ['#e9e4da', '#121212', '#f4f4f4', '#e8115b', '#ff6437', '#f59b23', '#ffc862', '#27856a', '#1db954', '#509bf5', '#1e3264', '#8d67ab', '#477d95', '#b49bc8'];
-    const GRADS = [['#7a5cff', '#2ec5c0'], ['#ff6fb1', '#ff9a3d'], ['#4c8dff', '#9b7bff'], ['#1ed760', '#0b6b3a'], ['#ff5d5d', '#7a1f4f'], ['#f5d547', '#ff7a3d'], ['#20232b', '#5b6072'], ['#0fa3b1', '#1b2a6b'], ['#e0c3fc', '#8ec5fc'], ['#f093fb', '#f5576c']];
+    const SOLIDS = ['#e9e4da', '#121212', '#f4f4f4', '#e8115b', '#ff6437', '#f59b23', '#ffc862', '#27856a', '#3fbf7f', '#509bf5', '#1e3264', '#8d67ab', '#477d95', '#b49bc8'];
+    const GRADS = [['#7a5cff', '#2ec5c0'], ['#ff6fb1', '#ff9a3d'], ['#4c8dff', '#9b7bff'], ['#5fd38d', '#0e5a40'], ['#ff5d5d', '#7a1f4f'], ['#f5d547', '#ff7a3d'], ['#20232b', '#5b6072'], ['#0fa3b1', '#1b2a6b'], ['#e0c3fc', '#8ec5fc'], ['#f093fb', '#f5576c']];
     const FONTS = [
       ['bold', '900', 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 1],
       ['serif', '700', 'Georgia, "Times New Roman", serif', 1],
@@ -7730,7 +7730,7 @@ function makeCover(name = '', covers = []) {
       ['script', '700', '"Brush Script MT", "Segoe Script", "Snell Roundhand", cursive', 1.15],
       ['light', '300', 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 1]
     ];
-    const TCOLORS = ['#ffffff', '#121212', '#e9e4da', '#1db954', '#ffc862', '#ff6437', '#e8115b', '#509bf5', '#8d67ab'];
+    const TCOLORS = ['#ffffff', '#121212', '#e9e4da', '#3fbf7f', '#ffc862', '#ff6437', '#e8115b', '#509bf5', '#8d67ab'];
     // shapes and stickers are drawn from paths in a 0..100 box
     const SHAPES = {
       full: null,
@@ -7751,7 +7751,7 @@ function makeCover(name = '', covers = []) {
       ['moon', 'M62 4A48 48 0 1 0 96 64A38 38 0 1 1 62 4Z', '#e9e4da'],
       ['sun', 'M50 22A28 28 0 1 1 50 78A28 28 0 1 1 50 22ZM46 0H54V14H46ZM46 86H54V100H46ZM0 46H14V54H0ZM86 46H100V54H86ZM13 19L19 13L29 23L23 29ZM71 77L77 71L87 81L81 87ZM13 81L23 71L29 77L19 87ZM71 23L81 13L87 19L77 29Z', '#ff9a3d'],
       ['flower', SHAPES.flower, '#b49bc8'],
-      ['note', 'M38 8L92 0V66A14 14 0 1 1 80 52V24L50 28V76A14 14 0 1 1 38 62Z', '#1db954'],
+      ['note', 'M38 8L92 0V66A14 14 0 1 1 80 52V24L50 28V76A14 14 0 1 1 38 62Z', '#3fbf7f'],
       ['disc', 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM50 40A10 10 0 1 0 50 60A10 10 0 1 0 50 40Z', '#20232b'],
       ['smile', 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM33 30A7 9 0 1 0 33 48A7 9 0 1 0 33 30ZM67 30A7 9 0 1 0 67 48A7 9 0 1 0 67 30ZM24 60Q50 90 76 60Q50 74 24 60Z', '#ffc862'],
       ['flame', 'M50 0C58 22 86 38 86 66C86 86 70 100 50 100C30 100 14 86 14 66C14 50 24 40 32 34C32 48 38 56 46 58C40 36 44 16 50 0Z', '#ff6437'],
@@ -7769,13 +7769,14 @@ function makeCover(name = '', covers = []) {
     const st = {
       bg: { a: GRADS[0][0], b: GRADS[0][1] },
       img: null, // { im, src, shape, x, y, s, z } x/y = centre, s = size of the frame, z = zoom of the photo inside it
-      text: { v: name.trim(), font: 0, size: 1, color: '#ffffff', x: 44, y: S - 44, align: 'left', stack: false, slant: 0, style: 'shadow', placed: false },
+      text: { v: name.trim(), font: 0, size: 1, color: '#ffffff', x: 44, y: S - 44, align: 'left', stack: false, slant: 0, style: 'shadow' },
       stickers: [],
       fx: 'none'
     };
     let tab = 'bg', sel = null; // sel: 'text' | 'img' | sticker index
     const palette = []; // colours of the playlist's covers
-    const wide = () => matchMedia('(min-width: 900px)').matches;
+    const wide = () => matchMedia('(min-width: 900px), (min-width: 760px) and (pointer: fine)').matches;
+    let Z = 1; // scale of the canvas being drawn (shadows do not follow the transform)
     const wrap = document.createElement('div');
     wrap.className = 'modal-wrap';
     const TABS = [['bg', 'palette'], ['img', 'image'], ['text', 'abc'], ['stk', 'sparkle'], ['fx', 'eq']];
@@ -7819,8 +7820,8 @@ function makeCover(name = '', covers = []) {
       const shape = path(SHAPES[p.shape]);
       g.save();
       g.shadowColor = 'rgba(0,0,0,.28)';
-      g.shadowBlur = 24 * (100 / s);
-      g.shadowOffsetY = 6 * (100 / s);
+      g.shadowBlur = 24 * Z;
+      g.shadowOffsetY = 6 * Z;
       g.fillStyle = '#000';
       g.fill(shape);
       g.restore();
@@ -7841,8 +7842,8 @@ function makeCover(name = '', covers = []) {
       // a cut-out sticker: white edge and a soft drop shadow
       g.lineJoin = 'round';
       g.shadowColor = 'rgba(0,0,0,.3)';
-      g.shadowBlur = 10;
-      g.shadowOffsetY = 3;
+      g.shadowBlur = 10 * Z;
+      g.shadowOffsetY = 3 * Z;
       g.strokeStyle = '#fff';
       g.lineWidth = 9;
       g.stroke(p);
@@ -7881,9 +7882,11 @@ function makeCover(name = '', covers = []) {
       }
       const lh = px * 1.02, h = lines.length * lh, w = Math.max(...lines.map((l) => g.measureText(l).width));
       // x/y is the anchor: left/centre/right edge and the bottom of the block
-      T.x = Math.min(S - 8, Math.max(8, T.x));
-      T.y = Math.min(S - 8, Math.max(h * 0.6, T.y));
-      const left = T.align === 'left' ? T.x : T.align === 'center' ? T.x - w / 2 : T.x - w;
+      // the middle of the block stays on the cover, so it can always be grabbed again
+      const off = T.align === 'left' ? 0 : T.align === 'center' ? w / 2 : w;
+      T.x = Math.min(S - 24 + off - w / 2, Math.max(24 + off - w / 2, T.x));
+      T.y = Math.min(S - 24 + h / 2, Math.max(24 + h / 2, T.y));
+      const left = T.x - off;
       return { lines, px, lh, w, h, left, top: T.y - h, font: g.font };
     };
     const text = (g) => {
@@ -7910,8 +7913,8 @@ function makeCover(name = '', covers = []) {
       g.fillStyle = T.color;
       if (T.style === 'shadow') {
         g.shadowColor = 'rgba(0,0,0,.45)';
-        g.shadowBlur = 18;
-        g.shadowOffsetY = 3;
+        g.shadowBlur = 18 * Z;
+        g.shadowOffsetY = 3 * Z;
       }
       L.lines.forEach((l, i) => {
         const y = L.top + (i + 1) * L.lh - L.lh * 0.2;
@@ -7923,79 +7926,98 @@ function makeCover(name = '', covers = []) {
       });
       g.restore();
     };
+    // soft copy without ctx.filter (WebKitGTK and Safari ignore it): down and up again
+    const soften = (src, N, k) => {
+      const n = Math.max(4, Math.min(N, Math.round(S / k))); // same softness at every size
+      const a = document.createElement('canvas');
+      a.width = a.height = n;
+      const ga = a.getContext('2d');
+      ga.imageSmoothingQuality = 'high';
+      ga.drawImage(src, 0, 0, n, n);
+      return a;
+    };
     const lens = (g) => {
-      const f = st.fx;
+      const f = st.fx, N = g.canvas.width;
       if (f === 'none') return;
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
       if (f === 'vignette') {
-        const gr = g.createRadialGradient(S / 2, S / 2, S * 0.25, S / 2, S / 2, S * 0.75);
+        const gr = g.createRadialGradient(N / 2, N / 2, N * 0.25, N / 2, N / 2, N * 0.75);
         gr.addColorStop(0, 'rgba(0,0,0,0)');
         gr.addColorStop(1, 'rgba(0,0,0,.7)');
         g.fillStyle = gr;
-        g.fillRect(0, 0, S, S);
-        return;
-      }
-      if (f === 'radial' || f === 'blur') {
-        // radial: a zoom blur out of the middle; blur: everything soft
+        g.fillRect(0, 0, N, N);
+      } else if (f === 'blur') {
+        const a = soften(soften(g.canvas, N, 6), N, 12);
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(a, 0, 0, N, N);
+      } else if (f === 'radial') {
+        // a zoom blur out of the middle
         const copy = document.createElement('canvas');
-        copy.width = copy.height = S;
+        copy.width = copy.height = N;
         copy.getContext('2d').drawImage(g.canvas, 0, 0);
-        if (f === 'blur') {
-          g.save();
-          g.filter = 'blur(8px)';
-          g.drawImage(copy, 0, 0);
-          g.restore();
-          return;
-        }
-        g.save();
         for (let i = 1; i <= 9; i++) {
           const k = 1 + i * 0.018;
           g.globalAlpha = 0.22;
-          g.drawImage(copy, (S - S * k) / 2, (S - S * k) / 2, S * k, S * k);
+          g.drawImage(copy, (N - N * k) / 2, (N - N * k) / 2, N * k, N * k);
         }
-        g.restore();
-        return;
-      }
-      const d = g.getImageData(0, 0, S, S), p = d.data;
-      if (f === 'fisheye') {
-        const src = new Uint8ClampedArray(p), c = S / 2;
-        for (let y = 0; y < S; y++) {
-          for (let x = 0; x < S; x++) {
-            const nx = (x - c) / c, ny = (y - c) / c, r = Math.hypot(nx, ny);
-            if (r >= 1) continue;
-            // bulges the middle out like a fish-eye lens
-            const k = Math.pow(r, 1.6) / (r || 1);
-            const sx = Math.round(c + nx * k * c), sy = Math.round(c + ny * k * c);
-            const di = (y * S + x) * 4, si = (sy * S + sx) * 4;
-            p[di] = src[si]; p[di + 1] = src[si + 1]; p[di + 2] = src[si + 2];
+      } else {
+        const d = g.getImageData(0, 0, N, N), p = d.data;
+        if (f === 'fisheye') {
+          const src = new Uint8ClampedArray(p), c = N / 2;
+          for (let y = 0; y < N; y++) {
+            for (let x = 0; x < N; x++) {
+              const nx = (x - c) / c, ny = (y - c) / c, r = Math.hypot(nx, ny);
+              if (r >= 1) continue;
+              // bulges the middle out like a fish-eye lens
+              const k = Math.pow(r, 1.6) / (r || 1);
+              const sx = Math.round(c + nx * k * c), sy = Math.round(c + ny * k * c);
+              const di = (y * N + x) * 4, si = (sy * N + sx) * 4;
+              p[di] = src[si]; p[di + 1] = src[si + 1]; p[di + 2] = src[si + 2];
+            }
           }
+        } else if (f === 'bw' || f === 'duotone') {
+          const A = rgb(st.bg.a), B = rgb(st.bg.b === st.bg.a ? '#121212' : st.bg.b);
+          for (let i = 0; i < p.length; i += 4) {
+            const l = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) / 255;
+            if (f === 'bw') p[i] = p[i + 1] = p[i + 2] = l * 255;
+            else for (let ch = 0; ch < 3; ch++) p[i + ch] = B[ch] + (A[ch] - B[ch]) * l;
+          }
+        } else if (f === 'grain') {
+          let seed = 7;
+          const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+          const amp = 46 * Math.min(1, N / S + 0.3);
+          for (let i = 0; i < p.length; i += 4) { const n = (rnd() - 0.5) * amp; p[i] += n; p[i + 1] += n; p[i + 2] += n; }
         }
-      } else if (f === 'bw' || f === 'duotone') {
-        const A = rgb(st.bg.a), B = rgb(st.bg.b === st.bg.a ? '#121212' : st.bg.b);
-        for (let i = 0; i < p.length; i += 4) {
-          const l = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) / 255;
-          if (f === 'bw') p[i] = p[i + 1] = p[i + 2] = l * 255;
-          else for (let ch = 0; ch < 3; ch++) p[i + ch] = B[ch] + (A[ch] - B[ch]) * l;
-        }
-      } else if (f === 'grain') {
-        let seed = 7;
-        const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-        for (let i = 0; i < p.length; i += 4) { const n = (rnd() - 0.5) * 46; p[i] += n; p[i + 1] += n; p[i + 2] += n; }
+        g.putImageData(d, 0, 0);
       }
-      g.putImageData(d, 0, 0);
+      g.restore();
     };
-    const render = (g) => {
+    // draws the cover into a canvas of any size, in the 0..S coordinates
+    const render = (g, fx = true) => {
+      const N = g.canvas.width;
+      Z = N / S;
+      g.setTransform(Z, 0, 0, Z, 0, 0);
       g.clearRect(0, 0, S, S);
       background(g);
       photo(g);
       text(g);
       st.stickers.forEach((k, i) => sticker(g, k, i));
-      lens(g);
+      if (fx) lens(g);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      Z = 1;
     };
+    // while something is dragged, pixel effects run on a half size copy so moving stays smooth
+    const PIXEL_FX = ['fisheye', 'radial', 'grain', 'bw', 'duotone', 'blur'];
+    const lo = document.createElement('canvas');
+    lo.width = lo.height = S / 2;
+    let busy = false, busyT = 0;
+    const settle = () => { clearTimeout(busyT); busyT = setTimeout(() => { busy = false; draw(); }, 140); };
     // the frame of what is grabbed, only on screen
     const bounds = (who) => {
       if (who === 'text' && textBox) {
         const sl = st.text.slant * textBox.h;
-        return [textBox.left - 10 - Math.max(0, sl), textBox.top - 6, textBox.w + 20 + Math.abs(sl), textBox.h + 14];
+        return [textBox.left - 10 + Math.min(0, sl), textBox.top - 6, textBox.w + 20 + Math.abs(sl), textBox.h + 14];
       }
       if (who === 'img' && st.img && st.img.shape !== 'full') return [st.img.x - st.img.s / 2, st.img.y - st.img.s / 2, st.img.s, st.img.s];
       if (typeof who === 'number' && st.stickers[who]) { const k = st.stickers[who]; return [k.x - k.s / 2, k.y - k.s / 2, k.s, k.s]; }
@@ -8006,7 +8028,11 @@ function makeCover(name = '', covers = []) {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        render(ctx);
+        if (busy && PIXEL_FX.includes(st.fx)) {
+          render(lo.getContext('2d'));
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(lo, 0, 0, S, S);
+        } else render(ctx);
         const b = bounds(sel);
         if (b) {
           ctx.save();
@@ -8047,13 +8073,14 @@ function makeCover(name = '', covers = []) {
       const cvs = panel.querySelectorAll('[data-fxprev]');
       if (!cvs.length) return;
       const keep = st.fx;
-      const tmp = document.createElement('canvas');
-      tmp.width = tmp.height = S;
-      const g = tmp.getContext('2d');
+      const base = document.createElement('canvas');
+      base.width = base.height = 192;
+      render(base.getContext('2d'), false);
       cvs.forEach((c) => {
+        const g = c.getContext('2d');
+        g.drawImage(base, 0, 0, c.width, c.height);
         st.fx = c.dataset.fxprev;
-        render(g);
-        c.getContext('2d').drawImage(tmp, 0, 0, 96, 96);
+        lens(g);
       });
       st.fx = keep;
     };
@@ -8065,6 +8092,7 @@ function makeCover(name = '', covers = []) {
     };
     const setImg = async (src, keepShape) => {
       const im = await loadImg(src);
+      if (!wrap.isConnected) return;
       if (!im) return toast(t('badImage'), 'err');
       const shape = keepShape || st.img?.shape || 'full';
       st.img = { im, src, shape, x: S / 2, y: S / 2, s: S * 0.62, z: 1 };
@@ -8073,9 +8101,13 @@ function makeCover(name = '', covers = []) {
       draw();
       paint();
     };
+    const urls = []; // photos picked here, freed on close
     const pickFile = async (camera) => {
       const f = await pickImage(camera);
-      if (f) setImg(URL.createObjectURL(f));
+      if (!f || !wrap.isConnected) return;
+      const u = URL.createObjectURL(f);
+      urls.push(u);
+      setImg(u);
     };
     wrap.addEventListener('click', (e) => {
       const b = e.target.closest('button');
@@ -8133,6 +8165,10 @@ function makeCover(name = '', covers = []) {
       if (who === 'text') { st.text.x += dx; st.text.y += dy; }
       else if (who === 'img' || who === 'photo') { st.img.x += dx; st.img.y += dy; }
       else if (typeof who === 'number') { st.stickers[who].x += dx; st.stickers[who].y += dy; }
+      // pieces stay grabbable: their middle never leaves the cover
+      const keep = (o) => { o.x = Math.min(S, Math.max(0, o.x)); o.y = Math.min(S, Math.max(0, o.y)); };
+      if (who === 'img') keep(st.img);
+      else if (typeof who === 'number') keep(st.stickers[who]);
     };
     const grow = (who, k) => {
       if (who === 'text') st.text.size = Math.min(1.8, Math.max(0.4, st.text.size * k));
@@ -8142,9 +8178,14 @@ function makeCover(name = '', covers = []) {
     };
     const pts = new Map();
     let grab = null, last = null, pinch = 0;
+    // after a finger lifts or lands the drag goes on from where the remaining finger is
+    const regrip = () => { const q = [...pts.values()][0]; last = q ? at({ clientX: q[0], clientY: q[1] }) : null; };
     cv.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       cv.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, [e.clientX, e.clientY]);
+      pinch = 0;
+      if (pts.size > 1) regrip();
       if (pts.size === 1) {
         const [x, y] = at(e);
         grab = hit(x, y);
@@ -8154,6 +8195,7 @@ function makeCover(name = '', covers = []) {
         if (grab !== null && tabOf(grab) !== tab) { tab = tabOf(grab); paint(); }
         else if (was !== sel && tab === 'stk') paint();
         cv.classList.toggle('grabbing', grab !== null);
+        busy = grab !== null;
         draw();
       }
     });
@@ -8178,18 +8220,29 @@ function makeCover(name = '', covers = []) {
       draw();
     });
     const up = (e) => {
-      pts.delete(e.pointerId);
+      if (!pts.delete(e.pointerId)) return;
       pinch = 0;
-      if (!pts.size) { grab = null; last = null; cv.classList.remove('grabbing'); paint(); }
+      regrip();
+      if (!pts.size) {
+        const moved = grab !== null;
+        grab = null;
+        cv.classList.remove('grabbing');
+        busy = false;
+        draw();
+        if (moved) paint();
+      }
     };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
     cv.addEventListener('wheel', (e) => {
       const [x, y] = at(e);
-      const who = sel ?? hit(x, y);
-      if (who === null) return;
+      const under = hit(x, y);
+      const who = under !== null && under !== 'photo' ? under : sel ?? under;
+      if (who === null || !e.deltaY) return;
       e.preventDefault();
       grow(who, e.deltaY < 0 ? 1.06 : 1 / 1.06);
+      busy = true;
+      settle();
       draw();
     }, { passive: false });
     // keyboard: arrows move what is selected, + and - resize, Delete removes a sticker
@@ -8208,7 +8261,18 @@ function makeCover(name = '', covers = []) {
       draw();
     });
 
-    const close = (v) => (cancelAnimationFrame(raf), wrap.remove(), res(v));
+    const close = (v) => {
+      cancelAnimationFrame(raf);
+      clearTimeout(busyT);
+      document.removeEventListener('keydown', onEsc, true);
+      wrap.remove();
+      // the cover is already a blob of its own, the picked photos can go
+      setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 0);
+      res(v);
+    };
+    // Escape closes only this editor, not the dialog under it
+    const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(null); } };
+    document.addEventListener('keydown', onEsc, true);
     wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
     wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
     wrap.querySelector('[data-ok]').onclick = () => {
@@ -8216,7 +8280,7 @@ function makeCover(name = '', covers = []) {
       const out = document.createElement('canvas');
       out.width = out.height = S;
       render(out.getContext('2d'));
-      try { out.toBlob((b) => close(b), 'image/jpeg', 0.92); } catch { toast(t('error')); }
+      try { out.toBlob((b) => (b ? close(b) : toast(t('error'), 'err')), 'image/jpeg', 0.92); } catch { toast(t('error'), 'err'); }
     };
     // like the original: the name is already there and the background takes the colours of the playlist's covers
     (async () => {
@@ -8237,7 +8301,7 @@ function makeCover(name = '', covers = []) {
             if (sc > score) { score = sc; best = [r, gg, b]; }
           }
           const h = hex(...best);
-          if (!palette.some((x) => Math.abs(parseInt(x.slice(1), 16) - parseInt(h.slice(1), 16)) < 0x0a0a0a)) palette.push(h);
+          if (!palette.some((x) => rgb(x).every((v, ch) => Math.abs(v - best[ch]) < 24))) palette.push(h);
         } catch {
           // a cover from another site without permission to read it: skipped
         }
@@ -8249,7 +8313,7 @@ function makeCover(name = '', covers = []) {
     })();
     paint();
     draw();
-    setTimeout(() => (wide() ? cv : wrap.querySelector('[data-ok]')).focus({ preventScroll: true }), 30);
+    setTimeout(() => (wide() && matchMedia('(pointer: fine)').matches ? cv : wrap.querySelector('[data-ok]')).focus({ preventScroll: true }), 30);
   });
 }
 /** Covers of the songs in a playlist, offered as pictures in the cover editor (each album once). */
