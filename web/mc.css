@@ -94,7 +94,7 @@
 }
 /* what is a circle elsewhere (artists, round play buttons, the profile picture) becomes a pixel circle */
 [data-theme='mc'] :is(.cover.round, .playround, .playpause, .avatar, .playcircle, .wz-rail li em, .swatch,
-  .tb-btn, .tb-home, .tb-avatar, .mback, .pld-more, .tr-play, .prst, .ce-dot, .chip.recent .x) {
+  .tb-btn, .tb-home, .tb-avatar, .mback, .pld-more, .tr-play, .prst, .ce-dot, .chip.recent .x, .mixcard .card-save, .cover.gen .gen-rec, .cover.gen .gen-rec img) {
   clip-path: polygon(25% 0, 75% 0, 75% 12.5%, 87.5% 12.5%, 87.5% 25%, 100% 25%, 100% 75%, 87.5% 75%, 87.5% 87.5%, 75% 87.5%, 75% 100%, 25% 100%, 25% 87.5%, 12.5% 87.5%, 12.5% 75%, 0 75%, 0 25%, 12.5% 25%, 12.5% 12.5%, 25% 12.5%);
 }
 /* inside a card the card's own corners do it; a second clip would notch the cover where it meets the card */

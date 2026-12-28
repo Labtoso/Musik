@@ -560,7 +560,8 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
    and focus states. Colours of the layers live in --v-* so light and OLED only swap the values.
    ========================================================================== */
 :root[data-theme='default'] {
-  --r-ctl: calc(8px * var(--rk, 1));
+  /* one radius for every control (buttons, fields, search, segments), so rows of them line up */
+  --r-ctl: calc(10px * var(--rk, 1));
   --r-card: calc(12px * var(--rk, 1));
   --r-win: calc(20px * var(--rk, 1));
   --v-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -668,7 +669,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'] :is(.chip, .tab, .setnav button):hover { background: var(--surface2); color: var(--text); }
 [data-theme='default'] :is(.chip.on, .tab.on, .setnav button.on) { background: var(--text); color: var(--bg); box-shadow: none; }
 [data-theme='default'] .setnav button { border-radius: var(--pill, 999px); }
-[data-theme='default'] .seg { background: var(--surface); box-shadow: inset 0 0 0 1px var(--v-hair); border-radius: calc(10px * var(--rk, 1)); }
+[data-theme='default'] .seg { background: var(--surface); box-shadow: inset 0 0 0 1px var(--v-hair); border-radius: var(--r-ctl); }
 [data-theme='default'] .seg button { border-radius: calc(7px * var(--rk, 1)); transition: background 0.18s, color 0.18s, box-shadow 0.18s; }
 [data-theme='default'] .seg button:not(.on):hover { color: var(--text); }
 [data-theme='default'] .seg button.on { background: var(--v-pop); box-shadow: var(--v-sh1), inset 0 0 0 1px var(--v-hair); }
@@ -683,7 +684,7 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'] .tb-search:hover { border-color: color-mix(in srgb, var(--text) 18%, transparent); background: var(--v-field); }
 [data-theme='default'] .searchbar input { color: var(--text); font-weight: 500; }
 [data-theme='default'] .searchbar input::placeholder { color: var(--muted); font-weight: 500; }
-[data-theme='default'] .searchbar { border-radius: calc(12px * var(--rk, 1)); }
+[data-theme='default'] .searchbar { border-radius: var(--r-ctl); }
 
 /* covers */
 [data-theme='default'] .cover { border-radius: calc(8px * var(--rk, 1)); }

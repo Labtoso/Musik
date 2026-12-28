@@ -975,34 +975,6 @@ export function warmSongs(tracks) {
     songs: fresh.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
   }).catch(() => fresh.forEach((t) => warmed.delete(String(t.id))));
 }
-/**
- * The "preload" button of a playlist: every song is looked up and its start fetched ahead, 8 at a time.
- * Returns how many songs were preloaded and the ones whose batch failed, so those are tried again later.
- */
-export async function preloadSongs(tracks, progress = () => {}) {
-  const all = tracks.filter((t) => streams(t));
-  const list = all.slice(0, 300);
-  // failed batches and streaming songs past the limit were not sent
-  const failed = all.slice(300);
-  let n = 0;
-  let done = 0;
-  progress(0, list.length);
-  for (let i = 0; i < list.length; i += 8) {
-    const part = list.slice(i, i + 8);
-    const sent = await api('POST', '/api/ytprefetch', {
-      wait: true,
-      ids: part.filter((t) => viaVideo(t.ext)).map((t) => t.ext.id),
-      songs: part.filter((t) => !viaVideo(t.ext)).map((t) => ({ title: t.title, artist: t.artist || '', duration: t.duration || 0 }))
-    }, { timeout: 300000 }).then(() => true, () => false);
-    if (sent) {
-      part.forEach((t) => warmed.add(String(t.id)));
-      n += part.length;
-    } else failed.push(...part);
-    done += part.length;
-    progress(done, list.length);
-  }
-  return { n, failed };
-}
 export class Player extends EventTarget {
   constructor() {
     super();
