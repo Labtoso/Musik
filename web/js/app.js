@@ -3,7 +3,7 @@ import { LOGOS } from './logos.js';
 import { Player, EQ_FREQS, warmSongs, streams } from './player.js';
 import { settings, loadSettings, saveSettings, resetSettings, settingsReady, enabled, SOURCES, spotify, fetchLink, parseFile, saveImport, spotifyPlaylist, spotifyLiked, playableItems, searchYouTube, searchSpotify, searchSpotifyAll, searchYouTubeFree, searchYouTubeMusic, spotifyArtist, spotifyFindArtist, spotifyAlbum, extTrack, sameSong, DISCORD_URL, IMPRESSUM_URL, openExternal as openExt } from './sources.js';
 import { placeStage } from './engines.js';
-import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune, vizMode } from './viz.js';
+import { Visualizer, MiniViz, VIZ_MODES, MINI_MODES, vizTune, vizMode, miniVizMode } from './viz.js';
 import { t, setLang, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { colorFromUrl, focusFromUrl, bestY } from './dyncolor.js';
@@ -47,6 +47,8 @@ if (!prefs.langChosen && !nativeLang) prefs.lang = 'en';
 if (nativeLang) prefs.lang = nativeLang;
 // the bars and wave visualizers were replaced: a stored choice moves to the nearest new style
 for (const k of ['viz', 'vizLast', 'dispViz']) if (prefs[k] && vizMode(prefs[k]) !== prefs[k]) prefs[k] = vizMode(prefs[k]);
+// 2.12.2: the mini player styles bars, wave and glow were replaced by sparks, pulse and shine
+if (prefs.miniViz && miniVizMode(prefs.miniViz) !== prefs.miniViz) prefs.miniViz = miniVizMode(prefs.miniViz);
 // 2.0.1: the chillscreen is on by default; switch it on once for everyone, a later "off" stays
 if (!prefs.chillOn201) { prefs.chill = true; prefs.chillOn201 = 1; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} }
 // 2.12.0: the preload buttons and the mix slider are gone, so is what they kept
@@ -5093,7 +5095,7 @@ async function wizStep(ids, i, step) {
       wizCard(
         setRow(t('wizEqAsk'), wizSeg('weq', ['flat', 'bass', 'treble', 'vocal', 'night'], eq, (k) => t('eq_' + k)), { hint: t('eqHint'), wide: true }) +
         setRow(t('wizVizAsk'), wizSeg('wviz', VIZ_MODES, prefs.viz || 'off', (m) => t('viz_' + m)), { wide: true, cls: 'gx' }) +
-        setRow(t('wizMiniVizAsk'), wizSeg('wminiviz', MINI_MODES, prefs.miniViz || 'off', (m) => t('mviz_' + m)), { hint: t('miniVizHint'), wide: true, cls: 'gx' }) +
+        setRow(t('wizMiniVizAsk'), wizSeg('wminiviz', MINI_MODES, miniVizMode(prefs.miniViz || 'off'), (m) => t('mviz_' + m)), { hint: t('miniVizHint'), wide: true, cls: 'gx' }) +
         setRow(t('chill'), psw('chill', false), { hint: t('chillHint'), cls: 'gx' })));
   }
   if (step === 'discord') {
@@ -6786,7 +6788,7 @@ function miniVizSync() {
   const box = $('#player');
   if (!box) return;
   miniViz.attach(box);
-  const mode = gPure() ? 'off' : prefs.miniViz || 'off'; // off until chosen (setup or settings); then a thin strip along the bottom edge of the bar
+  const mode = gPure() ? 'off' : miniVizMode(prefs.miniViz || 'off'); // off until chosen (setup or settings)
   miniViz.setMode(mode);
   const run = mode !== 'off' && player.playing && !document.hidden && !$('#fs').classList.contains('open');
   if (run) {
@@ -10372,7 +10374,7 @@ async function renderSettings() {
     setCard('sound', 'eq', t('equalizer'), setRow('', eqHtml(), { wide: true, keys: 'equalizer eq bass treble klang sound preset' })),
     setCard('viz', 'viz', t('viz'),
       setRow(t('viz'), `<select class="select" id="vizmode">${VIZ_MODES.map((m) => `<option value="${m}" ${(prefs.viz || 'off') === m ? 'selected' : ''}>${t('viz_' + m)}</option>`).join('')}</select>`, { hint: t('vizHint'), cls: 'gx', keys: 'visualizer ring kreis aura horizon horizont bars balken wave welle' }) +
-      setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), cls: 'gx', keys: 'mini player visualizer klein', wide: true }) +
+      setRow(t('miniViz'), pseg('miniViz', MINI_MODES, 'off', (v) => t('mviz_' + v)), { hint: t('miniVizHint'), cls: 'gx', keys: 'mini player visualizer klein puls pulse schein shine funken sparks ringe ripples polarlicht aurora balken bars welle wave leuchten glow', wide: true }) +
       setRow(t('vizColor'), pseg('vizColor', ['accent', 'flow', 'rainbow'], 'accent', (v) => t('vcol_' + v)), { cls: 'gx', keys: 'farbe color regenbogen rainbow akzent' }) +
       `<div class="rainbow-only gx" ${['rainbow', 'flow'].includes(prefs.vizColor) ? '' : 'hidden'}>${setRow(t('vizSpeed'), prng('vizSpeed', 0.2, 3, 0.1, 1, (v) => Number(v).toFixed(1) + '×'), { cls: 'gx', keys: 'regenbogen rainbow speed tempo' })}</div>` +
       setRow(t('vizDelay'), prng('vizDelay', 0, 500, 10, 0, (v) => (Number(v) ? v + ' ms' : t('q_auto'))), { hint: t('vizDelayHint'), cls: 'gx', keys: 'verzögerung delay sync synchron bluetooth latenz latency' }) +
