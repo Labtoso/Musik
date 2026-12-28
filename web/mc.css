@@ -24,7 +24,7 @@
   --px-ink: #07070c;
   --px-font: 'Streyn Craft';
   /* raised: a darker lip at the bottom, a thin light edge on top */
-  --px-up: inset 0 2px 0 rgba(255, 255, 255, 0.1), inset 0 -4px 0 rgba(0, 0, 0, 0.36);
+  --px-up: inset 0 2px 0 rgba(255, 255, 255, 0.1), inset 0 -2px 0 rgba(0, 0, 0, 0.36);
   --px-down: inset 0 2px 0 rgba(0, 0, 0, 0.4);
   /* sunk in: fields and tracks */
   --px-sunk: inset 0 2px 0 rgba(0, 0, 0, 0.5);
@@ -39,7 +39,7 @@
 :root[data-theme='mc'][data-mode='light'] {
   --bg: #f2ede1; --bg2: #e8e1d0; --surface: #ddd5c2; --surface2: #cfc5ae; --line: #1d1c26;
   --text: #1d1c26; --muted: #5d5a68; --px-ink: #1d1c26; --px-field: #fbf8f1; --danger: #c62f3a; --px-danger-ink: #fff;
-  --px-up: inset 0 2px 0 rgba(255, 255, 255, 0.5), inset 0 -4px 0 rgba(29, 28, 38, 0.22);
+  --px-up: inset 0 2px 0 rgba(255, 255, 255, 0.5), inset 0 -2px 0 rgba(29, 28, 38, 0.22);
   --px-down: inset 0 2px 0 rgba(29, 28, 38, 0.28);
   --px-sunk: inset 0 2px 0 rgba(29, 28, 38, 0.16);
   --px-hover: rgba(29, 28, 38, 0.07);
@@ -68,12 +68,14 @@
 
 /* ---------- pixel corners: one radius for everything, built from 2 px blocks ----------
    The rounding slider only changes how many blocks a corner has, never how big they are. The polygons come from
-   pixelCorners() in app.js; 0 % leaves the corners square. Like the pills of Standard, a corner never gets deeper than
-   a thing can carry: controls stop at 12 px (--px-clip-m), small marks at 6 px (--px-clip-s). --px-r is how far a
-   focus ring has to sit inside so its corners stay on the shape. Order matters: later lists win. */
+   pixelCorners() in app.js: Standard's radius drawn on the 2 px grid, so a corner never cuts more than Standard's
+   round one; 0 % leaves the corners square. Four sizes: surfaces (--px-clip), pill controls (--px-clip-m), rows and
+   small covers (--px-clip-r), small marks (--px-clip-s). --px-r is how far a focus ring has to sit inside so its
+   corners stay on the shape. Order matters: later lists win. */
 /* every button and field gets pixel corners, also ones not named below (new ones included); icon buttons only on
-   hover (further down), rows and cards keep their own clip from the lists that follow */
-[data-theme='mc'] :is(button:not(.icon-btn, .row, .card, .qt, .bt, .ce-th, .ce-tabs button, .tb-win, .tb-icon), select, .select, .textin,
+   hover (further down), rows and cards keep their own clip from the lists that follow; text links have no fill and
+   stay unclipped, a corner would only cut their first letter */
+[data-theme='mc'] :is(button:not(.icon-btn, .row, .card, .qt, .bt, .ce-th, .ce-tabs button, .tb-win, .tb-icon, .pf-edit, .link), select, .select, .textin,
   input:not([type='range'], [type='checkbox'], [type='radio'], [type='color'], [type='file'], [type='hidden'])) {
   clip-path: var(--px-clip-m, none); --px-r: var(--px-ring-m, 0px);
 }
@@ -84,10 +86,14 @@
   clip-path: var(--px-clip, none); --px-r: var(--px-ring, 0px);
 }
 [data-theme='mc'] :is(.btn, .chip, .tab, .sf, .smode button, .sortbtn, .off-folder, .ce-chip, .ds-viz button, .podfollow, .discord-btn, .playbtn,
-  .seg, .seg button, .field input, .field textarea, .pld-f input, .pld-f textarea, .pld-err, .tb-search, .searchbar, .side-pl, .side-nav a, .menu button,
-  .pf-nav button, .pf-foot button, .bottomnav a, .icon-btn:hover, .setnav button, .cover.sm:not(.round), .row .cover:not(.round), .msh-head .msh-cover,
-  .as-row, .ro-row, .tl-row, .fs-dev, code.addr, .ce-up, .ce-font, .wall-t i, .wz-rail li > *, .wz-skipall) {
+  .seg, .seg button, .field input, .field textarea, .pld-f input, .pld-f textarea, .pld-err, .tb-search, .searchbar,
+  .pf-foot button, .bottomnav a, .icon-btn:hover, .setnav button, .ce-up, .ce-font, .wz-rail li > *, .wz-skipall) {
   clip-path: var(--px-clip-m, none); --px-r: var(--px-ring-m, 0px);
+}
+/* rows only get corners while they show a fill: a clip on every row of a long list costs paint for nothing */
+[data-theme='mc'] :is(.side-pl, .side-nav a, .menu button, .pf-nav button, .cover.sm:not(.round), .row .cover:not(.round), .msh-head .msh-cover,
+  .row:is(:hover, :active, .sel, .current), .as-row, .ro-row, .tl-row, .fs-dev, code.addr, .wall-t i) {
+  clip-path: var(--px-clip-r, none); --px-r: var(--px-ring-r, 0px);
 }
 [data-theme='mc'] :is(.switch span, input[type='checkbox'], .pill, .defbadge, .set-card h3 .ic, .mk-sym, .set-legal a, .src.logo, .cover.xs:not(.round), .side-pl .cover:not(.round)) {
   clip-path: var(--px-clip-s, none); --px-r: var(--px-ring-s, 0px);
@@ -105,7 +111,7 @@
 [data-theme='mc'] :is(.wall-t, .podfollow, .wz-opt, .wz-where-now, .wz-facts, .impstatus, #elsewhere) { border-color: transparent; }
 [data-theme='mc'] :is(.wall-t.on, .wz-opt.on) { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); box-shadow: inset 0 -4px 0 var(--accent); }
 [data-theme='mc'] .podfollow { background: var(--surface2); box-shadow: var(--px-up); }
-[data-theme='mc'] :is(.impstatus, #elsewhere) { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); }
+[data-theme='mc'] :is(.impstatus, #elsewhere) { box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); }
 /* the chosen colour gets a pixel dot in the middle; a ring would follow the square box, not the pixel circle */
 [data-theme='mc'] .swatch { position: relative; }
 [data-theme='mc'] .swatch.on { box-shadow: none; }
@@ -131,7 +137,7 @@
 [data-theme='mc'].dyn #content { background: linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg) 30%, var(--bg)) 0, var(--bg) 280px); }
 
 /* ---------- buttons: a lip at the bottom, pressed it is gone and the button sits two pixels lower ---------- */
-[data-theme='mc'] :is(.btn, .chip, .setnav button) { background: var(--surface2); color: var(--text); border: 0; box-shadow: var(--px-up); padding-bottom: 2px; }
+[data-theme='mc'] :is(.btn, .chip, .setnav button) { background: var(--surface2); color: var(--text); border: 0; box-shadow: var(--px-up); padding-bottom: 1px; }
 [data-theme='mc'] .chip { padding: 6px 12px 8px; }
 [data-theme='mc'] :is(.btn, .chip, .setnav button):hover { background: color-mix(in srgb, var(--surface2) 82%, var(--text)); opacity: 1; }
 [data-theme='mc'] :is(.btn, .chip, .setnav button):active { box-shadow: var(--px-down); transform: translateY(2px); }
@@ -142,22 +148,22 @@
 [data-theme='mc'] .btn.ghost { background: transparent; box-shadow: none; }
 [data-theme='mc'] .btn.ghost:hover { background: var(--px-hover); }
 [data-theme='mc'] .btn.ghost:active { background: var(--px-hover); box-shadow: none; transform: none; }
-[data-theme='mc'] :is(.playround, .playpause, .playcircle) { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); }
+[data-theme='mc'] :is(.playround, .playpause, .playcircle) { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); }
 [data-theme='mc'] :is(.playround, .playpause, .playcircle):active { box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.3); transform: none; }
 [data-theme='mc'] .icon-btn:hover { background: var(--px-hover); }
 
 /* ---------- side bar and lists: the current place is an accent block ---------- */
 [data-theme='mc'] .side-nav a:not(.on):hover, [data-theme='mc'] .side-pl:hover, [data-theme='mc'] .menu button:hover { background: var(--px-hover); }
-[data-theme='mc'] .side-nav a.on { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.28); }
+[data-theme='mc'] .side-nav a.on { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.28); }
 [data-theme='mc'] .side-nav a.on .ic { color: inherit; }
 [data-theme='mc'] :is(.side-pl.on, a.side-pl[aria-current]) { background: var(--surface); box-shadow: inset 4px 0 0 var(--accent); }
 [data-theme='mc'] .row:hover { background: var(--px-hover); }
 [data-theme='mc'] .row.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 4px 0 0 var(--accent); }
 [data-theme='mc'] .card:hover { background: var(--px-hover); }
-[data-theme='mc'] .qt { background: var(--surface); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.22); font-weight: 400; }
+[data-theme='mc'] .qt { background: var(--surface); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.22); font-weight: 400; }
 [data-theme='mc'] .qt:hover { background: var(--surface2); }
 /* the big card on Home: an accent bar on top of a flat panel */
-[data-theme='mc'] .hero { background: linear-gradient(var(--accent) 0 6px, transparent 6px), var(--surface); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.22); padding-top: 28px; }
+[data-theme='mc'] .hero { background: linear-gradient(var(--accent) 0 6px, transparent 6px), var(--surface); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.22); padding-top: 28px; }
 /* the name in pixel letters */
 [data-theme='mc'] .wordmark { height: auto; aspect-ratio: auto; background: none; -webkit-mask: none; mask: none; font: 20px/1 'Streyn Craft Ten', ui-monospace, monospace; color: var(--text); }
 [data-theme='mc'] .wordmark::before { content: 'Streyn'; }
@@ -173,18 +179,18 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'] :is(input, textarea) { caret-color: var(--accent); }
 /* tick boxes are switches in every theme: here a sunk square track with a small block that jumps across */
 [data-theme='mc'] input[type='checkbox'] { background: var(--px-field); box-shadow: var(--px-sunk); }
-[data-theme='mc'] input[type='checkbox']::after { background: var(--muted); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.3); transition: transform 0.08s steps(2); }
+[data-theme='mc'] input[type='checkbox']::after { background: var(--muted); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); transition: transform 0.08s steps(2); }
 [data-theme='mc'] input[type='checkbox']:checked { background: var(--accent); }
 [data-theme='mc'] input[type='checkbox']:checked::after { background: var(--accent-ink); }
 [data-theme='mc'] input[type='checkbox']:focus-visible { outline-offset: 2px; }
 
 /* ---------- panels: menus, dialogs, settings cards, messages ---------- */
-[data-theme='mc'] :is(.modal, .set-card, .menu) { background: var(--bg2); border: 0; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
+[data-theme='mc'] :is(.modal, .set-card, .menu) { background: var(--bg2); border: 0; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25); }
 [data-theme='mc'] .set-card { background: var(--surface); }
 [data-theme='mc'] .menu { background: var(--surface2); }
 [data-theme='mc'] .menu hr { border-top: 2px solid var(--bg2); }
 [data-theme='mc'] .modal-wrap { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--bg) 78%, transparent); }
-[data-theme='mc'] .toast { background: var(--surface2); color: var(--text); border: 0; box-shadow: inset 4px 0 0 var(--accent), inset 0 -4px 0 rgba(0, 0, 0, 0.25); }
+[data-theme='mc'] .toast { background: var(--surface2); color: var(--text); border: 0; box-shadow: inset 4px 0 0 var(--accent), inset 0 -2px 0 rgba(0, 0, 0, 0.25); }
 [data-theme='mc'] .toast :is(b, strong) { color: var(--text); font-family: 'Streyn Craft Bold', ui-monospace, monospace; }
 
 /* liked: a pixel heart, an empty outline when not liked */
@@ -202,14 +208,14 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 
 /* ---------- switches: a square track, the knob is a small block ---------- */
 [data-theme='mc'] .switch span { background: var(--px-field); box-shadow: var(--px-sunk); border: 2px solid transparent; }
-[data-theme='mc'] .switch span::after { top: 2px; left: 2px; width: 18px; height: 18px; background: var(--muted); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.3); transition: transform 0.08s steps(2); }
+[data-theme='mc'] .switch span::after { top: 2px; left: 2px; width: 18px; height: 18px; background: var(--muted); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); transition: transform 0.08s steps(2); }
 [data-theme='mc'] .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
 [data-theme='mc'] .switch input:checked + span::after { background: var(--accent-ink); transform: translateX(16px); }
 
 /* ---------- sliders: a sunk track filled in accent, a small block as handle ---------- */
 [data-theme='mc'] input[type='range']:not(.seek, .band input) { height: 20px; }
 [data-theme='mc'] input[type='range']:not(.seek, .band input)::-webkit-slider-runnable-track { height: 10px; background: linear-gradient(90deg, var(--accent) var(--p), var(--px-field) var(--p)); box-shadow: 0 0 0 2px var(--surface2); }
-[data-theme='mc'] input[type='range']:not(.seek, .band input)::-webkit-slider-thumb { width: 10px; height: 18px; margin-top: -4px; border-radius: 0; opacity: 1; background: var(--text); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.3), 0 0 0 2px var(--px-ink); transition: none; }
+[data-theme='mc'] input[type='range']:not(.seek, .band input)::-webkit-slider-thumb { width: 10px; height: 18px; margin-top: -4px; border-radius: 0; opacity: 1; background: var(--text); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3), 0 0 0 2px var(--px-ink); transition: none; }
 [data-theme='mc'] input[type='range']:not(.seek, .band input)::-moz-range-track { height: 10px; background: var(--px-field); box-shadow: 0 0 0 2px var(--surface2); }
 [data-theme='mc'] input[type='range']:not(.seek, .band input)::-moz-range-progress { height: 10px; background: var(--accent); }
 [data-theme='mc'] input[type='range']:not(.seek, .band input)::-moz-range-thumb { width: 10px; height: 18px; border: 0; border-radius: 0; background: var(--text); box-shadow: 0 0 0 2px var(--px-ink); }
@@ -234,13 +240,13 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
   [data-theme='mc'] .detail-head .toolbar .btn:not(.primary, .follow) { box-shadow: none; }
   [data-theme='mc'] .navblob { display: none; }
   /* same pixel corners as everything else; a lip instead of an outline, which the clipped corners would cut open */
-  :root[data-theme='mc'] .bottomnav { padding: 6px 6px 8px; gap: 4px; background: var(--surface); border: 0; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
+  :root[data-theme='mc'] .bottomnav { padding: 6px 6px 8px; gap: 4px; background: var(--surface); border: 0; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
   [data-theme='mc'] .bottomnav a[data-nav] { background: transparent; transition: none; }
   [data-theme='mc'] .bottomnav a .ic { transition: none; }
-  [data-theme='mc'] .bottomnav:not(.dragging) a.on, [data-theme='mc'] .bottomnav a.peek { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.28); }
+  [data-theme='mc'] .bottomnav:not(.dragging) a.on, [data-theme='mc'] .bottomnav a.peek { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.28); }
   [data-theme='mc'] .bottomnav a:is(.on, .peek) .ic { color: inherit; transform: none; }
   /* the mini player floats like in Standard: a card with the same pixel corners, a lip instead of the top line */
-  [data-theme='mc'] .player { border: 0; background: var(--surface2); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
+  [data-theme='mc'] .player { border: 0; background: var(--surface2); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
   [data-theme='mc'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 40%, var(--surface2)); }
   /* on linen the cover colour only tints, so the ink text keeps its contrast */
   [data-theme='mc'][data-mode='light'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 8%, var(--surface)); }
@@ -291,7 +297,7 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 .themeprev.mc i:nth-child(1) { top: 14px; background: #f3efe4; box-shadow: 2px 2px 0 #000; }
 .themeprev.mc i:nth-child(2) { top: 30px; }
 .themeprev.mc i:nth-child(3) { top: 44px; }
-.themeprev.mc b { border-radius: 0; background: #232636; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.35); }
+.themeprev.mc b { border-radius: 0; background: #232636; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35); }
 .themeprev.mc b::after { border-radius: 0; background: var(--accent); }
 [data-theme-pick='mc'] .themename { font-family: 'Streyn Craft', ui-monospace, monospace; font-weight: 400; }
 [data-prefseg='mcFont'][data-v='regular'] { font-family: 'Streyn Craft', ui-monospace, monospace !important; }
@@ -319,10 +325,9 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 56px; }
 @media (max-width: 899px) { [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 44px; } }
 
-/* ---------- motion in steps: the like heart jumps in three frames, phone sheets rise in six ---------- */
+/* ---------- motion: the like heart jumps in three frames; pages and sheets glide like Standard, steps read as lag ---------- */
 [data-theme='mc'] .like.on svg { animation: pxHeart 0.27s steps(1, end); }
 @keyframes pxHeart { 0% { transform: scale(0.75); } 33% { transform: scale(1.2); } 67%, 100% { transform: scale(1); } }
-[data-theme='mc'] .menu.msheet { animation-timing-function: steps(6, end); }
 [data-theme='mc'] .msheet-wrap { -webkit-backdrop-filter: none; backdrop-filter: none; }
 @media (prefers-reduced-motion: reduce) { [data-theme='mc'] .like.on svg { animation: none; } }
 
