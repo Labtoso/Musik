@@ -65,7 +65,7 @@ PAGES = [
 ], 'sys')}
 <h2 id="check">Was du sehen solltest</h2>
 <p>Am Ende zeigt der Installer die Adresse deines Servers, zum Beispiel:</p>
-{pre('Streyn 2.12.9 installed in new container 105.\nWeb app: http://192.168.1.50:8484\nServer address (app): http://192.168.1.50:8484', 'Ausgabe')}
+{pre('Streyn 2.13.0 installed in new container 105.\nWeb app: http://192.168.1.50:8484\nServer address (app): http://192.168.1.50:8484', 'Ausgabe')}
 <p>Öffne sie im Browser. Erscheint die Seite zum Registrieren, läuft der Server. Schreib dir die Adresse auf, die Apps brauchen sie einmal.</p>
 {note('Keine Seite?', 'Die Adresse öffnet sich nicht oder es kam keine Adresse: siehe <a href="#/connection">Verbindung</a>.', warn=True)}
 '''),
