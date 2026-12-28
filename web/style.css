@@ -362,7 +362,9 @@ mark.set-hl { color: inherit; background: color-mix(in srgb, var(--accent) 34%, 
 .prst .ic { width: 15px; height: 15px; }
 .prst:hover, .prst:focus-visible { background: var(--surface2); color: var(--text); }
 /* Settings → Snow: above the app and the settings page, below menus, dialogs and toasts */
-#snow, #snowcaps { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 56; pointer-events: none; }
+#snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 56; pointer-events: none; }
+.snowcap { position: absolute; display: block; pointer-events: none; }
+.snowcap[hidden], .snowcapped-hidden .snowcap { visibility: hidden; }
 .set-row.wide { flex-direction: column; align-items: stretch; }
 .sr-text { min-width: 0; }
 .sr-label { font-weight: 600; }

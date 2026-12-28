@@ -23,13 +23,16 @@ let crystal = null;
 // snow caps: surfaces whose top edge carries snow, re-measured on scroll/resize and every CAP_MS
 const CAP_SEL = '#player, #view .hero, #view .detail-head > :first-child';
 const CAP_MIN_W = 150, CAP_MS = 400, CAP_GROW_S = 30;
-// while the page scrolls, the caps follow every frame on their own canvas; a full re-check (hit tests) at most this often
-const CAP_SCROLL_MS = 150;
+// while the page scrolls, the caps move with their surfaces by themselves; a re-check of what covers them at most this often
+const CAP_SCROLL_MS = 200;
 // floating layers that a cap's ridge (drawn a little above the edge) must never paint over
 const CAP_OVER = '.menu, .msheet, .modal, .toast, .tip, [role="menu"], [role="dialog"]';
-// caps live on their own canvas (kv), so they can follow scrolling at the display rate without redrawing the flakes
-let kv = null, kx = null, capRaf = 0, capGrow = -1;
-let caps = [], capAt = 0, capDirty = true, capTimer = 0, capSig = '';
+// each cap is its own small canvas element placed in the page next to its surface (in the surface's offset parent), so it
+// scrolls, resizes and moves with the surface in the same frame: nothing trails behind. A ResizeObserver keeps it in place.
+let capRO = null, viewMO = null, viewEl = null, viewRaf = 0, capGrow = -1, capScrollT = 0, resizeAt = 0;
+// flakes stop at the snow on the mini player: they sink into it instead of falling over the player
+let floorY = Infinity;
+let caps = [], capAt = 0, capDirty = true, capTimer = 0;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -113,8 +116,6 @@ function size() {
   cv.width = Math.round(w * dpr);
   cv.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  kv.width = cv.width;
-  kv.height = cv.height;
   capGrow = -1;
   const n = wanted();
   if (flakes.length > n) flakes.length = n;
@@ -130,6 +131,7 @@ function draw(n = flakes.length, k = 1) {
   ctx.clearRect(0, 0, w, h);
   for (let i = 0; i < n; i++) {
     const f = flakes[i];
+    if (f.y > floorY) continue;
     const x = f.x + Math.sin(clock * f.freq + f.ph) * f.sway;
     ctx.globalAlpha = f.a * k;
     if (f.star) {
@@ -220,9 +222,9 @@ function capSprite(cw, radius, phone, light) {
   grad.addColorStop(0.5, light ? '#f3f6fb' : '#f1f5fa');
   grad.addColorStop(0.82, light ? '#dfe7f2' : '#dae3ef');
   grad.addColorStop(1, light ? '#c6d3e6' : '#b9c8dd');
-  g.shadowColor = light ? 'rgba(45, 65, 100, 0.3)' : 'rgba(0, 0, 0, 0.5)';
-  g.shadowBlur = 3.5 * dpr;
-  g.shadowOffsetY = 1.4 * dpr;
+  g.shadowColor = light ? 'rgba(45, 65, 100, 0.22)' : 'rgba(0, 0, 0, 0.3)';
+  g.shadowBlur = 2.5 * dpr;
+  g.shadowOffsetY = 0.6 * dpr;
   g.fillStyle = grad;
   g.fill(path);
   g.shadowColor = 'transparent';
@@ -236,92 +238,113 @@ function capSprite(cw, radius, phone, light) {
   return { c, top, bottom, cw };
 }
 
-/** Finds the surfaces whose top edge is on screen and not hidden behind something else. */
+/** Puts one cap where its surface is, relative to the offset parent it lives in. */
+/** Where a cap goes, from the boxes as drawn (so a surface shifted with a transform, the phone player, still gets it
+ *  right). Reads only: all caps are measured first and written after, so the page lays out once. */
+function capSpot(c) {
+  const el = c.el, par = c.node.parentNode;
+  if (!par) return null;
+  const r = el.getBoundingClientRect(), pr = par.getBoundingClientRect();
+  return [r.left - pr.left - par.clientLeft + par.scrollLeft - CAP_PAD, r.top - pr.top - par.clientTop + par.scrollTop - c.pic.top, el.offsetWidth + CAP_PAD * 2];
+}
+
+function placeCaps(list) {
+  const spots = list.map(capSpot);
+  list.forEach((c, i) => {
+    const p = spots[i];
+    if (!p) return;
+    c.node.style.left = `${p[0]}px`;
+    c.node.style.top = `${p[1]}px`;
+    c.node.style.width = `${p[2]}px`;
+  });
+}
+
+/** Finds the surfaces that carry snow, gives each its cap element and hides caps whose edge is covered right now. */
 function measureCaps() {
   capAt = performance.now();
   capDirty = false;
+  // the view element can come later than the snow (or be replaced): watch the current one
+  const view = document.getElementById('view');
+  if (viewMO && view && view !== viewEl) {
+    viewMO.disconnect();
+    viewMO.observe(view, { childList: true });
+    viewEl = view;
+  }
   const phone = w < 720;
   const light = document.documentElement.dataset.mode === 'light';
   const out = [];
+  let floor = Infinity;
   for (const el of document.querySelectorAll(CAP_SEL)) {
+    const par = el.offsetParent;
+    if (!par || el.offsetWidth < CAP_MIN_W || el.offsetHeight < 40) continue;
     const r = el.getBoundingClientRect();
-    if (r.width < CAP_MIN_W || r.height < 40 || r.top < 8 || r.top > h - 4) continue;
-    // the edge must be the top-most thing there (not under a sticky header, a sheet or a menu)
-    let seen = 0;
-    for (const fx of [0.2, 0.5, 0.8]) {
-      const hit = document.elementFromPoint(r.left + r.width * fx, r.top + 3);
-      if (hit && (hit === el || el.contains(hit))) seen++;
+    // on screen the edge must be the top-most thing there (not under a sticky header, a sheet or a menu); off screen
+    // it scrolls in with its snow
+    let show = true;
+    if (r.top > 4 && r.top < h - 4) {
+      let seen = 0;
+      for (const fx of [0.2, 0.5, 0.8]) {
+        const hit = document.elementFromPoint(r.left + r.width * fx, r.top + 3);
+        if (hit && (hit === el || el.contains(hit))) seen++;
+      }
+      const above = document.elementFromPoint(r.left + r.width / 2, r.top - 2);
+      show = seen >= 2 && !(above?.closest?.(CAP_OVER) && !el.contains(above));
     }
-    if (seen < 2) continue;
-    // nothing floating (menu, sheet, tooltip) may sit right above the edge, where the ridge is drawn
-    const above = document.elementFromPoint(r.left + r.width / 2, r.top - 2);
-    if (above?.closest?.(CAP_OVER) && !el.contains(above)) continue;
-    const rs = getComputedStyle(el).borderTopLeftRadius || '0';
-    const radius = rs.endsWith('%') ? (parseFloat(rs) / 100) * r.width : parseFloat(rs) || 0;
-    const key = `${Math.round(r.width)}|${Math.round(radius)}|${phone}|${light}|${dpr}`;
-    const old = caps.find((c) => c.el === el && c.key === key);
-    out.push({ el, key, x: r.left, y: r.top, pic: old ? old.pic : capSprite(Math.round(r.width), radius, phone, light) });
+    const rs = getComputedStyle(el);
+    const radius = rs.borderTopLeftRadius.endsWith('%') ? (parseFloat(rs.borderTopLeftRadius) / 100) * el.offsetWidth : parseFloat(rs.borderTopLeftRadius) || 0;
+    const key = `${el.offsetWidth}|${Math.round(radius)}|${phone}|${light}|${dpr}`;
+    let c = caps.find((o) => o.el === el);
+    // while the window is being resized a cap is only stretched; it is drawn again once the size settles
+    if (c && c.key !== key && performance.now() - resizeAt < 250 && c.key.split('|').slice(1).join('|') === key.split('|').slice(1).join('|')) {
+      c.node.style.width = `${el.offsetWidth + CAP_PAD * 2}px`;
+    } else if (c && c.key !== key) {
+      c.node.remove();
+      c = null;
+    }
+    if (!c) {
+      const pic = capSprite(el.offsetWidth, radius, phone, light);
+      const node = pic.c;
+      node.className = 'snowcap';
+      node.setAttribute('aria-hidden', 'true');
+      node.style.width = `${pic.cw + CAP_PAD * 2}px`;
+      node.style.height = `${pic.top + pic.bottom}px`;
+      node.style.transformOrigin = `0 ${pic.top}px`;
+      const z = parseInt(rs.zIndex, 10);
+      node.style.zIndex = String(Number.isFinite(z) ? z + 1 : 4);
+      c = { el, key, pic, node };
+      capGrow = -1;
+    }
+    c.show = show;
+    c.par = par;
+    out.push(c);
+    if (el.id === 'player' && show) floor = Math.min(floor, r.top + 1);
+  }
+  for (const c of caps) if (!out.includes(c)) {
+    c.node.remove();
+    capRO?.unobserve(c.el);
+    if (c.par && !out.some((o) => o.par === c.par)) capRO?.unobserve(c.par);
+  }
+  // writes after all reads
+  for (const c of out) {
+    if (c.node.parentNode !== c.par) c.par.appendChild(c.node);
+    c.node.hidden = !c.show;
+    capRO?.observe(c.el);
+    capRO?.observe(c.par);
   }
   caps = out;
-  const sig = out.map((c) => `${c.key}@${Math.round(c.x)},${Math.round(c.y)}`).join(';');
-  const changed = sig !== capSig;
-  capSig = sig;
-  return changed;
+  placeCaps(out);
+  floorY = floor;
 }
 
-/** Moves the known caps to where their surfaces are now (rects only, no hit tests): cheap enough for every frame. */
-function moveCaps() {
-  let moved = false;
-  caps = caps.filter((c) => {
-    const r = c.el.getBoundingClientRect();
-    if (r.top < 8 || r.top > h - 4 || !c.el.isConnected) return (moved = true), false;
-    // scrolled under a sticky header or a menu: drop it until the next full check
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 3);
-    if (!hit || !(hit === c.el || c.el.contains(hit))) return (moved = true), false;
-    if (r.left !== c.x || r.top !== c.y) {
-      c.x = r.left;
-      c.y = r.top;
-      moved = true;
-    }
-    return true;
-  });
-  return moved;
-}
-
-/** Redraws the caps canvas when something changed: a new measurement, a move, or the layer still growing. */
-function paintCaps(force = false) {
-  if (!kx) return;
-  let changed = force;
-  if (capDirty || performance.now() - capAt > CAP_MS) changed = measureCaps() || changed;
+/** Keeps the caps up to date: a fresh check now and then, and the scale while the layer is still growing. */
+function paintCaps() {
+  if (capDirty || performance.now() - capAt > CAP_MS) measureCaps();
   const grow = reduced() ? 1 : Math.min(1, clock / CAP_GROW_S);
-  if (Math.abs(grow - capGrow) > 0.004) changed = true;
-  // without a GPU a second full-screen layer costs a CPU blend every frame: there the caps go onto the flake
-  // canvas, which draw() has just cleared (they then move at the flakes' frame rate)
-  if (noGpu()) {
-    if (!kv.hidden) {
-      kv.hidden = true;
-      kx.clearRect(0, 0, kv.width, kv.height);
-    }
-    blitCaps(ctx, grow);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return;
-  }
-  kv.hidden = false;
-  if (!changed) return;
+  if (Math.abs(grow - capGrow) < 0.01) return;
   capGrow = grow;
-  kx.setTransform(1, 0, 0, 1, 0, 0);
-  kx.clearRect(0, 0, kv.width, kv.height);
-  blitCaps(kx, grow);
-}
-
-function blitCaps(g, grow) {
-  if (grow <= 0) return;
-  for (const c of caps) {
-    // grows from a thin dusting to the full layer: scaled up from the edge
-    const p = c.pic;
-    g.setTransform(1, 0, 0, 0.25 + 0.75 * grow, Math.round((c.x - CAP_PAD) * dpr), Math.round(c.y * dpr));
-    g.drawImage(p.c, 0, -Math.round(p.top * dpr));
-  }
+  // grows from a thin dusting to the full layer: scaled up from the edge
+  const t = grow >= 1 ? '' : `scaleY(${(0.25 + 0.75 * grow).toFixed(3)})`;
+  for (const c of caps) c.node.style.transform = t;
 }
 
 /** Reduced motion: a few faint flakes that stay where they are. */
@@ -337,7 +360,7 @@ function step(dt) {
     f.y += f.vy * dt;
     f.rot += f.vr * dt;
     f.x += wind * dt * (0.4 + f.r * 0.25);
-    if (f.y - f.r * 2 > h) {
+    if (f.y - f.r * 2 > Math.min(h, floorY)) {
       Object.assign(f, flake(true));
       f.y = -f.r * 4;
     }
@@ -368,32 +391,31 @@ function loop() {
 }
 
 function onResize() {
+  // the caps keep their place while the window is resized (the flakes catch up after the debounce)
+  resizeAt = performance.now();
+  placeCaps(caps.filter((c) => c.el.isConnected));
   clearTimeout(resizeT);
   resizeT = setTimeout(size, 150);
 }
 
-/** Scrolling moves the surfaces: the caps follow on the next frame, with a full re-check now and then. */
+/** Scrolling moves the caps by itself; only what covers them is checked again, a little later. */
 function onScroll() {
-  if (!kv || covered || capRaf) return;
-  capRaf = requestAnimationFrame(() => {
-    capRaf = 0;
-    if (performance.now() - capAt > CAP_SCROLL_MS) capDirty = true;
-    const moved = capDirty ? false : moveCaps();
-    if (!noGpu()) paintCaps(moved);
-    else if (!raf && reduced()) still(); // the caps sit on the flake canvas there
-  });
+  if (!cv || covered || capScrollT) return;
+  capScrollT = setTimeout(() => {
+    capScrollT = 0;
+    if (!cv || covered) return;
+    measureCaps();
+    if (!raf && reduced()) still();
+  }, CAP_SCROLL_MS);
 }
 
 /** The view changed (another page, a resized window): measure the surfaces again right away. */
 function onMoved() {
   capDirty = true;
-  if (kv && !covered) refreshCaps();
-}
-
-/** Repaint the caps outside the flake loop (on the flake canvas without a GPU, so redraw everything there). */
-function refreshCaps() {
-  if (!noGpu()) paintCaps(true);
-  else if (!raf && reduced()) still();
+  if (cv && !covered) {
+    measureCaps();
+    if (!raf && reduced()) still();
+  }
 }
 
 function onMotion() {
@@ -405,19 +427,28 @@ function onMotion() {
 export function start() {
   if (cv) return;
   clock = 0;
-  capSig = '';
   cv = document.createElement('canvas');
   cv.id = 'snow';
   if (covered) cv.style.visibility = 'hidden';
   cv.setAttribute('aria-hidden', 'true');
   ctx = cv.getContext('2d');
   document.body.appendChild(cv);
-  kv = document.createElement('canvas');
-  kv.id = 'snowcaps';
-  if (covered) kv.style.visibility = 'hidden';
-  kv.setAttribute('aria-hidden', 'true');
-  kx = kv.getContext('2d');
-  document.body.appendChild(kv);
+  document.documentElement.classList.toggle('snowcapped-hidden', covered);
+  // a surface or its parent changed size: the caps follow before the next paint
+  capRO = new ResizeObserver(() => {
+    placeCaps(caps.filter((c) => c.el.isConnected));
+    capDirty = true;
+  });
+  // the page re-renders its view (innerHTML), which takes the caps in it along: put them back in the same frame
+  const onlyCaps = (list) => [...list].every((n) => n.classList?.contains('snowcap'));
+  viewMO = new MutationObserver((recs) => {
+    if (recs.every((r) => onlyCaps(r.addedNodes) && onlyCaps(r.removedNodes))) return;
+    if (!viewRaf) viewRaf = requestAnimationFrame(() => {
+      viewRaf = 0;
+      onMoved();
+    });
+  });
+
   reducedMq = matchMedia('(prefers-reduced-motion: reduce)');
   reducedMq.addEventListener?.('change', onMotion);
   makeSprite();
@@ -431,7 +462,7 @@ export function start() {
   document.addEventListener('visibilitychange', loop);
   // with reduced motion nothing redraws by itself: surfaces that appear or slide in still get their snow
   capTimer = setInterval(() => {
-    if (reduced() && !covered && !document.hidden && measureCaps()) refreshCaps();
+    if (reduced() && !covered && !document.hidden) onMoved();
   }, 1000);
   window.addEventListener('hashchange', onMoved);
   size();
@@ -444,7 +475,8 @@ export function cover(on) {
   if (on === covered) return;
   covered = on;
   if (!cv) return;
-  cv.style.visibility = kv.style.visibility = on ? 'hidden' : '';
+  cv.style.visibility = on ? 'hidden' : '';
+  document.documentElement.classList.toggle('snowcapped-hidden', on);
   if (!on) {
     capDirty = true;
     if (reduced()) still();
@@ -458,8 +490,17 @@ export function stop() {
   raf = 0;
   clearTimeout(resizeT);
   clearInterval(capTimer);
-  cancelAnimationFrame(capRaf);
-  capRaf = 0;
+  clearTimeout(capScrollT);
+  capScrollT = 0;
+  capRO?.disconnect();
+  capRO = null;
+  viewMO?.disconnect();
+  viewMO = viewEl = null;
+  cancelAnimationFrame(viewRaf);
+  viewRaf = 0;
+  for (const c of caps) c.node.remove();
+  document.documentElement.classList.remove('snowcapped-hidden');
+  floorY = Infinity;
   window.removeEventListener('hashchange', onMoved);
   window.removeEventListener('resize', onResize);
   document.removeEventListener('scroll', onScroll, { capture: true });
@@ -467,8 +508,7 @@ export function stop() {
   reducedMq?.removeEventListener?.('change', onMotion);
   modeObs?.disconnect();
   cv.remove();
-  kv.remove();
-  cv = ctx = kv = kx = sprite = crystal = reducedMq = modeObs = null;
+  cv = ctx = sprite = crystal = reducedMq = modeObs = null;
   capGrow = -1;
   flakes = [];
   caps = [];
