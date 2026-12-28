@@ -239,6 +239,14 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
   [data-theme='mc'] .bottomnav a .ic { transition: none; }
   [data-theme='mc'] .bottomnav:not(.dragging) a.on, [data-theme='mc'] .bottomnav a.peek { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.28); }
   [data-theme='mc'] .bottomnav a:is(.on, .peek) .ic { color: inherit; transform: none; }
+  /* the mini player floats like in Standard: a card with the same pixel corners, a lip instead of the top line */
+  [data-theme='mc'] .player { border: 0; background: var(--surface2); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3); clip-path: var(--px-clip, none); }
+  [data-theme='mc'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 40%, var(--surface2)); }
+  /* on linen the cover colour only tints, so the ink text keeps its contrast */
+  [data-theme='mc'][data-mode='light'].dyn .player { background: color-mix(in srgb, var(--dyn-bg, var(--surface2)) 8%, var(--surface)); }
+  [data-theme='mc'] #mini-progress { left: 8px; right: 8px; bottom: 4px; height: 2px; max-width: none; background: color-mix(in srgb, var(--text) 14%, transparent); }
+  /* sheets rising from the bottom edge: pixel corners on top only, the bottom sits on the screen edge */
+  [data-theme='mc'] :is(.modal.devsheet, .fs-queue.full) { clip-path: var(--px-clip-t, none); }
 }
 
 /* ---------- scroll bars: square ---------- */
@@ -251,8 +259,28 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 
 /* icons get square ends, like they were drawn on a grid */
 [data-theme='mc'] svg.ic { stroke-linecap: square; stroke-linejoin: miter; }
-/* the loading ring turns in steps */
-[data-theme='mc'] .loading::after { animation-timing-function: steps(8); }
+/* ---------- loading: eight blocks round an empty middle (the box is the middle, its shadows are the blocks), one bright block runs round and pulls two darker ones.
+   Same 2 px grid as the corners, steps instead of smooth motion. Small variant inside pages. ---------- */
+[data-theme='mc'] { --px-ld: var(--surface2); }
+/* in the middle a little pixel note */
+[data-theme='mc'] .loading::before { width: 14px; height: 14px; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7'%3E%3Cpath d='M3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM3 1h1v1h-1zM5 1h1v1h-1zM3 2h1v1h-1zM3 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM0 5h1v1h-1zM1 5h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1z'/%3E%3C/svg%3E") center / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7'%3E%3Cpath d='M3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM3 1h1v1h-1zM5 1h1v1h-1zM3 2h1v1h-1zM3 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM0 5h1v1h-1zM1 5h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1z'/%3E%3C/svg%3E") center / 100% 100% no-repeat; animation: none; }
+[data-theme='mc'] .loading.sm::before { scale: 0.72; }
+[data-theme='mc'] .loading::after {
+  width: 14px; height: 14px; border: 0; background: none; transform: none;
+  clip-path: none; animation: pxLoad 0.8s steps(1) infinite;
+}
+[data-theme='mc'] .loading.sm::after { width: 14px; height: 14px; scale: 0.72; }
+@keyframes pxLoad {
+  0% { box-shadow: -18px -18px 0 var(--accent), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), -18px 0px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)); }
+  12.5% { box-shadow: -18px -18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), 0px -18px 0 var(--accent), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 var(--px-ld), -18px 0px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)); }
+  25% { box-shadow: -18px -18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), 0px -18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), 18px -18px 0 var(--accent), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 var(--px-ld), -18px 0px 0 var(--px-ld); }
+  37.5% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), 18px -18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), 18px 0px 0 var(--accent), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 var(--px-ld), -18px 0px 0 var(--px-ld); }
+  50% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 var(--px-ld), 18px -18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), 18px 0px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), 18px 18px 0 var(--accent), 0px 18px 0 var(--px-ld), -18px 18px 0 var(--px-ld), -18px 0px 0 var(--px-ld); }
+  62.5% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), 18px 18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), 0px 18px 0 var(--accent), -18px 18px 0 var(--px-ld), -18px 0px 0 var(--px-ld); }
+  75% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), 0px 18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), -18px 18px 0 var(--accent), -18px 0px 0 var(--px-ld); }
+  87.5% { box-shadow: -18px -18px 0 var(--px-ld), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), -18px 18px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)), -18px 0px 0 var(--accent); }
+}
+@media (prefers-reduced-motion: reduce) { [data-theme='mc'] .loading::after { animation: none; box-shadow: -18px -18px 0 var(--accent), 0px -18px 0 var(--px-ld), 18px -18px 0 var(--px-ld), 18px 0px 0 var(--px-ld), 18px 18px 0 var(--px-ld), 0px 18px 0 var(--px-ld), -18px 18px 0 color-mix(in srgb, var(--accent) 25%, var(--px-ld)), -18px 0px 0 color-mix(in srgb, var(--accent) 55%, var(--px-ld)); } }
 [data-theme='mc'] .themeopt { border-color: transparent; }
 [data-theme='mc'] .themeopt.on { border-color: transparent; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); box-shadow: inset 0 -4px 0 var(--accent); }
 
@@ -272,7 +300,38 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 
 /* phone menu sheet in Pixel: flat block, square grip and cover, no soft press */
 [data-theme='mc'] .msh-grip, [data-theme='mc'] .msh-head .msh-cover:not(.round) { border-radius: 0; }
-[data-theme='mc'] .menu.msheet { border-radius: 0; clip-path: none; }
+[data-theme='mc'] .menu.msheet { border-radius: 0; clip-path: var(--px-clip-t, none); }
 [data-theme='mc'] .menu.msheet .msh-list button:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
+
+/* ---------- pixel sky on top of the start page (pxsky.js draws it, 2 px per pixel) ----------
+   It lies behind the page head and the first cards, the art below the status bar, and runs out into the page colour.
+   Still on purpose: no animation, so the start page costs nothing while it is open. Wider than #view, which stops
+   at 1400 px; #content clips it sideways. */
+[data-theme='mc'][data-pxsky].r-home #content { overflow-x: clip; }
+[data-theme='mc'][data-pxsky].r-home #view::before {
+  content: ''; position: absolute; left: 0; top: 0; width: max(100%, 100vw); height: calc(140px + var(--safe-t, 0px)); z-index: -1; pointer-events: none;
+  /* the art starts below the status bar, the bar area above it takes the sky's top colour so there is no seam */
+  background: var(--px-clouds, none) 0 calc(14px + var(--safe-t, 0px)) / 1440px 60px repeat-x, var(--px-sky) 0 var(--safe-t, 0px) / 1440px 140px repeat-x,
+    linear-gradient(var(--px-sky-top, transparent) 0 0) 0 0 / 100% var(--safe-t, 0px) no-repeat;
+  image-rendering: pixelated;
+}
+/* room for the sky above the page head, the same for the skeleton so nothing jumps when the page arrives */
+[data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 56px; }
+@media (max-width: 899px) { [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 44px; } }
+
+/* ---------- motion in steps: the like heart jumps in three frames, phone sheets rise in six ---------- */
+[data-theme='mc'] .like.on svg { animation: pxHeart 0.27s steps(1, end); }
+@keyframes pxHeart { 0% { transform: scale(0.75); } 33% { transform: scale(1.2); } 67%, 100% { transform: scale(1); } }
+[data-theme='mc'] .menu.msheet { animation-timing-function: steps(6, end); }
+[data-theme='mc'] .msheet-wrap { -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (prefers-reduced-motion: reduce) { [data-theme='mc'] .like.on svg { animation: none; } }
+
+/* ---------- full screen player: the cover colour in four hard bands instead of a soft fade, no glow under the cover ---------- */
+[data-theme='mc'].dyn .fs {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--dyn-bg) 55%, var(--bg)) 0 14%, color-mix(in srgb, var(--dyn-bg) 38%, var(--bg)) 14% 28%,
+    color-mix(in srgb, var(--dyn-bg) 22%, var(--bg)) 28% 42%, color-mix(in srgb, var(--dyn-bg) 10%, var(--bg)) 42% 56%, var(--bg) 56%);
+}
+[data-theme='mc'].dyn .fs-cover .cover.huge { box-shadow: none; }
 /* the chosen cover colour: the outline outside would be cut off by the pixel circle, so the mark sits inside */
 [data-theme='mc'] .ce-dot.on { outline: none; box-shadow: inset 0 0 0 2px var(--bg2), inset 0 0 0 4px var(--text); }
