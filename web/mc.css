@@ -69,8 +69,8 @@
 
 /* ---------- pixel corners: one radius for everything, built from 2 px blocks ----------
    The rounding slider only changes how many blocks a corner has, never how big they are. The polygons come from
-   pixelCorners() in app.js: Standard's radius drawn on the 2 px grid, so a corner never cuts more than Standard's
-   round one; 0 % leaves the corners square. Four sizes: surfaces (--px-clip), pill controls (--px-clip-m), rows and
+   pixelCorners() in app.js: Standard's radius drawn on the 2 px grid, about as deep as Standard's round corner;
+   0 % leaves the corners square. Four sizes: surfaces (--px-clip), pill controls (--px-clip-m), rows and
    small covers (--px-clip-r), small marks (--px-clip-s). --px-r is how far a focus ring has to sit inside so its
    corners stay on the shape. Order matters: later lists win. */
 /* every button and field gets pixel corners, also ones not named below (new ones included); icon buttons only on
@@ -82,21 +82,31 @@
 }
 /* the description box's frame would stay a plain square around the pixel field */
 [data-theme='mc'] .pld-f.ta { background: none; }
-[data-theme='mc'] :is(.cover:not(.round, .swatch), .card:is(:hover, .on), .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover, .dh-cover,
-  .qt, .hero, .bt, .sk, .sk-cover, .upd-row, .updlog, .impprog, .impstatus, .crop-box, .wall-t, .wz-dc, .wz-opt, .wz-facts, .wz-where-now, .wiz-artist, .wiz-hero .ic.big) {
+[data-theme='mc'] :is(.cover:not(.round, .swatch), .set-card, .menu, .toast, .themeprev, .themeopt, .srccard, .topres, .modal, .fs-cover, .pld-cover, .dh-cover,
+  .qt, .hero, .bt, .sk, .sk-cover, .upd-row, .updlog, .impprog, .impstatus, .crop-box, .wall-t, .wz-dc, .wz-opt, .wz-facts, .wz-where-now, .wiz-artist) {
   clip-path: var(--px-clip, none); --px-r: var(--px-ring, 0px);
 }
-/* an id inside the list above would give the whole list id weight and beat every later list */
-[data-theme='mc'] #elsewhere { clip-path: var(--px-clip, none); --px-r: var(--px-ring, 0px); }
+/* kept out of the list above: an id or a long selector inside :is() gives the whole list its weight and would beat
+   every later list */
+[data-theme='mc'] :is(#elsewhere, .wiz-hero .ic.big) { clip-path: var(--px-clip, none); --px-r: var(--px-ring, 0px); }
+/* cards are never clipped themselves (on the phone their title sits right on the edge): only the hover and press
+   fill behind them gets the corners */
+[data-theme='mc'] .card { position: relative; isolation: isolate; }
+[data-theme='mc'] .card::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--px-hover); opacity: 0; transform: none; transition: none; clip-path: var(--px-clip, none); }
+[data-theme='mc'] .card:hover { background: none; }
+[data-theme='mc'] .card:is(:hover, :active)::before { opacity: 1; }
+@media (max-width: 899px) {
+  [data-theme='mc'] .card::before { inset: -7px; }
+  [data-theme='mc'] .libgrid .card::before { inset: 0 -8px; }
+}
 [data-theme='mc'] :is(.btn, .chip, .tab, .sf, .smode button, .sortbtn, .off-folder, .ce-chip, .ds-viz button, .podfollow, .discord-btn, .playbtn,
   .seg, .seg button, .field input, .field textarea, .pld-f input, .pld-f textarea, .pld-err, .tb-search, .searchbar,
   .pf-foot button, .bottomnav a, .icon-btn:hover, .setnav button, .ce-up, .ce-font, .wz-rail li > *, .wz-skipall) {
   clip-path: var(--px-clip-m, none); --px-r: var(--px-ring-m, 0px);
 }
-/* rows and list entries; song rows and cards only while they show a fill, at rest they have none and a clip would
-   only cost paint (and cut a card's title where it sits on the corner) */
+/* rows and list entries; song rows only while they show a fill, at rest they have none and a clip would only cost paint */
 [data-theme='mc'] :is(.side-pl, .side-nav a, .menu button, .pf-nav button, .cover.sm:not(.round), .row .cover:not(.round), .msh-head .msh-cover,
-  .row:is(:hover, .sel, .current), .as-row, .ro-row, .tl-row, .fs-dev, code.addr, .wall-t i) {
+  .row:is(:hover, .sel), .as-row, .ro-row, .tl-row, .fs-dev, code.addr, .wall-t i) {
   clip-path: var(--px-clip-r, none); --px-r: var(--px-ring-r, 0px);
 }
 [data-theme='mc'] :is(.switch span, input[type='checkbox'], .pill, .defbadge, .set-card h3 .ic, .mk-sym, .set-legal a, .src.logo, .cover.xs:not(.round), .side-pl .cover:not(.round)) {
@@ -128,6 +138,10 @@
    hovered row keeps its own ring */
 @property --px-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
 [data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: calc(var(--px-r, 0px) * -1 - 2px); }
+/* the search bar shows focus with its own underline; a ring on the field inside would be a square in the pixel bar */
+[data-theme='mc'] :is(.searchbar, .tb-search) input:focus-visible { outline: none; }
+/* window buttons become pixel circles on hover: keep the ring inside the circle */
+[data-theme='mc'] .tb-win:focus-visible { outline-offset: -8px; }
 /* on accent fills the accent ring would vanish */
 [data-theme='mc'] :is(.btn.primary, .chip.on, .seg button.on, .setnav button.on, .side-nav a.on, .bottomnav a.on):focus-visible { outline-color: var(--accent-ink); }
 
@@ -165,7 +179,6 @@
 [data-theme='mc'] :is(.side-pl.on, a.side-pl[aria-current]) { background: var(--surface); box-shadow: inset 4px 0 0 var(--accent); }
 [data-theme='mc'] .row:hover { background: var(--px-hover); }
 [data-theme='mc'] .row.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 4px 0 0 var(--accent); }
-[data-theme='mc'] .card:hover { background: var(--px-hover); }
 [data-theme='mc'] .qt { background: var(--surface); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.22); font-weight: 400; }
 [data-theme='mc'] .qt:hover { background: var(--surface2); }
 /* the big card on Home: an accent bar on top of a flat panel */
