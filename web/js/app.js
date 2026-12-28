@@ -11935,9 +11935,9 @@ function buildShell() {
     <div class="tb-left"><button class="tb-more gonly" data-appmenu title="${t('gAppMenu')}">${icon('more')}</button><a class="tb-logo home-logo" href="#/home" title="${t('home')}" aria-label="${t('home')}"><span class="brandmark" aria-hidden="true"></span></a><button class="tb-btn" data-hist="-1" title="${t('back')}">${icon('back')}</button><button class="tb-btn fwd" data-hist="1" title="${t('forward')}">${icon('back')}</button></div>
     <div class="tb-mid"><a class="tb-home" href="#/home" title="${t('home')}">${icon('home')}</a><label class="tb-search">${icon('search')}<input id="tbq" type="search" placeholder="${t('tbSearch')}" autocomplete="off" spellcheck="false"><a class="tb-browse gonly" href="#/search" title="${t('gBrowse')}">${icon('browse')}</a></label></div>
     <div class="tb-right">${discordBtn('tb-discord')}<a class="tb-icon gonly" href="#/gnew" title="${t('gWhatsNew')}">${icon('bell')}</a><button class="tb-icon gonly" data-gpanel="friends" title="${t('gFriends')}">${icon('friends')}</button><button class="tb-avatar" data-profile title="${t('profile')}">${avatarInner()}</button>
-      ${frameless && !macWin ? `<span class="tb-wins"><button class="tb-win min" data-win="min" title="${t('minimize')}"><svg class="w-new" viewBox="0 0 16 16"><path d="M4.5 8.5h7"/></svg><svg class="w-old" viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
-      <button class="tb-win max" data-win="max" title="${t('maximize')}"><svg class="w-new" viewBox="0 0 16 16"><path class="c1" d="M4.5 7V4.5H7"/><path class="c2" d="M9 4.5h2.5V7"/><path class="c3" d="M11.5 9v2.5H9"/><path class="c4" d="M7 11.5H4.5V9"/></svg><svg class="w-old" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
-      <button class="tb-win close" data-win="close" title="${t('close')}"><svg class="w-new" viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg><svg class="w-old" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></span>` : ''}</div>
+      ${frameless && !macWin ? `<button class="tb-win" data-win="min" title="${t('minimize')}"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+      <button class="tb-win" data-win="max" title="${t('maximize')}"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+      <button class="tb-win close" data-win="close" title="${t('close')}"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>` : ''}</div>
   </div>`}
   <div class="shell">
     <aside class="side">

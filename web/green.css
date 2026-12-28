@@ -321,7 +321,7 @@
   [data-theme='green'] .tb-search input::placeholder { color: var(--g-sub); }
   [data-theme='green'] .tb-avatar { width: 32px; height: 32px; margin: 0 8px; box-shadow: 0 0 0 8px var(--g-highlight); font-size: 14px; transition: transform 33ms; }
   [data-theme='green'] .tb-avatar:hover { transform: scale(1.04); }
-
+  [data-theme='green'] .tb-win { color: var(--g-sub); }
 
   /* search field on the search page in the browser */
   [data-theme='green'] .searchbar { height: 48px; border-radius: 500px; background: var(--g-highlight); padding: 0 16px 0 12px; max-width: 474px; box-shadow: inset 0 0 0 1px transparent; transition: background-color 0.3s, box-shadow 0.3s; }
@@ -1236,10 +1236,5 @@ generic-modal.spice-modal .spicetify-popup-content { overflow-y: auto; padding: 
 [data-theme='green'][data-spice] :is(.msh-title, .menu.msheet .msh-list button) { color: var(--g-text); }
 [data-theme='green'][data-spice] :is(.msh-sub, .menu.msheet .msh-list button .ic) { color: var(--g-sub); }
 
-/* Green keeps the plain system-style window buttons of the original, exactly as before, at every width */
-[data-theme='green'] .tb-wins { display: contents; }
-[data-theme='green'] .tb-win { color: var(--g-sub); width: 46px; height: 100%; border-radius: 0; margin: 0; transition: none; transform: none; }
-[data-theme='green'] .tb-win .w-new { display: none; }
-[data-theme='green'] .tb-win .w-old { display: block; width: 10px; height: 10px; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; transform: none; transition: none; }
-[data-theme='green'] .tb-win:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
-[data-theme='green'] .tb-win.close:hover { background: #e81123; color: #fff; }
+/* Green keeps the original glyph size of the window buttons */
+[data-theme='green'] .tb-win svg { width: 10px; height: 10px; stroke-width: 1; }

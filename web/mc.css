@@ -64,8 +64,7 @@
 [data-theme='mc'] ::selection { background: var(--accent); color: var(--accent-ink); }
 [data-theme='mc'] *, [data-theme='mc'] *::before, [data-theme='mc'] *::after { border-radius: 0 !important; }
 /* blocky motion: no soft scaling or sliding */
-[data-theme='mc'] :is(.btn, .chip, .playround, .themeopt, .row, .qt, .card, .tb-win) { transition: none; }
-[data-theme='mc'] .tb-win:active { transform: none; }
+[data-theme='mc'] :is(.btn, .chip, .playround, .themeopt, .row, .qt, .card) { transition: none; }
 
 /* ---------- pixel corners: one radius for everything, built from 2 px blocks ----------
    The rounding slider only changes how many blocks a corner has, never how big they are. The polygons come from
@@ -114,7 +113,7 @@
 }
 /* what is a circle elsewhere (artists, round play buttons, the profile picture) becomes a pixel circle */
 [data-theme='mc'] :is(.cover.round, .playround, .playpause, .avatar, .playcircle, .wz-rail li em, .swatch,
-  .tb-btn, .tb-home, .tb-avatar, .tb-win:is(:hover, :active), .mback, .pld-more, .tr-play, .prst, .ce-dot, .chip.recent .x, .mixcard .card-save, .cover.gen .gen-rec, .cover.gen .gen-rec img) {
+  .tb-btn, .tb-home, .tb-avatar, .mback, .pld-more, .tr-play, .prst, .ce-dot, .chip.recent .x, .mixcard .card-save, .cover.gen .gen-rec, .cover.gen .gen-rec img) {
   clip-path: polygon(25% 0, 75% 0, 75% 12.5%, 87.5% 12.5%, 87.5% 25%, 100% 25%, 100% 75%, 87.5% 75%, 87.5% 87.5%, 75% 87.5%, 75% 100%, 25% 100%, 25% 87.5%, 12.5% 87.5%, 12.5% 75%, 0 75%, 0 25%, 12.5% 25%, 12.5% 12.5%, 25% 12.5%);
 }
 /* inside a card the card's own corners do it; a second clip would notch the cover where it meets the card */
@@ -140,8 +139,6 @@
 [data-theme='mc'] :focus-visible, [data-theme='mc'] .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: calc(var(--px-r, 0px) * -1 - 2px); }
 /* the search bar shows focus with its own underline; a ring on the field inside would be a square in the pixel bar */
 [data-theme='mc'] :is(.searchbar, .tb-search) input:focus-visible { outline: none; }
-/* window buttons become pixel circles on hover: keep the ring inside the circle */
-[data-theme='mc'] .tb-win:focus-visible { outline-offset: -8px; }
 /* on accent fills the accent ring would vanish */
 [data-theme='mc'] :is(.btn.primary, .chip.on, .seg button.on, .setnav button.on, .side-nav a.on, .bottomnav a.on):focus-visible { outline-color: var(--accent-ink); }
 
