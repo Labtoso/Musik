@@ -11132,7 +11132,7 @@ function gOn() {
   return curTheme() === 'green' && !phoneLayout();
 }
 // a narrow window folds the library to its covers by itself, like the original; opening it by hand wins
-var gAutoMin = innerWidth < 800;
+var gAutoMin = innerWidth < 800 && !prefs.gLibOpenNarrow;
 const gLibFolded = () => !!prefs.gLibMin || gAutoMin;
 function gPanelMode() {
   if (!gOn()) return null;
@@ -11174,11 +11174,16 @@ let gWasNarrow = innerWidth < 800;
 function gLayoutCheck() {
   const narrow = innerWidth < 800;
   const crossed = narrow !== gWasNarrow;
-  if (crossed) gAutoMin = narrow && !prefs.gLibMin;
+  if (crossed) gAutoMin = narrow && !prefs.gLibMin && !prefs.gLibOpenNarrow;
   gWasNarrow = narrow;
   if (crossed || gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
 }
-addEventListener('resize', gLayoutCheck);
+let rszFrame = 0;
+addEventListener('resize', () => {
+  gLayoutCheck();
+  // saved side bar widths shrink with the window so the page keeps its room
+  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
+});
 // a convertible switching to tablet mode or a mouse plugged in changes the layout without a resize
 matchMedia(PHONE_MQ).addEventListener?.('change', () => {
   gLayoutCheck();
@@ -11456,8 +11461,19 @@ document.addEventListener('click', (e) => {
   if (el.closest('[data-gmini]')) return gMiniOpen();
   const tog = el.closest('[data-glibmin]');
   if (tog) {
-    prefs.gLibMin = !gLibFolded();
-    gAutoMin = false;
+    const fold = !gLibFolded();
+    if (innerWidth < 800) {
+      // in a narrow window the choice belongs to narrow windows; the wide layout keeps its own
+      prefs.gLibOpenNarrow = !fold;
+      if (fold && !prefs.gLibMin) gAutoMin = true;
+      else {
+        prefs.gLibMin = false;
+        gAutoMin = false;
+      }
+    } else {
+      prefs.gLibMin = fold;
+      gAutoMin = false;
+    }
     savePrefs();
     const side = $('.side');
     side?.classList.add('gmoving');
@@ -12198,10 +12214,12 @@ const RSZ = { side: [180, 420], gside: [280, 560], gpanel: [280, 560] };
 function rszApply() {
   const root = document.documentElement.style;
   const set = (k, v) => (v ? root.setProperty(k, v + 'px') : root.removeProperty(k));
-  set('--side', prefs.sideW);
+  // a width saved in a wide window never takes more than its share of a narrow one
+  const cap = (v, lo, share) => v && Math.round(Math.max(lo, Math.min(v, innerWidth * share)));
+  set('--side', cap(prefs.sideW, RSZ.side[0], 0.3));
   // Green: the folded library keeps its 72 px strip
-  set('--gside', gLibFolded() ? 0 : prefs.gSideW);
-  set('--gpw', prefs.gPanelW);
+  set('--gside', gLibFolded() ? 0 : cap(prefs.gSideW, RSZ.gside[0], 0.4));
+  set('--gpw', cap(prefs.gPanelW, RSZ.gpanel[0], 0.4));
   rszPlace();
 }
 function rszHandles() {
@@ -12299,9 +12317,8 @@ document.addEventListener('dblclick', (e) => {
   if (h.dataset.rsz === 'side') {
     delete prefs.sideW;
     delete prefs.gSideW;
-    if (gLibFolded()) {
+    if (prefs.gLibMin) {
       prefs.gLibMin = false;
-      gAutoMin = false;
       gSync();
     }
   } else delete prefs.gPanelW;
