@@ -56,7 +56,7 @@
 [data-theme='mc'] h2 { font-size: 20px; }
 [data-theme='mc'] .dh-text h1 { font-size: 40px; }
 [data-theme='mc'] .set-head h2 { font-size: 30px; }
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='mc'] h1, [data-theme='mc'] .mhead h1 { font-size: 25px; }
   [data-theme='mc'] .dh-text h1 { font-size: 27px; }
   [data-theme='mc'] .sec h2 { font-size: 20px; }
@@ -94,7 +94,7 @@
 [data-theme='mc'] .card::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--px-hover); opacity: 0; transform: none; transition: none; clip-path: var(--px-clip, none); }
 [data-theme='mc'] .card:hover { background: none; }
 [data-theme='mc'] .card:is(:hover, :active)::before { opacity: 1; }
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='mc'] .card::before { inset: -7px; }
   [data-theme='mc'] .libgrid .card::before { inset: 0 -8px; }
 }
@@ -252,7 +252,7 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'] #mini-progress i { background: var(--accent); }
 
 /* phones: the tab bar is a row of square tabs, the open one is an accent block */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='mc'] .detail-head .toolbar .btn:not(.primary, .follow) { box-shadow: none; }
   [data-theme='mc'] .navblob { display: none; }
   /* same pixel corners as everything else; a lip instead of an outline, which the clipped corners would cut open */
@@ -339,7 +339,7 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 }
 /* room for the sky above the page head, the same for the skeleton so nothing jumps when the page arrives */
 [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 56px; }
-@media (max-width: 899px) { [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 44px; } }
+@media (max-width: 599px), (max-width: 899px) and (pointer: coarse) { [data-theme='mc'][data-pxsky].r-home :is(.ghome-head, .home-sk) { margin-top: 44px; } }
 
 /* ---------- motion: the like heart jumps in three frames; pages and sheets glide like Standard, steps read as lag ---------- */
 [data-theme='mc'] .like.on svg { animation: pxHeart 0.27s steps(1, end); }
