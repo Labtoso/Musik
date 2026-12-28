@@ -553,7 +553,8 @@ export class MiniViz extends Visualizer {
     this.lv.fill(0);
     this.env = 0;
     this.lvl = 0;
-    this.bAvg = 0;
+    this.bMin = 0;
+    this.bTop = 0;
     this.bPrev = 0;
     this.armed = true;
     this.lastBeat = 0;
@@ -680,23 +681,37 @@ export class MiniViz extends Visualizer {
     for (let i = a; i < b; i++) v += this.smooth[i];
     return v / (b - a);
   }
-  /** Bass hits from the real sound: a clear rise above the recent bass level, at most about four a second. */
-  #beat(now, dt) {
-    const b = this.#avg(0, 6);
-    this.bAvg += (b - this.bAvg) * Math.min(1, dt * 1.6);
+  /** Bass hits from the real sound: the bass jumps clearly above its last low point, at most about four a second.
+   *  Read from the unsmoothed bands, so kicks stand out even when the music is loud all the time. */
+  #beat(now, dt, raw) {
+    let b = 0;
+    const src = raw ? this.bands : this.smooth;
+    for (let i = 0; i < 6; i++) b += src[i];
+    b /= 6;
+    this.bMin = Math.min(b, this.bMin + dt * 0.6);
     let hit = 0;
-    if (this.armed && this.real && b > 0.16 && b > this.bAvg * 1.16 + 0.04 && b > this.bPrev && now - this.lastBeat > 230) {
-      hit = Math.min(1, 0.4 + (b - this.bAvg) * 2.4);
+    if (this.armed && this.real && b > 0.2 && b - this.bMin > 0.16 && b > this.bPrev && now - this.lastBeat > 230) {
+      hit = Math.min(1, 0.45 + (b - this.bMin) * 1.2);
       this.armed = false;
       this.lastBeat = now;
-    } else if (!this.armed && b < this.bAvg * 1.06 + 0.02) this.armed = true;
+      this.bTop = b;
+    } else if (!this.armed) {
+      this.bTop = Math.max(this.bTop, b);
+      // ready again once the bass has fallen back a little
+      if (b < this.bTop - 0.08) {
+        this.armed = true;
+        this.bMin = b;
+      }
+    }
     this.bPrev = b;
-    this.lvl += (b - this.lvl) * Math.min(1, dt * (b > this.lvl ? 9 : 3));
+    const lo = this.#avg(0, 6);
+    this.lvl += (lo - this.lvl) * Math.min(1, dt * (lo > this.lvl ? 9 : 3));
     return this.calm ? 0 : hit;
   }
   drawFrame() {
     // while the big player is open it does the reading; the mini player just copies it
-    if (this.big?.running && this.shared) {
+    const copied = !!(this.big?.running && this.shared);
+    if (copied) {
       this.smooth.set(this.big.smooth);
       this.peaks.set(this.big.peaks);
       this.real = this.big.real;
@@ -709,7 +724,7 @@ export class MiniViz extends Visualizer {
     }
     const now = performance.now();
     const dt = this.t ? Math.min(0.05, (now - this.t) / 1000) : 1 / 60;
-    const hit = this.#beat(now, dt);
+    const hit = this.#beat(now, dt, !copied);
     // reduced motion: a still picture that changes slowly, redrawn three times less often
     if (this.calm && this.frame % 3) return;
     this.t = now;
@@ -791,7 +806,7 @@ export class MiniViz extends Visualizer {
       lv[k] += (v - lv[k]) * Math.min(1, dt * (v > lv[k] ? (this.calm ? 1.5 : 4) : this.calm ? 0.8 : 1.4));
     }
     // the text stays readable: never more than a soft tint, light from below the middle of the bar
-    const max = this.light ? 0.34 : 0.46;
+    const max = this.light ? 0.36 : 0.5;
     g.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
     const c = this.cov;
     const wide = w > h * 8;
@@ -800,9 +815,9 @@ export class MiniViz extends Visualizer {
       g.globalAlpha = Math.min(max, a);
       g.drawImage(lightSprite(col, false), x - rx, y - ry, rx * 2, ry * 2);
     };
-    blob(c.x, Math.max(h * 1.4, c.r * 4.2) * (1 + lv[0] * 0.35), h * (0.85 + lv[0] * 0.4), 0.07 + lv[0] * 0.42, this.#tone(0));
-    blob(w * (wide ? 0.5 : 0.56), w * (wide ? 0.2 : 0.3) * (1 + lv[1] * 0.3), h * (0.7 + lv[1] * 0.4), 0.05 + lv[1] * 0.36, this.#tone(1));
-    blob(w * (wide ? 0.86 : 0.9), (wide ? w * 0.12 : h * 1.5) * (1 + lv[2] * 0.4), h * (0.75 + lv[2] * 0.4), 0.05 + lv[2] * 0.4, this.#tone(2));
+    blob(c.x, Math.max(h * 1.4, c.r * 4.2) * (1 + lv[0] * 0.35), h * (0.85 + lv[0] * 0.4), 0.08 + lv[0] * 0.5, this.#tone(0));
+    blob(w * (wide ? 0.5 : 0.56), w * (wide ? 0.2 : 0.3) * (1 + lv[1] * 0.3), h * (0.7 + lv[1] * 0.4), 0.06 + lv[1] * 0.45, this.#tone(1));
+    blob(w * (wide ? 0.86 : 0.9), (wide ? w * 0.12 : h * 1.5) * (1 + lv[2] * 0.4), h * (0.75 + lv[2] * 0.4), 0.06 + lv[2] * 0.5, this.#tone(2));
   }
 
   // fine dots along the bottom edge: the lows rise in the middle, the highs towards both ends; new peaks glimmer
@@ -827,7 +842,7 @@ export class MiniViz extends Visualizer {
       const m = Math.abs(i - half) / half;
       const k = Math.min(N - 1, Math.floor(m ** 0.9 * 56));
       const v = Math.min(1, this.smooth[k] ** 0.8 * (0.85 + m * 0.5));
-      const rows = Math.round(v * rowsMax);
+      const rows = Math.max(0, Math.ceil(v * rowsMax - 0.3));
       if (rows) g.drawImage(field, i * sp, fh - rows * sp, sp, rows * sp, ox + i * sp, h - rows * sp, sp, rows * sp);
       // a clear new high for this column makes its top dot flash
       if (!this.calm && rows >= 2 && v > pk[i] + 0.07) gl[i] = 1;
@@ -842,7 +857,7 @@ export class MiniViz extends Visualizer {
       if (gl[i] < 0.06) continue;
       const m = Math.abs(i - half) / half;
       const k = Math.min(N - 1, Math.floor(m ** 0.9 * 56));
-      const rows = Math.max(1, Math.round(Math.min(1, this.smooth[k] ** 0.8 * (0.85 + m * 0.5)) * rowsMax));
+      const rows = Math.max(1, Math.ceil(Math.min(1, this.smooth[k] ** 0.8 * (0.85 + m * 0.5)) * rowsMax - 0.3));
       g.globalAlpha = gl[i];
       g.drawImage(glint, ox + i * sp + sp / 2 - s / 2, Math.max(y0, h - rows * sp) + sp / 2 - s / 2, s, s);
     }
