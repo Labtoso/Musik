@@ -362,7 +362,9 @@ mark.set-hl { color: inherit; background: color-mix(in srgb, var(--accent) 34%, 
 .prst .ic { width: 15px; height: 15px; }
 .prst:hover, .prst:focus-visible { background: var(--surface2); color: var(--text); }
 /* Settings → Snow: above the app and the settings page, below menus, dialogs and toasts */
-#snow, #snowcaps { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 56; pointer-events: none; }
+#snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 56; pointer-events: none; }
+.snowcap { position: absolute; display: block; pointer-events: none; }
+.snowcap[hidden], .snowcapped-hidden .snowcap { visibility: hidden; }
 .set-row.wide { flex-direction: column; align-items: stretch; }
 .sr-text { min-width: 0; }
 .sr-label { font-weight: 600; }
@@ -825,25 +827,10 @@ html.fs-on .toast { top: calc(64px + var(--safe-t)); bottom: auto; }
 .tb-search span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tb-search:hover { background: var(--surface2); border-color: var(--line); }
 .tb-avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; margin-right: 8px; box-shadow: 0 0 0 6px var(--surface); }
-/* window buttons: three quiet round keys with drawn glyphs; each answers in its own way on hover
-   (the line sinks, the corners spread, the cross turns), close warms up in a soft ember red */
-.tb-wins { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px 0 4px; }
-.tb-win { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); border-radius: calc(15px * var(--rk, 1)); transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease; }
-.tb-win svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
-.tb-win .w-new path { transition: transform 0.24s cubic-bezier(0.3, 0.7, 0.2, 1); transform-box: fill-box; transform-origin: center; }
-.tb-win .w-old { display: none; }
-.tb-win:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
-.tb-win:active { transform: scale(0.92); }
-.tb-win:last-child { margin-right: -4px; }
-.tb-win.min:hover .w-new path { transform: translateY(1.5px); }
-.tb-win.max:hover .c1 { transform: translate(-1px, -1px); }
-.tb-win.max:hover .c2 { transform: translate(1px, -1px); }
-.tb-win.max:hover .c3 { transform: translate(1px, 1px); }
-.tb-win.max:hover .c4 { transform: translate(-1px, 1px); }
-.tb-win.close .w-new { transition: transform 0.3s cubic-bezier(0.3, 0.7, 0.2, 1); }
-.tb-win.close:hover { background: #d9534a; color: #fff; }
-.tb-win.close:hover .w-new { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .tb-win, .tb-win svg, .tb-win .w-new path { transition: none; transform: none !important; } }
+.tb-win { width: 46px; height: 100%; display: grid; place-items: center; color: var(--muted); }
+.tb-win svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 0.834; }
+.tb-win:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.tb-win.close:hover { background: #e81123; color: #fff; }
 .frameless .side-top .icon-btn[data-settings] { display: none; }
 @media (max-width: 599px), (max-width: 899px) and (pointer: coarse) { .frameless { --tb: 40px; } .tb-mid, .tb-avatar { display: none; } .titlebar { grid-template-columns: 1fr auto; } }
 /* macOS: room for the traffic lights on the left; the bar keeps its height so they stay centred in it */
@@ -1192,7 +1179,7 @@ input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline
 [data-mode='light'] .qt { background: rgba(20, 22, 30, 0.06); }
 [data-mode='light'] .qt:hover { background: rgba(20, 22, 30, 0.11); }
 [data-mode='light'] .upd-row { background: rgba(20, 22, 30, 0.05); }
-[data-mode='light'] .tb-win.close:hover { background: #cf4238; }
+[data-mode='light'] .tb-win:hover { background: rgba(20, 22, 30, 0.1); }
 [data-mode='light'] .toast { background: #15161a; color: #fff; }
 [data-mode='light'] .modal { background: #fff; }
 [data-mode='light'] .field input, [data-mode='light'] .textin { background: #fff; }
@@ -2113,18 +2100,18 @@ input[type='range']::-moz-range-thumb { cursor: pointer; }
 :root .cover.gen.month .gen-cal i { width: 5.2cqw; height: 5.2cqw; border-radius: 50%; }
 :root .cover.gen.month .gen-cal i.d { box-shadow: inset 0 0 0 .5cqw color-mix(in srgb, var(--gi) 45%, transparent); }
 :root .cover.gen.month .gen-cal i.on { background: var(--gi); }
-:root .cover.gen.month .gen-foot b { font-family: 'Streyn Wide', var(--font, sans-serif); font-weight: 600; font-size: 22cqw; line-height: .85; letter-spacing: -.04em; }
+:root .cover.gen.month .gen-foot b { font-family: 'Streyn Wide', var(--font, sans-serif); white-space: nowrap; font-weight: 600; font-size: 19cqw; line-height: .85; letter-spacing: -.04em; }
 :root .cover.gen.month .gen-foot small { font-size: 7.5cqw; font-weight: 600; letter-spacing: .08em; opacity: .85; }
 /* yearly top songs: the year, big, on the flat field */
 :root .cover.gen.year .gen-ov { justify-content: space-between; }
 :root .cover.gen.year .gen-ov small { margin-top: auto; font-size: 8.5cqw; font-weight: 600; letter-spacing: -.005em; line-height: 1.05; }
-:root .cover.gen.year .gen-ov b { font-family: 'Streyn Wide', var(--font, sans-serif); font-size: 29cqw; font-weight: 600; line-height: .86; letter-spacing: -.05em; margin-top: 1.5cqw; }
+:root .cover.gen.year .gen-ov b { font-family: 'Streyn Wide', var(--font, sans-serif); white-space: nowrap; font-size: 22cqw; font-weight: 600; line-height: .86; letter-spacing: -.05em; margin-top: 1.5cqw; }
 @container (max-width: 80px) {
   :root .cover.gen .gen-ov { padding: 10cqw; justify-content: flex-end; }
-  :root .cover.gen .gen-name, :root .cover.gen.year small, :root .cover.gen .gen-mark, :root .cover.gen.month .gen-cal { display: none; }
+  :root .cover.gen .gen-name, :root .cover.gen.year small, :root .cover.gen.month small, :root .cover.gen .gen-mark, :root .cover.gen.month .gen-cal { display: none; }
   :root .cover.gen.daily .gen-num { font-size: 44cqw; }
-  :root .cover.gen.month .gen-foot b { font-size: 30cqw; }
-  :root .cover.gen.year .gen-ov b { font-size: 34cqw; }
+  :root .cover.gen.month .gen-foot b { font-size: 21cqw; }
+  :root .cover.gen.year .gen-ov b { font-size: 21cqw; margin-top: auto; }
   :root .cover.gen .gen-rec { width: 130cqw; height: 130cqw; right: -40cqw; top: -40cqw; }
 }
 /* save key on a mix card */
@@ -2626,7 +2613,7 @@ html.hdrag, html.hdrag * { cursor: grabbing !important; user-select: none !impor
 /* ---------- 2.2 setup tour: steps on the left (desktop), a thin bar on top (phone); the app around it steps aside ---------- */
 html.wz-on body .shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important; grid-template-areas: 'main' !important; }
 html.wz-on body :is(.side, .topbar, .player, .bottomnav, .navsearch, #gpanel, .tb-left, .tb-mid, .offbar) { display: none !important; }
-html.wz-on body .tb-right > :not(.tb-wins) { display: none !important; }
+html.wz-on body .tb-right > :not(.tb-win) { display: none !important; }
 html.wz-on body .titlebar.tb-web { display: none !important; }
 :root:not(.frameless).wz-on { --tb: 0px !important; }
 html.wz-on body .shell { height: calc(100dvh - var(--tb)) !important; }

@@ -1893,7 +1893,8 @@ async fn web(State(st): State<St>, method: Method, req_headers: HeaderMap, uri: 
     // Babylon's split chunks are named by their content hash (tools/babylon/build.mjs: chunkNames 'c/[hash]'):
     // a new build gives new names, so they never need asking again. babylon.js itself keeps its name
     // over updates and is asked again (ETag) like every other file.
-    let immutable = name.starts_with("vendor/babylon/c/") && name.ends_with(".js");
+    // the share page's fonts (web/fonts) carry their version in the file name, like Babylon's chunks
+    let immutable = (name.starts_with("vendor/babylon/c/") && name.ends_with(".js")) || (name.starts_with("fonts/") && name.ends_with(".woff2"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(if immutable { "public, max-age=31536000, immutable" } else { "no-cache" }));
     let packable = mime.type_() == "text" || matches!(mime.subtype().as_str(), "javascript" | "json" | "svg" | "xml" | "manifest+json");
     let wants_gz = req_headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(accepts_gzip);
