@@ -228,11 +228,12 @@ fn repeat_mode(v: &Value) -> &'static str {
 }
 
 /// What a display device shows while it plays: one of the app's visualizers or the room, anything else counts as off.
+/// Older apps still send "bars" and "wave": they map to the styles that replaced them.
 fn viz_mode(v: &Value) -> &'static str {
     match v.as_str() {
-        Some("bars") => "bars",
         Some("ring") => "ring",
-        Some("wave") => "wave",
+        Some("aura" | "wave") => "aura",
+        Some("horizon" | "bars") => "horizon",
         Some("room") => "room",
         _ => "off",
     }
@@ -254,7 +255,7 @@ fn parse_cmd(b: &Value, now: i64) -> Option<Value> {
         "seek" => json!({ "cmd": cmd, "pos": num("pos")?.max(0.0) }),
         "volume" => json!({ "cmd": cmd, "vol": num("vol")?.clamp(0.0, 1.0) }),
         "shuffle" => json!({ "cmd": cmd, "on": b["on"].as_bool()? }),
-        "viz" => json!({ "cmd": cmd, "mode": match b["mode"].as_str()? { m @ ("off" | "bars" | "ring" | "wave" | "room") => m, _ => return None } }),
+        "viz" => json!({ "cmd": cmd, "mode": match viz_mode(&b["mode"]) { "off" if b["mode"] != "off" => return None, m => m } }),
         "repeat" => json!({ "cmd": cmd, "mode": match b["mode"].as_str()? { m @ ("off" | "all" | "one") => m, _ => return None } }),
         // a song further down the queue of the target: 1 = the next one
         "jump" | "qremove" => json!({ "cmd": cmd, "ahead": b["ahead"].as_u64().filter(|n| (1..=1000).contains(n))? }),
@@ -341,5 +342,8 @@ mod tests {
         assert!(parse_cmd(&json!({ "cmd": "viz", "mode": "<script>" }), 1).is_none());
         assert_eq!(viz_mode(&json!("ring")), "ring");
         assert_eq!(viz_mode(&json!(5)), "off");
+        assert_eq!(viz_mode(&json!("bars")), "horizon");
+        assert_eq!(parse_cmd(&json!({ "cmd": "viz", "mode": "wave" }), 1).unwrap()["mode"], "aura");
+        assert_eq!(parse_cmd(&json!({ "cmd": "viz", "mode": "off" }), 1).unwrap()["mode"], "off");
     }
 }

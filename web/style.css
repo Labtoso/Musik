@@ -705,8 +705,13 @@ html.fsq-on .ext-stage.in-fs { visibility: hidden; }
 .fs:not([data-viz='off'])[data-viz] canvas.viz { display: block; }
 .fs-cover .cover.huge { transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.35s, filter 0.35s; position: relative; z-index: 1; }
 .fs[data-viz='ring'] .fs-cover .cover.huge { transform: scale(calc(0.56 * var(--pulse, 1))); border-radius: 50%; transition: transform 0.08s linear, border-radius 0.35s; }
-.fs[data-viz='bars'] .fs-cover .cover.huge, .fs[data-viz='wave'] .fs-cover .cover.huge { opacity: 0.14; filter: blur(18px) saturate(1.4); transform: scale(0.9); }
-.fs[data-viz='bars'] canvas.viz, .fs[data-viz='wave'] canvas.viz { z-index: 2; }
+/* aura: soft lights around a slightly smaller cover, reaching further past the cover box than the ring (scale = AURA_SCALE in viz.js) */
+.fs[data-viz='aura'] .fs-cover canvas.viz { inset: -30%; width: 160%; height: 160%; z-index: 0; }
+.fs[data-viz='aura'] .fs-cover { overflow: visible; }
+.fs[data-viz='aura'] .fs-cover .cover.huge { transform: scale(calc(0.76 * var(--pulse, 1))); transition: transform 0.08s linear; }
+/* horizon: the cover sits on a row of dots (scale and lift = HORIZON_SCALE / HORIZON_LIFT in viz.js) */
+.fs[data-viz='horizon'] .fs-cover canvas.viz { z-index: 0; }
+.fs[data-viz='horizon'] .fs-cover .cover.huge { transform: translateY(-10%) scale(0.64); }
 /* the buttons share the row evenly and stay centred, also when one is hidden (no lyrics for podcasts) */
 .fs-bottom { display: flex; justify-content: center; gap: 6px; position: relative; z-index: 8; height: 44px; flex: none; }
 .fs-bottom .btn { flex: 1 1 0; max-width: 220px; justify-content: center; min-width: 0; height: 44px; white-space: nowrap; overflow: hidden; }
