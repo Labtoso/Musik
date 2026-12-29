@@ -608,6 +608,7 @@ function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   document.querySelectorAll('.std-only').forEach((x) => (x.hidden = !roundTheme()));
   document.querySelectorAll('.mc-only').forEach((x) => (x.hidden = curTheme() !== 'mc'));
+  document.querySelectorAll('.pnl-only').forEach((x) => (x.hidden = curTheme() === 'green'));
   wallRefresh();
   chillSync();
   vizSync();
@@ -701,7 +702,7 @@ const glassPanes = (() => {
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
   // 2.1.1: frost measured against Apple's regular glass (HIG materials) side by side: bars 11px, sheets and menus deeper
-  const PANES = [['.bottomnav', 'nav', 11], ['.navsearch', 'nsearch', 11], ['.player', 'player', 11], ['.toast', 'toast', 11], ['.updbar', 'updbar', 11], ['.menu', 'menu', 12], ['.msheet', 'msheet', 16], ['.side', 'side', 11], ['.modal', 'modal', 14], ['.profile', 'profile', 14], ['.devsheet', 'devsheet', 14]];
+  const PANES = [['.bottomnav', 'nav', 11], ['.navsearch', 'nsearch', 11], ['.player', 'player', 11], ['.toast', 'toast', 11], ['.updbar', 'updbar', 11], ['.menu', 'menu', 12], ['.msheet', 'msheet', 16], ['.side', 'side', 11], ['#gpanel', 'gpanel', 11], ['.modal', 'modal', 14], ['.profile', 'profile', 14], ['.devsheet:not(.gdev)', 'devsheet', 14]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -711,7 +712,8 @@ const glassPanes = (() => {
     if (!w || !h) return;
     const sig = `${w}x${h}`;
     // the menu sheet changes height while it grows to full: its lens is drawn once it stands still, not on every frame
-    if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
+    // the side panel likewise while it slides open or is dragged wider
+    if ((key === 'msheet' || key === 'gpanel') && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
       clearTimeout(el._lensT);
       // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
       el.style.backdropFilter = `blur(${frost}px) saturate(1.15) brightness(1.03)`;
@@ -752,14 +754,14 @@ const glassPanes = (() => {
     if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'msheet-wrap', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
   }).observe(document.body, { childList: true, subtree: true });
   /** Switching to Liquid Glass: every bar materialises at once. */
-  const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
+  const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'gpanel', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
   return { scan, materialize };
 })();
 // the light on the glass rims turns with the pointer (PC) or with the tilt of the phone, like real glass catching a lamp
 (() => {
   // Only the glass panes carry the angle: set on <html> it made the engine restyle every element of the page on every
   // mouse move (WebKitGTK on Linux dropped to a few frames per second). Whole degrees, and nothing when it did not change.
-  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, .navblob';
+  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, #gpanel, .navblob';
   let raf = 0, ang = 135, shown = '';
   const apply = () => {
     raf = 0;
@@ -2648,6 +2650,7 @@ const MIX_INK_DARK = new Set(['#b9862c', '#9c7f5c']);
 const mixInk = (c) => (MIX_INK_DARK.has(c) ? '#1d1a16' : '#f6efe4');
 const STREYN_MARK = '<svg viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M256 8a248 248 0 1 0 0 496 248 248 0 1 0 0-496Zm0 13a235 235 0 1 1 0 470 235 235 0 1 1 0-470Z"/><path fill="currentColor" transform="translate(-4 16)" d="M149 151 404 78q6-2 7 4l24 214q3 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8l-16-138-151 36 18 154q4 32-24 52-30 22-74 18-34-3-52-24-14-18-4-38 14-26 52-32 30-5 54 8L142 158q-1-6 7-7Z"/></svg>';
 const GROOVES = '<svg class="gen-grooves" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="49"/><circle cx="50" cy="50" r="43"/><circle cx="50" cy="50" r="38.5"/><circle cx="50" cy="50" r="34.5"/></svg>';
+const YEAR_DIAL = '<svg class="gen-dial" viewBox="0 0 100 100" width="100%" height="100%" aria-hidden="true"><circle cx="50" cy="50" r="48"/><path d="M50.00 7.00L50.00 2.00"/><path d="M71.50 12.76L74.00 8.43"/><path d="M87.24 28.50L91.57 26.00"/><path d="M93.00 50.00L98.00 50.00"/><path d="M87.24 71.50L91.57 74.00"/><path d="M71.50 87.24L74.00 91.57"/><path d="M50.00 93.00L50.00 98.00"/><path d="M28.50 87.24L26.00 91.57"/><path d="M12.76 71.50L8.43 74.00"/><path d="M7.00 50.00L2.00 50.00"/><path d="M12.76 28.50L8.43 26.00"/><path d="M28.50 12.76L26.00 8.43"/></svg>';
 /** id → { kind, label, picture, color, … } for the covers drawn here instead of loaded */
 const genCovers = new Map();
 function mixColor(id) {
@@ -2661,7 +2664,9 @@ function genCoverHtml(id, cls) {
   const style = `--gc:${g.color};--gi:${mixInk(g.color)}`;
   const mark = `<span class="gen-mark">${STREYN_MARK}</span>`;
   if (g.year && !g.kind) {
-    return `<div class="cover ${cls} gen year" style="${style}"><div class="gen-ov">${mark}<small>${esc(t('topSongsShort'))}</small><b>${g.year}</b></div></div>`;
+    // the year inside a dial of twelve months, set as two stacked halves so it reads at every size
+    const y = esc(String(g.year));
+    return `<div class="cover ${cls} gen year" style="${style}">${YEAR_DIAL}<span class="gen-yr" aria-hidden="true"><b>${y.slice(0, 2)}</b><b>${y.slice(2)}</b></span><div class="gen-ov">${mark}<small>${esc(t('topSongsShort'))}</small></div></div>`;
   }
   if (g.kind === 'month') {
     // the month as a small calendar: a filled dot for each day with listening
@@ -5605,7 +5610,7 @@ function fsButtons() {
   // the bar along the bottom too: what is open lights up in the accent colour, like Spotify
   const fsOpen = $('#fs')?.classList.contains('open');
   const bar = (act, yes) => document.querySelectorAll(`#player [data-act="${act}"]`).forEach((b) => b.classList.toggle('on', yes));
-  bar('queue', state.route === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
+  bar('queue', state.route === 'queue' || gPanelMode() === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
   bar('lyrics', state.route === 'lyrics' || (fsOpen && $('#fs-lyrics')?.classList.contains('open')));
   bar('viz', fsOpen && (prefs.viz || 'off') !== 'off');
   // what used to be asked with body:has(...) in the CSS: a :has() on the body made the browser restyle the whole page on
@@ -7713,13 +7718,15 @@ function cropImage(file) {
   });
 }
 /** Second way to a cover: make one from a colour and a symbol or a few letters. Resolves with a JPEG blob or null. */
-/** "Create cover" like Spotify: a square preview, below it tabs for background, image, text and effects.
- *  A photo can be moved with the finger or mouse and zoomed; the text is the playlist name in one of several styles. */
+/** "Create cover" like the original: the cover is a little layout of its own. Background colour or gradient
+ *  (the first ones taken from the playlist's covers), a photo in a frame shape, the name as text, stickers and a lens.
+ *  Every piece on the cover is grabbed right there: drag to move, mouse wheel or two fingers to resize.
+ *  On the desktop the preview sits large on the left and the tools on the right. */
 function makeCover(name = '', covers = []) {
   return new Promise((res) => {
     const S = 640;
-    const SOLIDS = ['#1db954', '#e91429', '#ff6437', '#f59b23', '#ffc862', '#27856a', '#1e3264', '#8d67ab', '#e8115b', '#509bf5', '#477d95', '#f4f4f4', '#121212'];
-    const GRADS = [['#7a5cff', '#2ec5c0'], ['#ff6fb1', '#ff9a3d'], ['#4c8dff', '#9b7bff'], ['#1ed760', '#0b6b3a'], ['#ff5d5d', '#7a1f4f'], ['#f5d547', '#ff7a3d'], ['#20232b', '#5b6072'], ['#0fa3b1', '#1b2a6b'], ['#e0c3fc', '#8ec5fc'], ['#f093fb', '#f5576c']];
+    const SOLIDS = ['#e9e4da', '#121212', '#f4f4f4', '#e8115b', '#ff6437', '#f59b23', '#ffc862', '#27856a', '#3fbf7f', '#509bf5', '#1e3264', '#8d67ab', '#477d95', '#b49bc8'];
+    const GRADS = [['#7a5cff', '#2ec5c0'], ['#ff6fb1', '#ff9a3d'], ['#4c8dff', '#9b7bff'], ['#5fd38d', '#0e5a40'], ['#ff5d5d', '#7a1f4f'], ['#f5d547', '#ff7a3d'], ['#20232b', '#5b6072'], ['#0fa3b1', '#1b2a6b'], ['#e0c3fc', '#8ec5fc'], ['#f093fb', '#f5576c']];
     const FONTS = [
       ['bold', '900', 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 1],
       ['serif', '700', 'Georgia, "Times New Roman", serif', 1],
@@ -7728,216 +7735,608 @@ function makeCover(name = '', covers = []) {
       ['script', '700', '"Brush Script MT", "Segoe Script", "Snell Roundhand", cursive', 1.15],
       ['light', '300', 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 1]
     ];
-    const FX = ['none', 'duotone', 'bw', 'grain', 'vignette', 'blur', 'glow'];
-    const st = { bg: { kind: 'grad', i: 0 }, img: null, imgSrc: '', zoom: 1, ox: 0, oy: 0, text: name.trim(), font: 0, size: 1, color: '#ffffff', pos: 'bottom', align: 'left', fx: 'none', shadow: true };
-    let tab = 'bg';
+    const TCOLORS = ['#ffffff', '#121212', '#e9e4da', '#3fbf7f', '#ffc862', '#ff6437', '#e8115b', '#509bf5', '#8d67ab'];
+    // shapes and stickers are drawn from paths in a 0..100 box
+    const SHAPES = {
+      full: null,
+      square: 'M0 0H100V100H0Z',
+      circle: 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z',
+      rounded: 'M22 0H78Q100 0 100 22V78Q100 100 78 100H22Q0 100 0 78V22Q0 0 22 0Z',
+      arch: 'M0 100V50A50 50 0 0 1 100 50V100Z',
+      heart: 'M50 92C18 70 0 52 0 30C0 13 13 2 27 2C37 2 45 8 50 16C55 8 63 2 73 2C87 2 100 13 100 30C100 52 82 70 50 92Z',
+      star: 'M50 0L62 35L100 38L71 61L80 98L50 77L20 98L29 61L0 38L38 35Z',
+      diamond: 'M50 0L100 50L50 100L0 50Z',
+      flower: 'M50 0C62 0 68 12 68 22C78 14 92 18 96 30C100 42 90 50 82 54C90 58 100 66 96 78C92 90 78 94 68 86C68 96 62 100 50 100C38 100 32 96 32 86C22 94 8 90 4 78C0 66 10 58 18 54C10 50 0 42 4 30C8 18 22 14 32 22C32 12 38 0 50 0Z'
+    };
+    const STICKERS = [
+      ['heart', SHAPES.heart, '#e8115b'],
+      ['star', SHAPES.star, '#ffc862'],
+      ['spark', 'M50 0C54 30 70 46 100 50C70 54 54 70 50 100C46 70 30 54 0 50C30 46 46 30 50 0Z', '#ffffff'],
+      ['bolt', 'M58 0L14 58H46L38 100L86 38H54Z', '#f59b23'],
+      ['moon', 'M62 4A48 48 0 1 0 96 64A38 38 0 1 1 62 4Z', '#e9e4da'],
+      ['sun', 'M50 22A28 28 0 1 1 50 78A28 28 0 1 1 50 22ZM46 0H54V14H46ZM46 86H54V100H46ZM0 46H14V54H0ZM86 46H100V54H86ZM13 19L19 13L29 23L23 29ZM71 77L77 71L87 81L81 87ZM13 81L23 71L29 77L19 87ZM71 23L81 13L87 19L77 29Z', '#ff9a3d'],
+      ['flower', SHAPES.flower, '#b49bc8'],
+      ['note', 'M38 8L92 0V66A14 14 0 1 1 80 52V24L50 28V76A14 14 0 1 1 38 62Z', '#3fbf7f'],
+      ['disc', 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM50 40A10 10 0 1 0 50 60A10 10 0 1 0 50 40Z', '#20232b'],
+      ['smile', 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM33 30A7 9 0 1 0 33 48A7 9 0 1 0 33 30ZM67 30A7 9 0 1 0 67 48A7 9 0 1 0 67 30ZM24 60Q50 90 76 60Q50 74 24 60Z', '#ffc862'],
+      ['flame', 'M50 0C58 22 86 38 86 66C86 86 70 100 50 100C30 100 14 86 14 66C14 50 24 40 32 34C32 48 38 56 46 58C40 36 44 16 50 0Z', '#ff6437'],
+      ['cloud', 'M26 86A24 24 0 0 1 22 38A30 30 0 0 1 78 30A26 26 0 0 1 80 86Z', '#f4f4f4'],
+      ['crown', 'M4 28L28 52L50 12L72 52L96 28L86 84H14Z', '#ffc862'],
+      ['drop', 'M50 0C68 30 86 48 86 66A36 36 0 1 1 14 66C14 48 32 30 50 0Z', '#509bf5'],
+      ['wave', 'M0 40Q12 24 25 40T50 40T75 40T100 40V62Q88 46 75 62T50 62T25 62T0 62Z', '#2ec5c0'],
+      ['arrow', 'M0 38H58V14L100 50L58 86V62H0Z', '#ffffff'],
+      ['eye', 'M50 20C78 20 96 50 96 50C96 50 78 80 50 80C22 80 4 50 4 50C4 50 22 20 50 20ZM50 34A16 16 0 1 0 50 66A16 16 0 1 0 50 34Z', '#ffffff'],
+      ['peace', 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM46 10A40 40 0 0 0 14 72L46 50ZM54 10V50L86 72A40 40 0 0 0 54 10ZM46 60L19 79A40 40 0 0 0 46 90ZM54 60V90A40 40 0 0 0 81 79Z', '#8d67ab']
+    ];
+    const FX = ['none', 'fisheye', 'radial', 'grain', 'vignette', 'bw', 'duotone', 'blur'];
+    const paths = new Map();
+    const path = (d) => paths.get(d) || (paths.set(d, new Path2D(d)), paths.get(d));
+    const st = {
+      bg: { a: GRADS[0][0], b: GRADS[0][1] },
+      img: null, // { im, src, shape, x, y, s, z } x/y = centre, s = size of the frame, z = zoom of the photo inside it
+      text: { v: name.trim(), font: 0, size: 1, color: '#ffffff', x: 44, y: S - 44, align: 'left', stack: false, slant: 0, style: 'shadow' },
+      stickers: [],
+      fx: 'none'
+    };
+    let tab = 'bg', sel = null; // sel: 'text' | 'img' | sticker index
+    const palette = []; // colours of the playlist's covers
+    const wide = () => matchMedia('(min-width: 900px), (min-width: 760px) and (pointer: fine)').matches;
+    let Z = 1; // scale of the canvas being drawn (shadows do not follow the transform)
     const wrap = document.createElement('div');
     wrap.className = 'modal-wrap';
-    wrap.innerHTML = `<div class="modal ce"><div class="ce-top"><button class="btn ghost" data-x>${t('cancel')}</button><h2>${t('makeCover')}</h2><button class="btn primary" data-ok>${t('done')}</button></div>
-      <div class="ce-stage"><canvas width="${S}" height="${S}"></canvas></div>
-      <div class="ce-tabs" role="tablist">${['bg', 'img', 'text', 'fx'].map((k) => `<button type="button" data-tab="${k}" class="${k === tab ? 'on' : ''}">${icon({ bg: 'palette', img: 'image', text: 'abc', fx: 'sparkle' }[k])}<span>${t('ce_' + k)}</span></button>`).join('')}</div>
-      <div class="ce-panel"></div></div>`;
+    const TABS = [['bg', 'palette'], ['img', 'image'], ['text', 'abc'], ['stk', 'sparkle'], ['fx', 'eq']];
+    wrap.innerHTML = `<div class="modal ce" role="dialog" aria-label="${t('makeCover')}"><div class="ce-top"><button class="btn ghost" data-x>${t('cancel')}</button><h2>${t('makeCover')}</h2><button class="btn primary" data-ok>${t('done')}</button></div>
+      <div class="ce-body"><div class="ce-stage"><canvas width="${S}" height="${S}" tabindex="0" aria-label="${t('ce_hint')}"></canvas><p class="ce-hint muted small">${t('ce_hint')}</p></div>
+      <div class="ce-side"><div class="ce-tabs" role="tablist">${TABS.map(([k, ic]) => `<button type="button" role="tab" data-tab="${k}">${icon(ic)}<span>${t('ce_' + k)}</span></button>`).join('')}</div>
+      <div class="ce-panel"></div></div></div></div>`;
     document.body.appendChild(wrap);
     const cv = wrap.querySelector('canvas');
     const ctx = cv.getContext('2d');
     const panel = wrap.querySelector('.ce-panel');
     const loadImg = (src) => new Promise((ok) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => ok(null); im.src = src; });
-    const background = () => {
-      if (st.bg.kind === 'solid') { ctx.fillStyle = SOLIDS[st.bg.i]; ctx.fillRect(0, 0, S, S); return; }
-      const g = ctx.createLinearGradient(0, 0, S, S);
-      g.addColorStop(0, GRADS[st.bg.i][0]);
-      g.addColorStop(1, GRADS[st.bg.i][1]);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, S, S);
+    const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+    const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
+    // ---- drawing
+    const background = (g) => {
+      const gr = g.createLinearGradient(0, 0, S, S);
+      gr.addColorStop(0, st.bg.a);
+      gr.addColorStop(1, st.bg.b);
+      g.fillStyle = gr;
+      g.fillRect(0, 0, S, S);
     };
-    const photo = () => {
-      const im = st.img;
-      if (!im) return;
-      const base = Math.max(S / im.width, S / im.height) * st.zoom;
+    const photo = (g) => {
+      const p = st.img;
+      if (!p) return;
+      const im = p.im;
+      if (p.shape === 'full') {
+        const base = Math.max(S / im.width, S / im.height) * p.z;
+        const w = im.width * base, h = im.height * base;
+        // the photo always covers the whole square
+        p.x = Math.min(w / 2, Math.max(S - w / 2, p.x));
+        p.y = Math.min(h / 2, Math.max(S - h / 2, p.y));
+        g.drawImage(im, p.x - w / 2, p.y - h / 2, w, h);
+        return;
+      }
+      const s = p.s, x0 = p.x - s / 2, y0 = p.y - s / 2;
+      g.save();
+      g.translate(x0, y0);
+      g.scale(s / 100, s / 100);
+      const shape = path(SHAPES[p.shape]);
+      g.save();
+      g.shadowColor = 'rgba(0,0,0,.28)';
+      g.shadowBlur = 12 * Z;
+      g.shadowOffsetY = 4 * Z;
+      g.fillStyle = '#000';
+      g.fill(shape);
+      g.restore();
+      g.clip(shape);
+      const base = Math.max(100 / im.width, 100 / im.height) * p.z;
       const w = im.width * base, h = im.height * base;
-      // never a gap at the edge: the picture is kept covering the whole square
-      st.ox = Math.min(0, Math.max(S - w, st.ox));
-      st.oy = Math.min(0, Math.max(S - h, st.oy));
-      ctx.save();
-      if (st.fx === 'blur') ctx.filter = 'blur(10px)';
-      ctx.drawImage(im, st.ox, st.oy, w, h);
-      ctx.restore();
+      g.drawImage(im, 50 - w / 2, 50 - h / 2, w, h);
+      g.restore();
     };
-    const effects = () => {
-      if (st.fx === 'bw' || st.fx === 'duotone') {
-        const d = ctx.getImageData(0, 0, S, S), p = d.data;
-        const a = st.bg.kind === 'solid' ? SOLIDS[st.bg.i] : GRADS[st.bg.i][0];
-        const b = st.bg.kind === 'solid' ? '#121212' : GRADS[st.bg.i][1];
-        const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-        const [A, B] = [rgb(a), rgb(b)];
-        for (let i = 0; i < p.length; i += 4) {
-          const l = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) / 255;
-          if (st.fx === 'bw') p[i] = p[i + 1] = p[i + 2] = l * 255;
-          else for (let c = 0; c < 3; c++) p[i + c] = B[c] + (A[c] - B[c]) * l;
-        }
-        ctx.putImageData(d, 0, 0);
-      }
-      if (st.fx === 'grain') {
-        const d = ctx.getImageData(0, 0, S, S), p = d.data;
-        for (let i = 0; i < p.length; i += 4) { const n = (Math.random() - 0.5) * 46; p[i] += n; p[i + 1] += n; p[i + 2] += n; }
-        ctx.putImageData(d, 0, 0);
-      }
-      if (st.fx === 'vignette') {
-        const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.25, S / 2, S / 2, S * 0.75);
-        g.addColorStop(0, 'rgba(0,0,0,0)');
-        g.addColorStop(1, 'rgba(0,0,0,.7)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, S, S);
-      }
-      if (st.fx === 'glow') {
-        const g = ctx.createRadialGradient(S * 0.3, S * 0.25, 0, S * 0.3, S * 0.25, S * 0.8);
-        g.addColorStop(0, 'rgba(255,255,255,.35)');
-        g.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, S, S);
-      }
+    const sticker = (g, k, i) => {
+      const [, d, color] = STICKERS.find((x) => x[0] === k.k) || STICKERS[0];
+      const p = path(d);
+      g.save();
+      g.translate(k.x, k.y);
+      g.rotate(k.r || 0);
+      g.scale(k.s / 100, k.s / 100);
+      g.translate(-50, -50);
+      // a cut-out sticker: white edge and a soft drop shadow
+      g.lineJoin = 'round';
+      g.shadowColor = 'rgba(0,0,0,.3)';
+      g.shadowBlur = 10 * Z;
+      g.shadowOffsetY = 3 * Z;
+      g.strokeStyle = '#fff';
+      g.lineWidth = 9;
+      g.stroke(p);
+      g.shadowColor = 'transparent';
+      g.fillStyle = color;
+      g.fill(p, 'evenodd');
+      g.restore();
+      return i;
     };
-    const text = () => {
-      const txt = st.text.trim();
-      if (!txt) return;
-      const [, weight, family, k] = FONTS[st.font];
-      let px = Math.round(96 * st.size * k);
-      const pad = 44;
-      ctx.font = `${weight} ${px}px ${family}`;
-      // wrap into lines that fit, shrink when even one word is too wide
+    let textBox = null; // where the text sits, for grabbing it
+    const lay = (g) => {
+      const T = st.text;
+      const txt = T.v.trim();
+      if (!txt) return null;
+      const [, weight, family, k] = FONTS[T.font];
+      let px = Math.round(92 * T.size * k);
+      const maxW = S - 88;
+      g.font = `${weight} ${px}px ${family}`;
       const words = txt.split(/\s+/);
       let lines;
       for (;;) {
-        lines = [];
-        let cur = '';
-        for (const w of words) {
-          const tryL = cur ? cur + ' ' + w : w;
-          if (ctx.measureText(tryL).width > S - pad * 2 && cur) { lines.push(cur); cur = w; } else cur = tryL;
+        if (T.stack) lines = words.slice();
+        else {
+          lines = [];
+          let cur = '';
+          for (const w of words) {
+            const tryL = cur ? cur + ' ' + w : w;
+            if (g.measureText(tryL).width > maxW && cur) { lines.push(cur); cur = w; } else cur = tryL;
+          }
+          lines.push(cur);
         }
-        lines.push(cur);
-        const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
-        if ((widest <= S - pad * 2 && lines.length * px * 1.05 <= S - pad * 2) || px < 24) break;
-        px = Math.round(px * 0.9);
-        ctx.font = `${weight} ${px}px ${family}`;
+        const widest = Math.max(...lines.map((l) => g.measureText(l).width));
+        if ((widest <= maxW && lines.length * px * 1.02 <= S - 60) || px < 22) break;
+        px = Math.round(px * 0.92);
+        g.font = `${weight} ${px}px ${family}`;
       }
-      const lh = px * 1.05, block = lines.length * lh;
-      let y = st.pos === 'top' ? pad + px * 0.85 : st.pos === 'center' ? (S - block) / 2 + px * 0.85 : S - pad - block + px * 0.85;
-      ctx.textAlign = st.align;
-      const x = st.align === 'left' ? pad : st.align === 'center' ? S / 2 : S - pad;
-      ctx.fillStyle = st.color;
-      ctx.shadowColor = st.shadow ? 'rgba(0,0,0,.45)' : 'transparent';
-      ctx.shadowBlur = st.shadow ? 18 : 0;
-      ctx.shadowOffsetY = st.shadow ? 3 : 0;
-      for (const l of lines) { ctx.fillText(l, x, y); y += lh; }
-      ctx.shadowColor = 'transparent';
+      const lh = px * 1.02, h = lines.length * lh, w = Math.max(...lines.map((l) => g.measureText(l).width));
+      // x/y is the anchor: left/centre/right edge and the bottom of the block
+      // the whole block stays on the cover
+      const off = T.align === 'left' ? 0 : T.align === 'center' ? w / 2 : w;
+      const m = 16;
+      T.x = Math.min(S - m - w + off, Math.max(m + off, T.x));
+      T.y = Math.min(S - m, Math.max(m + h, T.y));
+      const left = T.x - off;
+      return { lines, px, lh, w, h, left, top: T.y - h, font: g.font };
     };
+    const text = (g) => {
+      const L = lay(g);
+      textBox = L;
+      if (!L) return;
+      const T = st.text;
+      g.save();
+      g.font = L.font;
+      g.textBaseline = 'alphabetic';
+      g.textAlign = T.align;
+      // slant leans the letters like the original's shaping
+      g.translate(T.x, T.y);
+      g.transform(1, 0, -T.slant, 1, 0, 0);
+      g.translate(-T.x, -T.y);
+      if (T.style === 'box') {
+        g.fillStyle = T.color === '#121212' ? '#ffffff' : '#121212';
+        L.lines.forEach((l, i) => {
+          const lw = g.measureText(l).width, ly = L.top + i * L.lh;
+          const lx = T.align === 'left' ? T.x : T.align === 'center' ? T.x - lw / 2 : T.x - lw;
+          g.fillRect(lx - L.px * 0.14, ly + L.lh * 0.08, lw + L.px * 0.28, L.lh * 0.96);
+        });
+      }
+      g.fillStyle = T.color;
+      if (T.style === 'shadow') {
+        g.shadowColor = 'rgba(0,0,0,.45)';
+        g.shadowBlur = 18 * Z;
+        g.shadowOffsetY = 3 * Z;
+      }
+      L.lines.forEach((l, i) => {
+        const y = L.top + (i + 1) * L.lh - L.lh * 0.2;
+        if (T.style === 'outline') {
+          g.lineWidth = Math.max(2, L.px * 0.045);
+          g.strokeStyle = T.color;
+          g.strokeText(l, T.x, y);
+        } else g.fillText(l, T.x, y);
+      });
+      g.restore();
+    };
+    // soft copy without ctx.filter (WebKitGTK and Safari ignore it): down and up again
+    const soften = (src, N, k) => {
+      const n = Math.max(4, Math.min(N, Math.round(S / k))); // same softness at every size
+      // halving steps so engines without high quality smoothing do not shimmer
+      let cur = src, w = src.width;
+      do {
+        w = Math.max(n, Math.round(w / 2));
+        const a = document.createElement('canvas');
+        a.width = a.height = w;
+        const ga = a.getContext('2d');
+        ga.imageSmoothingQuality = 'high';
+        ga.drawImage(cur, 0, 0, w, w);
+        cur = a;
+      } while (w > n);
+      return cur;
+    };
+    const lens = (g) => {
+      const f = st.fx, N = g.canvas.width;
+      if (f === 'none') return;
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      if (f === 'vignette') {
+        const gr = g.createRadialGradient(N / 2, N / 2, N * 0.25, N / 2, N / 2, N * 0.75);
+        gr.addColorStop(0, 'rgba(0,0,0,0)');
+        gr.addColorStop(1, 'rgba(0,0,0,.7)');
+        g.fillStyle = gr;
+        g.fillRect(0, 0, N, N);
+      } else if (f === 'blur') {
+        const a = soften(soften(g.canvas, N, 6), N, 12);
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(a, 0, 0, N, N);
+      } else if (f === 'radial') {
+        // a zoom blur out of the middle
+        const copy = document.createElement('canvas');
+        copy.width = copy.height = N;
+        copy.getContext('2d').drawImage(g.canvas, 0, 0);
+        const passes = busy ? 4 : 9;
+        for (let i = 1; i <= passes; i++) {
+          const k = 1 + i * (0.162 / passes);
+          g.globalAlpha = busy ? 0.4 : 0.22;
+          g.drawImage(copy, (N - N * k) / 2, (N - N * k) / 2, N * k, N * k);
+        }
+      } else {
+        const d = g.getImageData(0, 0, N, N), p = d.data;
+        if (f === 'fisheye') {
+          const src = new Uint8ClampedArray(p), c = N / 2;
+          for (let y = 0; y < N; y++) {
+            for (let x = 0; x < N; x++) {
+              const nx = (x - c) / c, ny = (y - c) / c, r = Math.hypot(nx, ny);
+              if (r >= 1) continue;
+              // bulges the middle out like a fish-eye lens
+              const k = Math.pow(r, 1.6) / (r || 1);
+              const sx = Math.round(c + nx * k * c), sy = Math.round(c + ny * k * c);
+              const di = (y * N + x) * 4, si = (sy * N + sx) * 4;
+              p[di] = src[si]; p[di + 1] = src[si + 1]; p[di + 2] = src[si + 2];
+            }
+          }
+        } else if (f === 'bw' || f === 'duotone') {
+          const A = rgb(st.bg.a), B = rgb(st.bg.b === st.bg.a ? '#121212' : st.bg.b);
+          for (let i = 0; i < p.length; i += 4) {
+            const l = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) / 255;
+            if (f === 'bw') p[i] = p[i + 1] = p[i + 2] = l * 255;
+            else for (let ch = 0; ch < 3; ch++) p[i + ch] = B[ch] + (A[ch] - B[ch]) * l;
+          }
+        } else if (f === 'grain') {
+          let seed = 7;
+          const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+          const amp = 46 * Math.min(1, N / S + 0.3);
+          for (let i = 0; i < p.length; i += 4) { const n = (rnd() - 0.5) * amp; p[i] += n; p[i + 1] += n; p[i + 2] += n; }
+        }
+        g.putImageData(d, 0, 0);
+      }
+      g.restore();
+    };
+    // draws the cover into a canvas of any size, in the 0..S coordinates
+    const render = (g, fx = true) => {
+      const N = g.canvas.width;
+      Z = N / S;
+      g.setTransform(Z, 0, 0, Z, 0, 0);
+      g.clearRect(0, 0, S, S);
+      background(g);
+      photo(g);
+      text(g);
+      st.stickers.forEach((k, i) => sticker(g, k, i));
+      if (fx) lens(g);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      Z = 1;
+    };
+    // while something is dragged, pixel effects run on a half size copy so moving stays smooth
+    const PIXEL_FX = ['fisheye', 'radial', 'grain', 'bw', 'duotone', 'blur'];
+    const lo = document.createElement('canvas');
+    lo.width = lo.height = S / 2;
+    let busy = false, busyT = 0;
+    const settle = () => { clearTimeout(busyT); busyT = setTimeout(() => { busy = false; draw(); }, 140); };
+    // the frame of what is grabbed, only on screen
+    const bounds = (who) => {
+      if (who === 'text' && textBox) {
+        const sl = st.text.slant * textBox.h;
+        return [textBox.left - 10 + Math.min(0, sl), textBox.top - 6, textBox.w + 20 + Math.abs(sl), textBox.h + 14];
+      }
+      if (who === 'img' && st.img && st.img.shape !== 'full') return [st.img.x - st.img.s / 2, st.img.y - st.img.s / 2, st.img.s, st.img.s];
+      if (typeof who === 'number' && st.stickers[who]) { const k = st.stickers[who]; return [k.x - k.s / 2, k.y - k.s / 2, k.s, k.s]; }
+      return null;
+    };
+    let raf = 0;
     const draw = () => {
-      ctx.clearRect(0, 0, S, S);
-      background();
-      photo();
-      effects();
-      text();
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (busy && PIXEL_FX.includes(st.fx)) {
+          render(lo.getContext('2d'));
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(lo, 0, 0, S, S);
+        } else render(ctx);
+        const b = bounds(sel);
+        if (b) {
+          ctx.save();
+          ctx.setLineDash([10, 8]);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(255,255,255,.9)';
+          ctx.shadowColor = 'rgba(0,0,0,.6)';
+          ctx.shadowBlur = 4;
+          ctx.strokeRect(...b);
+          ctx.restore();
+        }
+      });
     };
-    const sw = (on) => (on ? 'on' : '');
+
+    // ---- panels
+    const on = (v) => (v ? 'on' : '');
+    const slider = (key, label, min, max, step, val) => `<label class="ce-sec ce-zoom"><small>${label}</small><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-${key}></label>`;
     const panels = {
-      bg: () => `<div class="ce-sec"><small>${t('ce_colors')}</small><div class="ce-sw">${SOLIDS.map((c, i) => `<button type="button" class="ce-dot ${sw(st.bg.kind === 'solid' && st.bg.i === i)}" data-solid="${i}" style="background:${c}"></button>`).join('')}</div></div>
-        <div class="ce-sec"><small>${t('ce_gradients')}</small><div class="ce-sw">${GRADS.map((c, i) => `<button type="button" class="ce-dot ${sw(st.bg.kind === 'grad' && st.bg.i === i)}" data-grad="${i}" style="background:linear-gradient(135deg,${c[0]},${c[1]})"></button>`).join('')}</div></div>`,
-      img: () => `<div class="ce-sec"><div class="ce-thumbs"><button type="button" class="ce-up" data-upload-ce>${icon('upload')}<span>${t('uploadPicture')}</span></button>${covers.slice(0, 12).map((u, i) => `<button type="button" class="ce-th ${sw(st.imgSrc === u)}" data-pick="${i}"><img alt="" src="${esc(u)}"></button>`).join('')}</div></div>
-        ${st.img ? `<div class="ce-sec ce-zoom"><small>${t('zoom')}</small><input type="range" min="1" max="3" step="0.01" value="${st.zoom}" data-zoom><button type="button" class="btn ghost" data-noimg>${icon('close')}${t('removePicture')}</button></div><p class="muted small">${t('ce_move')}</p>` : ''}`,
-      text: () => `<div class="ce-sec"><input class="textin" data-ctext maxlength="60" value="${esc(st.text)}" placeholder="${t('playlistName')}"></div>
-        <div class="ce-sec"><div class="ce-fonts">${FONTS.map((f, i) => `<button type="button" class="ce-font ${sw(st.font === i)}" data-font="${i}" style="font-family:${esc(f[2])};font-weight:${f[1]}">Aa</button>`).join('')}</div></div>
-        <div class="ce-sec ce-row"><div class="seg">${['top', 'center', 'bottom'].map((k) => `<button type="button" class="${sw(st.pos === k)}" data-pos="${k}">${t('ce_' + k)}</button>`).join('')}</div><div class="seg">${['left', 'center', 'right'].map((k) => `<button type="button" class="${sw(st.align === k)}" data-align="${k}">${icon('align_' + k)}</button>`).join('')}</div></div>
-        <div class="ce-sec ce-zoom"><small>${t('ce_size')}</small><input type="range" min="0.5" max="1.8" step="0.01" value="${st.size}" data-size></div>
-        <div class="ce-sec"><div class="ce-sw">${['#ffffff', '#121212', '#1db954', '#ffc862', '#ff6437', '#e91429', '#509bf5', '#8d67ab', '#f4f4f4'].map((c) => `<button type="button" class="ce-dot ${sw(st.color === c)}" data-tcolor="${c}" style="background:${c}"></button>`).join('')}<button type="button" class="ce-chip ${sw(st.shadow)}" data-shadow>${t('ce_shadow')}</button></div></div>`,
-      fx: () => `<div class="ce-sec"><div class="ce-fx">${FX.map((k) => `<button type="button" class="ce-chip ${sw(st.fx === k)}" data-fx="${k}">${t('ce_fx_' + k)}</button>`).join('')}</div></div>`
+      bg: () => `${palette.length ? `<div class="ce-sec"><small>${t('ce_fromPlaylist')}</small><div class="ce-sw">${palette.map((c) => `<button type="button" class="ce-dot ${on(st.bg.a === c && st.bg.b === c)}" data-solid="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}${palette.length > 1 ? `<button type="button" class="ce-dot ${on(st.bg.a === palette[0] && st.bg.b === palette[1])}" data-grad="${palette[0]},${palette[1]}" style="background:linear-gradient(135deg,${palette[0]},${palette[1]})" aria-label="${t('ce_gradients')}"></button>` : ''}</div></div>` : ''}
+        <div class="ce-sec"><small>${t('ce_colors')}</small><div class="ce-sw">${SOLIDS.map((c) => `<button type="button" class="ce-dot ${on(st.bg.a === c && st.bg.b === c)}" data-solid="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div></div>
+        <div class="ce-sec"><small>${t('ce_gradients')}</small><div class="ce-sw">${GRADS.map((c) => `<button type="button" class="ce-dot ${on(st.bg.a === c[0] && st.bg.b === c[1])}" data-grad="${c[0]},${c[1]}" style="background:linear-gradient(135deg,${c[0]},${c[1]})" aria-label="${t('ce_gradients')}"></button>`).join('')}</div></div>`,
+      img: () => `<div class="ce-sec"><div class="ce-thumbs"><button type="button" class="ce-up" data-upload-ce>${icon('upload')}<span>${t('choosePhoto')}</span></button>${touchCam() ? `<button type="button" class="ce-up" data-camera-ce>${icon('camera')}<span>${t('takePhoto')}</span></button>` : ''}${covers.slice(0, 12).map((u, i) => `<button type="button" class="ce-th ${on(st.img?.src === u)}" data-pick="${i}"><img alt="" src="${esc(u)}"></button>`).join('')}</div></div>
+        ${st.img ? `<div class="ce-sec"><small>${t('ce_shape')}</small><div class="ce-shapes">${Object.keys(SHAPES).map((k) => `<button type="button" class="ce-shape ${on(st.img.shape === k)}" data-shape="${k}" title="${t('ce_shape_' + k)}" aria-label="${t('ce_shape_' + k)}">${k === 'full' ? '<svg viewBox="0 0 100 100"><rect x="4" y="4" width="92" height="92" fill="none" stroke="currentColor" stroke-width="8" stroke-dasharray="14 10"/></svg>' : `<svg viewBox="-6 -6 112 112"><path d="${SHAPES[k]}" fill="currentColor"/></svg>`}</button>`).join('')}</div></div>
+        ${st.img.shape !== 'full' ? slider('isize', t('ce_size'), 120, 640, 1, st.img.s) : ''}${slider('zoom', t('zoom'), 1, 3, 0.01, st.img.z)}
+        <div class="ce-sec"><button type="button" class="ce-chip" data-noimg>${icon('trash')}${t('removePicture')}</button></div>` : `<p class="muted small">${t('ce_imgHint')}</p>`}`,
+      text: () => `<div class="ce-sec"><input class="textin" data-ctext maxlength="60" value="${esc(st.text.v)}" placeholder="${t('playlistName')}" aria-label="${t('playlistName')}"></div>
+        <div class="ce-sec"><div class="ce-fonts">${FONTS.map((f, i) => `<button type="button" class="ce-font ${on(st.text.font === i)}" data-font="${i}" style="font-family:${esc(f[2])};font-weight:${f[1]}">Aa</button>`).join('')}</div></div>
+        <div class="ce-sec ce-row"><div class="seg">${['left', 'center', 'right'].map((k) => `<button type="button" class="${on(st.text.align === k)}" data-align="${k}" aria-label="${k}">${icon('align_' + k)}</button>`).join('')}</div><button type="button" class="ce-chip ${on(st.text.stack)}" data-stack>${t('ce_stack')}</button></div>
+        <div class="ce-sec"><div class="ce-fx">${['plain', 'shadow', 'outline', 'box'].map((k) => `<button type="button" class="ce-chip ${on(st.text.style === k)}" data-tstyle="${k}">${t('ce_style_' + k)}</button>`).join('')}</div></div>
+        ${slider('size', t('ce_size'), 0.4, 1.8, 0.01, st.text.size)}${slider('slant', t('ce_slant'), -0.4, 0.4, 0.01, st.text.slant)}
+        <div class="ce-sec"><div class="ce-sw">${TCOLORS.map((c) => `<button type="button" class="ce-dot ${on(st.text.color === c)}" data-tcolor="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div></div>`,
+      stk: () => `<div class="ce-sec"><div class="ce-stickers">${STICKERS.map(([k, d, c]) => `<button type="button" class="ce-stk" data-stk="${k}" aria-label="${k}"><svg viewBox="-8 -8 116 116"><path d="${d}" fill="${c}" fill-rule="evenodd" stroke="#fff" stroke-width="7" stroke-linejoin="round"/></svg></button>`).join('')}</div></div>
+        ${typeof sel === 'number' ? `<div class="ce-sec ce-row">${slider('ssize', t('ce_size'), 60, 420, 1, st.stickers[sel].s)}${slider('srot', t('ce_rotate'), -180, 180, 1, Math.round(((st.stickers[sel].r || 0) * 180) / Math.PI))}<button type="button" class="ce-chip" data-delstk>${icon('trash')}${t('remove')}</button></div>` : `<p class="muted small">${t('ce_stkHint')}</p>`}`,
+      fx: () => `<div class="ce-sec"><div class="ce-fxgrid">${FX.map((k) => `<button type="button" class="ce-fxbtn ${on(st.fx === k)}" data-fx="${k}"><canvas width="96" height="96" data-fxprev="${k}"></canvas><span>${t('ce_fx_' + k)}</span></button>`).join('')}</div></div>`
+    };
+    // the effect buttons show the cover with that effect
+    const fxPreviews = () => {
+      const cvs = panel.querySelectorAll('[data-fxprev]');
+      if (!cvs.length) return;
+      const keep = st.fx;
+      const base = document.createElement('canvas');
+      base.width = base.height = 192;
+      render(base.getContext('2d'), false);
+      cvs.forEach((c) => {
+        const g = c.getContext('2d');
+        g.drawImage(base, 0, 0, c.width, c.height);
+        st.fx = c.dataset.fxprev;
+        lens(g);
+      });
+      st.fx = keep;
     };
     const paint = () => {
       panel.innerHTML = panels[tab]();
-      wrap.querySelectorAll('.ce-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+      wrap.querySelectorAll('.ce-tabs button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
+      panel.querySelectorAll('input[type=range]').forEach((r) => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min)) * 100 + '%'));
+      if (tab === 'fx') fxPreviews();
     };
-    const setImg = async (src) => {
+    const setImg = async (src, keepShape) => {
       const im = await loadImg(src);
-      if (!im) return toast(t('error'));
-      Object.assign(st, { img: im, imgSrc: src, zoom: 1, ox: 0, oy: 0 });
-      // centre the picture
-      const base = Math.max(S / im.width, S / im.height);
-      st.ox = (S - im.width * base) / 2;
-      st.oy = (S - im.height * base) / 2;
+      if (!wrap.isConnected) return;
+      if (!im) return toast(t('badImage'), 'err');
+      const shape = keepShape || st.img?.shape || 'full';
+      st.img = { im, src, shape, x: S / 2, y: S / 2, s: S * 0.62, z: 1 };
+      sel = shape === 'full' ? null : 'img';
+      tab = 'img';
       draw();
       paint();
     };
+    const urls = []; // photos picked here, freed on close
+    const pickFile = async (camera) => {
+      const f = await pickImage(camera);
+      if (!f || !wrap.isConnected) return;
+      const u = URL.createObjectURL(f);
+      urls.push(u);
+      setImg(u);
+    };
     wrap.addEventListener('click', (e) => {
       const b = e.target.closest('button');
-      if (!b) return;
+      if (!b || !wrap.contains(b)) return;
       const d = b.dataset;
       if (d.tab) { tab = d.tab; return paint(); }
-      if (d.solid) st.bg = { kind: 'solid', i: +d.solid };
-      else if (d.grad) st.bg = { kind: 'grad', i: +d.grad };
+      if (d.solid) st.bg = { a: d.solid, b: d.solid };
+      else if (d.grad) { const [a, c] = d.grad.split(','); st.bg = { a, b: c }; }
       else if (d.pick) return setImg(covers[+d.pick]);
-      else if ('uploadCe' in d) {
-        const inp = document.createElement('input');
-        inp.type = 'file';
-        inp.accept = 'image/*';
-        inp.onchange = () => inp.files[0] && setImg(URL.createObjectURL(inp.files[0]));
-        return inp.click();
-      } else if ('noimg' in d) Object.assign(st, { img: null, imgSrc: '' });
-      else if (d.font) st.font = +d.font;
-      else if (d.pos) st.pos = d.pos;
-      else if (d.align) st.align = d.align;
-      else if (d.tcolor) st.color = d.tcolor;
-      else if ('shadow' in d) st.shadow = !st.shadow;
+      else if ('uploadCe' in d) return pickFile(false);
+      else if ('cameraCe' in d) return pickFile(true);
+      else if (d.shape) { st.img.shape = d.shape; st.img.x = st.img.y = S / 2; sel = d.shape === 'full' ? null : 'img'; }
+      else if ('noimg' in d) { st.img = null; sel = null; }
+      else if (d.font) st.text.font = +d.font;
+      else if (d.align) {
+        // keep the block where it is when the alignment changes
+        if (textBox) st.text.x = d.align === 'left' ? textBox.left : d.align === 'center' ? textBox.left + textBox.w / 2 : textBox.left + textBox.w;
+        st.text.align = d.align;
+      } else if ('stack' in d) st.text.stack = !st.text.stack;
+      else if (d.tstyle) st.text.style = d.tstyle;
+      else if (d.tcolor) st.text.color = d.tcolor;
+      else if (d.stk) { st.stickers.push({ k: d.stk, x: S / 2 + (Math.random() - 0.5) * 120, y: S / 2 + (Math.random() - 0.5) * 120, s: 150, r: (Math.random() - 0.5) * 0.5 }); sel = st.stickers.length - 1; }
+      else if ('delstk' in d) { st.stickers.splice(sel, 1); sel = null; }
       else if (d.fx) st.fx = d.fx;
       else return;
       draw();
       paint();
     });
     wrap.addEventListener('input', (e) => {
-      const el = e.target;
-      if ('zoom' in el.dataset) {
-        // zoom around the middle of the square
-        const old = st.zoom;
-        st.zoom = +el.value;
-        st.ox = S / 2 - (S / 2 - st.ox) * (st.zoom / old);
-        st.oy = S / 2 - (S / 2 - st.oy) * (st.zoom / old);
-      } else if ('size' in el.dataset) st.size = +el.value;
-      else if ('ctext' in el.dataset) st.text = el.value;
+      const el = e.target, d = el.dataset, v = +el.value;
+      if (el.type === 'range') el.style.setProperty('--p', ((el.value - el.min) / (el.max - el.min)) * 100 + '%');
+      if ('zoom' in d) st.img.z = v;
+      else if ('isize' in d) st.img.s = v;
+      else if ('size' in d) st.text.size = v;
+      else if ('slant' in d) st.text.slant = v;
+      else if ('ctext' in d) st.text.v = el.value;
+      else if ('ssize' in d) st.stickers[sel].s = v;
+      else if ('srot' in d) st.stickers[sel].r = (v * Math.PI) / 180;
       else return;
+      if (el.type === 'range') { busy = true; settle(); }
       draw();
     });
-    // move the picture with the finger or mouse, pinch or wheel to zoom
+
+    // ---- grabbing pieces on the cover
+    const at = (e) => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * S, ((e.clientY - r.top) / r.height) * S]; };
+    const inBox = (b, x, y) => b && x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3];
+    const hit = (x, y) => {
+      for (let i = st.stickers.length - 1; i >= 0; i--) if (inBox(bounds(i), x, y)) return i;
+      if (inBox(bounds('text'), x, y)) return 'text';
+      if (inBox(bounds('img'), x, y)) return 'img';
+      if (st.img?.shape === 'full') return 'photo';
+      return null;
+    };
+    const tabOf = (who) => (who === 'text' ? 'text' : who === 'img' || who === 'photo' ? 'img' : typeof who === 'number' ? 'stk' : tab);
+    const move = (who, dx, dy) => {
+      if (who === 'text') { st.text.x += dx; st.text.y += dy; }
+      else if (who === 'img' || who === 'photo') { st.img.x += dx; st.img.y += dy; }
+      else if (typeof who === 'number') { st.stickers[who].x += dx; st.stickers[who].y += dy; }
+      // pieces stay grabbable: their middle never leaves the cover
+      const keep = (o) => { o.x = Math.min(S, Math.max(0, o.x)); o.y = Math.min(S, Math.max(0, o.y)); };
+      if (who === 'img') keep(st.img);
+      else if (typeof who === 'number') keep(st.stickers[who]);
+    };
+    const grow = (who, k) => {
+      if (who === 'text') st.text.size = Math.min(1.8, Math.max(0.4, st.text.size * k));
+      else if (who === 'img') st.img.s = Math.min(640, Math.max(120, st.img.s * k));
+      else if (who === 'photo') st.img.z = Math.min(3, Math.max(1, st.img.z * k));
+      else if (typeof who === 'number') st.stickers[who].s = Math.min(420, Math.max(60, st.stickers[who].s * k));
+    };
     const pts = new Map();
-    let last = null, pinch = 0;
-    cv.addEventListener('pointerdown', (e) => { if (!st.img) return; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = [e.clientX, e.clientY]; });
-    cv.addEventListener('pointermove', (e) => {
-      if (!st.img || !pts.has(e.pointerId)) return;
-      const k = S / cv.getBoundingClientRect().width;
+    let grab = null, last = null, pinch = 0, moved = false;
+    // after a finger lifts or lands the drag goes on from where the remaining finger is
+    const regrip = () => { const q = [...pts.values()][0]; last = q ? at({ clientX: q[0], clientY: q[1] }) : null; };
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      cv.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, [e.clientX, e.clientY]);
-      if (pts.size === 2) {
+      pinch = 0;
+      if (pts.size > 1) regrip();
+      if (pts.size === 1) {
+        const [x, y] = at(e);
+        grab = hit(x, y);
+        last = [x, y];
+        const was = sel;
+        sel = grab === 'photo' ? null : grab;
+        if (grab !== null && tabOf(grab) !== tab) { tab = tabOf(grab); paint(); }
+        else if (was !== sel && tab === 'stk') paint();
+        cv.classList.toggle('grabbing', grab !== null);
+        moved = false;
+        draw();
+      }
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) {
+        // the pointer shows what can be grabbed
+        const [x, y] = at(e);
+        cv.style.cursor = hit(x, y) !== null ? 'move' : 'default';
+        return;
+      }
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      // only the first finger drags, two pinch, more are ignored
+      if (pts.size > 2 || (pts.size === 1 && e.pointerId !== [...pts.keys()][0])) return;
+      if (grab !== null && !moved) { moved = true; busy = true; }
+      if (pts.size === 2 && grab !== null) {
         const [a, b] = [...pts.values()];
         const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch) { const z = Math.min(3, Math.max(1, st.zoom * (dist / pinch))); const old = st.zoom; st.zoom = z; st.ox = S / 2 - (S / 2 - st.ox) * (z / old); st.oy = S / 2 - (S / 2 - st.oy) * (z / old); }
+        if (pinch) grow(grab, dist / pinch);
         pinch = dist;
-      } else if (last) {
-        st.ox += (e.clientX - last[0]) * k;
-        st.oy += (e.clientY - last[1]) * k;
-        last = [e.clientX, e.clientY];
+      } else if (grab !== null && last) {
+        const [x, y] = at(e);
+        move(grab, x - last[0], y - last[1]);
+        last = [x, y];
       }
       draw();
     });
-    const up = (e) => { pts.delete(e.pointerId); pinch = 0; last = pts.size ? [...pts.values()][0] : null; const z = panel.querySelector('[data-zoom]'); if (z) z.value = st.zoom; };
+    const up = (e) => {
+      if (!pts.delete(e.pointerId)) return;
+      pinch = 0;
+      regrip();
+      if (!pts.size) {
+        const changed = moved || grab !== null && tab === 'stk';
+        grab = null;
+        moved = false;
+        cv.classList.remove('grabbing');
+        busy = false;
+        draw();
+        if (changed) paint();
+      }
+    };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
-    cv.addEventListener('wheel', (e) => { if (!st.img) return; e.preventDefault(); const old = st.zoom; st.zoom = Math.min(3, Math.max(1, st.zoom * (e.deltaY < 0 ? 1.06 : 0.94))); st.ox = S / 2 - (S / 2 - st.ox) * (st.zoom / old); st.oy = S / 2 - (S / 2 - st.oy) * (st.zoom / old); draw(); }, { passive: false });
-    const close = (v) => (wrap.remove(), res(v));
+    cv.addEventListener('wheel', (e) => {
+      const [x, y] = at(e);
+      const under = hit(x, y);
+      const who = under !== null && under !== 'photo' ? under : sel ?? under;
+      if (who === null || !e.deltaY) return;
+      e.preventDefault();
+      grow(who, e.deltaY < 0 ? 1.06 : 1 / 1.06);
+      if (who !== 'photo' && who !== sel) { sel = who; if (tabOf(who) !== tab) tab = tabOf(who); paint(); }
+      if (grab === null) { busy = true; settle(); }
+      draw();
+    }, { passive: false });
+    // keyboard: arrows move what is selected, + and - resize, Delete removes a sticker
+    cv.addEventListener('keydown', (e) => {
+      const who = sel ?? (st.img?.shape === 'full' ? 'photo' : null);
+      if (who === null) return;
+      const mv = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[e.key];
+      if (mv) move(who, ...mv);
+      else if (e.key === '+' || e.key === '=') grow(who, 1.08);
+      else if (e.key === '-') grow(who, 1 / 1.08);
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && typeof sel === 'number') { st.stickers.splice(sel, 1); sel = null; paint(); }
+      else if (e.key === 'Tab' || e.key === 'Escape') return;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      busy = true;
+      settle();
+      draw();
+    });
+
+    const close = (v) => {
+      cancelAnimationFrame(raf);
+      clearTimeout(busyT);
+      document.removeEventListener('keydown', onEsc, true);
+      wrap.remove();
+      // the cover is already a blob of its own, the picked photos can go
+      setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 0);
+      res(v);
+    };
+    // Escape closes only this editor, not the dialog under it
+    const onEsc = (e) => {
+      if (!wrap.isConnected) return document.removeEventListener('keydown', onEsc, true);
+      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); close(null); }
+    };
+    document.addEventListener('keydown', onEsc, true);
     wrap.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => close(null)));
     wrap.addEventListener('mousedown', (e) => e.target === wrap && close(null));
     wrap.querySelector('[data-ok]').onclick = () => {
-      try { cv.toBlob((b) => close(b), 'image/jpeg', 0.92); } catch { toast(t('error')); }
+      // the finished cover without the selection frame
+      const out = document.createElement('canvas');
+      out.width = out.height = S;
+      render(out.getContext('2d'));
+      try { out.toBlob((b) => (b ? close(b) : toast(t('error'), 'err')), 'image/jpeg', 0.92); } catch { toast(t('error'), 'err'); }
     };
+    // like the original: the name is already there and the background takes the colours of the playlist's covers
+    (async () => {
+      const ims = (await Promise.all(covers.slice(0, 6).map(loadImg))).filter(Boolean);
+      const c = document.createElement('canvas');
+      c.width = c.height = 24;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      for (const im of ims) {
+        try {
+          g.drawImage(im, 0, 0, 24, 24);
+          const p = g.getImageData(0, 0, 24, 24).data;
+          // the most colourful mid-bright pixel group stands for the cover
+          let best = null, score = -1;
+          for (let i = 0; i < p.length; i += 4) {
+            const [r, gg, b] = [p[i], p[i + 1], p[i + 2]];
+            const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), sat = mx ? (mx - mn) / mx : 0, l = (mx + mn) / 510;
+            const sc = sat * (1 - Math.abs(l - 0.5) * 1.4);
+            if (sc > score) { score = sc; best = [r, gg, b]; }
+          }
+          const h = hex(...best);
+          if (!palette.some((x) => rgb(x).every((v, ch) => Math.abs(v - best[ch]) < 24))) palette.push(h);
+        } catch {
+          // a cover from another site without permission to read it: skipped
+        }
+      }
+      if (!wrap.isConnected) return;
+      if (palette.length) st.bg = palette.length > 1 ? { a: palette[0], b: palette[1] } : { a: palette[0], b: palette[0] };
+      draw();
+      if (tab === 'bg') paint();
+    })();
     paint();
     draw();
-    // a playlist with songs starts like Spotify's editor: its first cover as the picture
-    if (covers[0]) setImg(covers[0]);
+    setTimeout(() => (wide() && matchMedia('(pointer: fine)').matches ? cv : wrap.querySelector('[data-ok]')).focus({ preventScroll: true }), 30);
   });
 }
 /** Covers of the songs in a playlist, offered as pictures in the cover editor (each album once). */
@@ -10175,6 +10574,12 @@ function prefChanged(k) {
   if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
   if (k === 'pxSky') applySky();
+  if (k === 'sidePanel') {
+    // switched on again: it opens with what is playing, not closed as it was left
+    if (prefs.sidePanel !== false && prefs.sPanel === 'off') prefs.sPanel = 'np';
+    savePrefs();
+    gSync();
+  }
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
   if (k.startsWith('glyph')) {
@@ -10358,6 +10763,7 @@ async function renderSettings() {
       setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
       `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}${setRow(t('pxSky'), psw('pxSky', true), { hint: t('pxSkyHint'), keys: 'pixel himmel sky landschaft landscape sterne stars wolken clouds tageszeit startseite home' })}</div>` +
+      `<div class="pnl-only desktop-only" ${curTheme() === 'green' ? 'hidden' : ''}>${setRow(t('sidePanel'), psw('sidePanel', true), { hint: t('sidePanelHint'), keys: 'seitenleiste rechts sidebar side panel right now playing läuft gerade warteschlange queue geräte devices songtext lyrics' })}</div>` +
       `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
@@ -11141,9 +11547,28 @@ function gOn() {
 // a narrow window folds the library to its covers by itself, like the original; opening it by hand wins
 var gAutoMin = innerWidth < 800 && !prefs.gLibOpenNarrow;
 const gLibFolded = () => !!prefs.gLibMin || gAutoMin;
+// the panel on the right (now playing, queue, devices): Green always has it like the original; Standard, Liquid Glass
+// and Pixel get it too on a PC, in their own look, unless it is switched off in the settings (prefs.sidePanel)
+function panelOn() {
+  return !phoneLayout() && (curTheme() === 'green' || prefs.sidePanel !== false);
+}
+// below 1100 px the layout has no room for it (green.css, look.css): then nothing is drawn or fetched for it
+function panelFits() {
+  return matchMedia('(min-width: 1100px)').matches;
+}
+// Green keeps its own panel state and width, the other themes share theirs
+function panelKey() {
+  return curTheme() === 'green' ? 'gPanel' : 'sPanel';
+}
+function panelWKey() {
+  return curTheme() === 'green' ? 'gPanelW' : 'sPanelW';
+}
 function gPanelMode() {
-  if (!gOn()) return null;
-  const m = prefs.gPanel === undefined ? 'np' : prefs.gPanel;
+  if (!panelOn() || !panelFits()) return null;
+  const v = prefs[panelKey()];
+  const m = v === undefined ? 'np' : v;
+  // other devices of the account have their button in Green's title bar only
+  if (m === 'friends' && curTheme() !== 'green') return 'np';
   return ['np', 'queue', 'devices', 'friends'].includes(m) ? m : null;
 }
 function gSync() {
@@ -11155,6 +11580,7 @@ function gSync() {
   if (!on) plSort = 'custom';
   gApplyZoom();
   root.classList.toggle('glib-min', on && gLibFolded());
+  root.classList.toggle('spanel', panelOn());
   if (typeof rszApply === 'function') requestAnimationFrame(rszApply);
   const box = document.getElementById('gpanel');
   if (!box) return;
@@ -11165,9 +11591,9 @@ function gSync() {
   if (!mode) {
     box.innerHTML = '';
     box.dataset.mode = '';
-  } else if (box.dataset.mode !== mode) gRenderPanel();
+  } else if (box.dataset.mode !== mode || box.dataset.th !== curTheme()) gRenderPanel();
   document.querySelectorAll('[data-gpanel]').forEach((b) => b.classList.toggle('on', b.dataset.gpanel === mode));
-  $('#player [data-act="queue"]')?.classList.toggle('on', mode === 'queue');
+  fsButtons();
   $('#player .extra .devbtn')?.classList.toggle('on', mode === 'devices');
   const tog = $('[data-glibmin]');
   if (tog) tog.title = t(gLibFolded() ? 'gShowLib' : 'gHideLib');
@@ -11183,13 +11609,14 @@ function gLayoutCheck() {
   const crossed = narrow !== gWasNarrow;
   if (crossed) gAutoMin = narrow && !prefs.gLibMin && !prefs.gLibOpenNarrow;
   gWasNarrow = narrow;
-  if (crossed || gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
+  const root = document.documentElement;
+  if (crossed || gOn() !== root.classList.contains('gdesk') || panelOn() !== root.classList.contains('spanel')) gSync();
 }
 let rszFrame = 0;
 addEventListener('resize', () => {
   gLayoutCheck();
   // saved side bar widths shrink with the window so the page keeps its room
-  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
+  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW || prefs.sPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
 });
 // a convertible switching to tablet mode or a mouse plugged in changes the layout without a resize
 matchMedia(PHONE_MQ).addEventListener?.('change', () => {
@@ -11197,8 +11624,9 @@ matchMedia(PHONE_MQ).addEventListener?.('change', () => {
   if (typeof rszPlace === 'function') rszPlace();
   if (typeof paintBand === 'function') paintBand();
 });
+matchMedia('(min-width: 1100px)').addEventListener?.('change', () => gSync());
 function gSetPanel(mode) {
-  prefs.gPanel = gPanelMode() === mode ? 'off' : mode;
+  prefs[panelKey()] = gPanelMode() === mode ? 'off' : mode;
   savePrefs();
   gSync();
 }
@@ -11217,6 +11645,8 @@ function gRenderPanel() {
   const mode = gPanelMode();
   if (!box || !mode) return;
   box.dataset.mode = mode;
+  // the header differs per theme (the X outside Green): a theme switch draws it again
+  box.dataset.th = curTheme();
   if (mode === 'np') return gRenderNp(box);
   if (mode === 'queue') return gRenderQueue(box);
   if (mode === 'devices') {
@@ -11229,7 +11659,7 @@ function gRenderPanel() {
   box.innerHTML = `${gHead(t('gFriends'))}<div class="gp-scroll"><p class="gp-intro">${t('gFriendsText')}</p><div class="gp-friends">${accountDevicesHtml() || `<p class="muted small">${t('devNone')}</p>`}</div></div>`;
 }
 const gHead = (title, extra = '', big = false) =>
-  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
+  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : ''}${!big || !gOn() ? `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>` : ''}</div>`;
 
 // what is playing: the list or album the song came from, else the artist
 function gContext(tr) {
@@ -11410,12 +11840,12 @@ function gRenderQueue(box) {
 document.addEventListener(
   'click',
   (e) => {
-    if (!gOn()) return;
+    if (!panelOn()) return;
     const el = e.target;
     // the player's queue and device buttons open the panel instead of a page or a sheet
     // below 1100px green.css hides the panel: then the normal queue page and device sheet open
-    const panelFits = matchMedia('(min-width: 1100px)').matches;
-    const qb = panelFits && el.closest('#player [data-act="queue"]');
+    const fits = panelFits();
+    const qb = fits && el.closest('#player [data-act="queue"]');
     if (qb) {
       e.stopPropagation();
       gSetPanel('queue');
@@ -11425,7 +11855,7 @@ document.addEventListener(
       if ((!box || !box.offsetWidth) && (gPanelMode() === 'queue' || state.route === 'queue')) pageToggle('queue');
       return;
     }
-    if (el.closest('.gconnect') || (panelFits && el.closest('#player .extra [data-devsheet]'))) {
+    if (fits && (el.closest('.gconnect') || el.closest('#player .extra [data-devsheet]'))) {
       e.stopPropagation();
       return gSetPanel('devices');
     }
@@ -11444,7 +11874,7 @@ document.addEventListener('click', (e) => {
     return gSetPanel(gp.dataset.gpanel);
   }
   if (el.closest('[data-gclose]')) {
-    prefs.gPanel = 'off';
+    prefs[panelKey()] = 'off';
     savePrefs();
     return gSync();
   }
@@ -12021,7 +12451,7 @@ function buildShell() {
       </div>
       <div class="extra desktop-only">
         <button class="icon-btn" data-act="viz" title="${t('viz')}">${icon('viz')}</button>
-        <button class="icon-btn gonly" data-gpanel="np" title="${t('gNpv')}">${icon('npv')}</button>
+        <button class="icon-btn ponly" data-gpanel="np" title="${t('gNpv')}">${icon('npv')}</button>
         <button class="icon-btn" data-act="lyrics" title="${t('lyrics')}">${icon('lyrics')}</button>
         <button class="icon-btn" data-act="queue" title="${t('queue')}">${icon('queue')}</button>
         <button class="icon-btn devbtn" data-devsheet title="${t('devConnect')}">${icon('devices')}</button>
@@ -12226,7 +12656,7 @@ function rszApply() {
   set('--side', cap(prefs.sideW, RSZ.side[0], 0.3));
   // Green: the folded library keeps its 72 px strip
   set('--gside', gLibFolded() ? 0 : cap(prefs.gSideW, RSZ.gside[0], 0.4));
-  set('--gpw', cap(prefs.gPanelW, RSZ.gpanel[0], 0.4));
+  set('--gpw', cap(prefs[panelWKey()], RSZ.gpanel[0], 0.4));
   rszPlace();
 }
 function rszHandles() {
@@ -12300,7 +12730,7 @@ document.addEventListener('pointerdown', (e) => {
       } else prefs.sideW = Math.round(Math.min(Math.max(w, RSZ.side[0]), RSZ.side[1]));
     } else {
       const w = pan.right - ev.clientX;
-      prefs.gPanelW = Math.round(Math.min(Math.max(w, RSZ.gpanel[0]), Math.min(RSZ.gpanel[1], innerWidth * 0.4)));
+      prefs[panelWKey()] = Math.round(Math.min(Math.max(w, RSZ.gpanel[0]), Math.min(RSZ.gpanel[1], innerWidth * 0.4)));
     }
     rszApply();
   };
@@ -12328,7 +12758,7 @@ document.addEventListener('dblclick', (e) => {
       prefs.gLibMin = false;
       gSync();
     }
-  } else delete prefs.gPanelW;
+  } else delete prefs[panelWKey()];
   savePrefs();
   rszApply();
 });

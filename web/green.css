@@ -574,7 +574,7 @@
    Title bar 64 px, library | page | panel with 8 px gaps, player row 80 px.
    html.gdesk is set by the app while Green is on and the window is 900 px or wider.
    ========================================================================== */
-.gonly, .gpanel, .gconnect, .titlebar.tb-web, .tracks .thead, .tracks .gix, .gside-play, .glib-head, .glib-chips { display: none; }
+.gonly, .ponly, .gpanel, .gconnect, .titlebar.tb-web, .tracks .thead, .tracks .gix, .gside-play, .glib-head, .glib-chips { display: none; }
 
 .gdesk { --tb: 64px; --gside: clamp(280px, 26.25vw, 420px); --gpw: clamp(280px, 26.25vw, 420px); --gbar: 80px; }
 .gdesk.glib-min { --gside: 72px; }
@@ -860,7 +860,7 @@
 /* ---- player row ---- */
 .gdesk .player { height: var(--gbar); padding: 0 8px; background: var(--g-player); grid-template-columns: minmax(180px, 30%) minmax(0, 40%) minmax(180px, 30%); }
 .gdesk .extra { justify-content: flex-end; }
-.gdesk .extra .icon-btn.gonly { display: grid; }
+.gdesk .extra .icon-btn.gonly, .gdesk .extra .icon-btn.ponly { display: grid; }
 .gdesk .extra .icon-btn.on { color: var(--accent); }
 .gdesk .player .extra [data-act='viz'] { display: none; }
 .gdesk .np-dev, .gdesk .player .np .devbtn { display: none !important; }

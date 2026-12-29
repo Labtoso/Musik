@@ -150,7 +150,7 @@ html[data-theme='glass'][data-oled] { background: #000; }
 [data-theme='glass'][data-oled] body { background: transparent; }
 [data-theme='glass'][data-oled] body::before { display: none; }
 [data-theme='glass'][data-oled] .settings { background: rgba(0, 0, 0, 0.78); }
-[data-theme='glass'][data-oled] .player, [data-theme='glass'][data-oled] .side { background: linear-gradient(180deg, rgba(20, 20, 24, 0.16), rgba(8, 8, 10, 0.28)); border-top-color: transparent; }
+[data-theme='glass'][data-oled] .player, [data-theme='glass'][data-oled] .side, [data-theme='glass'][data-oled] .gpanel { background: linear-gradient(180deg, rgba(20, 20, 24, 0.16), rgba(8, 8, 10, 0.28)); border-top-color: transparent; }
 [data-theme='glass'][data-oled].dyn .player { background: linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg) 12%, rgba(20, 20, 24, 0.16)), rgba(8, 8, 10, 0.28)); }
 [data-theme='glass'][data-oled] #content, [data-theme='glass'][data-oled].dyn #content { background: transparent; }
 [data-theme='glass'][data-oled] .menu, [data-theme='glass'][data-oled] .modal { background: linear-gradient(180deg, rgba(24, 24, 28, 0.42), rgba(10, 10, 12, 0.52)); }
@@ -192,15 +192,15 @@ html[data-theme='glass'][data-oled] { background: #000; }
 
 /* bars: clear Liquid Glass (Sebastian 2026-11-17: must look like the real one, never just blur; 2026-11-23: as see-through as on iOS 26). What lies under the bar stays
    visible and is bent at the rim; a thin veil and a soft shadow under the labels keep them readable over bright covers */
-[data-theme='glass'] .player, [data-theme='glass'] .side { background: linear-gradient(180deg, rgba(30, 30, 38, 0.08), rgba(12, 12, 16, 0.16)); }
+[data-theme='glass'] .player, [data-theme='glass'] .side, [data-theme='glass'] .gpanel { background: linear-gradient(180deg, rgba(30, 30, 38, 0.08), rgba(12, 12, 16, 0.16)); }
 [data-theme='glass'].dyn .player { background: linear-gradient(180deg, color-mix(in srgb, var(--dyn-bg) 10%, rgba(30, 30, 38, 0.08)), rgba(12, 12, 16, 0.16)); }
 @media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='glass'] .bottomnav { background: linear-gradient(180deg, rgba(30, 30, 38, 0.08), rgba(12, 12, 16, 0.16)); }
 }
 [data-theme='glass'] .toast { background: rgba(20, 20, 26, 0.24); }
 /* over an own bright background picture the bars keep a little more veil so their labels stay readable */
-html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .player, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .side, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .bottomnav { background: linear-gradient(180deg, rgba(20, 20, 26, 0.2), rgba(10, 10, 14, 0.3)); }
-html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .player, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .side, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .bottomnav { background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(246, 246, 250, 0.36)); }
+html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .player, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .side, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .bottomnav, html.has-wall:not(.live-wall)[data-theme='glass']:not([data-mode='light']) .gpanel { background: linear-gradient(180deg, rgba(20, 20, 26, 0.2), rgba(10, 10, 14, 0.3)); }
+html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .player, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .side, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .bottomnav, html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .gpanel { background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(246, 246, 250, 0.36)); }
 /* menus, sheets and dialogs are real Liquid Glass too: the page shows through and bends at the rim, a veil keeps the text readable */
 [data-theme='glass'] .menu { background: linear-gradient(180deg, rgba(34, 34, 42, 0.3), rgba(16, 16, 22, 0.4)); border-color: transparent; }
 [data-theme='glass'] .modal, [data-theme='glass'] .modal.devsheet { background: linear-gradient(180deg, rgba(30, 30, 38, 0.34), rgba(14, 14, 20, 0.46)); border-color: transparent; }
@@ -216,7 +216,7 @@ html.has-wall:not(.live-wall)[data-theme='glass'][data-mode='light'] .player, ht
 [data-theme='glass'] .dev { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.12); }
 [data-theme='glass'] .player, [data-theme='glass'] .bottomnav, [data-theme='glass'] .toast { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 0 12px rgba(0, 0, 0, 0.35); }
 [data-theme='glass'] .player .ic, [data-theme='glass'] .bottomnav .ic { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5)); }
-[data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .side { background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(246, 246, 250, 0.22)); }
+[data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'].dyn .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .side, [data-theme='glass'][data-mode='light'] .gpanel { background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(246, 246, 250, 0.22)); }
 [data-theme='glass'][data-mode='light'] .player, [data-theme='glass'][data-mode='light'] .bottomnav, [data-theme='glass'][data-mode='light'] .toast { text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8), 0 0 10px rgba(255, 255, 255, 0.6); }
 [data-theme='glass'][data-mode='light'] .player .ic, [data-theme='glass'][data-mode='light'] .bottomnav .ic { filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.8)); }
 [data-theme='glass'][data-mode='light'] .menu, [data-theme='glass'][data-mode='light'] .modal, [data-theme='glass'][data-mode='light'] .modal.devsheet { background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(246, 246, 250, 0.46)); text-shadow: 0 1px 2px rgba(255, 255, 255, 0.7); }
@@ -842,11 +842,11 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
    Finer light on the rims (a thin bright arc where the light hits, nothing in between), concentric corners on menus,
    calm hover and focus on the content. The glass itself stays real (lens filter from app.js), no extra blur.
    ========================================================================== */
-[data-theme='glass'] .player::after, [data-theme='glass'] .bottomnav::after, [data-theme='glass'] .menu::after, [data-theme='glass'] .modal::after, [data-theme='glass'] .toast::after, [data-theme='glass'] .side::after, [data-theme='glass'] .navblob::after {
+[data-theme='glass'] .player::after, [data-theme='glass'] .bottomnav::after, [data-theme='glass'] .menu::after, [data-theme='glass'] .modal::after, [data-theme='glass'] .toast::after, [data-theme='glass'] .side::after, [data-theme='glass'] .navblob::after, [data-theme='glass'] .gpanel::after {
   padding: 0.75px;
   background: linear-gradient(var(--lg-a, 135deg), rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.14) 14%, rgba(255, 255, 255, 0) 34%, rgba(255, 255, 255, 0) 66%, rgba(255, 255, 255, 0.12) 86%, rgba(255, 255, 255, 0.42));
 }
-[data-theme='glass'][data-mode='light'] .player::after, [data-theme='glass'][data-mode='light'] .bottomnav::after, [data-theme='glass'][data-mode='light'] .menu::after, [data-theme='glass'][data-mode='light'] .modal::after, [data-theme='glass'][data-mode='light'] .toast::after, [data-theme='glass'][data-mode='light'] .side::after {
+[data-theme='glass'][data-mode='light'] .player::after, [data-theme='glass'][data-mode='light'] .bottomnav::after, [data-theme='glass'][data-mode='light'] .menu::after, [data-theme='glass'][data-mode='light'] .modal::after, [data-theme='glass'][data-mode='light'] .toast::after, [data-theme='glass'][data-mode='light'] .side::after, [data-theme='glass'][data-mode='light'] .gpanel::after {
   background: linear-gradient(var(--lg-a, 135deg), #fff, rgba(255, 255, 255, 0.45) 16%, rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0.12) 60%, rgba(255, 255, 255, 0.45) 84%, rgba(255, 255, 255, 0.95));
 }
 /* light caught inside: a soft sheen under the top rim, a fainter one above the bottom */
@@ -1021,17 +1021,17 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
     ========================================================================== */
 /* resting tints: OLED, wallpaper and the cover colour keep their own; once the glass has read what lies under it,
    light or dark wins everywhere (text and glass always turn together) */
-html[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
-html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
+html[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel) { background: rgba(18, 19, 30, 0.38); border-color: transparent; }
+html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel):not([data-under='dark']) { background: rgba(255, 255, 255, 0.3); }
 html.dyn[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
 html.dyn[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .player:not([data-under]) { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
-html[data-theme='glass']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { background: rgba(255, 255, 255, 0.3); border-color: transparent; }
+html[data-theme='glass']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel)[data-under='light'] { background: rgba(255, 255, 255, 0.3); border-color: transparent; }
 html.dyn[data-theme='glass']:not(#_):not(#_) .player[data-under='light'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 12%, #fff) 30%, transparent); }
-html[data-theme='glass'][data-mode='light']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); border-color: transparent; }
+html[data-theme='glass'][data-mode='light']:not(#_):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel)[data-under='dark'] { background: rgba(18, 19, 30, 0.42); border-color: transparent; }
 html.dyn[data-theme='glass'][data-mode='light']:not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
 html.dyn[data-theme='glass']:not([data-mode='light']):not([data-oled]):not(.has-wall:not(.live-wall)):not(#_):not(#_) .player[data-under='dark'] { background: color-mix(in srgb, color-mix(in srgb, var(--dyn-bg) 16%, rgb(18, 19, 30)) 38%, transparent); }
-html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side) { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35); }
-html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side):not([data-under='dark']), html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side)[data-under='light'] { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22); }
+html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel) { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.35); }
+html[data-theme='glass'][data-mode='light']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel):not([data-under='dark']), html[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel)[data-under='light'] { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.95), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 20px -6px rgba(30, 36, 60, 0.22); }
 html[data-theme='glass']:not(#_) :is(.menu, .modal, .modal.devsheet, .profile) {
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), inset 0 1.5px 1px -1px rgba(255, 255, 255, 0.55), inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 18px 44px -14px rgba(0, 0, 0, 0.5);
 }
@@ -1039,7 +1039,7 @@ html[data-theme='glass'][data-mode='light']:not(#_) :is(.menu, .modal, .modal.de
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.5), inset 0 1.5px 1px -1px #fff, inset 0 -1.5px 1px -1px rgba(255, 255, 255, 0.8), 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 18px 44px -14px rgba(30, 36, 60, 0.3);
 }
 /* the Linux app without a graphics card keeps its cheap rim (no blurred shadows) */
-html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .menu, .modal, .devsheet, .profile) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
+html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player, .toast, .side, .gpanel, .menu, .modal, .devsheet, .profile) { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38); text-shadow: none; }
 /* labels: no hard shadow any more; over dark glass a faint glow keeps white text readable over mid-bright content */
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) { text-shadow: 0 0 8px rgba(0, 0, 0, 0.3); }
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast)[data-under='light'], [data-theme='glass'][data-mode='light'] :is(.player, .bottomnav, .navsearch, .toast):not([data-under='dark']) { text-shadow: none; }
@@ -1047,7 +1047,7 @@ html.nogpu.nogpu[data-theme='glass']:not(#_) :is(.bottomnav, .navsearch, .player
 [data-theme='glass'] :is(.player, .bottomnav, .navsearch, .toast) .ic { filter: none; }
 [data-theme='glass'] .bottomnav a:not(.on) { color: var(--text); }
 /* the moving light on the rim stays (pointer / tilt), only softer: it rides on the hairline instead of drawing its own */
-[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side)::after { opacity: 0.5; }
+[data-theme='glass'] :is(.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, .gpanel)::after { opacity: 0.5; }
 @media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
 html[data-theme='glass']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob, html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='dark']:not(.dragging):not(.moving) .navblob { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
   html[data-theme='glass'][data-mode='light']:not([data-oled]):not(.has-wall:not(.live-wall)):not(#_) .bottomnav:not([data-under]):not(.dragging):not(.moving) .navblob,
@@ -1055,4 +1055,81 @@ html[data-theme='glass']:not(#_):not(#_) .bottomnav[data-under='light']:not(.dra
 }
 /* engines without the lens (WebKit: the Linux app, Safari) get the same frost, only without the bend at the rim;
    without a graphics card the bars keep their older light frost (drawn by the processor) */
-html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .updbar, .side) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }
+html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navsearch, .player, .toast, .updbar, .side, .gpanel) { -webkit-backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); backdrop-filter: blur(11px) saturate(1.15) brightness(1.03); }
+
+/* ==========================================================================
+   Right side panel in Standard, Liquid Glass and Pixel (2.13.0)
+   The same panel Green has (now playing, lyrics, artist, credits, next up, queue, devices), in each theme's own
+   look. html.spanel is set by the app on a PC while the panel is switched on (prefs.sidePanel); it needs 1100 px.
+   The panel's markup and the Green rules in green.css stay shared; here the colours come from the theme.
+   ========================================================================== */
+:root:not([data-theme='green']) .gpanel {
+  --g-text: var(--text); --g-sub: var(--muted); --g-base: var(--bg2); --g-highlight: var(--surface); --g-reg: 400;
+}
+@media (min-width: 1100px) {
+  .spanel:not(.gdesk) { --gpw: clamp(300px, 24vw, 380px); }
+  .spanel:not(.gdesk) .extra .icon-btn.ponly { display: grid; }
+  .spanel:not(.gdesk) .shell { grid-template-columns: var(--side) minmax(0, 1fr) 0; grid-template-areas: 'side main panel' 'player player player'; transition: grid-template-columns 0.3s cubic-bezier(0.3, 0, 0, 1); }
+  .spanel.gpanel-open:not(.gdesk) .shell { grid-template-columns: var(--side) minmax(0, 1fr) var(--gpw); }
+  .spanel:not(.gdesk) .gpanel { display: flex; flex-direction: column; grid-area: panel; min-width: 0; overflow: hidden; }
+  .spanel:not(.gpanel-open):not(.gdesk) .gpanel { visibility: hidden; margin: 0; border: 0; }
+}
+@media (min-width: 1100px) and (prefers-reduced-motion: reduce) { .spanel:not(.gdesk) .shell { transition: none; } }
+.spanel:not(.gdesk) .gp-head { height: 56px; }
+.spanel:not(.gdesk) .gp-ht { font-size: 15px; font-weight: 650; }
+.spanel:not(.gdesk) .gp-title { font-size: 21px; font-weight: 700; letter-spacing: -0.015em; }
+.spanel:not(.gdesk) .gp-artists { font-size: 14.5px; }
+.spanel:not(.gdesk) .gp-ch b, .spanel:not(.gdesk) .gp-sh { font-size: 14.5px; font-weight: 650; }
+.spanel:not(.gdesk) .gp-lines p { font-size: 17px; }
+.spanel:not(.gdesk) .gp-cr a, .spanel:not(.gdesk) .gp-an, .spanel:not(.gdesk) .gp-nrow b, .spanel:not(.gdesk) .gp-tabs button { font-size: 14.5px; }
+.spanel:not(.gdesk) .gp-cr small, .spanel:not(.gdesk) .gp-al, .spanel:not(.gdesk) .gp-nrow small, .spanel:not(.gdesk) .gp-link, .spanel:not(.gdesk) .gp-intro { font-size: 13px; }
+.spanel:not(.gdesk) .gp-cover .cover.xl { border-radius: var(--r-card); }
+.spanel:not(.gdesk) .gp-card { border-radius: var(--r-card); }
+.spanel:not(.gdesk) .gp-nrow, .spanel:not(.gdesk) .gpanel .ds-row { border-radius: var(--r-ctl); }
+.spanel:not(.gdesk) .gp-nrow .cover.sm, .spanel:not(.gdesk) .gp-play { border-radius: calc(5px * var(--rk, 1)); }
+.spanel:not(.gdesk) .gpanel .ds-cur { border-radius: var(--r-card); }
+.spanel:not(.gdesk) .gp-link:hover { transform: none; }
+/* the lyrics card: a calm tint of the cover colour, the text in the theme's own colour (works in light mode too) */
+.spanel:not(.gdesk) .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 26%, var(--surface)); filter: none; }
+.spanel:not(.gdesk) .gp-lines p { color: color-mix(in srgb, var(--text) 45%, transparent); }
+.spanel:not(.gdesk) .gp-lines p.past { color: color-mix(in srgb, var(--text) 70%, transparent); }
+.spanel:not(.gdesk) .gp-lines p.on { color: var(--text); }
+/* text over the artist photo stays white in every mode */
+.spanel:not(.gdesk) .gp-apic.has .gp-onpic b { color: #fff; }
+.spanel:not(.gdesk) .gp-apic.has::after { background: linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0, transparent 38%); }
+.spanel:not(.gdesk) .gpanel .tracks .row { border-radius: var(--r-ctl); }
+/* the queue tabs: room for the accent line under the open tab, the title box clips at its edge */
+.spanel:not(.gdesk) .gp-tabs { padding-bottom: 6px; }
+.spanel:not(.gdesk) .gp-tabs button.on::after { bottom: -4px; }
+
+/* Standard: a quiet column like the library on the left, a hairline towards the page */
+[data-theme='default'].spanel .gpanel { background: var(--bg2); box-shadow: inset 1px 0 0 var(--v-hair); }
+[data-theme='default'].spanel .gp-card { background: var(--v-card, var(--surface)); box-shadow: inset 0 0 0 1px var(--v-hair); }
+[data-theme='default'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 22%, var(--v-card, var(--surface))); }
+[data-theme='default'].spanel .gp-head .icon-btn { border-radius: calc(16px * var(--rk, 1)); }
+@media (hover: hover) {
+  [data-theme='default'].spanel .gp-head .icon-btn:hover, [data-theme='default'].spanel .gp-meta .icon-btn:hover { background: var(--v-hover); }
+  [data-theme='default'].spanel .gp-nrow:hover, [data-theme='default'].spanel .gpanel .ds-row:hover { background: var(--v-hover); }
+}
+[data-theme='default'][data-oled].spanel .gpanel { background: #000; box-shadow: inset 1px 0 0 #141416; }
+
+/* Liquid Glass: a floating glass pane like the library, mirrored to the right edge; cards are thin glass on glass */
+@media (min-width: 1100px) {
+  [data-theme='glass'].spanel .gpanel { margin: 10px 10px calc(var(--bar) + 20px) 0; grid-column: 3; grid-row: 1 / -1; border-radius: var(--r-win); z-index: 5; }
+  [data-theme='glass'].spanel.frameless .gpanel { margin-top: 4px; }
+}
+[data-theme='glass'].spanel .gpanel { --g-highlight: rgba(255, 255, 255, 0.06); }
+[data-theme='glass'][data-mode='light'].spanel .gpanel { --g-highlight: rgba(24, 28, 48, 0.05); }
+[data-theme='glass'][data-mode='light'].spanel .gp-card { box-shadow: inset 0 0 0 0.5px rgba(24, 28, 48, 0.1), inset 0 1px 0.5px -0.5px rgba(255, 255, 255, 0.9); }
+[data-theme='glass'].spanel .gp-card { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0.5px -0.5px rgba(255, 255, 255, 0.35); }
+[data-theme='glass'].spanel .gp-card, [data-theme='glass'].spanel .gp-cover .cover.xl { border-radius: calc(16px * var(--rk, 1)); }
+[data-theme='glass'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 34%, rgba(255, 255, 255, 0.05)); }
+[data-theme='glass'][data-mode='light'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 20%, rgba(255, 255, 255, 0.5)); }
+[data-theme='glass'].spanel .gp-scroll { padding: 0 14px 14px; }
+[data-theme='glass'].spanel .gp-head .icon-btn:hover, [data-theme='glass'].spanel .gp-nrow:hover, [data-theme='glass'].spanel .gpanel .ds-row:hover { background: rgba(255, 255, 255, 0.1); }
+[data-theme='glass'][data-mode='light'].spanel .gp-head .icon-btn:hover, [data-theme='glass'][data-mode='light'].spanel .gp-nrow:hover, [data-theme='glass'][data-mode='light'].spanel .gpanel .ds-row:hover { background: rgba(255, 255, 255, 0.55); }
+/* Linux app drawing without a graphics card: no second full-height blurred pane, a plain tint instead */
+html.nogpu[data-theme='glass'].spanel:not(#_):not(#_):not(#_) .gpanel { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(20, 21, 30, 0.94); }
+html.nogpu[data-theme='glass'][data-mode='light'].spanel:not(#_):not(#_):not(#_) .gpanel { background: rgba(246, 246, 250, 0.95); }
+/* the playing song in the queue: the accent darkened towards the text in light mode, a pale cover colour stays readable */
+[data-mode='light'].spanel:not(.gdesk) .gpanel .tracks .row.current .title { color: color-mix(in srgb, var(--accent) 62%, var(--text)); }
