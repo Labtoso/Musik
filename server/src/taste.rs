@@ -422,7 +422,7 @@ impl Taste {
     pub fn knows(&self, artist: &str) -> bool {
         self.heard.contains(artist) || self.followed.contains(artist)
     }
-    fn add_artist(&mut self, name: &str, w: f64) {
+    pub(crate) fn add_artist(&mut self, name: &str, w: f64) {
         let k = main_artist(name);
         if k.is_empty() {
             return;
@@ -538,6 +538,8 @@ pub fn taste(db: &Connection, st_rec: Option<&crate::recommend::Recommender>, us
             }
         }
     }
+    // what Spotify learned about this listener (imported top lists, segments, saved albums)
+    crate::sptaste::apply(db, user_id, now, &left_out, &mut t);
     // party songs only count as taste when they are a real part of the listening: a few plays at one
     // party (or an autoplay that ran into them) must not fill the start page with them for weeks
     for v in t.known.values() {
@@ -1433,6 +1435,7 @@ async fn history_delete_route(State(st): State<St>, Auth(u, _): Auth) -> R {
                 .execute(&format!("DELETE FROM {t} WHERE user_id = ?"), [uid])
                 .map_err(|e| fail(t, e))?;
         }
+        n += crate::sptaste::forget(&tx, uid).map_err(|e| fail("sp_taste", e))?;
         tx.commit().map_err(|e| fail("commit", e))?;
         st.rec.invalidate();
         Ok(n)
@@ -1467,6 +1470,8 @@ async fn reset_route(State(st): State<St>, Auth(u, _): Auth) -> R {
         .map_err(|e| fail("archive plays", e))?;
         let a = tx.execute("DELETE FROM ext_plays WHERE user_id = ?", [uid]).map_err(|e| fail("delete ext_plays", e))?;
         let b = tx.execute("DELETE FROM plays WHERE user_id = ?", [uid]).map_err(|e| fail("delete plays", e))?;
+        // the picture brought over from Spotify is listening too
+        crate::sptaste::forget(&tx, uid).map_err(|e| fail("delete sp_taste", e))?;
         tx.commit().map_err(|e| fail("commit", e))?;
         // here and not after the await: also when the app hangs up before the answer
         st.rec.invalidate();

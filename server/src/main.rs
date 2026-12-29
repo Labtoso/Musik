@@ -12,6 +12,7 @@ mod podcast;
 mod presence;
 mod recommend;
 mod spotify;
+mod sptaste;
 mod tailnet;
 mod taste;
 mod yt;

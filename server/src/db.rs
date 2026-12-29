@@ -146,6 +146,7 @@ pub fn open(data_dir: Option<&Path>) -> rusqlite::Result<Connection> {
     // copies that were running when the process ended will not finish any more
     conn.execute("UPDATE offline_sets SET state = 'error' WHERE state = 'loading'", [])?;
     conn.execute_batch(crate::taste::SCHEMA)?;
+    conn.execute_batch(crate::sptaste::SCHEMA)?;
     conn.execute_batch(crate::invite::SCHEMA)?;
     conn.execute_batch(crate::podcast::SCHEMA)?;
     // columns added later: only added when missing, and a failing ALTER stops the start

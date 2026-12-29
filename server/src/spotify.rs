@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub const REDIRECT: &str = "https://musik.labtoso.de/spotify.html";
-const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state";
+const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-top-read user-read-recently-played user-follow-read streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state";
 
 pub fn routes() -> Router<St> {
     Router::new()

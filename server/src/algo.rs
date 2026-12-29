@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 pub const FORMAT: &str = "streyn-algo";
 pub const FORMAT_VERSION: i64 = 1;
 /// The parts the server knows (the app adds "recent", the songs this device played lately).
-pub const PARTS: [&str; 6] = ["history", "wrapped", "likes", "library", "podcasts", "settings"];
+pub const PARTS: [&str; 7] = ["history", "wrapped", "likes", "library", "podcasts", "settings", "spotify"];
 /// Biggest file taken on import.
 const MAX_IMPORT: usize = 64 << 20;
 /// Most plays taken per part of a file (a lifetime of daily listening fits easily).
@@ -249,6 +249,12 @@ pub fn export(db: &Connection, uid: i64, name: &str, parts: &HashSet<&str>) -> r
         let v = data.and_then(|d| serde_json::from_str::<Value>(&d).ok()).unwrap_or(json!({}));
         out.insert("settings".into(), json!({ "about": "Account settings: songs and playlists left out of the taste profile, mixes, Wrapped, sources, setup choices.", "data": v }));
     }
+    if parts.contains("spotify") {
+        if let Some(v) = crate::sptaste::export(db, uid)? {
+            counts.insert("spotify".into(), json!(v["artists"].as_array().map_or(0, Vec::len) + v["tracks"].as_array().map_or(0, Vec::len)));
+            out.insert("spotify".into(), v);
+        }
+    }
     out.insert("counts".into(), Value::Object(counts));
     Ok(Value::Object(out))
 }
@@ -367,8 +373,9 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
             if !song.is_object() || artist.is_empty() || title.is_empty() || data.len() > 4096 {
                 continue;
             }
-            // the key is made here like for every like, never taken from the file
-            let key = crate::taste::song_key(artist, title);
+            // the key is the song's id in the app ("spotify:…"), so it can be unliked there again;
+            // anything that does not look like one gets the name key, never free text from the file
+            let key = like_key(song).unwrap_or_else(|| crate::taste::song_key(artist, title));
             n += tx.execute("INSERT OR IGNORE INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?)", params![uid, key, data, when(l, "ts", now, now)])?;
         }
         res.insert("likes".into(), json!(n));
@@ -514,9 +521,25 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
             }
         }
     }
+    if parts.contains("spotify") && file["spotify"].is_object() {
+        let (a, t) = crate::sptaste::import(&tx, uid, &file["spotify"], now)?;
+        res.insert("spotify".into(), json!(a + t));
+    }
     tx.commit()?;
     res.insert("missing".into(), json!(missing));
     Ok(Value::Object(res))
+}
+
+/// The app's id of a song from another platform ("spotify:4uLU6hMCjMI75M1A2tKUQC"), which it
+/// uses as the key of a like.
+fn like_key(song: &Value) -> Option<String> {
+    let id = song["id"].as_str()?;
+    let (src, rest) = id.split_once(':')?;
+    let ok = (2..=10).contains(&src.len())
+        && src.chars().all(|c| c.is_ascii_lowercase())
+        && (1..=80).contains(&rest.len())
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    ok.then(|| id.to_string())
 }
 
 /// Adds the plays that are not there yet (same song at the same moment = the same play).
@@ -661,5 +684,24 @@ mod tests {
         assert_eq!(r["missing"], 1);
         assert!(r.get("likes").is_none());
         assert_eq!(parts_of(Some("likes,nope")), ["likes"].into_iter().collect());
+    }
+
+    /// Spotify's picture and likes from Spotify keep the app's song id as the like key.
+    #[test]
+    fn spotify_part_and_like_keys() {
+        let mut db = setup();
+        let file = json!({ "format": FORMAT, "version": 1,
+            "likes": { "own": [], "catalog": [
+                { "ts": 10, "song": { "id": "spotify:4uLU6hMCjMI75M1A2tKUQC", "title": "Liked", "artist": "Band" } },
+                { "ts": 11, "song": { "id": "bad key with spaces", "title": "Other", "artist": "Band" } }
+            ] },
+            "spotify": { "artists": [{ "name": "Band", "top": { "short": 0 } }], "tracks": [] } });
+        let r = import(&mut db, 2, &file, &["likes", "spotify"].into_iter().collect()).unwrap();
+        assert_eq!(r["likes"], 2);
+        assert_eq!(r["spotify"], 1);
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM ext_likes WHERE user_id = 2 AND key = 'spotify:4uLU6hMCjMI75M1A2tKUQC'"), 1);
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM ext_likes WHERE user_id = 2 AND key = 'band|other'"), 1);
+        let out = export(&db, 2, "b", &["spotify"].into_iter().collect()).unwrap();
+        assert_eq!(out["spotify"]["artists"][0]["name"], "Band");
     }
 }

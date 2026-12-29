@@ -379,6 +379,8 @@ mark.set-hl { color: inherit; background: color-mix(in srgb, var(--accent) 34%, 
 .set-subh { display: flex; align-items: center; gap: 8px; margin: 14px 0 2px; font-size: 14px; font-weight: 600; }
 .set-subh .ic { width: 16px; height: 16px; color: var(--accent); }
 .sr-hint:empty { display: none; }
+.sr-hint .linkish { all: unset; color: var(--text); cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
+.sr-hint .linkish:hover, .sr-hint .linkish:focus-visible { text-decoration-color: currentColor; }
 .sr-ctl { flex: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .set-row.wide .sr-ctl { justify-content: flex-start; }
 .sr-ctl:empty { display: none; }
