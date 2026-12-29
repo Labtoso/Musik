@@ -608,6 +608,7 @@ function gPureSync() {
   document.querySelectorAll('.green-only').forEach((x) => (x.hidden = curTheme() !== 'green'));
   document.querySelectorAll('.std-only').forEach((x) => (x.hidden = !roundTheme()));
   document.querySelectorAll('.mc-only').forEach((x) => (x.hidden = curTheme() !== 'mc'));
+  document.querySelectorAll('.pnl-only').forEach((x) => (x.hidden = curTheme() === 'green'));
   wallRefresh();
   chillSync();
   vizSync();
@@ -701,7 +702,7 @@ const glassPanes = (() => {
   // bars are glass like Apple Music's tab bar: what lies under them shows as soft colour, bent at the rim. Enough frost that text
   // and hard edges under a bar never read as a second layer on top of it (1.40.5), still clear glass, never just blur
   // 2.1.1: frost measured against Apple's regular glass (HIG materials) side by side: bars 11px, sheets and menus deeper
-  const PANES = [['.bottomnav', 'nav', 11], ['.navsearch', 'nsearch', 11], ['.player', 'player', 11], ['.toast', 'toast', 11], ['.updbar', 'updbar', 11], ['.menu', 'menu', 12], ['.msheet', 'msheet', 16], ['.side', 'side', 11], ['.modal', 'modal', 14], ['.profile', 'profile', 14], ['.devsheet', 'devsheet', 14]];
+  const PANES = [['.bottomnav', 'nav', 11], ['.navsearch', 'nsearch', 11], ['.player', 'player', 11], ['.toast', 'toast', 11], ['.updbar', 'updbar', 11], ['.menu', 'menu', 12], ['.msheet', 'msheet', 16], ['.side', 'side', 11], ['#gpanel', 'gpanel', 11], ['.modal', 'modal', 14], ['.profile', 'profile', 14], ['.devsheet:not(.gdev)', 'devsheet', 14]];
   const sizes = new Map();
   const seen = new WeakSet();
   let ro = null;
@@ -711,7 +712,8 @@ const glassPanes = (() => {
     if (!w || !h) return;
     const sig = `${w}x${h}`;
     // the menu sheet changes height while it grows to full: its lens is drawn once it stands still, not on every frame
-    if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
+    // the side panel likewise while it slides open or is dragged wider
+    if ((key === 'msheet' || key === 'gpanel') && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
       clearTimeout(el._lensT);
       // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
       el.style.backdropFilter = `blur(${frost}px) saturate(1.15) brightness(1.03)`;
@@ -752,14 +754,14 @@ const glassPanes = (() => {
     if (list.some((m) => [...m.addedNodes].some((n) => ['menu', 'msheet-wrap', 'shell', 'modal-wrap', 'profile-wrap', 'sheet-wrap', 'updbar'].some((c) => n.classList?.contains(c))))) requestAnimationFrame(scan);
   }).observe(document.body, { childList: true, subtree: true });
   /** Switching to Liquid Glass: every bar materialises at once. */
-  const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
+  const materialize = () => requestAnimationFrame(() => ['nav', 'player', 'side', 'gpanel', 'lens'].forEach((k) => lensSettle('lg-' + k, 3.4, 760)));
   return { scan, materialize };
 })();
 // the light on the glass rims turns with the pointer (PC) or with the tilt of the phone, like real glass catching a lamp
 (() => {
   // Only the glass panes carry the angle: set on <html> it made the engine restyle every element of the page on every
   // mouse move (WebKitGTK on Linux dropped to a few frames per second). Whole degrees, and nothing when it did not change.
-  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, .navblob';
+  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, #gpanel, .navblob';
   let raf = 0, ang = 135, shown = '';
   const apply = () => {
     raf = 0;
@@ -5608,7 +5610,7 @@ function fsButtons() {
   // the bar along the bottom too: what is open lights up in the accent colour, like Spotify
   const fsOpen = $('#fs')?.classList.contains('open');
   const bar = (act, yes) => document.querySelectorAll(`#player [data-act="${act}"]`).forEach((b) => b.classList.toggle('on', yes));
-  bar('queue', state.route === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
+  bar('queue', state.route === 'queue' || gPanelMode() === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
   bar('lyrics', state.route === 'lyrics' || (fsOpen && $('#fs-lyrics')?.classList.contains('open')));
   bar('viz', fsOpen && (prefs.viz || 'off') !== 'off');
   // what used to be asked with body:has(...) in the CSS: a :has() on the body made the browser restyle the whole page on
@@ -10567,6 +10569,12 @@ function prefChanged(k) {
   if (k === 'liveSpeed') liveMod?.setSpeed?.(prefs.liveSpeed);
   if (k === 'round') applyRound();
   if (k === 'pxSky') applySky();
+  if (k === 'sidePanel') {
+    // switched on again: it opens with what is playing, not closed as it was left
+    if (prefs.sidePanel !== false && prefs.sPanel === 'off') prefs.sPanel = 'np';
+    savePrefs();
+    gSync();
+  }
   if (k === 'mcFont') document.documentElement.dataset.mcfont = MC_FONTS.includes(prefs.mcFont) ? prefs.mcFont : 'regular';
   if (k === 'toastStyle') toast(t('toastPreview'), 'info');
   if (k.startsWith('glyph')) {
@@ -10750,6 +10758,7 @@ async function renderSettings() {
       setRow(t('theme'), themePicker(), { hint: t('themeRowHint'), keys: 'theme design liquid glass glas pixel retro aussehen look', wide: true }) +
       `<div class="std-only" ${roundTheme() ? '' : 'hidden'}>${setRow(t('round'), prng('round', 0, 2, 0.05, 1, pct), { hint: t('roundHint'), keys: 'rundung runde ecken eckig abrunden round rounded corners radius sharp' })}</div>` +
       `<div class="mc-only" ${curTheme() === 'mc' ? '' : 'hidden'}>${setRow(t('mcFont'), pseg('mcFont', MC_FONTS, 'regular', (v) => t('mcFont_' + v)), { hint: t('mcFontHint'), keys: 'pixel minecraft schrift font bold fett 10 ten schriftart retro' })}${setRow(t('pxSky'), psw('pxSky', true), { hint: t('pxSkyHint'), keys: 'pixel himmel sky landschaft landscape sterne stars wolken clouds tageszeit startseite home' })}</div>` +
+      `<div class="pnl-only desktop-only" ${curTheme() === 'green' ? 'hidden' : ''}>${setRow(t('sidePanel'), psw('sidePanel', true), { hint: t('sidePanelHint'), keys: 'seitenleiste rechts sidebar side panel right now playing läuft gerade warteschlange queue geräte devices songtext lyrics' })}</div>` +
       `<div class="green-only" ${curTheme() === 'green' ? '' : 'hidden'}>${setRow(t('greenExtras'), psw('greenExtras', false), { hint: t('greenExtrasHint'), keys: 'green spotify extras original pur pure discord visualizer raum chill hintergrund wallpaper logos schnee snow' })}${setRow('Spicetify', `<button class="btn sub-open" data-setsub="spice" aria-label="Spicetify"><b>${prefs.spice?.on ? esc((prefs.spice.key || '').split('/').pop()) : t('off')}</b>${icon('back', 'fwd')}</button>`, { hint: t('spiceRowHint'), keys: 'spicetify spicetify themes marketplace farben colors color.ini scheme schema css theme', cls: 'sub-row' })}</div>` +
       setGroup(t('sg_colors'),
         setRow(t('mode'), `<div class="seg">${['dark', 'light'].map((m) => `<button data-mode-pick="${m}" class="${(prefs.mode === 'light' ? 'light' : 'dark') === m ? 'on' : ''}">${icon(m === 'light' ? 'sun' : 'moon')}${t('mode_' + m)}</button>`).join('')}</div>`, { hint: t('modeHint'), keys: 'hell dunkel light dark mode darkmode lightmode' }) +
@@ -11533,9 +11542,28 @@ function gOn() {
 // a narrow window folds the library to its covers by itself, like the original; opening it by hand wins
 var gAutoMin = innerWidth < 800 && !prefs.gLibOpenNarrow;
 const gLibFolded = () => !!prefs.gLibMin || gAutoMin;
+// the panel on the right (now playing, queue, devices): Green always has it like the original; Standard, Liquid Glass
+// and Pixel get it too on a PC, in their own look, unless it is switched off in the settings (prefs.sidePanel)
+function panelOn() {
+  return !phoneLayout() && (curTheme() === 'green' || prefs.sidePanel !== false);
+}
+// below 1100 px the layout has no room for it (green.css, look.css): then nothing is drawn or fetched for it
+function panelFits() {
+  return matchMedia('(min-width: 1100px)').matches;
+}
+// Green keeps its own panel state and width, the other themes share theirs
+function panelKey() {
+  return curTheme() === 'green' ? 'gPanel' : 'sPanel';
+}
+function panelWKey() {
+  return curTheme() === 'green' ? 'gPanelW' : 'sPanelW';
+}
 function gPanelMode() {
-  if (!gOn()) return null;
-  const m = prefs.gPanel === undefined ? 'np' : prefs.gPanel;
+  if (!panelOn() || !panelFits()) return null;
+  const v = prefs[panelKey()];
+  const m = v === undefined ? 'np' : v;
+  // other devices of the account have their button in Green's title bar only
+  if (m === 'friends' && curTheme() !== 'green') return 'np';
   return ['np', 'queue', 'devices', 'friends'].includes(m) ? m : null;
 }
 function gSync() {
@@ -11547,6 +11575,7 @@ function gSync() {
   if (!on) plSort = 'custom';
   gApplyZoom();
   root.classList.toggle('glib-min', on && gLibFolded());
+  root.classList.toggle('spanel', panelOn());
   if (typeof rszApply === 'function') requestAnimationFrame(rszApply);
   const box = document.getElementById('gpanel');
   if (!box) return;
@@ -11557,9 +11586,9 @@ function gSync() {
   if (!mode) {
     box.innerHTML = '';
     box.dataset.mode = '';
-  } else if (box.dataset.mode !== mode) gRenderPanel();
+  } else if (box.dataset.mode !== mode || box.dataset.th !== curTheme()) gRenderPanel();
   document.querySelectorAll('[data-gpanel]').forEach((b) => b.classList.toggle('on', b.dataset.gpanel === mode));
-  $('#player [data-act="queue"]')?.classList.toggle('on', mode === 'queue');
+  fsButtons();
   $('#player .extra .devbtn')?.classList.toggle('on', mode === 'devices');
   const tog = $('[data-glibmin]');
   if (tog) tog.title = t(gLibFolded() ? 'gShowLib' : 'gHideLib');
@@ -11575,13 +11604,14 @@ function gLayoutCheck() {
   const crossed = narrow !== gWasNarrow;
   if (crossed) gAutoMin = narrow && !prefs.gLibMin && !prefs.gLibOpenNarrow;
   gWasNarrow = narrow;
-  if (crossed || gOn() !== document.documentElement.classList.contains('gdesk')) gSync();
+  const root = document.documentElement;
+  if (crossed || gOn() !== root.classList.contains('gdesk') || panelOn() !== root.classList.contains('spanel')) gSync();
 }
 let rszFrame = 0;
 addEventListener('resize', () => {
   gLayoutCheck();
   // saved side bar widths shrink with the window so the page keeps its room
-  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
+  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW || prefs.sPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
 });
 // a convertible switching to tablet mode or a mouse plugged in changes the layout without a resize
 matchMedia(PHONE_MQ).addEventListener?.('change', () => {
@@ -11589,8 +11619,9 @@ matchMedia(PHONE_MQ).addEventListener?.('change', () => {
   if (typeof rszPlace === 'function') rszPlace();
   if (typeof paintBand === 'function') paintBand();
 });
+matchMedia('(min-width: 1100px)').addEventListener?.('change', () => gSync());
 function gSetPanel(mode) {
-  prefs.gPanel = gPanelMode() === mode ? 'off' : mode;
+  prefs[panelKey()] = gPanelMode() === mode ? 'off' : mode;
   savePrefs();
   gSync();
 }
@@ -11609,6 +11640,8 @@ function gRenderPanel() {
   const mode = gPanelMode();
   if (!box || !mode) return;
   box.dataset.mode = mode;
+  // the header differs per theme (the X outside Green): a theme switch draws it again
+  box.dataset.th = curTheme();
   if (mode === 'np') return gRenderNp(box);
   if (mode === 'queue') return gRenderQueue(box);
   if (mode === 'devices') {
@@ -11621,7 +11654,7 @@ function gRenderPanel() {
   box.innerHTML = `${gHead(t('gFriends'))}<div class="gp-scroll"><p class="gp-intro">${t('gFriendsText')}</p><div class="gp-friends">${accountDevicesHtml() || `<p class="muted small">${t('devNone')}</p>`}</div></div>`;
 }
 const gHead = (title, extra = '', big = false) =>
-  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
+  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : ''}${!big || !gOn() ? `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>` : ''}</div>`;
 
 // what is playing: the list or album the song came from, else the artist
 function gContext(tr) {
@@ -11802,12 +11835,12 @@ function gRenderQueue(box) {
 document.addEventListener(
   'click',
   (e) => {
-    if (!gOn()) return;
+    if (!panelOn()) return;
     const el = e.target;
     // the player's queue and device buttons open the panel instead of a page or a sheet
     // below 1100px green.css hides the panel: then the normal queue page and device sheet open
-    const panelFits = matchMedia('(min-width: 1100px)').matches;
-    const qb = panelFits && el.closest('#player [data-act="queue"]');
+    const fits = panelFits();
+    const qb = fits && el.closest('#player [data-act="queue"]');
     if (qb) {
       e.stopPropagation();
       gSetPanel('queue');
@@ -11817,7 +11850,7 @@ document.addEventListener(
       if ((!box || !box.offsetWidth) && (gPanelMode() === 'queue' || state.route === 'queue')) pageToggle('queue');
       return;
     }
-    if (el.closest('.gconnect') || (panelFits && el.closest('#player .extra [data-devsheet]'))) {
+    if (fits && (el.closest('.gconnect') || el.closest('#player .extra [data-devsheet]'))) {
       e.stopPropagation();
       return gSetPanel('devices');
     }
@@ -11836,7 +11869,7 @@ document.addEventListener('click', (e) => {
     return gSetPanel(gp.dataset.gpanel);
   }
   if (el.closest('[data-gclose]')) {
-    prefs.gPanel = 'off';
+    prefs[panelKey()] = 'off';
     savePrefs();
     return gSync();
   }
@@ -12413,7 +12446,7 @@ function buildShell() {
       </div>
       <div class="extra desktop-only">
         <button class="icon-btn" data-act="viz" title="${t('viz')}">${icon('viz')}</button>
-        <button class="icon-btn gonly" data-gpanel="np" title="${t('gNpv')}">${icon('npv')}</button>
+        <button class="icon-btn ponly" data-gpanel="np" title="${t('gNpv')}">${icon('npv')}</button>
         <button class="icon-btn" data-act="lyrics" title="${t('lyrics')}">${icon('lyrics')}</button>
         <button class="icon-btn" data-act="queue" title="${t('queue')}">${icon('queue')}</button>
         <button class="icon-btn devbtn" data-devsheet title="${t('devConnect')}">${icon('devices')}</button>
@@ -12618,7 +12651,7 @@ function rszApply() {
   set('--side', cap(prefs.sideW, RSZ.side[0], 0.3));
   // Green: the folded library keeps its 72 px strip
   set('--gside', gLibFolded() ? 0 : cap(prefs.gSideW, RSZ.gside[0], 0.4));
-  set('--gpw', cap(prefs.gPanelW, RSZ.gpanel[0], 0.4));
+  set('--gpw', cap(prefs[panelWKey()], RSZ.gpanel[0], 0.4));
   rszPlace();
 }
 function rszHandles() {
@@ -12692,7 +12725,7 @@ document.addEventListener('pointerdown', (e) => {
       } else prefs.sideW = Math.round(Math.min(Math.max(w, RSZ.side[0]), RSZ.side[1]));
     } else {
       const w = pan.right - ev.clientX;
-      prefs.gPanelW = Math.round(Math.min(Math.max(w, RSZ.gpanel[0]), Math.min(RSZ.gpanel[1], innerWidth * 0.4)));
+      prefs[panelWKey()] = Math.round(Math.min(Math.max(w, RSZ.gpanel[0]), Math.min(RSZ.gpanel[1], innerWidth * 0.4)));
     }
     rszApply();
   };
@@ -12720,7 +12753,7 @@ document.addEventListener('dblclick', (e) => {
       prefs.gLibMin = false;
       gSync();
     }
-  } else delete prefs.gPanelW;
+  } else delete prefs[panelWKey()];
   savePrefs();
   rszApply();
 });
