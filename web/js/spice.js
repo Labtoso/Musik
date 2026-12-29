@@ -225,14 +225,13 @@ function fire(type, payload) {
 }
 /** The state with the clock fields of this moment (extensions read it every frame to follow the song). */
 function liveState() {
-  if (!data) return stateObj() || {};
-  const p = B.player;
-  data.isPaused = !p.playing;
-  data.isBuffering = !!p.buffering;
-  data.position = data.positionAsOfTimestamp = Math.round((p.position || 0) * 1000);
-  data.timestamp = Date.now();
-  data.speed = p.speed || 1;
-  return data;
+  const base = data || stateObj();
+  if (!base) return {};
+  const p = B.player, pos = Math.round((p.position || 0) * 1000);
+  // a fresh object each time: extensions compare an earlier state with a later one
+  const out = { ...base, isPaused: !p.playing, isBuffering: !!p.buffering, position: pos, positionAsOfTimestamp: pos, timestamp: Date.now(), speed: p.speed || 1 };
+  Object.defineProperty(out, 'track', { value: out.item, enumerable: false, configurable: true });
+  return out;
 }
 let syncT = 0;
 function sync() {
@@ -360,8 +359,10 @@ const History = {
 };
 function routeChanged() {
   const l = locNow();
+  // what covered the page before the change goes; panels extensions open for the new page stay
+  const was = active() ? coverers() : [];
   if (active()) for (const cb of [...listeners2]) safe(cb, l, 'PUSH');
-  if (active()) setTimeout(closeOverlays, 60);
+  if (was.length) setTimeout(() => closeOverlays(false, was), 60);
   if (l.pathname !== appPath) { appPath = l.pathname; fire('appchange', { path: l.pathname, container: document.getElementById('view'), isEmbeddedApp: false }); }
 }
 const PlayerAPI = {
@@ -440,10 +441,19 @@ const ClipboardAPI = { copy: async (s) => { try { await navigator.clipboard.writ
 const PlaybackAPI = { _events: new Emitter(), getVolume: async () => B.player.volume ?? 1, setVolume: async (v) => Player.setVolume(v), lowerVolume: async () => Player.decreaseVolume(), raiseVolume: async () => Player.increaseVolume() };
 const osName = /Mac/.test(navigator.platform) ? 'osx' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
 /** An object whose every method resolves and does nothing (ad managers, product-state overrides …). */
-function quiet() {
+function quiet(name = '') {
+  const kids = new Map();
   return new Proxy(function () {}, {
-    get: (f, k) => (k === 'then' || typeof k === 'symbol' ? undefined : k === 'toString' ? () => '' : quiet()),
-    apply: () => Promise.resolve()
+    get: (f, k) => {
+      if (k === 'then' || typeof k === 'symbol') return undefined;
+      if (k === 'toString') return () => '';
+      // flags and current-ad data read as "nothing there"
+      if (/^(is|has|can)[A-Z]|^(enabled|active|inStreamAd|ad|slot|current)$/.test(k)) return k.startsWith('is') || k.startsWith('has') || k.startsWith('can') || k === 'enabled' || k === 'active' ? false : null;
+      if (!kids.has(k)) kids.set(k, quiet(String(k)));
+      return kids.get(k);
+    },
+    // subscriptions hand back their unsubscribe function, everything else resolves with nothing
+    apply: () => (/^(subscribe|on|add\w*Listener|listen)/.test(name) ? () => {} : Promise.resolve())
   });
 }
 const PlatformBase = {
@@ -456,7 +466,7 @@ const PlatformBase = {
   ShuffleAPI: { getShuffle: async () => Player.getShuffle(), setShuffle: async (s) => Player.setShuffle(s) },
   EqualizerAPI: { isSupported: () => false },
   // Streyn plays no ads: every ad manager exists and does nothing
-  AdManagers: new Proxy({}, { get: (o, k) => (typeof k === 'symbol' ? undefined : (o[k] ||= quiet())) }),
+  AdManagers: quiet('AdManagers'),
   version: '1.2.60.0',
   getAdManagers: () => PlatformBase.AdManagers
 };
@@ -485,7 +495,7 @@ const Platform = new Proxy(PlatformBase, { get: (o, k) => (k in o || typeof k ==
 
 // ---------- lyrics: the original's lyrics endpoint answered with Streyn's own lyrics (files, LRCLIB) ----------
 function trackByIdPart(id) {
-  id = decodeURIComponent(String(id || ''));
+  try { id = decodeURIComponent(String(id || '')); } catch { return null; }
   const part = (u) => { try { return decodeURIComponent(u.split(':')[2] || ''); } catch { return ''; } };
   const cur = B.player.current;
   if (cur && part(uriOf(cur)) === id) return cur;
@@ -500,7 +510,7 @@ async function colorLyrics(id) {
   if (!r || !r.lines.some((l) => l.text)) return null;
   const lines = r.lines.map((l, i) => ({ startTimeMs: String(r.synced ? Math.round(l.t * 1000) : 0), words: l.text || '♪', syllables: [], endTimeMs: String(r.synced && r.lines[i + 1] ? Math.round(r.lines[i + 1].t * 1000) : 0) }));
   return {
-    lyrics: { syncType: r.synced ? 'LINE_SYNCED' : 'UNSYNCED', lines, provider: 'Streyn', providerLyricsId: String(tr.id ?? ''), providerDisplayName: r.source === 'file' ? 'Files' : 'LRCLIB', syncLyricsUri: '', isDenseTypeface: false, alternatives: [], language: '', isRtlLanguage: false, capStatus: 'NONE', previewLines: lines.slice(0, 5) },
+    lyrics: { syncType: r.synced ? 'LINE_SYNCED' : 'UNSYNCED', lines, provider: 'Streyn', providerLyricsId: String(tr.id ?? ''), providerDisplayName: r.source === 'file' ? B.t('src_files') : 'LRCLIB', syncLyricsUri: '', isDenseTypeface: false, alternatives: [], language: '', isRtlLanguage: false, capStatus: 'NONE', previewLines: lines.slice(0, 5) },
     colors: { background: -15132391, text: -16777216, highlightText: -1 }, hasVocalRemoval: false
   };
 }
@@ -519,7 +529,7 @@ function patchFetch() {
 }
 
 // ---------- Cosmos: the few local endpoints Streyn can answer ----------
-async function cosmos(method, url, body) {
+async function cosmos(method, url, body, headers) {
   url = String(url || '');
   const m = String(method || 'GET').toUpperCase();
   if (m === 'GET' && /^sp:\/\/player\/v2\/main/.test(url)) return data || {};
@@ -533,8 +543,11 @@ async function cosmos(method, url, body) {
   if (m === 'POST' && /^sp:\/\/player\/v2\/main\/(skip_next|skip_prev|pause|resume)/.test(url)) { const a = /(skip_next|skip_prev|pause|resume)/.exec(url)[1]; ({ skip_next: Player.next, skip_prev: Player.back, pause: Player.pause, resume: Player.play })[a](); return {}; }
   // any other web address: the original fetches it for the extension (here the site has to allow it, CORS)
   if (/^https:\/\//i.test(url) && !/^https:\/\/([\w-]+\.)*(spotify\.com|spotify\.net|scdn\.co|spotifycdn\.com)(\/|:|$)/i.test(url)) {
-    const init = { method: m };
-    if (body != null && m !== 'GET' && m !== 'HEAD') { init.body = typeof body === 'string' ? body : JSON.stringify(body); init.headers = { 'Content-Type': 'application/json' }; }
+    const init = { method: m, headers: { ...(headers && typeof headers === 'object' ? headers : {}) } };
+    if (body != null && m !== 'GET' && m !== 'HEAD') {
+      if (typeof body === 'string' || body instanceof Blob || body instanceof FormData || body instanceof URLSearchParams) init.body = body;
+      else { init.body = JSON.stringify(body); init.headers['Content-Type'] ||= 'application/json'; }
+    }
     const r = await fetch(url, init);
     const txt = await r.text();
     let out = txt;
@@ -660,6 +673,8 @@ class TopbarButton {
   set onClick(f) { this._onClick = f; this.button.onclick = () => safe(this._onClick, this); }
   get disabled() { return this._disabled; }
   set disabled(b) { this._disabled = !!b; this.button.disabled = !!b; this.button.classList.toggle('disabled', !!b); }
+  // the original's buttons carry a Tippy instance; here the tooltip is the button's own title
+  get tippy() { const me = this; return (this._tip ||= { props: {}, setProps(p) { Object.assign(this.props, p); if (p && p.content != null) me.label = p.content; }, setContent(c) { me.label = c; }, show() {}, hide() {}, enable() {}, disable() {}, destroy() {}, reference: this.button, popper: null }); }
   register() { topBtns.add(this); placeTop(this); }
   deregister() { topBtns.delete(this); this.element.remove(); }
 }
@@ -687,6 +702,8 @@ class PlaybarButton {
   set disabled(b) { this._disabled = !!b; this.element.disabled = !!b; this.element.classList.toggle('disabled', !!b); }
   get active() { return this._active; }
   set active(b) { this._active = !!b; this.element.classList.toggle('on', !!b); this.element.classList.toggle('main-genericButton-buttonActive', !!b); }
+  // the original's buttons carry a Tippy instance; here the tooltip is the button's own title
+  get tippy() { const me = this; return (this._tip ||= { props: {}, setProps(p) { Object.assign(this.props, p); if (p && p.content != null) me.label = p.content; }, setContent(c) { me.label = c; }, show() {}, hide() {}, enable() {}, disable() {}, destroy() {}, reference: this.element, popper: null }); }
   register() { barBtns.add(this); document.querySelector('#player .extra')?.prepend(this.element); }
   deregister() { barBtns.delete(this); this.element.remove(); }
 }
@@ -990,37 +1007,67 @@ function makeSpicetify() {
 }
 
 // ---------- Tippy: small popovers extensions hang on buttons (with the original's inner box to put things in) ----------
-function tippy(el, props = {}) {
+function tippy(target, props) {
+  // like the real one: a selector, a list or one element; the caller's props object is never changed
+  if (typeof target === 'string') target = document.querySelectorAll(target);
+  if (target && typeof target.length === 'number' && !(target instanceof Element)) return [...target].map((el) => tippy(el, props));
+  return tippyOne(target, { ...(props || {}) });
+}
+function tippyOne(el, props) {
   const popper = document.createElement('div');
   popper.className = 'spice-tippy';
   popper.setAttribute('role', 'tooltip');
   const box = document.createElement('div');
   box.className = 'main-contextMenu-tippy';
   popper.append(box);
-  const setContent = (c) => { if (c == null) box.textContent = ''; else if (c instanceof Node) box.replaceChildren(c); else if (props.allowHTML) box.innerHTML = String(c); else box.textContent = textOf(c); };
+  const setContent = (c) => {
+    if (typeof c === 'function') c = c(el);
+    if (c == null) box.textContent = '';
+    else if (c instanceof Node) box.replaceChildren(c);
+    else if (props.allowHTML) box.innerHTML = String(c);
+    else box.textContent = textOf(c);
+  };
   setContent(props.content);
-  let shown = false, hideT = 0;
+  let shown = false, hideT = 0, showT = 0, watch = 0;
   const place = () => {
     const r = el.getBoundingClientRect(), p = popper.getBoundingClientRect();
-    const below = String(props.placement || 'top').startsWith('bottom') || r.top < p.height + 12;
-    popper.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, r.left + r.width / 2 - p.width / 2)) + 'px';
-    popper.style.top = (below ? r.bottom + 8 : r.top - p.height - 8) + 'px';
+    const pl = String(props.placement || 'top');
+    let x, y;
+    if (pl.startsWith('left') || pl.startsWith('right')) {
+      x = pl.startsWith('left') ? r.left - p.width - 8 : r.right + 8;
+      y = r.top + r.height / 2 - p.height / 2;
+    } else {
+      const below = pl.startsWith('bottom') || r.top < p.height + 12;
+      x = r.left + r.width / 2 - p.width / 2;
+      y = below ? r.bottom + 8 : r.top - p.height - 8;
+    }
+    popper.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, x)) + 'px';
+    popper.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, y)) + 'px';
   };
+  // a shown popover follows its button and goes when the button goes (re-rendered, removed)
+  const follow = () => { if (!shown) return; if (!el.isConnected) return inst.hide(); place(); watch = requestAnimationFrame(follow); };
   const inst = {
-    popper, reference: el, props, state: { isShown: false },
-    setContent, setProps: (p) => { Object.assign(props, p); if ('content' in p) setContent(p.content); },
-    show() { clearTimeout(hideT); if (shown || !el.isConnected) return; shown = inst.state.isShown = true; document.body.append(popper); place(); props.onShow?.(inst); },
-    hide() { if (!shown) return; shown = inst.state.isShown = false; popper.remove(); props.onHide?.(inst); },
-    destroy() { inst.hide(); el.removeEventListener('mouseenter', enter); el.removeEventListener('mouseleave', leave); el.removeEventListener('focus', enter); el.removeEventListener('blur', leave); popper.removeEventListener('mouseleave', leave); popper.removeEventListener('mouseenter', enter); },
-    enable() {}, disable() {}
+    popper, reference: el, props, state: { isShown: false, isEnabled: true },
+    setContent, setProps: (p) => { Object.assign(props, p); if (p && 'content' in p) setContent(p.content); },
+    show() { clearTimeout(hideT); if (shown || !el?.isConnected || !inst.state.isEnabled) return; shown = inst.state.isShown = true; document.body.append(popper); place(); watch = requestAnimationFrame(follow); props.onShow?.(inst); },
+    hide() { clearTimeout(showT); if (!shown) return; shown = inst.state.isShown = false; cancelAnimationFrame(watch); popper.remove(); props.onHide?.(inst); },
+    destroy() { inst.hide(); off(); if (el) delete el._tippy; },
+    enable() { inst.state.isEnabled = true; }, disable() { inst.hide(); inst.state.isEnabled = false; }
   };
   const delay = [].concat(props.delay ?? [200, 0]);
-  let showT = 0;
   const enter = () => { clearTimeout(hideT); clearTimeout(showT); showT = setTimeout(inst.show, delay[0] || 0); };
   const leave = () => { clearTimeout(showT); hideT = setTimeout(inst.hide, props.interactive ? 150 : delay[1] || 0); };
-  if (el && String(props.trigger || 'mouseenter focus') !== 'manual') {
-    el.addEventListener('mouseenter', enter); el.addEventListener('mouseleave', leave); el.addEventListener('focus', enter); el.addEventListener('blur', leave);
-    if (props.interactive) { popper.addEventListener('mouseenter', enter); popper.addEventListener('mouseleave', leave); }
+  const click = () => (shown ? inst.hide() : inst.show());
+  const outside = (e) => { if (shown && !popper.contains(e.target) && !el.contains(e.target)) inst.hide(); };
+  const trig = String(props.trigger || 'mouseenter focus');
+  const on = [];
+  const add = (t, ev, fn) => { t.addEventListener(ev, fn); on.push([t, ev, fn]); };
+  const off = () => { for (const [t, ev, fn] of on.splice(0)) t.removeEventListener(ev, fn); };
+  if (el && trig !== 'manual') {
+    if (trig.includes('click')) { add(el, 'click', click); add(document, 'mousedown', outside); }
+    if (trig.includes('mouseenter')) { add(el, 'mouseenter', enter); add(el, 'mouseleave', leave); }
+    if (trig.includes('focus')) { add(el, 'focus', enter); add(el, 'blur', leave); }
+    if (props.interactive) { add(popper, 'mouseenter', enter); add(popper, 'mouseleave', leave); }
   }
   if (el) el._tippy = inst;
   return inst;
@@ -1110,8 +1157,12 @@ const IDS = [[/#main(?![\w-])/g, '#app'], [/#main-view(?![\w-])/g, '#content'], 
 const ID_EL = { main: '#app', 'main-view': '#content', Desktop_PanelContainer_Id: '#gpanel', Desktop_LeftSidebar_Id: 'aside.side', 'global-nav-bar': '.titlebar' };
 export function rewriteSel(sel) {
   if (typeof sel !== 'string' || sel.indexOf('#') < 0) return sel;
-  for (const [re, to] of IDS) if (re.test(sel)) { re.lastIndex = 0; sel = sel.replace(re, to); }
-  return sel;
+  // only #id tokens, never text inside [attr="…"] or quotes
+  return sel.split(/(\[[^\]]*\]|"[^"]*"|'[^']*')/).map((part, i) => {
+    if (i % 2 || part.indexOf('#') < 0) return part;
+    for (const [re, to] of IDS) { re.lastIndex = 0; part = part.replace(re, to); }
+    return part;
+  }).join('');
 }
 let idsPatched = false;
 function patchIds() {
@@ -1127,19 +1178,33 @@ function patchIds() {
   wrap(Element.prototype, 'closest');
   wrap(Element.prototype, 'matches');
   const gid = Document.prototype.getElementById;
-  Document.prototype.getElementById = function (id) { return gid.call(this, id) || (wasActive && ID_EL[id] ? this.querySelector(ID_EL[id]) : null); };
+  Document.prototype.getElementById = function (id) { return gid.call(this, id) || (wasActive && Object.prototype.hasOwnProperty.call(ID_EL, id) ? this.querySelector(ID_EL[id]) : null); };
 }
 
 // ---------- big panels extensions put into the main view (lyrics pages, stats …): they fill the page box, never the window ----------
 // an element counts as an extension's when an extension's own code put it there (its script name is in the call stack)
 const OWN = (n) => n.dataset?.spiceExt == null;
-const fromExt = () => /spicetify-(?:ext|app)\/|blob:/.test(new Error().stack || '');
+const fromExt = () => {
+  if (!realS || (!realS.Config.extensions.length && !apps.size)) return false;
+  const lim = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  try { return /spicetify-(?:ext|app)\/|blob:/.test(new Error().stack || ''); } finally { Error.stackTraceLimit = lim; }
+};
 function markIns(parent, nodes) {
   if (!wasActive || (parent !== document.body && parent.id !== 'content') || !fromExt()) return;
   for (const n of nodes) if (n && n.nodeType === 1) n.dataset.spiceExt = '1';
 }
 let ovlObs = null, ovlT = 0;
 function ovlShown(n) { if (!n.isConnected) return false; const cs = getComputedStyle(n); return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.01; }
+const OVL_ATTR = { attributes: true, attributeFilter: ['class', 'style', 'hidden'] };
+/** Is this extension box a page-sized panel (and not a small button or banner)? Measured without our layout. */
+function bigPanel(n, c) {
+  const had = n.classList.contains('spice-ovl');
+  if (had) n.classList.remove('spice-ovl');
+  const r = n.getBoundingClientRect(), cr = c.getBoundingClientRect();
+  if (had) n.classList.add('spice-ovl');
+  return r.width * r.height > cr.width * cr.height * 0.35;
+}
 function ovlCheck() {
   ovlT = 0;
   const c = document.getElementById('content');
@@ -1147,8 +1212,12 @@ function ovlCheck() {
   let any = false;
   for (const n of c.children) {
     if (OWN(n)) continue;
-    if (!n.classList.contains('spice-ovl')) { n.classList.add('spice-ovl'); ovlObs?.observe(n, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); }
-    if (ovlShown(n)) any = true;
+    ovlObs?.observe(n, OVL_ATTR);
+    const shown = ovlShown(n);
+    // decided once, the first time it is on screen
+    if (shown && n.dataset.spiceBig == null) n.dataset.spiceBig = bigPanel(n, c) ? '1' : '0';
+    n.classList.toggle('spice-ovl', n.dataset.spiceBig === '1');
+    if (shown && n.dataset.spiceBig === '1') any = true;
   }
   if (any && !c.classList.contains('spice-ovl-on')) { c.style.setProperty('--spice-st', c.scrollTop + 'px'); c.classList.add('spice-ovl-on'); }
   else if (!any && c.classList.contains('spice-ovl-on')) { c.classList.remove('spice-ovl-on'); c.style.removeProperty('--spice-st'); }
@@ -1159,12 +1228,10 @@ function ovlOn() {
   ovlObs = new MutationObserver(ovlQueue);
   const c = document.getElementById('content');
   if (c) ovlObs.observe(c, { childList: true });
-  document.addEventListener('transitionend', ovlQueue, true);
   ovlQueue();
 }
 function ovlOff() {
   ovlObs?.disconnect(); ovlObs = null;
-  document.removeEventListener('transitionend', ovlQueue, true);
   const c = document.getElementById('content');
   c?.classList.remove('spice-ovl-on'); c?.style.removeProperty('--spice-st');
 }
@@ -1174,7 +1241,7 @@ function coverers() {
   const vw = innerWidth, vh = innerHeight;
   const big = (n) => { const r = n.getBoundingClientRect(); return r.width * r.height > vw * vh * 0.35; };
   const c = document.getElementById('content');
-  for (const n of c ? c.children : []) if (n.classList.contains('spice-ovl') && ovlShown(n) && big(n)) out.push(n);
+  for (const n of c ? c.children : []) if (!OWN(n) && n.classList.contains('spice-ovl') && ovlShown(n) && big(n)) out.push(n);
   for (const n of document.body.children) {
     if (OWN(n) || !ovlShown(n)) continue;
     const cs = getComputedStyle(n);
@@ -1183,31 +1250,46 @@ function coverers() {
   return out;
 }
 /** Streyn's way out: Escape or a page change closes what an extension laid over the app, and gives the page back. */
-export function closeOverlays(onlyTop = false) {
-  if (!wasActive) return false;
+// what Streyn closed stays closed only until the extension touches it again (shows it its own way)
+let selfTouch = false;
+const closedObs = new MutationObserver((ms) => {
+  if (selfTouch) return;
+  for (const m of ms) { const n = m.target; if (n.classList?.contains('spice-closed')) { n.classList.remove('spice-closed'); closedObs.observe(n, OVL_ATTR); } }
+});
+function hideClosed(n) { selfTouch = true; n.classList.add('spice-closed'); closedObs.takeRecords(); selfTouch = false; closedObs.observe(n, OVL_ATTR); }
+export function closeOverlays(onlyTop = false, only = null, force = false) {
+  if (!wasActive && !force) return false;
   let list = coverers();
+  if (only) list = list.filter((n) => only.includes(n));
   if (!list.length) return false;
   if (onlyTop) list = list.slice(-1);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   for (const n of list) {
     // most panels toggle on a class; take them away the way they came, then make sure they are gone
+    selfTouch = true;
     n.classList.remove('visible', 'open', 'active', 'show', 'shown', 'is-open', 'll-fullscreen-mode', 'll-native-fullscreen');
-    if (ovlShown(n) && coverers().includes(n)) { n.style.setProperty('display', 'none', 'important'); n.dataset.spiceClosed = '1'; }
+    closedObs.takeRecords();
+    selfTouch = false;
+    if (ovlShown(n) && coverers().includes(n)) hideClosed(n);
   }
   // the page an extension faded out comes back once nothing covers it any more
   if (!coverers().length) {
     const v = document.getElementById('view');
-    const c = document.getElementById('content');
-    for (const el of [v, ...(c ? [...c.children].filter(OWN) : [])]) if (el) { el.style.removeProperty('opacity'); el.style.removeProperty('pointer-events'); el.style.removeProperty('content-visibility'); el.style.removeProperty('visibility'); }
+    if (v) for (const k of ['opacity', 'pointer-events', 'content-visibility', 'visibility']) v.style.removeProperty(k);
   }
   ovlQueue();
   return true;
 }
+const STREYN_LAYERS = '.modal-wrap, .menu, .spice-modal, .msheet-wrap, .profile-wrap, #fs.open, #settings.open, .gpop.open, .chill.open';
 function onEsc(e) {
-  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.modal-wrap, .menu, .spice-modal')) return;
-  // the extension gets the first go (its own Escape handling); only what is still on top afterwards is closed, one per press
+  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(STREYN_LAYERS)) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  // the extension gets the first go (its own Escape handling); if it changed its panel, that was its answer
   const top = coverers().pop();
-  if (top) setTimeout(() => { if (coverers().pop() === top) closeOverlays(true); });
+  if (!top) return;
+  const before = top.className + '|' + top.getAttribute('style');
+  setTimeout(() => { if (coverers().pop() === top && top.className + '|' + top.getAttribute('style') === before) closeOverlays(true, [top]); });
 }
 let wasActive = false;
 /** Spicetify switched on or off (theme, switch): page changes, styles and timers follow; extensions sleep while off. */
@@ -1230,8 +1312,9 @@ export function refreshActive() {
     sync();
     routeChanged();
   } else {
-    closeOverlays();
+    closeOverlays(false, null, true);
     ovlOff();
+    if (window.Mousetrap === Mousetrap) delete window.Mousetrap;
     document.removeEventListener('keydown', onEsc);
     aliasOff();
     unmountApp();

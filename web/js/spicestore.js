@@ -17,10 +17,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // third-party texts never show the brand: "Spotify's" -> "the app's", "in Spotify" -> "in the app", a name part is dropped
 const clean = (s) => String(s ?? '')
   .replace(/\bspotify['’]s\b/gi, "the app's")
+  .replace(/\b(?:open\.)?spotify\.com\b\S*/gi, 'the web player')
+  .replace(/\bspotify:(?=[a-z])/gi, '')
   .replace(/(^|[.!?:]\s+)(?:spotify|Spotify|SPOTIFY)(?=\s+[a-z])/gm, '$1The app')
   .replace(/\b(in|on|from|to|of|into|for|with|inside|within|by|than|like|using|use|open|opens|restart|restarts) spotify\b/gi, '$1 the app')
   .replace(/\bthe spotify\b/gi, 'the')
-  .replace(/[ \t]*\bspotify\b[ \t]*/gi, ' ')
+  // the word inside names: "SpotifyPlus", "spotify_lyrics", "Spotify-Lyrics", "lyrics-spotify", "Spotify™"
+  .replace(/[-_]*spotify[™®]?[-_ ]*/gi, '')
   .replace(/ {2,}/g, ' ')
   .replace(/\(\s*\)/g, '')
   .trim();

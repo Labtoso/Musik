@@ -8614,7 +8614,7 @@ function applySpice() {
   if (userCss || us) {
     us ||= Object.assign(document.createElement('style'), { id: 'spice-user' });
     // own CSS comes last, so it wins like Spicetify's user.css; a closing tag inside it cannot break out of the style element
-    us.textContent = userCss.replace(/<\/style/gi, '<\\/style');
+    us.textContent = spiceIds(userCss.replace(/<\/style/gi, '<\\/style'));
     document.head.appendChild(us);
   }
   // Spicetify on (Green + switch): theme CSS and snippets from the Marketplace, kept as one text so they are there at start
@@ -8625,8 +8625,7 @@ function applySpice() {
   if (mkCss || mk) {
     mk ||= Object.assign(document.createElement('style'), { id: 'spice-mk' });
     // ids of the original's boxes point at Green's (same list as spice.js)
-    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style')
-      .replace(/#main(?![\w-])/g, '#app').replace(/#main-view(?![\w-])/g, '#content').replace(/#Desktop_PanelContainer_Id(?![\w-])/g, '#gpanel').replace(/#Desktop_LeftSidebar_Id(?![\w-])/g, 'aside.side').replace(/#global-nav-bar(?![\w-])/g, '.titlebar');
+    mk.textContent = spiceIds(mkCss.replace(/<\/style/gi, '<\\/style'));
     document.head.appendChild(mk);
     if (us) document.head.appendChild(us);
   }
@@ -8708,6 +8707,10 @@ async function spicePlayUri(uri, { skipTo } = {}) {
   if (skipTo?.uri) start = Math.max(0, tracks.findIndex((x) => spiceMod?.uriOf(x) === skipTo.uri));
   else if (Number.isInteger(skipTo?.index)) start = Math.min(tracks.length - 1, Math.max(0, skipTo.index));
   player.playList(tracks, start);
+}
+/** Ids of the original's boxes in theme CSS point at Green's (same list as spice.js). */
+function spiceIds(css) {
+  return css.replace(/#main(?![\w-])/g, '#app').replace(/#main-view(?![\w-])/g, '#content').replace(/#Desktop_PanelContainer_Id(?![\w-])/g, '#gpanel').replace(/#Desktop_LeftSidebar_Id(?![\w-])/g, 'aside.side').replace(/#global-nav-bar(?![\w-])/g, '.titlebar');
 }
 function spiceBridge() {
   return {

@@ -1233,7 +1233,8 @@ generic-modal.spice-modal .spicetify-popup-content { overflow-y: auto; padding: 
 /* Green keeps the original glyph size of the window buttons */
 [data-theme='green'] .tb-win svg { width: 10px; height: 10px; stroke-width: 1; }
 /* panels extensions put into the main view fill the page box (like the original's #main-view), never the window */
-html[data-spice-on] #content { position: relative; }
+html[data-spice-on] #content { position: relative; scrollbar-gutter: stable; }
+.spice-closed { display: none !important; }
 html[data-spice-on] #content.spice-ovl-on { overflow: hidden; }
 html[data-spice-on] #content > .spice-ovl { position: absolute; left: 0; right: 0; top: var(--spice-st, 0px); width: 100%; height: 100%; max-height: none; z-index: 4; box-sizing: border-box; }
 
@@ -1247,7 +1248,7 @@ html[data-spice-on] #content > .spice-ovl { position: absolute; left: 0; right: 
 .mk-q:focus-within { box-shadow: inset 0 0 0 1px var(--g-text, #fff); }
 .mk-q svg { width: 16px; height: 16px; flex: none; }
 .mk-q input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--g-text, var(--text)); font: inherit; font-size: 14px; padding: 0; }
-.mk-q input::-webkit-search-cancel-button { filter: invert(1) opacity(0.6); }
+.mk-q input::-webkit-search-cancel-button { opacity: 0.6; cursor: pointer; }
 .mk-sort { flex: none; height: 36px; margin-left: auto; padding: 0 12px; border-radius: calc(4px * var(--rk, 1)); border: 0; background: var(--g-elevated, var(--surface)); color: var(--g-text, var(--text)); font: inherit; font-size: 14px; cursor: pointer; }
 /* previews are screenshots in any shape: shown whole, centred on the card colour */
 .mk-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; }
