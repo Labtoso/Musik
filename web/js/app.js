@@ -12,6 +12,7 @@ import './wall.js';
 import { initNet, netDeviceRow, netAdminRow, fillNet, maybeEnroll } from './net.js';
 import { openWrapped, closeWrapped, wrappedYears, seasonYear, dropWrappedYears } from './wrapped.js';
 import { pxSky } from './pxsky.js';
+import { SP_PRIVACY_URL, downloadFiles, fromDownload, fromAccount, sendToServer, sendDownloadPlays, bannedToExclusions } from './spalgo.js';
 
 // The phone layout belongs to touch screens only. A mouse window stays the desktop layout at any width.
 const PHONE_MQ = '(max-width: 599px), (max-width: 899px) and (pointer: coarse)';
@@ -10223,7 +10224,7 @@ async function openNewestWrapped() {
 }
 // ---------- taking the algorithm along: one readable JSON file with everything the suggestions learn from ----------
 // the server's parts in its order, then the songs this device played lately (kept only here)
-const ALGO_PARTS = ['history', 'wrapped', 'likes', 'library', 'podcasts', 'settings', 'recent'];
+const ALGO_PARTS = ['history', 'wrapped', 'likes', 'library', 'podcasts', 'settings', 'spotify', 'recent'];
 /** How many entries a part of a file holds, for the choice list. */
 function algoCount(f, p) {
   const n = (v) => (Array.isArray(v) ? v.length : 0);
@@ -10232,6 +10233,7 @@ function algoCount(f, p) {
   if (p === 'library') return n(f.library?.playlists) + n(f.library?.imported) + n(f.library?.follows);
   if (p === 'podcasts') return n(f.podcasts?.shows);
   if (p === 'recent') return n(f.recent?.songs);
+  if (p === 'spotify') return n(f.spotify?.artists) + n(f.spotify?.tracks);
   return f.settings?.data ? 1 : 0;
 }
 const algoLabel = (p, n) => t('algo_' + p) + (n == null || p === 'settings' ? '' : ` (${n.toLocaleString(getLang())})`);
@@ -10271,6 +10273,7 @@ function algoText(file) {
   }
   if (f.podcasts) ['shows', 'progress'].forEach((k) => (f.podcasts[k] = flat(f.podcasts[k])));
   if (f.recent) f.recent.songs = flat(f.recent.songs);
+  if (f.spotify) ['artists', 'tracks'].forEach((k) => (f.spotify[k] = flat(f.spotify[k])));
   return JSON.stringify(f, null, 2).replace(/"\\u0000(\d+)"/g, (_, i) => rows[i]);
 }
 /** Settings → Taste & mix: pick what goes along, then save it as one file. */
@@ -10303,69 +10306,234 @@ async function exportAlgo() {
 }
 /** Settings → Taste & mix: open a file made by the export, pick its parts and lay them over this account. */
 function importAlgo() {
+  if (spBusy) return;
   const inp = document.createElement('input');
   inp.type = 'file';
   inp.accept = '.json,application/json';
   inp.onchange = async () => {
-    const f = inp.files?.[0];
-    if (!f) return;
-    let file;
+    if (spBusy || !inp.files?.[0]) return;
+    setSpBusy(true);
     try {
-      file = JSON.parse(await f.text());
-    } catch {
-      file = null;
+      await importAlgoFile(inp.files[0]);
+    } finally {
+      setSpBusy(false);
     }
-    if (!file || file.format !== 'streyn-algo') return toast(t('algo_bad_file'), 'err');
-    if ((file.version || 0) > 1) return toast(t('algo_newer_file'), 'err');
-    const have = ALGO_PARTS.filter((p) => file[p] && algoCount(file, p) > 0);
-    if (!have.length) return toast(t('algoEmpty'), 'err');
-    const when = Date.parse(file.exported);
-    const from = t('algoFrom', { name: file.account || '?', date: Number.isFinite(when) ? new Date(when).toLocaleDateString(getLang()) : '?' });
-    const fields = have.map((p) => ({ name: p, type: 'checkbox', label: algoLabel(p, algoCount(file, p)), value: true }));
-    const pick = await dialog({ title: t('algoImportQ'), text: `${from} ${t('algoImportText')}`, fields, ok: t('algoImportBtn') });
-    if (!pick) return;
-    const parts = have.filter((p) => pick[p]);
-    if (!parts.length) return toast(t('algoNone'), 'err');
-    toast(t('algoWorking'));
-    let r = {};
-    const srv = parts.filter((p) => p !== 'recent');
-    if (srv.length) {
+  };
+  inp.click();
+}
+async function importAlgoFile(f) {
+  let file;
+  try {
+    file = JSON.parse(await f.text());
+  } catch {
+    file = null;
+  }
+  if (!file || file.format !== 'streyn-algo') return toast(t('algo_bad_file'), 'err');
+  if ((file.version || 0) > 1) return toast(t('algo_newer_file'), 'err');
+  const have = ALGO_PARTS.filter((p) => file[p] && algoCount(file, p) > 0);
+  if (!have.length) return toast(t('algoEmpty'), 'err');
+  const when = Date.parse(file.exported);
+  const from = t('algoFrom', { name: file.account || '?', date: Number.isFinite(when) ? new Date(when).toLocaleDateString(getLang()) : '?' });
+  const fields = have.map((p) => ({ name: p, type: 'checkbox', label: algoLabel(p, algoCount(file, p)), value: true }));
+  const pick = await dialog({ title: t('algoImportQ'), text: `${from} ${t('algoImportText')}`, fields, ok: t('algoImportBtn') });
+  if (!pick) return;
+  const parts = have.filter((p) => pick[p]);
+  if (!parts.length) return toast(t('algoNone'), 'err');
+  toast(t('algoWorking'));
+  let r = {};
+  const srv = parts.filter((p) => p !== 'recent');
+  if (srv.length) {
+    try {
+      // only the picked parts go to the server; long play lists in pieces, so no request gets too big
+      const head = { format: file.format, version: file.version };
+      const rest = srv.filter((p) => p !== 'history' && p !== 'wrapped');
+      const add = (o) => {
+        for (const [k, v] of Object.entries(o || {})) r[k] = typeof v === 'number' ? (r[k] || 0) + v : v;
+      };
+      if (rest.length) {
+        const send = { ...head };
+        for (const p of rest) send[p] = file[p];
+        add(await algoSend(rest, send));
+      }
+      for (const p of srv.filter((x) => x === 'history' || x === 'wrapped')) {
+        const plays = Array.isArray(file[p].plays) ? file[p].plays : [];
+        for (let i = 0; i < plays.length; i += 5000) {
+          toast(t('spStep_send', { i: Math.min(i + 5000, plays.length).toLocaleString(getLang()), n: plays.length.toLocaleString(getLang()) }), 'info');
+          add(await algoSend([p], { ...head, [p]: { plays: plays.slice(i, i + 5000) } }));
+        }
+      }
+    } catch (err) {
+      // what came in before the failing piece stays and shows
+      await algoRefresh(srv);
+      render();
+      return toast(errorText(err), 'err');
+    }
+  }
+  let recent = 0;
+  if (parts.includes('recent') && Array.isArray(file.recent?.songs)) {
+    const mine = extHistory();
+    const ids = new Set(mine.map((x) => x.id));
+    const add = file.recent.songs.filter((x) => x && x.id && x.title && x.ext && !ids.has(x.id));
+    recent = add.length;
+    const all = [...mine, ...add].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
+    try {
+      localStorage.setItem(histKey(), JSON.stringify(all));
+    } catch {}
+  }
+  await algoRefresh(srv);
+  const n = (r.plays || 0) + (r.wrappedPlays || 0);
+  const lists = (r.playlists || 0) + (r.imported || 0);
+  const any = n + (r.likes || 0) + lists + (r.follows || 0) + (r.podcasts || 0) + (r.spotify || 0) + recent > 0 || r.settings;
+  let msg = any ? t('algoImported', { plays: n.toLocaleString(getLang()), likes: r.likes || 0, lists, recent }) : t('algoNothingNew');
+  if (r.missing) msg += ' ' + t('algoMissing', { n: r.missing });
+  toast(msg);
+  render();
+  renderSidebarPlaylists();
+}
+/** Everything built from the old state is made again after an import. */
+async function algoRefresh(srv) {
+  fyLoad = null;
+  topLoad = null;
+  dropWrappedYears();
+  dropHome();
+  if (srv.includes('settings')) await loadSettings().catch(() => {});
+  if (srv.includes('library')) await loadFollows(true).catch(() => {});
+  if (srv.includes('podcasts')) await loadPodSubs(true).catch(() => {});
+  if (srv.includes('likes')) await loadExtLikes().catch(() => {});
+}
+
+// ---------- bringing over what Spotify learned: from the account or from its data download ----------
+let spBusy = false;
+function setSpBusy(on) {
+  spBusy = on;
+  document.querySelectorAll('[data-spacc],[data-spdl],[data-algoimp]').forEach((b) => {
+    b.disabled = on;
+    b.setAttribute('aria-busy', String(on));
+  });
+}
+/** One piece of an import to the server; waits while another import on the server runs. */
+async function algoSend(parts, body) {
+  for (let n = 0; ; n++) {
+    try {
+      return await api('POST', '/api/algo/import?parts=' + parts.join(','), body, { timeout: 300000 });
+    } catch (err) {
+      if (err?.status !== 429 || n >= 60) throw err;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}
+function spStep(kind, i, n) {
+  toast(n ? t('spStep_' + kind, { i: i.toLocaleString(getLang()), n: n.toLocaleString(getLang()) }) : t('spStep_' + kind), 'info');
+}
+/** Sends what was read, takes over the songs hidden there and says what came in. */
+async function spFinish(r, { download } = {}) {
+  const sum = await sendToServer(r, algoSend, { onStep: spStep });
+  if (download) sum.plays = (sum.plays || 0) + ((await sendDownloadPlays(download, algoSend, { onStep: spStep })).plays || 0);
+  let hidden = 0;
+  let full = false;
+  if (r.banned?.length) {
+    // the exclusions made here stay first; the hidden songs fill what room is left
+    const have = tasteList();
+    const add = bannedToExclusions(r.banned, have, (b) => tasteKey({ title: b.title, artist: b.artist }));
+    const room = Math.max(0, 500 - have.length);
+    full = add.length > room;
+    if (room && add.length) {
       try {
-        // only the picked parts go to the server
-        const send = { format: file.format, version: file.version };
-        for (const p of srv) send[p] = file[p];
-        r = await api('POST', '/api/algo/import?parts=' + srv.join(','), send, { timeout: 300000 });
+        await saveSettings({ tasteExclude: [...have, ...add.slice(0, room)] });
+        hidden = Math.min(room, add.length);
       } catch (err) {
-        return toast(errorText(err), 'err');
+        toast(errorText(err), 'err');
       }
     }
-    let recent = 0;
-    if (parts.includes('recent') && Array.isArray(file.recent?.songs)) {
-      const mine = extHistory();
-      const ids = new Set(mine.map((x) => x.id));
-      const add = file.recent.songs.filter((x) => x && x.id && x.title && x.ext && !ids.has(x.id));
-      recent = add.length;
-      const all = [...mine, ...add].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
-      try {
-        localStorage.setItem(histKey(), JSON.stringify(all));
-      } catch {}
+  }
+  await algoRefresh(['library', 'likes', 'settings']);
+  if (hidden) tasteChanged();
+  const n = (v) => (v || 0).toLocaleString(getLang());
+  const any = (sum.plays || 0) + (sum.likes || 0) + (sum.follows || 0) + (sum.imported || 0) + (sum.spotify || 0) + hidden > 0;
+  let msg = any ? t('spDone', { plays: n(sum.plays), likes: n(sum.likes), artists: n(sum.follows), lists: n(sum.imported), top: n(sum.spotify), hidden: n(hidden) }) : t('algoNothingNew');
+  if (r.failed?.length) {
+    const names = r.failed.map((p) => t('spPart_' + p)).join(', ');
+    msg += ' ' + (r.scope ? t('spScopes', { parts: ` (${names})` }) : t('spSomeFailed', { parts: names }));
+  }
+  if (r.cut) msg += ' ' + t('spCut');
+  if (download?.bad?.n) msg += ' ' + t('spBadFiles', { n: download.bad.n });
+  if (full) msg += ' ' + t('spHiddenFull');
+  toast(msg, r.failed?.length || download?.bad?.n ? 'info' : 'ok');
+  render();
+  renderSidebarPlaylists();
+}
+const spError = (err) => toast(err?.message === 'spotify_forbidden' ? t('spScopes', { parts: '' }) : err?.message === 'sp_no_unzip' ? t('sp_no_unzip') : err?.message === 'sp_bad_zip' ? t('sp_bad_zip') : errorText(err), 'err');
+/** Settings → Taste & mix: Spotify's top lists, likes, followed artists, playlists and last plays from the account. */
+async function importSpotifyAccount() {
+  if (spBusy) return;
+  if (!spotify.connected()) return toast(t('spNeedConnect'), 'err');
+  const parts = ['top', 'likes', 'follows', 'playlists', 'recent'];
+  const pick = await dialog({ title: t('spAccQ'), text: t('spAccText'), fields: parts.map((p) => ({ name: p, type: 'checkbox', label: t('spPart_' + p), value: true })), ok: t('algoImportBtn') });
+  if (!pick) return;
+  if (!parts.some((p) => pick[p])) return toast(t('algoNone'), 'err');
+  setSpBusy(true);
+  try {
+    const have = await get('/api/imports').catch(() => []);
+    const skipUrls = new Set((have || []).filter((im) => im.source === 'spotify' && im.url).map((im) => im.url));
+    const r = await fromAccount(spotify, pick, { onStep: spStep, skipUrls, playlistOf: (id, url) => spotifyPlaylist(id, url) });
+    await spFinish(r);
+  } catch (err) {
+    spError(err);
+  } finally {
+    setSpBusy(false);
+  }
+}
+/** Settings → Taste & mix: the data download (ZIP or its JSON files) with every play since the account began. */
+function importSpotifyDownload() {
+  if (spBusy) return;
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.multiple = true;
+  inp.accept = '.zip,.json,application/zip,application/json';
+  inp.onchange = async () => {
+    const files = [...(inp.files || [])];
+    if (!files.length) return;
+    setSpBusy(true);
+    try {
+      toast(t('algoWorking'), 'info');
+      const entries = await downloadFiles(files);
+      if (!entries.length) return toast(t('spNoData'), 'err');
+      // liked songs from the download go below the ones liked here
+      let likedBefore = Date.now();
+      for (const x of extLikes.values()) if (x.liked_at && x.liked_at < likedBefore) likedBefore = x.liked_at;
+      const r = await fromDownload(entries, { onStep: spStep, likedBefore });
+      const have = await get('/api/imports').catch(() => []);
+      const names = new Set((have || []).filter((im) => im.source === 'spotify').map((im) => im.name));
+      r.imported = r.imported.filter((p) => !names.has(p.name));
+      const artistNames = new Set([...r.follows, ...r.artists].map((a) => a.name.toLowerCase()));
+      const parts = [
+        ['history', r.playCount],
+        ['likes', r.likes.length],
+        ['follows', artistNames.size],
+        ['playlists', r.imported.length],
+        ['hidden', r.banned.length]
+      ].filter(([, n]) => n > 0);
+      if (!parts.length) return toast(r.bad.n ? t('spBadFiles', { n: r.bad.n }) : t('spNoData'), 'err');
+      const oldest = r.oldest ? new Date(r.oldest).toLocaleDateString(getLang()) : '';
+      const pick = await dialog({
+        title: t('spDlQ'),
+        text: oldest ? t('spDlText', { date: oldest }) : t('spDlTextNoPlays'),
+        fields: parts.map(([p, n]) => ({ name: p, type: 'checkbox', label: `${t('spDl_' + p)} (${n.toLocaleString(getLang())})`, value: true })),
+        ok: t('algoImportBtn')
+      });
+      if (!pick) return;
+      if (!parts.some(([p]) => pick[p])) return toast(t('algoNone'), 'err');
+      if (!pick.likes) r.likes = [];
+      if (!pick.follows) (r.follows = []), (r.artists = []);
+      if (!pick.playlists) r.imported = [];
+      if (!pick.hidden) r.banned = [];
+      toast(t('algoWorking'), 'info');
+      await spFinish(r, { download: pick.history ? r : null });
+    } catch (err) {
+      spError(err);
+    } finally {
+      setSpBusy(false);
     }
-    // everything built from the old state is made again
-    fyLoad = null;
-    topLoad = null;
-    dropWrappedYears();
-    dropHome();
-    if (srv.includes('settings')) await loadSettings().catch(() => {});
-    if (srv.includes('library')) await loadFollows(true).catch(() => {});
-    if (srv.includes('podcasts')) await loadPodSubs(true).catch(() => {});
-    const n = (r.plays || 0) + (r.wrappedPlays || 0);
-    const lists = (r.playlists || 0) + (r.imported || 0);
-    const any = n + (r.likes || 0) + lists + (r.follows || 0) + (r.podcasts || 0) + recent > 0 || r.settings;
-    let msg = any ? t('algoImported', { plays: n.toLocaleString(getLang()), likes: r.likes || 0, lists, recent }) : t('algoNothingNew');
-    if (r.missing) msg += ' ' + t('algoMissing', { n: r.missing });
-    toast(msg);
-    render();
-    renderSidebarPlaylists();
   };
   inp.click();
 }
@@ -10419,6 +10587,9 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-histdel]')) return deleteHistory();
   if (e.target.closest('[data-algoexp]')) return exportAlgo();
   if (e.target.closest('[data-algoimp]')) return importAlgo();
+  if (e.target.closest('[data-spacc]')) return importSpotifyAccount();
+  if (e.target.closest('[data-spdl]')) return importSpotifyDownload();
+  if (e.target.closest('[data-sphow]')) return openExt(SP_PRIVACY_URL);
   if (e.target.closest('[data-wropen]')) return openNewestWrapped();
   if (e.target.closest('[data-resetasks]')) { window.MusikAndroid?.resetAsks?.(); return toast(t('askAgainDone')); }
   if (e.target.closest('[data-devask]')) return loadOutputs(true).then(redrawDevices);
@@ -10822,7 +10993,10 @@ async function renderSettings() {
       setRow(t('histDel'), `<button class="btn danger" data-histdel>${t('histDelBtn')}</button>`, { hint: t('histDelHint'), keys: 'hörverlauf listening history löschen delete datenschutz privacy wrapped' }) +
       setGroup(t('algoMove'),
         setRow(t('algoExport'), `<button class="btn" data-algoexp>${icon('upload')}${t('algoExportBtn')}</button>`, { hint: t('algoExportHint'), keys: 'algorithmus algorithm algo exportieren export sichern backup datei file json wrapped verlauf history bibliothek library' }) +
-        setRow(t('algoImport'), `<button class="btn" data-algoimp>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('algoImportHint'), keys: 'algorithmus algorithm algo importieren import wiederherstellen restore datei file json wrapped verlauf history bibliothek library umziehen move' }))) +
+        setRow(t('algoImport'), `<button class="btn" data-algoimp>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('algoImportHint'), keys: 'algorithmus algorithm algo importieren import wiederherstellen restore datei file json wrapped verlauf history bibliothek library umziehen move' })) +
+      setGroup(t('spGroup'),
+        setRow(t('spAcc'), `<button class="btn" data-spacc>${icon('download')}${t('algoImportBtn')}</button>`, { hint: t('spAccHint'), keys: 'spotify algorithmus algorithm import top künstler artists songs lieblingssongs liked konto account geschmack taste' }) +
+        setRow(t('spDl'), `<button class="btn ghost" data-sphow>${t('spDlHow')}</button><button class="btn" data-spdl>${icon('download')}${t('spDlBtn')}</button>`, { hint: t('spDlHint'), keys: 'spotify datenexport data download zip hörverlauf streaming history extended komplett complete algorithmus algorithm' }))) +
     (offline.ok() ? setCard('offline', 'download', t('offTitle'), `<span class="muted small">…</span>`) : '') +
     setCard('sources', 'link', t('sources'),
       setRow(t('sourcesOn'), `<a class="btn" href="#/sources" data-closesettings>${t('manageSources')}</a>`, { hint: SOURCES.filter((x) => enabled(x)).map((x) => t('src_' + x)).join(', '), keys: 'youtube spotify soundcloud deezer quellen' }) +
