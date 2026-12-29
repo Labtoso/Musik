@@ -9312,6 +9312,7 @@ async function loadOutputs(ask) {
 /** This device can get its own name: other devices of the account and the device picker show it. */
 function devicesHtml() {
   return setRow(t('devNameRow'), `<div class="remoteedit"><input id="devname" class="textin" maxlength="40" value="${esc(prefs.devName || '')}" placeholder="${esc(autoDeviceName())}" autocomplete="off" spellcheck="false"><button class="btn primary" data-savedevname>${t('save')}</button></div>`, { hint: t('devNameHint'), keys: 'name umbenennen rename gerät device', wide: true }) +
+    setRow(t('devConnect'), `<button class="btn" data-devsheet>${icon('devices')}${t('devConnect')}</button>`, { hint: t('devConnectHint'), keys: 'connect verbinden gerät device anderes other fernsteuern remote lautsprecher speaker' }) +
     setRow(t('dispRow'), `<label class="switch"><input type="checkbox" id="dispmode" ${isDisplay() ? 'checked' : ''}><span></span></label>`, { hint: t('dispHint'), keys: 'display echo show alexa tv fernseher tablet lautsprecher speaker visualizer' }) +
     devicesHtmlInner();
 }
