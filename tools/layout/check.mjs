@@ -53,6 +53,7 @@ try {
       for (const mode of MODES) {
         const ctx = await browser.newContext(dev);
         await ctx.addInitScript(([c, prefs]) => {
+          if (location.protocol !== 'http:') return;
           localStorage.setItem('musik.conn', JSON.stringify(c));
           localStorage.setItem('musik.prefs', JSON.stringify(prefs));
         }, [conn, { theme, mode, themesPlus: true, lang: 'en' }]);
@@ -62,13 +63,15 @@ try {
         const want = dev.viewport.width;
         for (const [name, hash] of Object.entries(ROUTES)) {
           const tag = `${size}-${theme}-${mode}-${name}`;
+          // a fresh load for every page, so the wait below never sees the previous page's view
+          await page.goto('about:blank');
           await page.goto(s.base + '/' + hash);
           // the page is ready once its view has content and no skeleton is left; Pixel's start page also waits for its sky
           await page.waitForFunction(() => {
             const v = document.querySelector('#view');
             const sky = document.documentElement.dataset.theme !== 'mc' || !document.documentElement.classList.contains('r-home') || document.documentElement.hasAttribute('data-pxsky');
-            return v && v.children.length > 0 && !v.querySelector('.home-sk, .skel, .sk') && sky;
-          }, null, { timeout: 15000 }).catch(() => fails.push(`${tag}: page did not finish loading in 15 s`));
+            return v && v.children.length > 0 && !v.querySelector('.home-sk, .sk, .loading') && sky;
+          }, null, { timeout: 10000 }).catch(() => fails.push(`${tag}: page did not finish loading in 10 s`));
           await page.waitForTimeout(600);
           const measure = () =>
             page.evaluate(() => {
