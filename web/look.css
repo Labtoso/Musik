@@ -750,7 +750,6 @@ html .toast.show.out[data-style='plain'] { animation: t-plain-out 0.18s ease-in 
 [data-theme='default'] .set-card { background: var(--v-card); border: 0; border-radius: calc(16px * var(--rk, 1)); box-shadow: inset 0 0 0 1px var(--v-hair), var(--v-sh1); }
 [data-theme='default'] .set-row { border-top-color: var(--v-hair); }
 [data-theme='default'] .set-head h2 { font-size: 30px; font-weight: 750; letter-spacing: -0.028em; }
-[data-theme='default'] #settings > .set-top { background: linear-gradient(var(--v-hair), var(--v-hair)) bottom / 100% 1px no-repeat content-box; }
 [data-theme='default'] .switch span { background: var(--v-switch); transition: background 0.22s var(--v-ease); }
 [data-theme='default'] .switch span::after { transition: transform 0.26s var(--v-spring); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.06); }
 [data-theme='default'] .switch input:checked + span { background: var(--accent); }
