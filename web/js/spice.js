@@ -344,13 +344,16 @@ function locNow() {
   l.location = l; // history 4 hands the location over, history 5 an object holding it: both read the same
   return l;
 }
+// a page change an extension asks for keeps its own panels open
+let extNavUntil = 0;
+function noteExtNav() { if (fromExt()) extNavUntil = Date.now() + 1000; }
 const History = {
   get location() { return locNow(); },
   get length() { return history.length; },
   get action() { return 'PUSH'; },
   entries: [],
-  push(to, state) { const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) B.go(h); void state; },
-  replace(to) { const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) location.replace(h); },
+  push(to, state) { noteExtNav(); const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) B.go(h); void state; },
+  replace(to) { noteExtNav(); const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) location.replace(h); },
   goBack: () => history.back(), back: () => history.back(), goForward: () => history.forward(), forward: () => history.forward(), go: (n) => history.go(n),
   canGo: () => true,
   listen(cb) { if (typeof cb !== 'function') return () => {}; listeners2.add(cb); return () => listeners2.delete(cb); },
@@ -360,7 +363,7 @@ const History = {
 function routeChanged() {
   const l = locNow();
   // what covered the page before the change goes; panels extensions open for the new page stay
-  const was = active() ? coverers() : [];
+  const was = active() && Date.now() > extNavUntil ? coverers() : [];
   if (active()) for (const cb of [...listeners2]) safe(cb, l, 'PUSH');
   if (was.length) setTimeout(() => closeOverlays(false, was), 60);
   if (l.pathname !== appPath) { appPath = l.pathname; fire('appchange', { path: l.pathname, container: document.getElementById('view'), isEmbeddedApp: false }); }
@@ -441,19 +444,24 @@ const ClipboardAPI = { copy: async (s) => { try { await navigator.clipboard.writ
 const PlaybackAPI = { _events: new Emitter(), getVolume: async () => B.player.volume ?? 1, setVolume: async (v) => Player.setVolume(v), lowerVolume: async () => Player.decreaseVolume(), raiseVolume: async () => Player.increaseVolume() };
 const osName = /Mac/.test(navigator.platform) ? 'osx' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
 /** An object whose every method resolves and does nothing (ad managers, product-state overrides …). */
-function quiet(name = '') {
+const AD_KEYS = ['audio', 'billboard', 'leaderboard', 'sponsoredPlaylist', 'inStreamApi', 'vto', 'embeddedAd', 'hpto'];
+function quiet(name = '', keys = null) {
   const kids = new Map();
-  return new Proxy(function () {}, {
+  const kid = (k) => (kids.has(k) ? kids.get(k) : kids.set(k, quiet(String(k))).get(k));
+  const target = () => {}; // an arrow: no own keys the proxy has to keep listing
+  return new Proxy(target, {
     get: (f, k) => {
       if (k === 'then' || typeof k === 'symbol') return undefined;
       if (k === 'toString') return () => '';
-      // flags and current-ad data read as "nothing there"
-      if (/^(is|has|can)[A-Z]|^(enabled|active|inStreamAd|ad|slot|current)$/.test(k)) return k.startsWith('is') || k.startsWith('has') || k.startsWith('can') || k === 'enabled' || k === 'active' ? false : null;
-      if (!kids.has(k)) kids.set(k, quiet(String(k)));
-      return kids.get(k);
+      // state reads ("is there an ad?") are empty; the same names called as methods still work
+      if (/^(inStreamAd|ad|slot|current)$/.test(k)) return undefined;
+      return kid(k);
     },
-    // subscriptions hand back their unsubscribe function, everything else resolves with nothing
-    apply: () => (/^(subscribe|on|add\w*Listener|listen)/.test(name) ? () => {} : Promise.resolve())
+    has: (f, k) => (keys ? keys.includes(k) : true),
+    ownKeys: () => [...(keys || [])],
+    getOwnPropertyDescriptor: (f, k) => (keys?.includes(k) ? { value: kid(k), enumerable: true, configurable: true, writable: true } : undefined),
+    // subscriptions hand back their unsubscribe function, getters a further service, flags "no", the rest resolves
+    apply: () => (/^(subscribe|on|add\w*Listener|listen)/.test(name) ? () => {} : /^(get|create)/.test(name) && !/^get\w*(State|Value|Slot)s?$/.test(name) ? quiet(name.replace(/^(get|create)/, '')) : /^(is|has|can)[A-Z]|^(enabled|active)$/.test(name) ? false : Promise.resolve())
   });
 }
 const PlatformBase = {
@@ -466,7 +474,7 @@ const PlatformBase = {
   ShuffleAPI: { getShuffle: async () => Player.getShuffle(), setShuffle: async (s) => Player.setShuffle(s) },
   EqualizerAPI: { isSupported: () => false },
   // Streyn plays no ads: every ad manager exists and does nothing
-  AdManagers: quiet('AdManagers'),
+  AdManagers: quiet('AdManagers', AD_KEYS),
   version: '1.2.60.0',
   getAdManagers: () => PlatformBase.AdManagers
 };
@@ -543,7 +551,9 @@ async function cosmos(method, url, body, headers) {
   if (m === 'POST' && /^sp:\/\/player\/v2\/main\/(skip_next|skip_prev|pause|resume)/.test(url)) { const a = /(skip_next|skip_prev|pause|resume)/.exec(url)[1]; ({ skip_next: Player.next, skip_prev: Player.back, pause: Player.pause, resume: Player.play })[a](); return {}; }
   // any other web address: the original fetches it for the extension (here the site has to allow it, CORS)
   if (/^https:\/\//i.test(url) && !/^https:\/\/([\w-]+\.)*(spotify\.com|spotify\.net|scdn\.co|spotifycdn\.com)(\/|:|$)/i.test(url)) {
-    const init = { method: m, headers: { ...(headers && typeof headers === 'object' ? headers : {}) } };
+    let hd = {};
+    try { hd = headers ? Object.fromEntries(new Headers(headers)) : {}; } catch {}
+    const init = { method: m, headers: hd };
     if (body != null && m !== 'GET' && m !== 'HEAD') {
       if (typeof body === 'string' || body instanceof Blob || body instanceof FormData || body instanceof URLSearchParams) init.body = body;
       else { init.body = JSON.stringify(body); init.headers['Content-Type'] ||= 'application/json'; }
@@ -560,7 +570,7 @@ async function cosmos(method, url, body, headers) {
 const CosmosAsync = {
   get: (u, b, h) => cosmos('GET', u, b, h), post: (u, b, h) => cosmos('POST', u, b, h), put: (u, b, h) => cosmos('PUT', u, b, h), del: (u, b, h) => cosmos('DELETE', u, b, h),
   patch: (u, b, h) => cosmos('PATCH', u, b, h), head: () => refuse('CosmosAsync.head'),
-  request: async (m, u, b) => ({ body: await cosmos(m, u, b), status: 200, headers: {}, uri: u }), resolve: async (m, u, b) => ({ body: await cosmos(m, u, b), status: 200, headers: {}, uri: u }),
+  request: async (m, u, b, h) => ({ body: await cosmos(m, u, b, h), status: 200, headers: {}, uri: u }), resolve: async (m, u, b, h) => ({ body: await cosmos(m, u, b, h), status: 200, headers: {}, uri: u }),
   sub: () => ({ cancel() {} }), postSub: () => ({ cancel() {} })
 };
 
@@ -1045,12 +1055,22 @@ function tippyOne(el, props) {
     popper.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, y)) + 'px';
   };
   // a shown popover follows its button and goes when the button goes (re-rendered, removed)
-  const follow = () => { if (!shown) return; if (!el.isConnected) return inst.hide(); place(); watch = requestAnimationFrame(follow); };
+  const follow = () => { if (!el.isConnected) inst.hide(); else place(); };
   const inst = {
     popper, reference: el, props, state: { isShown: false, isEnabled: true },
     setContent, setProps: (p) => { Object.assign(props, p); if (p && 'content' in p) setContent(p.content); },
-    show() { clearTimeout(hideT); if (shown || !el?.isConnected || !inst.state.isEnabled) return; shown = inst.state.isShown = true; document.body.append(popper); place(); watch = requestAnimationFrame(follow); props.onShow?.(inst); },
-    hide() { clearTimeout(showT); if (!shown) return; shown = inst.state.isShown = false; cancelAnimationFrame(watch); popper.remove(); props.onHide?.(inst); },
+    show() {
+      clearTimeout(hideT);
+      if (shown || !el?.isConnected || !inst.state.isEnabled || props.onShow?.(inst) === false) return;
+      shown = inst.state.isShown = true; document.body.append(popper); place();
+      watch = setInterval(follow, 250); addEventListener('scroll', follow, true); addEventListener('resize', follow);
+      if (trig.includes('click')) document.addEventListener('mousedown', outside);
+    },
+    hide() {
+      clearTimeout(showT); if (!shown) return; shown = inst.state.isShown = false;
+      clearInterval(watch); removeEventListener('scroll', follow, true); removeEventListener('resize', follow); document.removeEventListener('mousedown', outside);
+      popper.remove(); props.onHide?.(inst);
+    },
     destroy() { inst.hide(); off(); if (el) delete el._tippy; },
     enable() { inst.state.isEnabled = true; }, disable() { inst.hide(); inst.state.isEnabled = false; }
   };
@@ -1064,10 +1084,10 @@ function tippyOne(el, props) {
   const add = (t, ev, fn) => { t.addEventListener(ev, fn); on.push([t, ev, fn]); };
   const off = () => { for (const [t, ev, fn] of on.splice(0)) t.removeEventListener(ev, fn); };
   if (el && trig !== 'manual') {
-    if (trig.includes('click')) { add(el, 'click', click); add(document, 'mousedown', outside); }
+    if (trig.includes('click')) add(el, 'click', click);
     if (trig.includes('mouseenter')) { add(el, 'mouseenter', enter); add(el, 'mouseleave', leave); }
     if (trig.includes('focus')) { add(el, 'focus', enter); add(el, 'blur', leave); }
-    if (props.interactive) { add(popper, 'mouseenter', enter); add(popper, 'mouseleave', leave); }
+    if (props.interactive && !trig.includes('click')) { add(popper, 'mouseenter', enter); add(popper, 'mouseleave', leave); }
   }
   if (el) el._tippy = inst;
   return inst;
@@ -1153,16 +1173,24 @@ function aliasOff() {
   document.querySelectorAll('#content > .spice-size, #content > .spice-topwrap').forEach((n) => n.remove());
 }
 // ---------- ids of the original that Green's elements stand in for (#main-view …): selectors are rewritten while Spicetify is on ----------
-const IDS = [[/#main(?![\w-])/g, '#app'], [/#main-view(?![\w-])/g, '#content'], [/#Desktop_PanelContainer_Id(?![\w-])/g, '#gpanel'], [/#Desktop_LeftSidebar_Id(?![\w-])/g, 'aside.side'], [/#global-nav-bar(?![\w-])/g, '.titlebar']];
+const IDS = [[/#main(?![\w\\-])/g, '#app'], [/#main-view(?![\w\\-])/g, '#content'], [/#Desktop_PanelContainer_Id(?![\w\\-])/g, '#gpanel'], [/#Desktop_LeftSidebar_Id(?![\w\\-])/g, 'aside.side'], [/#global-nav-bar(?![\w\\-])/g, '.titlebar']];
 const ID_EL = { main: '#app', 'main-view': '#content', Desktop_PanelContainer_Id: '#gpanel', Desktop_LeftSidebar_Id: 'aside.side', 'global-nav-bar': '.titlebar' };
 export function rewriteSel(sel) {
   if (typeof sel !== 'string' || sel.indexOf('#') < 0) return sel;
-  // only #id tokens, never text inside [attr="…"] or quotes
-  return sel.split(/(\[[^\]]*\]|"[^"]*"|'[^']*')/).map((part, i) => {
-    if (i % 2 || part.indexOf('#') < 0) return part;
-    for (const [re, to] of IDS) { re.lastIndex = 0; part = part.replace(re, to); }
-    return part;
-  }).join('');
+  // only #id tokens outside quotes and [attr…]; backslash escapes are kept as they are
+  let out = '', plain = '', q = '', br = 0;
+  const flush = () => { for (const [re, to] of IDS) { re.lastIndex = 0; plain = plain.replace(re, to); } out += plain; plain = ''; };
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (ch === '\\') { (q || br ? (out += ch + (sel[i + 1] || '')) : (plain += ch + (sel[i + 1] || ''))); i++; continue; }
+    if (q) { out += ch; if (ch === q) q = ''; continue; }
+    if (br) { out += ch; if (ch === '"' || ch === "'") q = ch; else if (ch === ']') br = 0; continue; }
+    if (ch === '[') { flush(); br = 1; out += ch; continue; }
+    if (ch === '"' || ch === "'") { flush(); q = ch; out += ch; continue; }
+    plain += ch;
+  }
+  flush();
+  return out;
 }
 let idsPatched = false;
 function patchIds() {
@@ -1192,9 +1220,9 @@ const fromExt = () => {
 };
 function markIns(parent, nodes) {
   if (!wasActive || (parent !== document.body && parent.id !== 'content') || !fromExt()) return;
-  for (const n of nodes) if (n && n.nodeType === 1) n.dataset.spiceExt = '1';
+  for (const n of nodes) if (n && n.nodeType === 1) { n.dataset.spiceExt = '1'; if (n.classList.contains('spice-closed')) openClosed(n); }
 }
-let ovlObs = null, ovlT = 0;
+let ovlObs = null, ovlT = 0, ovlPoll = 0;
 function ovlShown(n) { if (!n.isConnected) return false; const cs = getComputedStyle(n); return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.01; }
 const OVL_ATTR = { attributes: true, attributeFilter: ['class', 'style', 'hidden'] };
 /** Is this extension box a page-sized panel (and not a small button or banner)? Measured without our layout. */
@@ -1215,7 +1243,8 @@ function ovlCheck() {
     ovlObs?.observe(n, OVL_ATTR);
     const shown = ovlShown(n);
     // decided once, the first time it is on screen
-    if (shown && n.dataset.spiceBig == null) n.dataset.spiceBig = bigPanel(n, c) ? '1' : '0';
+    // measured while on screen until it is page-sized once (panels often start empty and grow)
+    if (shown && n.dataset.spiceBig !== '1' && bigPanel(n, c)) n.dataset.spiceBig = '1';
     n.classList.toggle('spice-ovl', n.dataset.spiceBig === '1');
     if (shown && n.dataset.spiceBig === '1') any = true;
   }
@@ -1228,10 +1257,13 @@ function ovlOn() {
   ovlObs = new MutationObserver(ovlQueue);
   const c = document.getElementById('content');
   if (c) ovlObs.observe(c, { childList: true });
+  // visibility can also come from body classes, variables or animations: a light re-check covers those
+  ovlPoll = setInterval(() => { const cc = document.getElementById('content'); if (cc && (cc.classList.contains('spice-ovl-on') || [...cc.children].some((n) => !OWN(n)))) ovlQueue(); }, 500);
   ovlQueue();
 }
 function ovlOff() {
   ovlObs?.disconnect(); ovlObs = null;
+  clearInterval(ovlPoll);
   const c = document.getElementById('content');
   c?.classList.remove('spice-ovl-on'); c?.style.removeProperty('--spice-st');
 }
@@ -1241,7 +1273,7 @@ function coverers() {
   const vw = innerWidth, vh = innerHeight;
   const big = (n) => { const r = n.getBoundingClientRect(); return r.width * r.height > vw * vh * 0.35; };
   const c = document.getElementById('content');
-  for (const n of c ? c.children : []) if (!OWN(n) && n.classList.contains('spice-ovl') && ovlShown(n) && big(n)) out.push(n);
+  for (const n of c ? c.children : []) if (!OWN(n) && n.classList.contains('spice-ovl') && ovlShown(n)) out.push(n);
   for (const n of document.body.children) {
     if (OWN(n) || !ovlShown(n)) continue;
     const cs = getComputedStyle(n);
@@ -1250,13 +1282,13 @@ function coverers() {
   return out;
 }
 /** Streyn's way out: Escape or a page change closes what an extension laid over the app, and gives the page back. */
-// what Streyn closed stays closed only until the extension touches it again (shows it its own way)
-let selfTouch = false;
+// what Streyn closed stays closed only until the extension shows it again its own way: a class or hidden change, or putting it back in
+const showKey = (n) => [...n.classList].filter((c) => !c.startsWith('spice-')).sort().join(' ') + '|' + n.hidden;
 const closedObs = new MutationObserver((ms) => {
-  if (selfTouch) return;
-  for (const m of ms) { const n = m.target; if (n.classList?.contains('spice-closed')) { n.classList.remove('spice-closed'); closedObs.observe(n, OVL_ATTR); } }
+  for (const m of ms) { const n = m.target; if (n.classList?.contains('spice-closed') && showKey(n) !== n._spiceKey) openClosed(n); }
 });
-function hideClosed(n) { selfTouch = true; n.classList.add('spice-closed'); closedObs.takeRecords(); selfTouch = false; closedObs.observe(n, OVL_ATTR); }
+function openClosed(n) { n.classList.remove('spice-closed'); delete n.dataset.spiceClosed; }
+function hideClosed(n) { n.classList.add('spice-closed'); n.dataset.spiceClosed = '1'; n._spiceKey = showKey(n); closedObs.observe(n, { attributes: true, attributeFilter: ['class', 'hidden'] }); }
 export function closeOverlays(onlyTop = false, only = null, force = false) {
   if (!wasActive && !force) return false;
   let list = coverers();
@@ -1266,10 +1298,7 @@ export function closeOverlays(onlyTop = false, only = null, force = false) {
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   for (const n of list) {
     // most panels toggle on a class; take them away the way they came, then make sure they are gone
-    selfTouch = true;
     n.classList.remove('visible', 'open', 'active', 'show', 'shown', 'is-open', 'll-fullscreen-mode', 'll-native-fullscreen');
-    closedObs.takeRecords();
-    selfTouch = false;
     if (ovlShown(n) && coverers().includes(n)) hideClosed(n);
   }
   // the page an extension faded out comes back once nothing covers it any more
@@ -1283,13 +1312,14 @@ export function closeOverlays(onlyTop = false, only = null, force = false) {
 const STREYN_LAYERS = '.modal-wrap, .menu, .spice-modal, .msheet-wrap, .profile-wrap, #fs.open, #settings.open, .gpop.open, .chill.open';
 function onEsc(e) {
   if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(STREYN_LAYERS)) return;
-  const t = e.target;
-  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-  // the extension gets the first go (its own Escape handling); if it changed its panel, that was its answer
   const top = coverers().pop();
   if (!top) return;
-  const before = top.className + '|' + top.getAttribute('style');
-  setTimeout(() => { if (coverers().pop() === top && top.className + '|' + top.getAttribute('style') === before) closeOverlays(true, [top]); });
+  // typing outside the panel, or clearing a filled field inside it, is not "leave"
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && (!top.contains(t) || t.value)) return;
+  // the extension gets the first go (its own Escape handling); if it changed its panel, that was its answer
+  const before = showKey(top);
+  setTimeout(() => { if (coverers().pop() === top && showKey(top) === before) closeOverlays(true, [top]); });
 }
 let wasActive = false;
 /** Spicetify switched on or off (theme, switch): page changes, styles and timers follow; extensions sleep while off. */
@@ -1301,6 +1331,7 @@ export function refreshActive() {
   document.querySelectorAll('style.spice-app-css').forEach((n) => (n.disabled = !on));
   clearInterval(progT);
   if (on) {
+    document.querySelectorAll('.spice-closed').forEach(openClosed);
     patchIds();
     patchFetch();
     // the original has Mousetrap as a page global too

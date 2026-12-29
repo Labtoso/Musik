@@ -15,18 +15,21 @@ let B = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // texts written by others for the original: the catalog's name is not shown in Streyn
 // third-party texts never show the brand: "Spotify's" -> "the app's", "in Spotify" -> "in the app", a name part is dropped
-const clean = (s) => String(s ?? '')
+const cleanRaw = (s) => String(s ?? '')
+  // web addresses of the catalog: shown as a plain word, the link itself stays where there is one
+  .replace(/\b(?:https?:\/\/)?((?:[\w-]+\.)*)spotify\.com(?:\/[^\s)\]]*[^\s)\].,!?:;])?/gi, (m, sub) => (/developer/i.test(sub) ? 'the developer site' : 'the web player'))
   .replace(/\bspotify['’]s\b/gi, "the app's")
-  .replace(/\b(?:open\.)?spotify\.com\b\S*/gi, 'the web player')
   .replace(/\bspotify:(?=[a-z])/gi, '')
   .replace(/(^|[.!?:]\s+)(?:spotify|Spotify|SPOTIFY)(?=\s+[a-z])/gm, '$1The app')
   .replace(/\b(in|on|from|to|of|into|for|with|inside|within|by|than|like|using|use|open|opens|restart|restarts) spotify\b/gi, '$1 the app')
   .replace(/\bthe spotify\b/gi, 'the')
-  // the word inside names: "SpotifyPlus", "spotify_lyrics", "Spotify-Lyrics", "lyrics-spotify", "Spotify™"
-  .replace(/[-_]*spotify[™®]?[-_ ]*/gi, '')
+  // the word inside names: "SpotifyPlus", "spotify_lyrics", "lyrics-spotify-plus" (a separator stays between two parts)
+  .replace(/([-_ ]?)spotify[™®]?([-_ ]?)/gi, (m, a, b, i, str) => (i > 0 && /\w/.test(str[i - 1]) && /\w/.test(str[i + m.length] || '') ? a || b || ' ' : ''))
+  .replace(/^[\s:–-]+/, '')
   .replace(/ {2,}/g, ' ')
   .replace(/\(\s*\)/g, '')
   .trim();
+const clean = (s) => cleanRaw(s) || (String(s ?? '').trim() ? '—' : '');
 const T = (k, v) => B.t(k, v);
 
 // ---------- what is installed (this device) ----------
