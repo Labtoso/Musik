@@ -2151,6 +2151,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     }
     lastTick = now;
   }
+  // the time one frame may take: a screen refresh, or the calm gap when the page asks for fewer frames
+  const frameSlot = () => (calm > 0 ? Math.max(calm, dispInt * every) : dispInt * every);
   function pace(now) {
     tickGap(now);
     // reduced motion: about 6 frames a second, or right away when something changed
@@ -2162,7 +2164,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // (not across a frame that compiled shaders: that hitch is not the steady load)
     if (lastFrame && !reduced && performance.now() - compileT > 400) {
       const d = now - lastFrame;
-      if (d < 250) { miss += ((d > dispInt * every * 1.6 ? 1 : 0) - miss) * 0.04; frameInt += (d - frameInt) * 0.05; }
+      if (d < 250) { miss += ((d > frameSlot() * 1.6 ? 1 : 0) - miss) * 0.04; frameInt += (d - frameInt) * 0.05; }
       // a very slow renderer (seconds per frame) counts as slow too, so the resolution never climbs there
       else if (d < 5000) { miss += (1 - miss) * 0.04; frameInt += (250 - frameInt) * 0.05; }
     }
@@ -2183,7 +2185,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     if (now - compileT < 400) return;
     cpuT += (spent - cpuT) * 0.05;
     if (reduced || now < paceHold) return;
-    const budget = dispInt * every;
+    const budget = frameSlot();
     const relax = () => { miss = 0; cpuT = budget * 0.4; frameInt = budget; };
     if (cpuT > budget * 0.7 || miss > 0.25 || frameInt > budget * 1.45) {
       if (preCuts.length) { preCuts.shift()(); fixOrder(); }
@@ -2395,7 +2397,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     setScene(name) { const f = MOODS[name] ? name : ''; if (f === sceneFix) return; sceneFix = f; moodCheck = -1e9; dirty = true; },
     get scene() { return moodKey; },
     // the camera follows the page: drive('window') glides there (seconds), drive(null) hands it back to the room
-    drive(name, glide) { const n = name && MV[name] ? name : null; if (n === (driveReq ? driveReq.n : driveShot)) return; const g = glide > 0 ? glide : 2.6; driveReq = { n, g }; driveUntil = performance.now() + g * 1000 + 400; dirty = true; },
+    drive(name, glide) { const n = name && MV[name] ? name : null; if (n === driveShot) { driveReq = undefined; return; } if (driveReq && n === driveReq.n) return; const g = glide > 0 ? glide : 2.6; driveReq = { n, g }; driveUntil = performance.now() + g * 1000 + 400; dirty = true; },
     // the newest record: the one on the platter, or the one on its way there during a change
     get track() { return tracks.length - 1; },
     // swap the record (label and sleeve) for another cover; without an index the newest record

@@ -212,11 +212,12 @@ body.playing .listen .ic-pause { display: block; }
 .req { margin: 14px 0 0; font-size: 13px; color: var(--driftwood); line-height: 1.6; }
 .skip { position: fixed; left: 12px; top: -60px; z-index: 50; padding: 10px 14px; background: var(--linen); color: var(--walnut); border-radius: 4px; font-weight: 600; }
 .skip:focus { top: 12px; }
+main:focus { outline: none; }
 
 /* reveals: each stop's text comes in once when the camera arrives */
 .js .rv { opacity: 0; transform: translateY(16px); transition: opacity .8s ease, transform .8s cubic-bezier(.2,.7,.2,1); transition-delay: calc(var(--i, 0) * 90ms); }
 .js .stop.seen .rv { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; transform: none; transition: none; } .poster, .stage canvas, .shots img, .song, .np, .rail, .rail *, .wpop, .links { transition: none !important; } * { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; transform: none; transition: none; } .poster, .stage canvas, .shots img, .song, .np, .rail, .rail *, .wpop, .links { transition: none !important; } }
 
 @media (max-width: 1180px) and (min-width: 900px) { .stop.wide .pane { grid-template-columns: 1fr; padding-right: 210px; } .shots { max-width: 640px; } }
 @media (max-width: 899px) {
@@ -234,7 +235,7 @@ body.playing .listen .ic-pause { display: block; }
 </style>
 </head>
 <body>
-<a class="skip" href="#home" data-t="skip"></a>
+<a class="skip" href="#main" data-t="skip"></a>
 
 <div class="stage" aria-hidden="true">
   <img class="poster on" data-p="home" src="shots/room/home.webp" alt="" fetchpriority="high">
@@ -280,7 +281,7 @@ body.playing .listen .ic-pause { display: block; }
   <div><b id="npt"></b><span id="npa"></span></div>
 </div>
 
-<main id="main">
+<main id="main" tabindex="-1">
 <section class="stop" id="home" data-shot="room" data-scene="fire">
   <div class="pane">
     <div class="k rv" id="ver" data-t="free"></div>
@@ -792,7 +793,7 @@ fetch('links.json?' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.j
       labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, calm: 33, onLost: toStill
     });
     if (!tt) { window.__still(); return; }
-    window.__tt = tt;
+    window.__tt = tt; canvas.removeAttribute('tabindex');
     // the stop on screen right now (the page may have been scrolled while the room was built)
     const cur = [...document.querySelectorAll('.stop')].filter((s) => s.getBoundingClientRect().top <= innerHeight * .5).pop() || st;
     tt.drive(cur.dataset.shot); tt.setScene(cur.dataset.scene);
