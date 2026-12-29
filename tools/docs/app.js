@@ -317,6 +317,7 @@
     $('#pal').setAttribute('aria-label', T[l].find);
     $('#burger').setAttribute('aria-label', T[l].menu);
     $('#sbtn').setAttribute('aria-label', T[l].find);
+    $('.bar .gh').setAttribute('aria-label', T[l].code + ' GitHub');
   }
   $$('.lang button').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.l === lang) return;
