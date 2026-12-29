@@ -25,7 +25,7 @@
     const [p, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
     const dec = (v) => { try { return decodeURIComponent(v); } catch { return ''; } };
     let id = dec(p || '');
-    if (Object.hasOwn(OLD, id) && !pages().some((x) => x.id === id)) id = OLD[id];
+    if (Object.prototype.hasOwnProperty.call(OLD, id) && !pages().some((x) => x.id === id)) id = OLD[id];
     return { p: id, a: dec(rest.join('/')) };
   };
   const groups = (list) => {
@@ -137,7 +137,7 @@
     const list = pages();
     const r = route();
     let i = list.findIndex((p) => p.id === r.p);
-    if (i < 0) { i = 0; if (location.hash.length > 2) history.replaceState(null, '', '#/'); r.a = ''; }
+    if (i < 0) { i = 0; if (location.hash && location.hash !== '#/') history.replaceState(null, '', '#/'); r.a = ''; }
     else if (r.p !== route0(location.hash)) history.replaceState(null, '', '#/' + r.p + (r.a ? '/' + encodeURIComponent(r.a) : ''));
     const page = list[i];
     cur = page.id;
@@ -158,8 +158,9 @@
       const el = document.getElementById(r.a);
       if (el) { if (el.tagName === 'DETAILS') el.open = true; el.scrollIntoView(); reveal(doc); return; }
     }
-    if (scroll) scrollTo(0, 0);
+    if (scroll || r.a) scrollTo(0, 0);
     reveal(doc);
+    if (document.activeElement === document.body && !$('#pal').classList.contains('open')) { const h = $('h1', doc); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
 
   // pictures open large on click
@@ -207,7 +208,7 @@
       const seen = {};
       [...div.children].forEach((el) => {
         if (el.tagName === 'DETAILS' && el.id) {
-          index.push({ p: p.id, page: p.title, head: $('summary', el)?.textContent.trim() || '', id: el.id, text: el.textContent.replace(/\s+/g, ' ').trim() });
+          index.push({ p: p.id, page: p.title, head: (() => { const s = $('summary', el).cloneNode(true); s.querySelector('.tag')?.remove(); return s.textContent.trim(); })(), id: el.id, text: ($('summary + div', el)?.textContent || '').replace(/\s+/g, ' ').trim() });
           return;
         }
         if (el.tagName === 'H2' || el.tagName === 'H3') {
@@ -224,7 +225,7 @@
   function search() {
     const q = $('#q').value.trim().toLowerCase();
     const box = $('#results');
-    if (!q) { box.innerHTML = ''; return; }
+    if (!q) { box.innerHTML = ''; $('#q').setAttribute('aria-expanded', 'false'); $('#q').removeAttribute('aria-activedescendant'); return; }
     if (!index) buildIndex();
     const words = q.split(/\s+/);
     const hits = index.map((e) => {
@@ -250,8 +251,21 @@
     if (hits.length) $('#q').setAttribute('aria-activedescendant', 'hit0'); else $('#q').removeAttribute('aria-activedescendant');
   }
   let back = null;
-  const openSearch = () => { if ($('#pal').classList.contains('open')) { $('#q').select(); return; } back = document.activeElement; $('#pal').classList.add('open'); $('#q').focus(); $('#q').select(); };
-  const closeSearch = () => { $('#pal').classList.remove('open'); $('#q').value = ''; $('#results').innerHTML = ''; back?.focus?.(); };
+  const behind = () => [$('.bar'), $('#side'), $('main')];
+  const openSearch = () => {
+    if ($('#pal').classList.contains('open')) { $('#q').select(); return; }
+    back = document.activeElement;
+    $('#pal').classList.add('open');
+    behind().forEach((el) => (el.inert = true));
+    $('#q').focus(); $('#q').select();
+  };
+  const closeSearch = () => {
+    $('#pal').classList.remove('open'); $('#q').value = ''; $('#results').innerHTML = '';
+    $('#q').setAttribute('aria-expanded', 'false'); $('#q').removeAttribute('aria-activedescendant');
+    behind().forEach((el) => (el.inert = false));
+    nav(document.body.classList.contains('nav'));
+    back?.focus?.();
+  };
   $('#q').addEventListener('input', search);
   $('#q').addEventListener('keydown', (e) => {
     const items = $$('#results a');
@@ -284,7 +298,8 @@
     document.body.classList.toggle('nav', open);
     $('#burger').setAttribute('aria-expanded', open);
     $('#side').inert = small.matches && !open;
-    if (open && !was) $('#side a.on, #side a')?.focus({ preventScroll: true });
+    $('main').inert = small.matches && open;
+    if (open && !was) { const a = $('#side a.on') || $('#side a'); a?.focus({ preventScroll: true }); a?.scrollIntoView({ block: 'nearest' }); }
     else if (!open && was && $('#side').contains(document.activeElement)) $('#burger').focus();
   }
   small.addEventListener('change', () => nav(false));

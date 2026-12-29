@@ -8,19 +8,19 @@ PAGES = [
 # ───────────────────────────── start ─────────────────────────────
 ('', '', '', 'Start', 'Set up Streyn <em>your way.</em>', f'''
 {lead('Streyn is one app on every device. It needs a server that keeps your songs, your taste profile and your playlists. Pick where that server runs, then follow the path. <b>About ten minutes</b> either way.')}
-<h2 data-wide>Three ways</h2>
+<h2 id="ways" data-wide>Three ways</h2>
 <div class="ways">
 {way('Server', REC, '', 'Runs on a home server, NAS or always-on PC. Phone and computer share one library, one taste profile and remote control, even when your laptop is off.', 'Proxmox · Debian · ZimaOS · Docker · Windows', 'install', 'Get started', pri=True)}
 {way('On this device', '', '', 'No server to set up. The app starts its own server in the background while it is open and stops it when you close it. Updates come with the app.', 'Android · Windows · Linux · macOS', 'device', 'Get started')}
 {way('App only', '', '', 'Someone already runs a Streyn server, you or a friend. Install the app and enter its address once.', 'Android · iPhone · Windows · Linux · macOS · Browser', 'join', 'Get started')}
 </div>
-<h2>How it fits together</h2>
+<h2 id="how">How it fits together</h2>
 <p>The server keeps your music and does the work. Every app plays from it, so a song you like on the phone is liked on the computer too.</p>
 {flow([[N('Your files', 'MP3, FLAC, …'), N('Catalog', 'names, covers'), N('YouTube Music', 'the sound')],
        [N('Streyn server', 'at home or on this device|library · mix · streaming', acc=True)],
        [N('Phone', 'Android, iPhone'), N('Computer', 'Windows, Linux, Mac'), N('Browser', 'web player')]], ['', 'streams'])}
 <p>The three ways only differ in where the server runs. You can switch later under {P('Settings → Account → Server')}, and take your taste profile along with an export.</p>
-<h2>Once it plays</h2>
+<h2 id="more">Once it plays</h2>
 {lks(
   lk('spotify', 'Connect Spotify and import playlists', 'Every song in full, names and covers from the catalog.'),
   lk('away', 'Listen on the go', 'Reach your server from anywhere with Tailscale, built into the apps.'),
@@ -188,16 +188,17 @@ PAGES = [
 ('proxmox', F, '', 'Proxmox in detail', None, f'''
 {lead('The installer asks only what it needs. With options you set everything up front, for example a music folder on your NAS.')}
 <h2 id="options">Options</h2>
-<p>Put them in front of the command. Most of them only count when a <b>new</b> container is created. Running the installer again on an existing one updates it and can only raise RAM and swap.</p>
+<p>Put them in front of the command. The last column says what still counts when you run the installer again on a container that already exists.</p>
 {pre('MUSIC_HOST_DIR=/mnt/pve/nas/music ' + PX, 'root@pve')}
-{table(['Option', 'Meaning'], [
-  ['<code>MUSIC_HOST_DIR</code>', 'Host folder with your music, mounted read-only into the container'],
-  ['<code>CTID</code>', 'Container number, otherwise the next free one'],
-  ['<code>CT_CORES</code> <code>CT_RAM</code> <code>CT_SWAP</code> <code>CT_DISK</code>', 'Cores, RAM and swap in MB, disk in GB (2 · 2048 · 2048 · 8)'],
-  ['<code>CT_BRIDGE</code> <code>CT_STORAGE</code>', 'Network bridge (<code>vmbr0</code>) and storage'],
-  ['<code>TAILSCALE=1</code> / <code>0</code>', 'Tailscale on or off without asking'],
-  ['<code>TS_AUTHKEY</code>', 'Tailscale key, so you do not have to open a link'],
-  ['<code>PUBLIC=1</code> / <code>0</code>', 'Public links on or off'],
+{table(['Option', 'Meaning', 'Existing container'], [
+  ['<code>MUSIC_HOST_DIR</code>', 'Host folder with your music, mounted read-only at <code>/srv/streyn/library</code>', 'no'],
+  ['<code>CTID</code>', 'Container number, otherwise the next free one', 'no'],
+  ['<code>CT_CORES</code> <code>CT_DISK</code>', 'Cores, disk in GB (2 · 8)', 'no'],
+  ['<code>CT_RAM</code> <code>CT_SWAP</code>', 'RAM and swap in MB (2048 · 2048)', 'only raised'],
+  ['<code>CT_BRIDGE</code> <code>CT_STORAGE</code>', 'Network bridge (<code>vmbr0</code>) and storage', 'no'],
+  ['<code>TAILSCALE=1</code> / <code>0</code>', 'Tailscale on or off without asking', 'yes'],
+  ['<code>TS_AUTHKEY</code>', 'Tailscale key, so you do not have to open a link', 'yes'],
+  ['<code>PUBLIC=1</code> / <code>0</code>', 'Public links on or off', 'yes'],
 ])}
 <h2 id="commands">On the host</h2>
 <p>Replace <code>ID</code> with the container number the installer printed.</p>
@@ -253,7 +254,7 @@ PAGES = [
 <p>Create an auth key in the Tailscale admin under <b>Settings → Keys</b>, then:</p>
 {pre('read -rsp "Tailscale auth key: " key; echo\nTAILSCALE=1 TS_AUTHKEY="$key" ' + PX + '\nunset key', 'root@pve')}
 <h2 id="built-in">Built into the apps</h2>
-<p>Streyn for Android, Windows, Linux and Mac carries its own Tailscale connection. The server needs Tailscale first, set up as above. No Tailscale app, no VPN profile, no admin rights, and other VPNs keep working. When neither the home address nor a Tailscale app reaches the server, the app connects by itself and reconnects when it stops answering.</p>
+<p>Streyn for Android, Windows, Linux and Mac carries its own Tailscale connection. The server needs Tailscale first, set up as on this page (<a href="#/away/server">Proxmox and Debian</a>, <a href="#/away/other">Docker and Windows</a>). No Tailscale app, no VPN profile, no admin rights, and other VPNs keep working. When neither the home address nor a Tailscale app reaches the server, the app connects by itself and reconnects when it stops answering.</p>
 {steps(
   step('Create an OAuth client', 'In the Tailscale admin under <a href="https://login.tailscale.com/admin/settings/oauth">Settings → OAuth clients</a>: scope <b>Auth Keys</b> (write), tag <code>tag:streyn-client</code>. Add the tag to your policy first, see below.'),
   step('Enter it in Streyn', f'{P("Settings → On the go → Tailscale for the apps")}: client ID and secret. Streyn checks it right away. The secret stays on the server.'),
@@ -274,8 +275,9 @@ PAGES = [
 <h2 id="on">Switch it on</h2>
 <p>Run the Proxmox installer again and answer <code>y</code> to <b>Switch on public links?</b>, or directly:</p>
 {pre('TAILSCALE=1 PUBLIC=1 ' + PX, 'root@pve')}
-<p>On Debian: <code>sudo bash -s -- --tailscale --public</code> after the install command.</p>
-<p>See or change the address under {P("Settings → On the go → Public links")}. Switch it off by running the installer again with <code>PUBLIC=0</code>, which also stops the funnel. Without public links a shared link only works at home and in your tailnet.</p>
+<p>On Debian:</p>
+{pre(DEB.replace('sudo bash', 'sudo bash -s -- --tailscale --public'), 'Terminal')}
+<p>See or change the address under {P("Settings → On the go → Public links")}. Switch it off by running the installer again with <code>PUBLIC=0</code> in front (Proxmox) or <code>--no-public</code> at the end (Debian). That also stops the funnel. Without public links a shared link only works at home and in your tailnet.</p>
 <h3 id="public-other">Docker and Windows</h3>
 <p>The server listens for public links on port 8485, on this computer only. On the computer with Tailscale:</p>
 {pre('tailscale funnel --bg --https=8443 http://127.0.0.1:8485', 'Terminal')}
@@ -318,7 +320,7 @@ PAGES = [
 ('update', F, '', 'Updates and backups', None, f'''
 {lead('A note in the app tells you when a new version is out. <b>Update all</b> does the rest in the right order. Only an admin can update the server.')}
 {flow([[N('Update all', 'in the app', acc=True)], [N('1 App', 'new version')], [N('2 Backup', 'database copy')], [N('3 Server', 'restarts')]])}
-<p>Everything lives under {P("Settings → Updates")}. Before an update from the app, and before every update with the installer on Proxmox and Debian, the database is copied to <code>backups</code> in the data folder. The last five copies are kept. Docker, ZimaOS and the Windows server make no copy: save the data folder first.</p>
+<p>Everything lives under {P("Settings → Updates")}. Before an update from the app, and before every update with the installer on Proxmox and Debian, the database is copied to <code>backups</code> in the data folder. Five of each kind are kept. Running the PowerShell command again on Windows, or updating Docker and ZimaOS, makes no copy: save the data folder first.</p>
 <h2 id="manual">Update by hand</h2>
 {table(['System', 'How'], [
   ['Proxmox', 'Run the installer again'], ['Debian, Ubuntu', '<code>sudo streyn-update</code>'],
@@ -332,7 +334,7 @@ PAGES = [
 <p>The data folder is all you need: <code>/var/lib/streyn</code> on Proxmox and Debian, <code>/DATA/AppData/streyn/data</code> on ZimaOS, <code>data/</code> with Docker and next to the Windows server. It holds the database, covers and uploaded songs. On Proxmox the easiest is a backup of the whole container.</p>
 <p>Your taste profile alone, with plays, likes, playlists and history, goes into one readable JSON file under {P("Settings → Taste &amp; mix → Export algorithm")}. <b>Import algorithm</b> brings it into any account. Nothing is deleted and nothing is counted twice.</p>
 <h2 id="restore">Restore a copy</h2>
-<p>On Proxmox inside the container (<code>pct enter ID</code>) or on Debian. There are two kinds of copies in <code>/var/lib/streyn/backups</code>: a <b>folder</b> per installer update, named like <code>2026-12-28_201500_v2.12.9</code>, and a <b>file</b> per update from the app, named like <code>1798490100_v2.12.9.db</code> (the number is the time in seconds).</p>
+<p>Run these on Debian, or on Proxmox inside the container after <code>pct enter ID</code>, where you are already root and leave out <code>sudo</code>. There are two kinds of copies in <code>/var/lib/streyn/backups</code>: a <b>folder</b> per installer update, named like <code>2026-12-28_201500_v2.12.9</code>, and a <b>file</b> per update from the app, named like <code>1798490100_v2.12.9.db</code> (the number is the time in seconds). Very old folders may hold <code>musik.db</code> instead: copy it as <code>streyn.db</code>.</p>
 {steps(
   step('Stop the server', pre('sudo systemctl stop streyn', 'Terminal')),
   step('Pick a copy', pre('ls -l /var/lib/streyn/backups', 'Terminal')),
@@ -373,7 +375,7 @@ PAGES = [
 {fix('Android does not install the app', '<p>Allow installs from the app you opened the file with, the browser or the file manager. Android asks the first time.</p>', tag='common', id='install')}
 {fix('The update does not install', '<p>Versions before 1.8.0 were signed with another key. Uninstall Streyn once and install the new <code>Streyn.apk</code>. Your music and settings stay on the server.</p>', id='signature')}
 {fix('Music stops in the background', '<p>Exclude Streyn from battery optimisation in the Android settings.</p>', id='background')}
-{fix('The Glyph lights stay dark (Nothing Phone)', f'<p>Switch them on under {P("Settings → Nothing Glyph")} and press <b>Test lights</b>. They only light up while music plays and Streyn is open on screen, Nothing allows no more for apps. Nothing unlocks the lights for apps from Nothing OS 4 (Android 16). If the settings say <b>not unlocked yet</b>, update the phone.</p>', id='glyph')}
+{fix('The Glyph lights stay dark (Nothing Phone)', f'<p>Switch them on under {P("Settings → Nothing Glyph")} and press <b>Test lights</b>. They light up while music plays and Streyn is open on screen. With the screen off: <b>Pick Streyn as Glyph Toy</b> in the same place. Nothing unlocks the lights for apps from Nothing OS 4 (Android 16). If the settings say <b>not unlocked yet</b>, update the phone.</p>', id='glyph')}
 <h2 id="desktop">Windows, Linux and Mac</h2>
 {fix('The app starts but shows nothing', f'<p>Check the server address under {P("Settings → Account → Server")}. Then see <a href="#/connection">Connection</a>.</p>', id='blank')}
 {fix('Mac says the app is damaged or from an unknown developer', f'<p>Allow it once under {P("System Settings → Privacy &amp; Security → Open Anyway")}, or run <code>xattr -dr com.apple.quarantine /Applications/Streyn.app</code>.</p>', id='mac')}

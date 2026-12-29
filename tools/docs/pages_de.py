@@ -8,19 +8,19 @@ PAGES = [
 # ───────────────────────────── Start ─────────────────────────────
 ('', '', '', 'Start', 'Streyn einrichten, <em>wie es dir passt.</em>', f'''
 {lead('Streyn ist eine App auf jedem Gerät. Dazu gehört ein Server, der deine Songs, dein Geschmacksprofil und deine Playlists hält. Such dir aus, wo dieser Server läuft, und folge dem Weg. <b>Etwa zehn Minuten</b>, egal welcher.')}
-<h2 data-wide>Drei Wege</h2>
+<h2 id="ways" data-wide>Drei Wege</h2>
 <div class="ways">
 {way('Server', REC, '', 'Läuft auf einem Heimserver, NAS oder einem PC, der immer an ist. Handy und Computer teilen eine Bibliothek, ein Geschmacksprofil und die Fernsteuerung, auch wenn der Laptop aus ist.', 'Proxmox · Debian · ZimaOS · Docker · Windows', 'install', 'Loslegen', pri=True)}
 {way('Auf diesem Gerät', '', '', 'Kein Server zum Einrichten. Die App startet ihren eigenen Server im Hintergrund, solange sie offen ist, und beendet ihn, wenn du sie schließt. Updates kommen mit der App.', 'Android · Windows · Linux · macOS', 'device', 'Loslegen')}
 {way('Nur die App', '', '', 'Jemand betreibt schon einen Streyn-Server, du oder ein Freund. App installieren und einmal die Adresse eingeben.', 'Android · iPhone · Windows · Linux · macOS · Browser', 'join', 'Loslegen')}
 </div>
-<h2>So hängt alles zusammen</h2>
+<h2 id="how">So hängt alles zusammen</h2>
 <p>Der Server hält deine Musik und macht die Arbeit. Jede App spielt von ihm, ein Song, den du am Handy likest, ist also auch am Computer geliked.</p>
 {flow([[N('Deine Dateien', 'MP3, FLAC, …'), N('Katalog', 'Namen, Cover'), N('YouTube Music', 'der Ton')],
        [N('Streyn-Server', 'zuhause oder auf dem Gerät|Bibliothek · Mix · Streaming', acc=True)],
        [N('Handy', 'Android, iPhone'), N('Computer', 'Windows, Linux, Mac'), N('Browser', 'Webplayer')]], ['', 'streamt'])}
 <p>Die drei Wege unterscheiden sich nur darin, wo der Server läuft. Wechseln kannst du später unter {P('Einstellungen → Konto → Server')}, dein Geschmacksprofil nimmst du per Export mit.</p>
-<h2>Wenn es spielt</h2>
+<h2 id="more">Wenn es spielt</h2>
 {lks(
   lk('spotify', 'Spotify verbinden und Playlists importieren', 'Jeder Song ganz, Namen und Cover aus dem Katalog.'),
   lk('away', 'Unterwegs hören', 'Deinen Server von überall erreichen, mit Tailscale direkt in den Apps.'),
@@ -188,16 +188,17 @@ PAGES = [
 ('proxmox', F, '', 'Proxmox im Detail', None, f'''
 {lead('Der Installer fragt nur, was er braucht. Mit Optionen legst du alles vorher fest, zum Beispiel einen Musikordner auf deinem NAS.')}
 <h2 id="options">Optionen</h2>
-<p>Vor den Befehl schreiben. Die meisten zählen nur, wenn ein <b>neuer</b> Container angelegt wird. Läuft der Installer nochmal über einen bestehenden, aktualisiert er ihn und kann nur RAM und Swap erhöhen.</p>
+<p>Vor den Befehl schreiben. Die letzte Spalte sagt, was noch zählt, wenn der Installer nochmal über einen bestehenden Container läuft.</p>
 {pre('MUSIC_HOST_DIR=/mnt/pve/nas/music ' + PX, 'root@pve')}
-{table(['Option', 'Bedeutung'], [
-  ['<code>MUSIC_HOST_DIR</code>', 'Host-Ordner mit deiner Musik, nur lesend im Container'],
-  ['<code>CTID</code>', 'Container-Nummer, sonst die nächste freie'],
-  ['<code>CT_CORES</code> <code>CT_RAM</code> <code>CT_SWAP</code> <code>CT_DISK</code>', 'Kerne, RAM und Swap in MB, Platte in GB (2 · 2048 · 2048 · 8)'],
-  ['<code>CT_BRIDGE</code> <code>CT_STORAGE</code>', 'Netzwerk-Bridge (<code>vmbr0</code>) und Speicher'],
-  ['<code>TAILSCALE=1</code> / <code>0</code>', 'Tailscale an oder aus, ohne zu fragen'],
-  ['<code>TS_AUTHKEY</code>', 'Tailscale-Schlüssel, damit du keinen Link öffnen musst'],
-  ['<code>PUBLIC=1</code> / <code>0</code>', 'Öffentliche Links an oder aus'],
+{table(['Option', 'Bedeutung', 'Bestehender Container'], [
+  ['<code>MUSIC_HOST_DIR</code>', 'Host-Ordner mit deiner Musik, nur lesend unter <code>/srv/streyn/library</code>', 'nein'],
+  ['<code>CTID</code>', 'Container-Nummer, sonst die nächste freie', 'nein'],
+  ['<code>CT_CORES</code> <code>CT_DISK</code>', 'Kerne, Platte in GB (2 · 8)', 'nein'],
+  ['<code>CT_RAM</code> <code>CT_SWAP</code>', 'RAM und Swap in MB (2048 · 2048)', 'nur erhöhen'],
+  ['<code>CT_BRIDGE</code> <code>CT_STORAGE</code>', 'Netzwerk-Bridge (<code>vmbr0</code>) und Speicher', 'nein'],
+  ['<code>TAILSCALE=1</code> / <code>0</code>', 'Tailscale an oder aus, ohne zu fragen', 'ja'],
+  ['<code>TS_AUTHKEY</code>', 'Tailscale-Schlüssel, damit du keinen Link öffnen musst', 'ja'],
+  ['<code>PUBLIC=1</code> / <code>0</code>', 'Öffentliche Links an oder aus', 'ja'],
 ])}
 <h2 id="commands">Auf dem Host</h2>
 <p>Ersetze <code>ID</code> durch die Container-Nummer, die der Installer gezeigt hat.</p>
@@ -253,7 +254,7 @@ PAGES = [
 <p>In der Tailscale-Verwaltung unter <b>Settings → Keys</b> einen Auth-Key anlegen, dann:</p>
 {pre('read -rsp "Tailscale auth key: " key; echo\nTAILSCALE=1 TS_AUTHKEY="$key" ' + PX + '\nunset key', 'root@pve')}
 <h2 id="built-in">In den Apps eingebaut</h2>
-<p>Streyn für Android, Windows, Linux und Mac hat eine eigene Tailscale-Verbindung. Der Server braucht dafür zuerst Tailscale, eingerichtet wie oben. Keine Tailscale-App, kein VPN-Profil, keine Admin-Rechte, und andere VPNs laufen weiter. Erreichen weder die Heimadresse noch eine Tailscale-App den Server, verbindet sich die App von selbst und baut die Verbindung neu auf, wenn sie nicht mehr antwortet.</p>
+<p>Streyn für Android, Windows, Linux und Mac hat eine eigene Tailscale-Verbindung. Der Server braucht dafür zuerst Tailscale, eingerichtet wie auf dieser Seite (<a href="#/away/server">Proxmox und Debian</a>, <a href="#/away/other">Docker und Windows</a>). Keine Tailscale-App, kein VPN-Profil, keine Admin-Rechte, und andere VPNs laufen weiter. Erreichen weder die Heimadresse noch eine Tailscale-App den Server, verbindet sich die App von selbst und baut die Verbindung neu auf, wenn sie nicht mehr antwortet.</p>
 {steps(
   step('OAuth-Client anlegen', 'In der Tailscale-Verwaltung unter <a href="https://login.tailscale.com/admin/settings/oauth">Settings → OAuth clients</a>: Scope <b>Auth Keys</b> (write), Tag <code>tag:streyn-client</code>. Den Tag vorher in der Richtlinie anlegen, siehe unten.'),
   step('In Streyn eintragen', f'{P("Einstellungen → Unterwegs → Tailscale für die Apps")}: Client-ID und Secret. Streyn prüft es sofort. Das Secret bleibt auf dem Server.'),
@@ -274,8 +275,9 @@ PAGES = [
 <h2 id="on">Einschalten</h2>
 <p>Den Proxmox-Installer nochmal ausführen und bei <b>Switch on public links?</b> mit <code>y</code> antworten, oder direkt:</p>
 {pre('TAILSCALE=1 PUBLIC=1 ' + PX, 'root@pve')}
-<p>Unter Debian: <code>sudo bash -s -- --tailscale --public</code> hinter dem Installationsbefehl.</p>
-<p>Die Adresse siehst und änderst du unter {P("Einstellungen → Unterwegs → Öffentliche Links")}. Ausschalten, indem du den Installer nochmal mit <code>PUBLIC=0</code> ausführst, das stoppt auch den Funnel. Ohne öffentliche Links geht ein geteilter Link nur zuhause und in deinem Tailnet.</p>
+<p>Unter Debian:</p>
+{pre(DEB.replace('sudo bash', 'sudo bash -s -- --tailscale --public'), 'Terminal')}
+<p>Die Adresse siehst und änderst du unter {P("Einstellungen → Unterwegs → Öffentliche Links")}. Ausschalten: den Installer nochmal mit <code>PUBLIC=0</code> davor (Proxmox) oder <code>--no-public</code> am Ende (Debian) ausführen. Das stoppt auch den Funnel. Ohne öffentliche Links geht ein geteilter Link nur zuhause und in deinem Tailnet.</p>
 <h3 id="public-other">Docker und Windows</h3>
 <p>Der Server hört für öffentliche Links auf Port 8485, nur auf diesem Rechner. Auf dem Rechner mit Tailscale:</p>
 {pre('tailscale funnel --bg --https=8443 http://127.0.0.1:8485', 'Terminal')}
@@ -318,7 +320,7 @@ PAGES = [
 ('update', F, '', 'Updates und Sicherungen', None, f'''
 {lead('Ein Hinweis in der App sagt dir, wenn es eine neue Version gibt. <b>Alles updaten</b> erledigt den Rest in der richtigen Reihenfolge. Nur ein Admin kann den Server aktualisieren.')}
 {flow([[N('Alles updaten', 'in der App', acc=True)], [N('1 App', 'neue Version')], [N('2 Sicherung', 'Datenbank-Kopie')], [N('3 Server', 'startet neu')]])}
-<p>Alles liegt unter {P("Einstellungen → Updates")}. Vor einem Update aus der App, und vor jedem Update per Installer unter Proxmox und Debian, wird die Datenbank nach <code>backups</code> im Datenordner kopiert. Die letzten fünf Kopien bleiben. Docker, ZimaOS und der Windows-Server machen keine Kopie: sichere vorher den Datenordner.</p>
+<p>Alles liegt unter {P("Einstellungen → Updates")}. Vor einem Update aus der App, und vor jedem Update per Installer unter Proxmox und Debian, wird die Datenbank nach <code>backups</code> im Datenordner kopiert. Von jeder Art bleiben fünf. Den PowerShell-Befehl unter Windows nochmal ausführen oder Docker und ZimaOS aktualisieren macht keine Kopie: sichere vorher den Datenordner.</p>
 <h2 id="manual">Von Hand aktualisieren</h2>
 {table(['System', 'So geht’s'], [
   ['Proxmox', 'Den Installer nochmal ausführen'], ['Debian, Ubuntu', '<code>sudo streyn-update</code>'],
@@ -332,7 +334,7 @@ PAGES = [
 <p>Der Datenordner ist alles, was du brauchst: <code>/var/lib/streyn</code> unter Proxmox und Debian, <code>/DATA/AppData/streyn/data</code> unter ZimaOS, <code>data/</code> bei Docker und neben dem Windows-Server. Er enthält Datenbank, Cover und hochgeladene Songs. Unter Proxmox ist eine Sicherung des ganzen Containers am einfachsten.</p>
 <p>Nur dein Geschmacksprofil, mit Wiedergaben, Likes, Playlists und Verlauf, kommt unter {P("Einstellungen → Geschmack &amp; Mix → Algorithmus exportieren")} in eine lesbare JSON-Datei. <b>Algorithmus importieren</b> bringt sie in jedes Konto. Nichts wird gelöscht, nichts doppelt gezählt.</p>
 <h2 id="restore">Kopie zurückholen</h2>
-<p>Unter Proxmox im Container (<code>pct enter ID</code>) oder unter Debian. In <code>/var/lib/streyn/backups</code> gibt es zwei Arten von Kopien: einen <b>Ordner</b> pro Update per Installer, benannt wie <code>2026-12-28_201500_v2.12.9</code>, und eine <b>Datei</b> pro Update aus der App, benannt wie <code>1798490100_v2.12.9.db</code> (die Zahl ist die Zeit in Sekunden).</p>
+<p>Diese Befehle laufen unter Debian, oder unter Proxmox im Container nach <code>pct enter ID</code>. Dort bist du schon root und lässt <code>sudo</code> weg. In <code>/var/lib/streyn/backups</code> gibt es zwei Arten von Kopien: einen <b>Ordner</b> pro Update per Installer, benannt wie <code>2026-12-28_201500_v2.12.9</code>, und eine <b>Datei</b> pro Update aus der App, benannt wie <code>1798490100_v2.12.9.db</code> (die Zahl ist die Zeit in Sekunden). Sehr alte Ordner enthalten stattdessen <code>musik.db</code>: die als <code>streyn.db</code> kopieren.</p>
 {steps(
   step('Server stoppen', pre('sudo systemctl stop streyn', 'Terminal')),
   step('Kopie wählen', pre('ls -l /var/lib/streyn/backups', 'Terminal')),
@@ -373,7 +375,7 @@ PAGES = [
 {fix('Android installiert die App nicht', '<p>Erlaube Installationen aus der App, mit der du die Datei geöffnet hast, also Browser oder Dateimanager. Android fragt beim ersten Mal.</p>', tag='häufig', id='install')}
 {fix('Das Update installiert sich nicht', '<p>Versionen vor 1.8.0 waren mit einem anderen Schlüssel signiert. Streyn einmal deinstallieren und die neue <code>Streyn.apk</code> installieren. Musik und Einstellungen bleiben auf dem Server.</p>', id='signature')}
 {fix('Musik stoppt im Hintergrund', '<p>Nimm Streyn in den Android-Einstellungen von der Akku-Optimierung aus.</p>', id='background')}
-{fix('Die Glyph-Lichter bleiben dunkel (Nothing Phone)', f'<p>Schalte sie unter {P("Einstellungen → Nothing Glyph")} ein und tipp auf <b>Lichter testen</b>. Sie leuchten nur, während Musik läuft und Streyn offen auf dem Bildschirm ist, mehr erlaubt Nothing Apps nicht. Nothing gibt die Lichter ab Nothing OS 4 (Android 16) für Apps frei. Steht in den Einstellungen <b>noch nicht freigegeben</b>, aktualisier das Handy.</p>', id='glyph')}
+{fix('Die Glyph-Lichter bleiben dunkel (Nothing Phone)', f'<p>Schalte sie unter {P("Einstellungen → Nothing Glyph")} ein und tipp auf <b>Lichter testen</b>. Sie leuchten, während Musik läuft und Streyn offen auf dem Bildschirm ist. Bei ausgeschaltetem Bildschirm: an derselben Stelle <b>Streyn als Glyph Toy wählen</b>. Nothing gibt die Lichter ab Nothing OS 4 (Android 16) für Apps frei. Steht in den Einstellungen <b>noch nicht freigegeben</b>, aktualisier das Handy.</p>', id='glyph')}
 <h2 id="desktop">Windows, Linux und Mac</h2>
 {fix('Die App startet, zeigt aber nichts', f'<p>Prüf die Server-Adresse unter {P("Einstellungen → Konto → Server")}. Dann siehe <a href="#/connection">Verbindung</a>.</p>', id='blank')}
 {fix('Der Mac sagt, die App sei beschädigt oder von einem unbekannten Entwickler', f'<p>Einmal erlauben unter {P("Systemeinstellungen → Datenschutz &amp; Sicherheit → Trotzdem öffnen")}, oder <code>xattr -dr com.apple.quarantine /Applications/Streyn.app</code> ausführen.</p>', id='mac')}
