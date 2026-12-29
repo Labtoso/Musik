@@ -5612,7 +5612,6 @@ function fsButtons() {
   const bar = (act, yes) => document.querySelectorAll(`#player [data-act="${act}"]`).forEach((b) => b.classList.toggle('on', yes));
   bar('queue', state.route === 'queue' || gPanelMode() === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
   bar('lyrics', state.route === 'lyrics' || (fsOpen && $('#fs-lyrics')?.classList.contains('open')));
-  bar('viz', fsOpen && (prefs.viz || 'off') !== 'off');
   // what used to be asked with body:has(...) in the CSS: a :has() on the body made the browser restyle the whole page on
   // every change anywhere in it, so these two states sit on <html> as classes
   document.documentElement.classList.toggle('fs-on', !!fsOpen);
@@ -11568,7 +11567,8 @@ function gPanelMode() {
   const v = prefs[panelKey()];
   const m = v === undefined ? 'np' : v;
   // other devices of the account have their button in Green's title bar only
-  if (m === 'friends' && curTheme() !== 'green') return 'np';
+  // and the devices panel too: outside Green the bar has no device button that could close it again
+  if ((m === 'friends' || m === 'devices') && curTheme() !== 'green') return 'np';
   return ['np', 'queue', 'devices', 'friends'].includes(m) ? m : null;
 }
 function gSync() {

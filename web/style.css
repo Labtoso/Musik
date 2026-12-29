@@ -1841,7 +1841,7 @@ html.is-playing .eqi i { animation-play-state: running; }
   .player .controls { justify-content: center; gap: 6px; }
   .player .np, .player .extra { align-self: center; }
 }
-/* bar on the right: no device button next to the volume (Green keeps the original's) */
+/* bar on the right: no device button next to the volume; it stays in the markup only for Green, which keeps the original's */
 html:not([data-theme='green']) #player .extra .devbtn { display: none; }
 /* add-to-playlist button on every song, next to the heart */
 .row .acts { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
