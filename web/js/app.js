@@ -11192,9 +11192,9 @@ function gSync() {
   if (!mode) {
     box.innerHTML = '';
     box.dataset.mode = '';
-  } else if (box.dataset.mode !== mode) gRenderPanel();
+  } else if (box.dataset.mode !== mode || box.dataset.th !== curTheme()) gRenderPanel();
   document.querySelectorAll('[data-gpanel]').forEach((b) => b.classList.toggle('on', b.dataset.gpanel === mode));
-  $('#player [data-act="queue"]')?.classList.toggle('on', mode === 'queue');
+  fsButtons();
   $('#player .extra .devbtn')?.classList.toggle('on', mode === 'devices');
   const tog = $('[data-glibmin]');
   if (tog) tog.title = t(gLibFolded() ? 'gShowLib' : 'gHideLib');
@@ -11246,6 +11246,8 @@ function gRenderPanel() {
   const mode = gPanelMode();
   if (!box || !mode) return;
   box.dataset.mode = mode;
+  // the header differs per theme (the X outside Green): a theme switch draws it again
+  box.dataset.th = curTheme();
   if (mode === 'np') return gRenderNp(box);
   if (mode === 'queue') return gRenderQueue(box);
   if (mode === 'devices') {
@@ -11443,8 +11445,8 @@ document.addEventListener(
     const el = e.target;
     // the player's queue and device buttons open the panel instead of a page or a sheet
     // below 1100px green.css hides the panel: then the normal queue page and device sheet open
-    const panelFits = matchMedia('(min-width: 1100px)').matches;
-    const qb = panelFits && el.closest('#player [data-act="queue"]');
+    const fits = panelFits();
+    const qb = fits && el.closest('#player [data-act="queue"]');
     if (qb) {
       e.stopPropagation();
       gSetPanel('queue');
@@ -11454,7 +11456,7 @@ document.addEventListener(
       if ((!box || !box.offsetWidth) && (gPanelMode() === 'queue' || state.route === 'queue')) pageToggle('queue');
       return;
     }
-    if (el.closest('.gconnect') || (panelFits && el.closest('#player .extra [data-devsheet]'))) {
+    if (fits && (el.closest('.gconnect') || el.closest('#player .extra [data-devsheet]'))) {
       e.stopPropagation();
       return gSetPanel('devices');
     }

@@ -1129,5 +1129,7 @@ html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navs
 [data-theme='glass'].spanel .gp-head .icon-btn:hover, [data-theme='glass'].spanel .gp-nrow:hover, [data-theme='glass'].spanel .gpanel .ds-row:hover { background: rgba(255, 255, 255, 0.1); }
 [data-theme='glass'][data-mode='light'].spanel .gp-head .icon-btn:hover, [data-theme='glass'][data-mode='light'].spanel .gp-nrow:hover, [data-theme='glass'][data-mode='light'].spanel .gpanel .ds-row:hover { background: rgba(255, 255, 255, 0.55); }
 /* Linux app drawing without a graphics card: no second full-height blurred pane, a plain tint instead */
-html.nogpu[data-theme='glass'].spanel .gpanel { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(20, 21, 30, 0.94); }
-html.nogpu[data-theme='glass'][data-mode='light'].spanel .gpanel { background: rgba(246, 246, 250, 0.95); }
+html.nogpu[data-theme='glass'].spanel:not(#_):not(#_):not(#_) .gpanel { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(20, 21, 30, 0.94); }
+html.nogpu[data-theme='glass'][data-mode='light'].spanel:not(#_):not(#_):not(#_) .gpanel { background: rgba(246, 246, 250, 0.95); }
+/* the playing song in the queue: the accent darkened towards the text in light mode, a pale cover colour stays readable */
+[data-mode='light'].spanel:not(.gdesk) .gpanel .tracks .row.current .title { color: color-mix(in srgb, var(--accent) 62%, var(--text)); }
