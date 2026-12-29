@@ -9,8 +9,8 @@
     check: '<svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
   };
   const T = {
-    en: { search: 'Search the docs', none: 'Nothing found for', prev: 'Previous', next: 'Next', copy: 'Copy', copied: 'Copied', edit: 'Edit on GitHub', site: 'Website', download: 'Download', menu: 'Menu', find: 'Search', stuck: 'Still stuck?', stuckp: 'Ask on our Discord, we help you there.', term: 'Terminal' },
-    de: { search: 'Docs durchsuchen', none: 'Nichts gefunden für', prev: 'Zurück', next: 'Weiter', copy: 'Kopieren', copied: 'Kopiert', edit: 'Auf GitHub bearbeiten', site: 'Website', download: 'Download', menu: 'Menü', find: 'Suchen', stuck: 'Kommst du nicht weiter?', stuckp: 'Frag auf unserem Discord, wir helfen dir dort.', term: 'Terminal' },
+    en: { search: 'Search the docs', none: 'Nothing found for', prev: 'Previous', next: 'Next', copy: 'Copy', copied: 'Copied', edit: 'Edit on GitHub', site: 'Website', download: 'Download', code: 'Code on', menu: 'Menu', find: 'Search', stuck: 'Still stuck?', stuckp: 'Ask on our Discord, we help you there.', term: 'Terminal' },
+    de: { search: 'Docs durchsuchen', none: 'Nichts gefunden für', prev: 'Zurück', next: 'Weiter', copy: 'Kopieren', copied: 'Kopiert', edit: 'Auf GitHub bearbeiten', site: 'Website', download: 'Download', code: 'Code auf', menu: 'Menü', find: 'Suchen', stuck: 'Kommst du nicht weiter?', stuckp: 'Frag auf unserem Discord, wir helfen dir dort.', term: 'Terminal' },
   };
   let lang = store('musik.site.lang') === 'de' ? 'de' : 'en';
   const qlang = new URLSearchParams(location.search).get('lang');
@@ -148,7 +148,7 @@
     const prev = list[i - 1], next = list[i + 1];
     doc.insertAdjacentHTML('beforeend', `
       <nav class="pn">${prev ? `<a class="prev" href="#/${prev.id}"><small>← ${T[lang].prev}</small><b>${esc(prev.title)}</b></a>` : ''}${next ? `<a class="next" href="#/${next.id}"><small>${T[lang].next} →</small><b>${esc(next.title)}</b></a>` : ''}</nav>
-      <footer class="foot"><a class="word" href="../" aria-label="Streyn"><span class="disc" aria-hidden="true"></span><span class="wm" aria-hidden="true"></span></a><div class="fl"><a class="discord-link" href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener">Discord</a><a href="https://github.com/Labtoso/Musik">GitHub</a><a href="https://github.com/Labtoso/Musik/releases">Releases</a><a class="edit" href="https://github.com/Labtoso/Musik/tree/main/tools/docs">${T[lang].edit}</a><a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a><a href="https://labtoso.de/datenschutz" target="_blank" rel="noopener">Datenschutz</a><span>© LabtosoStudios</span></div></footer>`);
+      <footer class="foot"><a class="word" href="../" aria-label="Streyn"><span class="disc" aria-hidden="true"></span><span class="wm" aria-hidden="true"></span></a><div class="fl"><a class="discord-link" href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener">Discord</a><a class="gh" href="https://github.com/Labtoso/Musik">${T[lang].code} <b>GitHub</b></a><a href="https://github.com/Labtoso/Musik/releases">Releases</a><a class="edit" href="https://github.com/Labtoso/Musik/tree/main/tools/docs">${T[lang].edit}</a><a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a><a href="https://labtoso.de/datenschutz" target="_blank" rel="noopener">Datenschutz</a><span>© LabtosoStudios</span></div></footer>`);
     enhance(doc);
     document.title = page.id ? `${page.title} · Streyn Docs` : 'Streyn Docs';
     sidebar();
@@ -317,6 +317,7 @@
     $('#pal').setAttribute('aria-label', T[l].find);
     $('#burger').setAttribute('aria-label', T[l].menu);
     $('#sbtn').setAttribute('aria-label', T[l].find);
+    $('.bar .gh').setAttribute('aria-label', T[l].code + ' GitHub');
   }
   $$('.lang button').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.l === lang) return;
