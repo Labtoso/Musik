@@ -5,15 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Streyn Docs</title>
 <meta name="description" content="Set up Streyn: a home server, the app on its own or an existing server. Every step, every setting and fixes for common problems.">
-<meta name="theme-color" content="#0b0b0c">
+<meta name="theme-color" content="#0d0a08">
 <link rel="icon" href="../icon.svg?v=1352" type="image/svg+xml">
 <link rel="icon" href="../favicon-32.png?v=1352" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png?v=1352">
+<link rel="stylesheet" href="../fonts/cabin.css">
 <link rel="stylesheet" href="../fonts/fonts.css">
-<script>
-// the accent colour picked on the website, before paint
-try { const a = localStorage.getItem('musik.site.accent'); if (a === 'green' || a === 'purple') document.documentElement.dataset.accent = a; } catch {}
-</script>
 <style>
 /*CSS*/
 </style>
@@ -26,6 +23,7 @@ try { const a = localStorage.getItem('musik.site.accent'); if (a === 'green' || 
   <nav class="links">
     <a href="../" data-t="site"></a>
     <a href="../#download" data-t="download"></a>
+    <a class="gh" href="https://github.com/Labtoso/Musik" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg><span data-t="code"></span> <b>GitHub</b></a>
     <button class="ib" id="sbtn" type="button" aria-label="Search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
     <a class="ib discord-link" href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener" aria-label="Discord"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.3 5.4A16.6 16.6 0 0 0 15.2 4l-.5 1a15.4 15.4 0 0 0-5.4 0l-.5-1a16.6 16.6 0 0 0-4.1 1.4C2.1 9.3 1.4 13.1 1.7 16.8a16.7 16.7 0 0 0 5 2.6l1.1-1.7c-.6-.2-1.2-.5-1.7-.8l.4-.3a11.9 11.9 0 0 0 11 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.6 16.6 0 0 0 5-2.6c.4-4.3-.7-8.1-3-11.4zM8.6 14.6c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.8 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg></a>
     <div class="seg lang" role="group" aria-label="Language"><button type="button" data-l="en">EN</button><button type="button" data-l="de">DE</button></div>
