@@ -191,7 +191,7 @@ export function playableItems(items) {
 
 // ---------- Spotify (PKCE login in the browser, or a pasted token) ----------
 const SP_KEY = 'musik.spotify';
-const SP_SCOPES = 'playlist-read-private playlist-read-collaborative user-library-read streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
+const SP_SCOPES = 'playlist-read-private playlist-read-collaborative user-library-read user-top-read user-read-recently-played user-follow-read streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
 // a pasted token belongs to the Streyn account (and server) that pasted it: another account on this browser never gets it
 const spOwner = () => `${conn.server || ''}|${conn.user?.id ?? ''}`;
 function spLoad() {

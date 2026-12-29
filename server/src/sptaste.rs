@@ -77,15 +77,37 @@ fn clean_artist(a: &Value) -> Option<(String, Value)> {
     Some((main_artist(&name), Value::Object(out)))
 }
 
-fn clean_track(t: &Value) -> Option<(String, Value)> {
-    let song = &t["song"];
-    let (artist, title) = (song["artist"].as_str().unwrap_or(""), song["title"].as_str().unwrap_or(""));
-    let data = song.to_string();
-    if !song.is_object() || artist.trim().is_empty() || title.trim().is_empty() || data.len() > 4096 {
+/// Only the fields a catalog song has, capped, with web addresses that are really https.
+fn clean_song(v: &Value) -> Option<Value> {
+    let (artist, title) = (s(v, "artist", 300), s(v, "title", 300));
+    if artist.is_empty() || title.is_empty() {
         return None;
     }
+    let web = |x: String| if x.starts_with("https://") { x } else { String::new() };
+    let id = s(&v["ext"], "id", 64);
+    let id = if !id.is_empty() { id } else { s(v, "ext_id", 64) };
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let url = web(s(v, "url", 300));
+    let source = s(v, "source", 20);
+    let source = if source.is_empty() { "spotify".to_string() } else { source };
+    if !source.chars().all(|c| c.is_ascii_lowercase()) {
+        return None;
+    }
+    let player = if source == "spotify" || source == "deezer" { "ytfind".to_string() } else if source == "ytmusic" { "youtube".to_string() } else { source.clone() };
+    Some(json!({
+        "id": format!("{source}:{id}"), "title": title, "artist": artist, "album": s(v, "album", 300),
+        "duration": v["duration"].as_f64().filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400.0).round(),
+        "cover": web(s(v, "cover", 1000)), "source": source, "ext_id": id, "url": url,
+        "ext": { "source": source, "player": player, "id": id, "url": url },
+    }))
+}
+
+fn clean_track(t: &Value) -> Option<(String, Value)> {
+    let song = clean_song(&t["song"])?;
     let top = clean_top(&t["top"])?;
-    Some((song_key(artist, title), json!({ "song": song, "top": top })))
+    Some((song_key(song["artist"].as_str().unwrap_or(""), song["title"].as_str().unwrap_or("")), json!({ "song": song, "top": top })))
 }
 
 /// The stored picture: (artists by main artist, tracks by song key).
@@ -114,11 +136,13 @@ pub fn export(db: &Connection, uid: i64) -> rusqlite::Result<Option<Value>> {
 /// Lays an incoming picture over the stored one. A field the file brings for any artist (top ranks,
 /// segments, saved albums) replaces that field everywhere, so an artist who dropped out of the top
 /// lists does not keep an old rank; fields the file does not bring stay as they were.
-/// Answers how many artists and songs the picture holds afterwards.
-pub fn import(db: &Connection, uid: i64, part: &Value, now: i64) -> rusqlite::Result<(usize, usize)> {
+/// Answers how many artists and songs are new or changed.
+pub fn import(db: &Connection, uid: i64, part: &Value, now: i64) -> rusqlite::Result<usize> {
     let inc_a: Vec<(String, Value)> = part["artists"].as_array().map(|l| l.iter().take(MAX_ARTISTS * 2).filter_map(clean_artist).collect()).unwrap_or_default();
     let inc_t: Vec<(String, Value)> = part["tracks"].as_array().map(|l| l.iter().take(MAX_TRACKS * 2).filter_map(clean_track).collect()).unwrap_or_default();
-    let (old, _) = load(db, uid)?;
+    let (old, old_updated) = load(db, uid)?;
+    // what was there, to count what is new or changed
+    let before: std::collections::HashSet<String> = old["artists"].as_array().into_iter().flatten().chain(old["tracks"].as_array().into_iter().flatten()).map(|v| v.to_string()).collect();
     let brings = |f: &str| inc_a.iter().any(|(_, a)| a.get(f).is_some());
     let (top, seg, alb) = (brings("top"), brings("segment"), brings("albums"));
 
@@ -165,13 +189,16 @@ pub fn import(db: &Connection, uid: i64, part: &Value, now: i64) -> rusqlite::Re
         let mut seen = std::collections::HashSet::new();
         inc_t.into_iter().filter(|(k, _)| seen.insert(k.clone())).map(|(_, v)| v).take(MAX_TRACKS).collect()
     };
-    let n = (list.len(), tracks.len());
+    let changed = list.iter().chain(tracks.iter()).filter(|v| !before.contains(&v.to_string())).count();
+    // a file exported earlier keeps its age (capped at now), so the picture does not look new again
+    // and nothing new keeps the old age
+    let updated = if changed == 0 && old_updated > 0 { old_updated } else { part["updated"].as_i64().filter(|u| *u > 0).map_or(now, |u| u.min(now)) };
     let data = json!({ "artists": list, "tracks": tracks }).to_string();
     db.execute(
         "INSERT INTO sp_taste (user_id, data, updated) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated = excluded.updated",
-        params![uid, data, now],
+        params![uid, data, updated],
     )?;
-    Ok(n)
+    Ok(changed)
 }
 
 /// How much a set of ranks weighs: the first place full, the 100th place still 40 %.
@@ -196,7 +223,8 @@ fn segment_weight(seg: &str) -> f64 {
     } else if s.contains("light") {
         1.2
     } else if s.contains("previous") || s.contains("lapsed") {
-        0.5
+        // once heard a lot, not any more: no pull either way
+        0.0
     } else {
         1.0
     }
@@ -210,6 +238,7 @@ pub fn apply(db: &Connection, uid: i64, now: i64, left_out: &std::collections::H
         return;
     }
     let fade = 0.5f64.powf((now - updated).max(0) as f64 / HALF_LIFE);
+    let mut genres: HashMap<u32, f64> = HashMap::new();
     for a in v["artists"].as_array().into_iter().flatten() {
         let name = a["name"].as_str().unwrap_or("");
         let mut w = rank_weight(&a["top"], 0);
@@ -221,11 +250,25 @@ pub fn apply(db: &Connection, uid: i64, now: i64, left_out: &std::collections::H
         if w <= 0.0 {
             continue;
         }
-        t.add_artist(name, w);
+        if a.get("top").is_some() || a.get("albums").is_some() {
+            t.add_artist(name, w);
+        } else {
+            // a listener level alone does not make the artist "heard" here: discovery may still offer it
+            t.add_liking(name, w);
+        }
         for g in a["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str()) {
             if let Some(id) = genre_of_tag(g) {
-                *t.lib_genres.entry(id).or_insert(0.0) += w * 0.5;
+                *genres.entry(id).or_insert(0.0) += w;
             }
+        }
+    }
+    // the genres weigh as much as the own files' genre tags at most (and some when there are none)
+    let have: f64 = t.lib_genres.values().sum();
+    let total: f64 = genres.values().sum();
+    if total > 0.0 {
+        let scale = have.max(20.0) / total;
+        for (id, w) in genres {
+            *t.lib_genres.entry(id).or_insert(0.0) += w * scale;
         }
     }
     for tr in v["tracks"].as_array().into_iter().flatten() {
@@ -267,14 +310,15 @@ mod tests {
             { "name": "Band", "id": "abc123", "top": { "short": 0, "long": 4 }, "genres": ["indie rock"] },
             { "name": "Old Top", "top": { "medium": 9 } },
             { "name": "", "top": { "short": 1 } },
-        ], "tracks": [{ "song": { "title": "Song", "artist": "Band" }, "top": { "short": 0 } }] });
-        assert_eq!(import(&db, 1, &first, 1000).unwrap(), (2, 1));
+        ], "tracks": [{ "song": { "title": "Song", "artist": "Band", "ext_id": "abc123" }, "top": { "short": 0 } }] });
+        assert_eq!(import(&db, 1, &first, 1000).unwrap(), 3);
         // the data download brings segments only: the top ranks stay
         let second = json!({ "artists": [{ "name": "Band", "segment": "Super Listeners" }, { "name": "Quiet", "segment": "Light listeners" }] });
-        assert_eq!(import(&db, 1, &second, 2000).unwrap(), (3, 1));
+        assert_eq!(import(&db, 1, &second, 2000).unwrap(), 2);
+        assert_eq!(import(&db, 1, &second, 2500).unwrap(), 0, "the same again changes nothing");
         // a new top list: "Old Top" loses its rank and, carrying nothing else, falls out
         let third = json!({ "artists": [{ "name": "Band", "top": { "short": 2 } }] });
-        assert_eq!(import(&db, 1, &third, 3000).unwrap(), (2, 1));
+        assert_eq!(import(&db, 1, &third, 3000).unwrap(), 1);
         let out = export(&db, 1).unwrap().unwrap();
         let band = &out["artists"][0];
         assert_eq!(band["top"], json!({ "short": 2 }));
@@ -294,7 +338,7 @@ mod tests {
     #[test]
     fn left_out_songs_stay_out() {
         let db = db();
-        import(&db, 1, &json!({ "tracks": [{ "song": { "title": "Song", "artist": "Band" }, "top": { "short": 0 } }] }), 1000).unwrap();
+        import(&db, 1, &json!({ "tracks": [{ "song": { "title": "Song", "artist": "Band", "ext_id": "abc123" }, "top": { "short": 0 } }] }), 1000).unwrap();
         let mut t = Taste::default();
         let out: std::collections::HashSet<String> = [song_key("Band", "Song")].into_iter().collect();
         apply(&db, 1, 1000, &out, &mut t);

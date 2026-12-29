@@ -69,27 +69,32 @@ async function zipEntries(file) {
   const count = tail.getUint16(eocd + 10, true);
   const cdSize = tail.getUint32(eocd + 12, true);
   const cdOff = tail.getUint32(eocd + 16, true);
-  if (cdOff + cdSize > size) throw new Error('sp_bad_zip');
+  // ZIP64 (over 4 GB or 65535 files) is far beyond what Spotify sends
+  if (count === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff || cdOff + cdSize > size) throw new Error('sp_bad_zip');
   const cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer());
   const dec = new TextDecoder();
   const out = [];
   for (let p = 0, n = 0; n < count && p + 46 <= cd.byteLength; n++) {
     if (cd.getUint32(p, true) !== 0x02014b50) break;
+    const flags = cd.getUint16(p + 8, true);
     const method = cd.getUint16(p + 10, true);
     const csize = cd.getUint32(p + 20, true);
     const nlen = cd.getUint16(p + 28, true);
     const xlen = cd.getUint16(p + 30, true);
     const clen = cd.getUint16(p + 32, true);
     const local = cd.getUint32(p + 42, true);
+    if (p + 46 + nlen > cd.byteLength) throw new Error('sp_bad_zip');
     const name = dec.decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nlen));
     p += 46 + nlen + xlen + clen;
     if (name.endsWith('/')) continue;
     out.push({
       name,
       async text() {
+        if (flags & 1 || csize === 0xffffffff || local === 0xffffffff || local + 30 > size) throw new Error('sp_bad_zip');
         const head = new DataView(await file.slice(local, local + 30).arrayBuffer());
         if (head.getUint32(0, true) !== 0x04034b50) throw new Error('sp_bad_zip');
         const start = local + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+        if (start + csize > size) throw new Error('sp_bad_zip');
         const raw = file.slice(start, start + csize);
         if (method === 0) return raw.text();
         if (method !== 8) throw new Error('sp_bad_zip');
@@ -100,6 +105,11 @@ async function zipEntries(file) {
   }
   return out;
 }
+const isZip = async (f) => {
+  if (/\.zip$/i.test(f.name) || /zip/i.test(f.type)) return true;
+  const b = await f.slice(0, 4).arrayBuffer();
+  return b.byteLength === 4 && new DataView(b).getUint32(0, true) === 0x04034b50;
+};
 
 /** What a file of the download is, by its name. */
 function kindOf(name) {
@@ -116,7 +126,7 @@ function kindOf(name) {
 export async function downloadFiles(files) {
   const out = [];
   for (const f of files) {
-    if (/\.zip$/i.test(f.name) || f.type === 'application/zip') {
+    if (await isZip(f)) {
       for (const e of await zipEntries(f)) if (kindOf(e.name)) out.push({ kind: kindOf(e.name), name: e.name, text: () => e.text() });
     } else if (kindOf(f.name)) {
       out.push({ kind: kindOf(f.name), name: f.name, text: () => f.text() });
@@ -125,54 +135,44 @@ export async function downloadFiles(files) {
   return out;
 }
 
-const parse = async (e) => {
+/** A file of the download read as JSON; one that can not be read is counted in `bad`. */
+const parse = async (e, bad) => {
   try {
     return JSON.parse(await e.text());
   } catch (err) {
     if (err.message === 'sp_no_unzip') throw err;
+    if (bad) bad.n++;
     return null;
   }
 };
 
-/** One play of the history → a play in the algorithm file, or null when it says nothing. */
-function playOf({ ts, ms, title, artist, album, id, done, skipped, reason, length }) {
-  if (!title || !artist || !Number.isFinite(ts) || ts <= 0) return null;
+/** Ends of a play that were the listener's choice to move on. */
+const MOVED_ON = /^(fwdbtn|backbtn|clickrow|clickside)$/;
+/**
+ * One play of the history → a play in the algorithm file, or null when it says nothing.
+ * `end` is when it stopped (that is how Spotify times its plays); the play is kept at its start.
+ */
+function playOf({ end, ms, title, artist, album, id, done, skipped, reason, length }) {
+  if (!title || !artist || !Number.isFinite(end) || end <= 0) return null;
   const played = Math.max(0, ms / 1000);
   let kind;
   if (done || (length && played >= length * 0.9)) kind = 'complete';
-  else if (skipped || played < 30) {
-    // the player gave up on its own (error, app closed): no choice of the listener
-    if (/error|unexpected|unknown/.test(reason || '')) return null;
+  else if (played < 30 || (skipped && played < 60)) {
+    // only a move to another song is a skip; the player stopping on its own, the app closing or
+    // another device taking over says nothing about the song (the year history has no reasons)
+    if (reason != null && !skipped && !MOVED_ON.test(reason)) return null;
     kind = 'skip';
   } else kind = length ? 'partial' : played >= 90 && reason == null ? 'complete' : 'partial';
   const len = Math.round(length || (kind === 'complete' ? played : 0));
-  return { ts, kind, played: Math.round(kind === 'complete' && len ? Math.min(played, len) : played), length: len, song: spSong({ id, title, artist, album, duration: len }) };
+  return { ts: Math.round(end - ms), kind, played: Math.round(kind === 'complete' && len ? Math.min(played, len) : played), length: len, song: spSong({ id, title, artist, album, duration: len }) };
 }
 
-/**
- * The data download → parts of an algorithm file.
- * Extended history: every play with skips and how it ended. The year history of the account data
- * is used only when the extended one is missing (it is a part of it, timed to the minute).
- */
-export async function fromDownload(entries, { onStep } = {}) {
-  const by = (k) => entries.filter((e) => e.kind === k);
-  const ids = new Map(); // name key → Spotify id, for files that only name the songs
-  const res = { plays: [], likes: [], follows: [], imported: [], artists: [], banned: [], skippedPods: 0, privatePlays: 0, files: entries.length };
-
-  const lib = by('library').length ? await parse(by('library')[0]) : null;
-  if (lib) {
-    for (const x of lib.tracks || []) {
-      const id = idOfUri(x.uri);
-      if (id) ids.set(nameKey(x.artist, x.track), id);
-    }
-  }
-
-  const ext = by('extended');
-  for (let i = 0; i < ext.length; i++) {
-    onStep?.('history', i + 1, ext.length);
-    const list = await parse(ext[i]);
-    if (!Array.isArray(list)) continue;
-    for (const x of list) {
+/** The plays of one history file of the download. `ids`: name key → Spotify id, filled and used. */
+function historyPlays(kind, list, ids, res) {
+  const out = [];
+  if (!Array.isArray(list)) return out;
+  for (const x of list) {
+    if (kind === 'extended') {
       if (!x.master_metadata_track_name) {
         if (x.episode_name || x.audiobook_title) res.skippedPods++;
         continue;
@@ -185,7 +185,7 @@ export async function fromDownload(entries, { onStep } = {}) {
       const id = idOfUri(x.spotify_track_uri);
       if (id) ids.set(nameKey(x.master_metadata_album_artist_name, x.master_metadata_track_name), id);
       const p = playOf({
-        ts: Date.parse(x.ts),
+        end: Date.parse(x.ts),
         ms: Number(x.ms_played) || 0,
         title: x.master_metadata_track_name,
         artist: x.master_metadata_album_artist_name,
@@ -195,30 +195,63 @@ export async function fromDownload(entries, { onStep } = {}) {
         skipped: x.skipped === true,
         reason: x.reason_end || ''
       });
-      if (p) res.plays.push(p);
+      if (p) out.push(p);
+    } else {
+      // "2024-03-01 18:22" in UTC
+      const end = Date.parse(String(x.endTime || '').replace(' ', 'T') + ':00Z');
+      const p = playOf({ end, ms: Number(x.msPlayed) || 0, title: x.trackName, artist: x.artistName, id: ids.get(nameKey(x.artistName, x.trackName)) || '', reason: null });
+      if (p) out.push(p);
     }
   }
-  if (!ext.length) {
+  return out;
+}
+
+/**
+ * The data download → parts of an algorithm file, without the plays: those are only counted here
+ * and read again file by file while sending (a long history would not fit into a phone's memory).
+ * Extended history: every play with skips and how it ended. The year history of the account data
+ * is used only when no extended one can be read (it is a part of it, timed to the minute).
+ */
+export async function fromDownload(entries, { onStep, likedBefore = Date.now() } = {}) {
+  const by = (k) => entries.filter((e) => e.kind === k);
+  const ids = new Map();
+  const bad = { n: 0 };
+  const res = { playCount: 0, oldest: 0, history: [], ids, likes: [], follows: [], imported: [], artists: [], banned: [], skippedPods: 0, privatePlays: 0, bad };
+
+  const lib = by('library').length ? await parse(by('library')[0], bad) : null;
+  if (lib) {
+    for (const x of lib.tracks || []) {
+      const id = idOfUri(x.uri);
+      if (id) ids.set(nameKey(x.artist, x.track), id);
+    }
+  }
+  const count = (file, list) => {
+    if (!list.length) return;
+    res.history.push(file);
+    res.playCount += list.length;
+    const o = list.reduce((m, p) => Math.min(m, p.ts), Infinity);
+    if (!res.oldest || o < res.oldest) res.oldest = o;
+  };
+  const ext = by('extended');
+  for (let i = 0; i < ext.length; i++) {
+    onStep?.('history', i + 1, ext.length);
+    const list = await parse(ext[i], bad);
+    if (list) count(ext[i], historyPlays('extended', list, ids, res));
+  }
+  if (!res.history.length) {
     const basic = by('basic');
     for (let i = 0; i < basic.length; i++) {
       onStep?.('history', i + 1, basic.length);
-      const list = await parse(basic[i]);
-      if (!Array.isArray(list)) continue;
-      for (const x of list) {
-        // "2024-03-01 18:22" in UTC
-        const ts = Date.parse(String(x.endTime || '').replace(' ', 'T') + ':00Z');
-        const p = playOf({ ts, ms: Number(x.msPlayed) || 0, title: x.trackName, artist: x.artistName, id: ids.get(nameKey(x.artistName, x.trackName)) || '', reason: null });
-        if (p) res.plays.push(p);
-      }
+      const list = await parse(basic[i], bad);
+      if (list) count(basic[i], historyPlays('basic', list, ids, { skippedPods: 0, privatePlays: 0 }));
     }
   }
 
   if (lib) {
-    // liked songs keep the order of the file, newest first like in the library
-    const now = Date.now();
+    // liked songs keep the order of the file and go below the songs already liked here
     (lib.tracks || []).forEach((x, i) => {
       if (!x.track || !x.artist) return;
-      res.likes.push({ ts: now - i * 1000, song: spSong({ id: idOfUri(x.uri), title: x.track, artist: x.artist, album: x.album }) });
+      res.likes.push({ ts: likedBefore - (i + 1) * 1000, song: spSong({ id: idOfUri(x.uri), title: x.track, artist: x.artist, album: x.album }) });
     });
     for (const a of lib.artists || []) {
       const id = idOfUri(a.uri, 'artist');
@@ -231,12 +264,12 @@ export async function fromDownload(entries, { onStep } = {}) {
   }
 
   for (const e of by('marquee')) {
-    const list = await parse(e);
+    const list = await parse(e, bad);
     for (const x of Array.isArray(list) ? list : []) if (x.artistName && x.segment) res.artists.push({ name: x.artistName, segment: x.segment });
   }
 
   for (const e of by('playlists')) {
-    const j = await parse(e);
+    const j = await parse(e, bad);
     for (const pl of j?.playlists || []) {
       const songs = (pl.items || [])
         .map((it) => it.track)
@@ -249,22 +282,43 @@ export async function fromDownload(entries, { onStep } = {}) {
       res.imported.push({ source: 'spotify', name: String(pl.name).slice(0, 200), url: '', cover: '', meta: { description: pl.description || '', owner: '', followers: 0, total: songs.length, duration: 0 }, songs });
     }
   }
-  res.plays.sort((a, b) => b.ts - a.ts);
   return res;
 }
 
+/** Sends the plays of the download file by file, in pieces. Answers the added up server answers. */
+export async function sendDownloadPlays(res, send, { onStep } = {}) {
+  const sum = {};
+  let done = 0;
+  for (const file of res.history) {
+    const list = historyPlays(file.kind, (await parse(file)) || [], res.ids, { skippedPods: 0, privatePlays: 0 });
+    for (let i = 0; i < list.length; i += PLAY_PIECE) {
+      done += Math.min(PLAY_PIECE, list.length - i);
+      onStep?.('send', Math.min(done, res.playCount), res.playCount);
+      const r = await send(['history'], { format: 'streyn-algo', version: 1, history: { plays: list.slice(i, i + PLAY_PIECE) } });
+      sum.plays = (sum.plays || 0) + (r?.plays || 0);
+    }
+  }
+  return sum;
+}
+/** Plays per request: small enough that the server's database is never held long. */
+const PLAY_PIECE = 5000;
+
 // ---------- reading the account ----------
 
-/** Spotify's own lists and the library of the signed in account → parts of an algorithm file. */
+/**
+ * Spotify's own lists and the library of the signed in account → parts of an algorithm file.
+ * A section that fails is left out and named in `failed` (`scope` when the sign-in lacks the
+ * permission for it), the rest still comes.
+ */
 export async function fromAccount(sp, want, { onStep, playlistOf, skipUrls = new Set() } = {}) {
-  const res = { plays: [], likes: [], follows: [], imported: [], artists: [], tracks: [] };
+  const res = { plays: [], likes: [], follows: [], imported: [], artists: [], tracks: [], failed: [], scope: false, cut: false };
   const call = async (path) => {
     for (let n = 0; ; n++) {
       try {
         return await sp.api(path);
       } catch (e) {
-        // too many calls: wait a moment and go on
-        if (e.message === 'spotify_429' && n < 5) await new Promise((r) => setTimeout(r, 1500 * (n + 1)));
+        // too many calls: wait a little longer each time and go on
+        if (e.message === 'spotify_429' && n < 6) await new Promise((r) => setTimeout(r, 2000 * (n + 1)));
         else throw e;
       }
     }
@@ -272,64 +326,73 @@ export async function fromAccount(sp, want, { onStep, playlistOf, skipUrls = new
   const pages = async (path, pick = (j) => j) => {
     const out = [];
     let next = path;
-    for (let n = 0; next && n < 400; n++) {
+    let n = 0;
+    for (; next && n < 1000; n++) {
       const j = pick(await call(next.replace('https://api.spotify.com/v1', '')));
       out.push(...(j?.items || []));
       next = j?.next;
     }
+    if (next) res.cut = true;
     return out;
   };
+  const section = async (name, run) => {
+    if (!want[name]) return;
+    onStep?.(name);
+    try {
+      await run();
+    } catch (e) {
+      // signed out of Spotify altogether: nothing more will work
+      if (e.message === 'spotify_login') throw e;
+      if (e.message === 'spotify_forbidden') res.scope = true;
+      res.failed.push(name);
+    }
+  };
 
-  if (want.top) {
-    onStep?.('top');
+  await section('top', async () => {
     const artists = new Map();
     const tracks = new Map();
-    for (const range of ['short', 'medium', 'long']) {
+    const ranked = async (type, range, into, make) => {
       for (const off of [0, 49]) {
-        const a = await call(`/me/top/artists?time_range=${range}_term&limit=50&offset=${off}`).catch((e) => {
-          if (e.message === 'spotify_forbidden' || e.message === 'spotify_login') throw e;
-          return null;
-        });
-        (a?.items || []).forEach((x, i) => {
-          if (!x?.id) return;
-          const cur = artists.get(x.id) || { name: x.name, id: x.id, cover: bestImg(x.images), genres: x.genres || [], top: {} };
+        const j = await call(`/me/top/${type}?time_range=${range}_term&limit=50&offset=${off}`);
+        (j?.items || []).forEach((x, i) => {
+          const v = make(x);
+          if (!v) return;
+          const k = v.id || v.song.id;
+          const cur = into.get(k) || v;
           if (cur.top[range] == null) cur.top[range] = off + i;
-          artists.set(x.id, cur);
+          into.set(k, cur);
         });
-        const t = await call(`/me/top/tracks?time_range=${range}_term&limit=50&offset=${off}`).catch(() => null);
-        (t?.items || []).forEach((x, i) => {
-          const song = fromApiTrack(x);
-          if (!song) return;
-          const cur = tracks.get(song.id) || { song, top: {} };
-          if (cur.top[range] == null) cur.top[range] = off + i;
-          tracks.set(song.id, cur);
-        });
-        if ((a?.items || []).length < 50) break;
+        if ((j?.items || []).length < 50) break;
       }
+    };
+    // every range must come through: a half list would wipe ranks that are still right
+    for (const range of ['short', 'medium', 'long']) {
+      await ranked('artists', range, artists, (x) => (x?.id ? { name: x.name, id: x.id, cover: bestImg(x.images), genres: x.genres || [], top: {} } : null));
+      await ranked('tracks', range, tracks, (x) => {
+        const song = fromApiTrack(x);
+        return song ? { song, top: {} } : null;
+      });
     }
     res.artists.push(...artists.values());
     res.tracks.push(...tracks.values());
-  }
-  if (want.recent) {
-    onStep?.('recent');
-    const j = await call('/me/player/recently-played?limit=50').catch(() => null);
+  });
+  await section('recent', async () => {
+    const j = await call('/me/player/recently-played?limit=50');
     for (const x of j?.items || []) {
       const song = fromApiTrack(x.track);
       const ts = Date.parse(x.played_at);
-      // Spotify lists a song here once it played 30 seconds: counted like a play to the end
-      if (song && Number.isFinite(ts)) res.plays.push({ ts, kind: 'complete', played: song.duration, length: song.duration, song });
+      // Spotify lists a song here once it played 30 seconds, how long after that it does not say
+      if (song && Number.isFinite(ts)) res.plays.push({ ts, kind: 'partial', played: Math.min(song.duration, 30), length: 0, song });
     }
-  }
-  if (want.likes) {
-    onStep?.('likes');
+  });
+  await section('likes', async () => {
     for (const x of await pages('/me/tracks?limit=50')) {
       const song = fromApiTrack(x.track);
       const ts = Date.parse(x.added_at);
       if (song) res.likes.push({ ts: Number.isFinite(ts) ? ts : Date.now(), song });
     }
-  }
-  if (want.follows) {
-    onStep?.('follows');
+  });
+  await section('follows', async () => {
     for (const a of await pages('/me/following?type=artist&limit=50', (j) => j?.artists)) {
       if (a?.id && a.name) res.follows.push({ kind: 'spotify', ref: a.id, name: a.name, cover: bestImg(a.images) });
     }
@@ -339,17 +402,23 @@ export async function fromAccount(sp, want, { onStep, playlistOf, skipUrls = new
       if (a?.name) albums.set(a.name, { name: a.name, id: a.id || '', albums: (albums.get(a.name)?.albums || 0) + 1 });
     }
     res.artists.push(...albums.values());
-  }
-  if (want.playlists && playlistOf) {
-    const mine = (await pages('/me/playlists?limit=50')).filter((p) => p?.id);
+  });
+  await section('playlists', async () => {
+    if (!playlistOf) return;
+    const me = await call('/me');
+    // only the own and shared ones: followed playlists of others are theirs, not part of this taste
+    const mine = (await pages('/me/playlists?limit=50')).filter((p) => p?.id && (p.owner?.id === me?.id || p.collaborative));
     for (let i = 0; i < mine.length; i++) {
       onStep?.('playlists', i + 1, mine.length);
       const url = `https://open.spotify.com/playlist/${mine[i].id}`;
       if (skipUrls.has(url)) continue;
-      const d = await playlistOf(mine[i].id, url).catch((e) => {
-        if (e.message === 'spotify_login') throw e;
-        return null;
-      });
+      let d = null;
+      for (let n = 0; n < 4 && !d; n++) {
+        d = await playlistOf(mine[i].id, url).catch((e) => {
+          if (e.message === 'spotify_login') throw e;
+          return e.message === 'spotify_429' ? new Promise((r) => setTimeout(() => r(null), 2000 * (n + 1))) : { items: [] };
+        });
+      }
       if (!d?.items?.length) continue;
       res.imported.push({
         source: 'spotify',
@@ -360,7 +429,7 @@ export async function fromAccount(sp, want, { onStep, playlistOf, skipUrls = new
         songs: d.items.map((it) => ({ source: 'spotify', id: it.ext_id, title: it.title, artist: it.artist, album: it.album || '', duration: it.duration || 0, cover: it.cover || '', url: it.url || '' }))
       });
     }
-  }
+  });
   return res;
 }
 
@@ -389,10 +458,10 @@ export async function sendToServer(r, send, { onStep } = {}) {
     onStep?.('send', Math.min(i + 25, r.imported.length), r.imported.length);
     add(await send(['library'], { ...head, library: { playlists: [], imported: r.imported.slice(i, i + 25), follows: [] } }));
   }
-  const N = 15000;
-  for (let i = 0; i < r.plays.length; i += N) {
-    onStep?.('send', Math.min(i + N, r.plays.length), r.plays.length);
-    add(await send(['history'], { ...head, history: { plays: r.plays.slice(i, i + N) } }));
+  const plays = r.plays || [];
+  for (let i = 0; i < plays.length; i += PLAY_PIECE) {
+    onStep?.('send', Math.min(i + PLAY_PIECE, plays.length), plays.length);
+    add(await send(['history'], { ...head, history: { plays: plays.slice(i, i + PLAY_PIECE) } }));
   }
   return sum;
 }
@@ -410,4 +479,4 @@ export function bannedToExclusions(banned, have = [], keyOf = (b) => nameKey(b.a
   return add;
 }
 
-export const _test = { playOf, kindOf, looseId, zipEntries, nameKey };
+export const _test = { playOf, kindOf, looseId, zipEntries, nameKey, historyPlays };

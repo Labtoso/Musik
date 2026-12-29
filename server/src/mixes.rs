@@ -94,8 +94,8 @@ pub fn top_songs(db: &Connection, user_id: i64, tz: i64) -> rusqlite::Result<Vec
             if left_out.contains(&key) {
                 continue;
             }
-            let Ok(v) = serde_json::from_str::<Value>(&data) else { continue };
-            bump(year_of(ts + shift), key, ts, &|| json!({ "ext": crate::taste::as_catalog(&v) }));
+            // read only for the first play of a song in a year: long imported histories hold the same songs many times
+            bump(year_of(ts + shift), key, ts, &|| json!({ "ext": crate::taste::as_catalog(&serde_json::from_str::<Value>(&data).unwrap_or(Value::Null)) }));
         }
     }
 

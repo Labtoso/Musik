@@ -29,6 +29,8 @@ const MAX_IMPORT: usize = 64 << 20;
 const MAX_PLAYS: usize = 300_000;
 /// Longest a play can count (one day): nonsense values must not tip the taste or Wrapped minutes.
 const MAX_SECS: f64 = 86_400.0;
+/// Two plays of the same streaming song closer than this are one play (90 s).
+const SAME_PLAY: i64 = 90_000;
 
 /// One export or import at a time on the whole server: both hold the database for a moment.
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -325,6 +327,15 @@ impl Tracks {
     }
 }
 
+fn names_own(file: &Value) -> bool {
+    let own = |l: &[Value]| l.iter().any(|x| x["own"].is_object());
+    own(arr(&file["history"], "plays"))
+        || own(arr(&file["wrapped"], "plays"))
+        || !arr(&file["likes"], "own").is_empty()
+        || !arr(&file["library"], "playlists").is_empty()
+        || arr(&file["library"], "imported").iter().any(|p| own(arr(p, "songs")))
+}
+
 fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v[k].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
@@ -341,7 +352,8 @@ fn when(v: &Value, k: &str, now: i64, or: i64) -> i64 {
 }
 
 pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>) -> rusqlite::Result<Value> {
-    let tracks = Tracks::load(db)?;
+    // own files are only looked up when the file names any (a Spotify import names none)
+    let tracks = if names_own(file) { Tracks::load(db)? } else { Tracks { path: HashMap::new(), full: HashMap::new(), short: HashMap::new() } };
     let now = now_ms();
     let tx = db.transaction()?;
     let mut res = Map::new();
@@ -366,6 +378,18 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
             let ts = when(l, "ts", now, now);
             n += tx.execute("INSERT OR IGNORE INTO likes (user_id, track_id, created) VALUES (?,?,?)", params![uid, id, ts])?;
         }
+        // a song liked already (under its id or, from older files, under its name) is not liked twice
+        let mut liked: HashSet<String> = HashSet::new();
+        {
+            let mut s = tx.prepare("SELECT key, data FROM ext_likes WHERE user_id = ?")?;
+            for r in s.query_map([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+                let (k, d) = r?;
+                liked.insert(k);
+                if let Ok(v) = serde_json::from_str::<Value>(&d) {
+                    liked.insert(crate::taste::song_key(v["artist"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or("")));
+                }
+            }
+        }
         for l in arr(&file["likes"], "catalog") {
             let song = &l["song"];
             let (artist, title) = (song["artist"].as_str().unwrap_or(""), song["title"].as_str().unwrap_or(""));
@@ -375,7 +399,12 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
             }
             // the key is the song's id in the app ("spotify:…"), so it can be unliked there again;
             // anything that does not look like one gets the name key, never free text from the file
-            let key = like_key(song).unwrap_or_else(|| crate::taste::song_key(artist, title));
+            let by_name = crate::taste::song_key(artist, title);
+            let key = like_key(song).unwrap_or_else(|| by_name.clone());
+            if liked.contains(&key) || !liked.insert(by_name) {
+                continue;
+            }
+            liked.insert(key.clone());
             n += tx.execute("INSERT OR IGNORE INTO ext_likes (user_id, key, data, created) VALUES (?,?,?,?)", params![uid, key, data, when(l, "ts", now, now)])?;
         }
         res.insert("likes".into(), json!(n));
@@ -522,8 +551,7 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
         }
     }
     if parts.contains("spotify") && file["spotify"].is_object() {
-        let (a, t) = crate::sptaste::import(&tx, uid, &file["spotify"], now)?;
-        res.insert("spotify".into(), json!(a + t));
+        res.insert("spotify".into(), json!(crate::sptaste::import(&tx, uid, &file["spotify"], now)?));
     }
     tx.commit()?;
     res.insert("missing".into(), json!(missing));
@@ -553,11 +581,18 @@ fn import_plays(tx: &Transaction, uid: i64, plays: &[Value], live: bool, tracks:
             own_seen.insert(r?);
         }
     }
-    let mut ext_seen: HashSet<(String, i64)> = HashSet::new();
-    for t in ["ext_plays", "ext_plays_archive"] {
-        let mut s = tx.prepare(&format!("SELECT key, ts FROM {t} WHERE user_id = ?"))?;
-        for r in s.query_map([uid], |r| Ok((r.get(0)?, r.get(1)?)))? {
-            ext_seen.insert(r?);
+    // songs from other platforms: only the plays around the moments of this file are read (an import
+    // comes in pieces, and a long history holds hundreds of thousands); a play of the same song less
+    // than SAME_PLAY away is the same play, timed by another source (minutes, seconds, milliseconds)
+    let span = plays.iter().take(MAX_PLAYS).filter_map(|p| p["ts"].as_i64()).fold(None, |m: Option<(i64, i64)>, t| Some(m.map_or((t, t), |(a, b)| (a.min(t), b.max(t)))));
+    let mut ext_seen: HashMap<String, Vec<i64>> = HashMap::new();
+    if let Some((lo, hi)) = span {
+        for t in ["ext_plays", "ext_plays_archive"] {
+            let mut s = tx.prepare(&format!("SELECT key, ts FROM {t} WHERE user_id = ? AND ts BETWEEN ? AND ?"))?;
+            for r in s.query_map(params![uid, lo - SAME_PLAY, hi + SAME_PLAY], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (k, ts) = r?;
+                ext_seen.entry(k).or_default().push(ts);
+            }
         }
     }
     let (mut added, mut missing) = (0, 0);
@@ -588,7 +623,9 @@ fn import_plays(tx: &Transaction, uid: i64, plays: &[Value], live: bool, tracks:
                 continue;
             }
             let key = crate::taste::song_key(artist, title);
-            if ext_seen.insert((key.clone(), ts)) {
+            let seen = ext_seen.entry(key.clone()).or_default();
+            if !seen.iter().any(|t| (t - ts).abs() < SAME_PLAY) {
+                seen.push(ts);
                 ext_ins.execute(params![uid, key, artist, ts, played, length, kind, data])?;
                 added += 1;
             }

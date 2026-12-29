@@ -422,6 +422,16 @@ impl Taste {
     pub fn knows(&self, artist: &str) -> bool {
         self.heard.contains(artist) || self.followed.contains(artist)
     }
+    /// Liking for an artist without marking it as heard (Spotify's listener levels).
+    pub(crate) fn add_liking(&mut self, name: &str, w: f64) {
+        let k = main_artist(name);
+        if k.is_empty() {
+            return;
+        }
+        *self.artists.entry(k.clone()).or_insert(0.0) += w;
+        let first = name.split([',', '&', ';']).next().unwrap_or(name).trim();
+        self.names.entry(k).or_insert_with(|| first.to_string());
+    }
     pub(crate) fn add_artist(&mut self, name: &str, w: f64) {
         let k = main_artist(name);
         if k.is_empty() {
