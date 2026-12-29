@@ -484,7 +484,7 @@ Effect.ShadersStore.roomMixFragmentShader = `precision highp float; varying vec2
 // Built in steps that give the main thread back in between (a few hundred ms of work on a fast CPU, seconds on a phone);
 // resolves to the room's API, or to null when `signal` was aborted while it was built (nothing is left behind then).
 // onLost(restored): the WebGL context was lost; the room has disposed itself, restored says whether it can be built again.
-export async function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null, signal = null, onLost = null, scene: sceneOpt = '' } = {}) {
+export async function createTurntable(canvas, { accent = '#4c8dff', reduced = false, tracks = [], onTrack = () => {}, center = false, follow = true, manual = false, decor = null, bands = null, beatSync = false, labels = null, signal = null, onLost = null, scene: sceneOpt = '', calm = 0 } = {}) {
   const fontsLoad = Promise.race([document.fonts?.load(`800 62px ${SANS}`).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   const engine = new Engine(canvas, false, { alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance', stencil: true, preserveDrawingBuffer: false, antialias: false, doNotHandleContextLost: true, audioEngine: false }, false);
   engine.enableOfflineSupport = false;
@@ -1968,7 +1968,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
 
   let shotE = 9, shot = 'intro', shotS = 0, from = null, switchT = 0, lastP = null, glideT = 3.6;
   // a page can steer the camera (drive): it glides to the named move and stays there until the next one
-  let driveShot = null, driveReq, driveT0 = 0, driveGlide = 2.6;
+  let driveShot = null, driveReq, driveT0 = 0, driveGlide = 2.6, driveUntil = 0;
   const _up = V(0, 1, 0), _m = new Matrix();
   function aim(P) {
     const f = P.l.subtract(P.p).normalize(), rt = Vector3.Cross(f, _up).normalize();
@@ -2155,6 +2155,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     tickGap(now);
     // reduced motion: about 6 frames a second, or right away when something changed
     if (reduced && !dirty && lastFrame && now - lastFrame < 160) return false;
+    // a page that only shows the room (calm: ms between frames) draws slower once the camera has arrived
+    if (calm > 0 && !dirty && now > driveUntil && lastFrame && now - lastFrame < calm) return false;
     if (++tickN < every) return false;
     tickN = 0;
     // (not across a frame that compiled shaders: that hitch is not the steady load)
@@ -2295,8 +2297,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     deckFrame(t, up, eS, listen(t));
 
     // camera
-    if (driveReq !== undefined) { driveShot = driveReq; driveT0 = t; driveReq = undefined; }
-    const cur3 = testShot ? [testShot, 0, 1] : driveShot ? [driveShot, driveT0, driveT0 + 45] : scrollT > 0.05 ? ['wide', t, t + 1] : shotAt(t);
+    if (driveReq !== undefined) { driveShot = driveReq.n; driveGlide = driveReq.g; driveT0 = t; driveReq = undefined; }
+    const cur3 = testShot ? [testShot, 0, 1] : driveShot ? [driveShot, driveT0, driveT0 + (reduced ? 1e6 : 45)] : scrollT > 0.05 ? ['wide', t, t + 1] : shotAt(t);
     if (cur3[0] !== shot || (cur3[1] !== shotS && shot !== 'wide')) {
       const m = cur3[0] === 'wide' || shot === 'wide' || !lastP || driveShot ? 0 : pickTransition(beatMode !== 'off' && beatNow);
       const mode = TRN[m][3];
@@ -2393,7 +2395,7 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     setScene(name) { const f = MOODS[name] ? name : ''; if (f === sceneFix) return; sceneFix = f; moodCheck = -1e9; dirty = true; },
     get scene() { return moodKey; },
     // the camera follows the page: drive('window') glides there (seconds), drive(null) hands it back to the room
-    drive(name, glide) { const n = name && MV[name] ? name : null; if (n === driveShot && driveReq === undefined) return; driveReq = n; if (glide > 0) driveGlide = glide; dirty = true; },
+    drive(name, glide) { const n = name && MV[name] ? name : null; if (n === (driveReq ? driveReq.n : driveShot)) return; const g = glide > 0 ? glide : 2.6; driveReq = { n, g }; driveUntil = performance.now() + g * 1000 + 400; dirty = true; },
     // the newest record: the one on the platter, or the one on its way there during a change
     get track() { return tracks.length - 1; },
     // swap the record (label and sleeve) for another cover; without an index the newest record

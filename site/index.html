@@ -73,6 +73,7 @@ body.has3d .poster { opacity: 0 !important; transition-duration: 1.4s; }
 .menu { display: none; width: 40px; height: 40px; margin-left: auto; place-items: center; border: 1px solid var(--rule); border-radius: 4px; }
 .menu svg { width: 20px; height: 20px; }
 @media (max-width: 899px) {
+  :root { --bar: 64px; }
   .top { --bar: 64px; height: 64px; }
   .links { position: fixed; top: 64px; left: 0; right: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 6px var(--gut) 18px; background: var(--walnut); border-bottom: 1px solid var(--rule); font-size: 17px;
     transform: translateY(-8px); opacity: 0; visibility: hidden; transition: opacity .2s, transform .2s, visibility .2s; }
@@ -180,6 +181,7 @@ body.playing .listen .ic-pause { display: block; }
 .weights b { color: var(--linen); font-weight: 600; }
 
 /* get started */
+#download { scroll-margin-top: calc(var(--bar) + 24px); }
 .ways { margin-top: 26px; border-top: 1px solid var(--rule); }
 .way { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 22px; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--rule); }
 .way h3 { margin: 0; font: 400 28px/1.15 var(--serif); }
@@ -207,13 +209,16 @@ body.playing .listen .ic-pause { display: block; }
 .foot { margin-top: 44px; display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; color: var(--driftwood); }
 .foot a:hover { color: var(--linen); }
 .foot .gh { font-size: 13.5px; }
+.req { margin: 14px 0 0; font-size: 13px; color: var(--driftwood); line-height: 1.6; }
+.skip { position: fixed; left: 12px; top: -60px; z-index: 50; padding: 10px 14px; background: var(--linen); color: var(--walnut); border-radius: 4px; font-weight: 600; }
+.skip:focus { top: 12px; }
 
 /* reveals: each stop's text comes in once when the camera arrives */
 .js .rv { opacity: 0; transform: translateY(16px); transition: opacity .8s ease, transform .8s cubic-bezier(.2,.7,.2,1); transition-delay: calc(var(--i, 0) * 90ms); }
 .js .stop.seen .rv { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; transform: none; transition: none; } .poster, .stage canvas, .shots img { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; transform: none; transition: none; } .poster, .stage canvas, .shots img, .song, .np, .rail, .rail *, .wpop, .links { transition: none !important; } * { animation: none !important; } }
 
-@media (max-width: 1180px) and (min-width: 900px) { .stop.wide .pane { grid-template-columns: 1fr; padding-right: 120px; } .shots { max-width: 640px; } }
+@media (max-width: 1180px) and (min-width: 900px) { .stop.wide .pane { grid-template-columns: 1fr; padding-right: 210px; } .shots { max-width: 640px; } }
 @media (max-width: 899px) {
   .stop { align-items: flex-end; padding: 96px var(--gut) 48px; }
   .stop:first-child { min-height: 100svh; }
@@ -229,6 +234,7 @@ body.playing .listen .ic-pause { display: block; }
 </style>
 </head>
 <body>
+<a class="skip" href="#home" data-t="skip"></a>
 
 <div class="stage" aria-hidden="true">
   <img class="poster on" data-p="home" src="shots/room/home.webp" alt="" fetchpriority="high">
@@ -243,11 +249,11 @@ body.playing .listen .ic-pause { display: block; }
 
 <header class="top" id="top">
   <a class="word" href="#home" aria-label="Streyn"><span class="disc"></span><span class="wm"></span></a>
-  <nav class="links" id="links" aria-label="Main">
+  <nav class="links" id="links" data-ta="navMain">
     <a href="docs/">Docs</a>
     <a data-discord href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener">Discord</a>
     <a class="gh" href="https://github.com/Labtoso/Musik" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg><span data-h="ghLink"></span></a>
-    <div class="lang" role="group" aria-label="Language"><button type="button" data-l="en">EN</button><button type="button" data-l="de">DE</button></div>
+    <div class="lang" role="group" data-ta="navLang"><button type="button" data-l="en">EN</button><button type="button" data-l="de">DE</button></div>
     <button type="button" class="wpb" id="wp" aria-haspopup="dialog" aria-expanded="false" aria-controls="wpop"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15L19.5 12z"/></svg><span data-t="wp"></span></button>
   </nav>
   <button type="button" class="menu" id="menu" aria-expanded="false" aria-controls="links" data-ta="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg></button>
@@ -260,7 +266,7 @@ body.playing .listen .ic-pause { display: block; }
   <small data-h="wpS"></small>
 </div>
 
-<nav class="rail" aria-label="Rooms" id="rail">
+<nav class="rail" data-ta="navRooms" id="rail">
   <button type="button" data-go="home" data-t="r1"></button>
   <button type="button" data-go="how" data-t="r2"></button>
   <button type="button" data-go="app" data-t="r3"></button>
@@ -269,12 +275,12 @@ body.playing .listen .ic-pause { display: block; }
   <button type="button" data-go="faq" data-t="r6"></button>
 </nav>
 
-<div class="np" id="np" aria-live="polite">
+<div class="np" id="np">
   <img id="npc" alt="">
   <div><b id="npt"></b><span id="npa"></span></div>
 </div>
 
-<main>
+<main id="main">
 <section class="stop" id="home" data-shot="room" data-scene="fire">
   <div class="pane">
     <div class="k rv" id="ver" data-t="free"></div>
@@ -311,7 +317,7 @@ body.playing .listen .ic-pause { display: block; }
       <div class="k rv" data-t="r3"></div>
       <h2 class="rv" style="--i:1" data-h="appH"></h2>
       <p class="rv" style="--i:2" data-t="appP"></p>
-      <div class="looks rv" style="--i:3" role="tablist" aria-label="Looks">
+      <div class="looks rv" style="--i:3" role="tablist" data-ta="navLooks">
         <button type="button" role="tab" data-look="0" class="on" aria-selected="true">Standard</button>
         <button type="button" role="tab" data-look="1" aria-selected="false" tabindex="-1">Liquid Glass</button>
         <button type="button" role="tab" data-look="2" aria-selected="false" tabindex="-1">Green</button>
@@ -343,7 +349,7 @@ body.playing .listen .ic-pause { display: block; }
     <div class="k rv" data-t="r5"></div>
     <h2 class="rv" style="--i:1" data-h="startH"></h2>
     <p class="rv" style="--i:2" data-t="startP"></p>
-    <div class="ways rv" style="--i:3">
+    <div class="ways rv" style="--i:3" id="download">
       <div class="way">
         <div><h3><span data-t="wServer"></span><em data-t="wRec"></em></h3><p data-t="wSd"></p><small>Proxmox · Debian · ZimaOS · Docker · Windows</small></div>
         <div class="acts"><a class="btn ember sm gs" href="docs/#/install" data-t="getStarted"></a></div>
@@ -377,6 +383,7 @@ body.playing .listen .ic-pause { display: block; }
         <a href="sidestore://source?url=https://musik.labtoso.de/altstore.json">SideStore</a>
         <a href="docs/#/apps" data-t="howApple"></a>
       </div>
+      <p class="req" data-t="req"></p>
     </div>
   </div>
 </section>
@@ -435,7 +442,7 @@ const T = {
     wSd: 'Runs on a home server, NAS or always-on PC. Every device shares one library, one taste and remote control.',
     wLd: 'No server to set up. The app starts its own in the background and stops it when you close the app.',
     wAd: 'Someone already runs a Streyn server, you or a friend. Install the app and enter its address once.',
-    wDl: 'Download', guide: 'Guide', apps: 'Apps:', bins: 'Server only:', all: 'All versions', altsrc: 'iPhone updates:', howApple: 'How to install on Mac and iPhone',
+    wDl: 'Download', guide: 'Guide', apps: 'Apps:', bins: 'Server only:', all: 'All versions', altsrc: 'iPhone updates:', req: 'Android 8 or newer · Windows 10 and 11 · macOS 11 or newer on Apple silicon (M1 and later) · iPhone with iOS 16 or newer, installed by sideloading', navMain: 'Main', navLang: 'Language', navRooms: 'Stops', navLooks: 'Looks', skip: 'Skip to content', howApple: 'How to install on Mac and iPhone',
     faqH: 'Questions.', faqP: 'The full guide is in the <a href="docs/">docs</a>. Anything else, ask on Discord.',
     q1: 'Where is my music stored?', a1: 'Your files stay on your server and the apps stream straight from it. Other sources only join in when you switch them on.',
     q2: 'Does it work away from home?', a2: 'Yes, over Tailscale. The installer asks whether you want it and explains what it does. No port forwarding needed. Away from home the app switches to the Tailscale address by itself.',
@@ -472,7 +479,7 @@ const T = {
     wSd: 'Läuft auf einem Homeserver, NAS oder PC, der immer an ist. Alle Geräte teilen eine Bibliothek, einen Geschmack und die Fernsteuerung.',
     wLd: 'Kein Server einzurichten. Die App startet ihren eigenen im Hintergrund und beendet ihn, wenn du sie schließt.',
     wAd: 'Jemand betreibt schon einen Streyn-Server, du oder ein Freund. App installieren und einmal die Adresse eintragen.',
-    wDl: 'Herunterladen', guide: 'Anleitung', apps: 'Apps:', bins: 'Nur der Server:', all: 'Alle Versionen', altsrc: 'iPhone-Updates:', howApple: 'So installierst du auf Mac und iPhone',
+    wDl: 'Herunterladen', guide: 'Anleitung', apps: 'Apps:', bins: 'Nur der Server:', all: 'Alle Versionen', altsrc: 'iPhone-Updates:', req: 'Android 8 oder neuer · Windows 10 und 11 · macOS 11 oder neuer mit Apple-Chip (ab M1) · iPhone mit iOS 16 oder neuer, per Sideloading installiert', navMain: 'Hauptmenü', navLang: 'Sprache', navRooms: 'Stationen', navLooks: 'Looks', skip: 'Zum Inhalt springen', howApple: 'So installierst du auf Mac und iPhone',
     faqH: 'Fragen.', faqP: 'Die ganze Anleitung steht in den <a href="docs/">Docs</a>. Alles andere gern auf Discord.',
     q1: 'Wo liegt meine Musik?', a1: 'Deine Dateien liegen auf deinem Server, die Apps streamen direkt von dort. Andere Quellen kommen nur dazu, wenn du sie einschaltest.',
     q2: 'Geht das auch unterwegs?', a2: 'Ja, über Tailscale. Der Installer fragt, ob du das willst, und erklärt kurz, was es macht. Keine Portfreigabe nötig. Unterwegs wechselt die App von selbst auf die Tailscale-Adresse.',
@@ -654,7 +661,7 @@ function wpOpen(on) {
   const was = wpop.classList.contains('open');
   wpop.classList.toggle('open', on); wpop.inert = !on; wpb.setAttribute('aria-expanded', String(on));
   if (on) setTimeout(() => wpi.focus(), 60);
-  else if (was && wpop.contains(document.activeElement)) wpb.focus({ preventScroll: true });
+  else if (was && wpop.contains(document.activeElement)) (wpb.offsetParent && getComputedStyle(wpb).visibility !== 'hidden' ? wpb : $('#menu') || wpb).focus({ preventScroll: true });
 }
 function wpUrl(v) {
   v = v.trim().replace(/\/+$/, '');
@@ -711,8 +718,9 @@ const pick = () => {
   arrive(best);
 };
 let queued = false;
-addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; pick(); }); } }, { passive: true });
-addEventListener('resize', pick);
+const onMove = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; pick(); }); } };
+addEventListener('scroll', onMove, { passive: true });
+addEventListener('resize', onMove);
 railBtns.forEach((b) => b.addEventListener('click', () => document.getElementById(b.dataset.go).scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' })));
 // a stop's text is also shown when it is reached any other way (anchor, keyboard focus, printing)
 const seenIo = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) e.target.classList.add('seen'); }), { threshold: .25 });
@@ -781,7 +789,7 @@ fetch('links.json?' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.j
     const st = document.querySelector('.stop.seen') || document.getElementById('home');
     const tt = await createTurntable(canvas, {
       tracks: TRACKS, onTrack: showTrack, accent: '#f0a35e', follow: false, scene: st.dataset.scene,
-      labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, onLost: toStill
+      labels: { nowPlaying: T[lang].nowPlaying }, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, calm: 33, onLost: toStill
     });
     if (!tt) { window.__still(); return; }
     window.__tt = tt;
