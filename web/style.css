@@ -1841,6 +1841,8 @@ html.is-playing .eqi i { animation-play-state: running; }
   .player .controls { justify-content: center; gap: 6px; }
   .player .np, .player .extra { align-self: center; }
 }
+/* bar on the right: no device button next to the volume; it stays in the markup only for Green, which keeps the original's */
+html:not([data-theme='green']) #player .extra .devbtn { display: none; }
 /* add-to-playlist button on every song, next to the heart */
 .row .acts { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
 .row .addpl { opacity: 0; }
@@ -2898,7 +2900,7 @@ body.drop-music::after {
   :root { --side: 200px; }
   html .player { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 12px; }
   html .player .extra { min-width: 0; }
-  html .player .extra .icon-btn:is([data-act='viz'], [data-act='lyrics']), html.gdesk .player .extra .icon-btn.gonly:is([data-gmini], [data-gfull]) { display: none; }
+  html .player .extra .icon-btn[data-act='lyrics'], html.gdesk .player .extra .icon-btn.gonly:is([data-gmini], [data-gfull]) { display: none; }
   html .player .vol { max-width: 72px; }
   #player .timeline span { width: auto; min-width: 34px; }
 }

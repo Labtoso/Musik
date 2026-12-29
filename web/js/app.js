@@ -5612,7 +5612,6 @@ function fsButtons() {
   const bar = (act, yes) => document.querySelectorAll(`#player [data-act="${act}"]`).forEach((b) => b.classList.toggle('on', yes));
   bar('queue', state.route === 'queue' || gPanelMode() === 'queue' || (fsOpen && $('#fs-queue')?.classList.contains('open')));
   bar('lyrics', state.route === 'lyrics' || (fsOpen && $('#fs-lyrics')?.classList.contains('open')));
-  bar('viz', fsOpen && (prefs.viz || 'off') !== 'off');
   // what used to be asked with body:has(...) in the CSS: a :has() on the body made the browser restyle the whole page on
   // every change anywhere in it, so these two states sit on <html> as classes
   document.documentElement.classList.toggle('fs-on', !!fsOpen);
@@ -9313,6 +9312,7 @@ async function loadOutputs(ask) {
 /** This device can get its own name: other devices of the account and the device picker show it. */
 function devicesHtml() {
   return setRow(t('devNameRow'), `<div class="remoteedit"><input id="devname" class="textin" maxlength="40" value="${esc(prefs.devName || '')}" placeholder="${esc(autoDeviceName())}" autocomplete="off" spellcheck="false"><button class="btn primary" data-savedevname>${t('save')}</button></div>`, { hint: t('devNameHint'), keys: 'name umbenennen rename gerät device', wide: true }) +
+    setRow(t('devConnect'), `<button class="btn" data-devsheet>${icon('devices')}${t('devConnect')}</button>`, { hint: t('devConnectHint'), keys: 'connect verbinden gerät device anderes other fernsteuern remote lautsprecher speaker' }) +
     setRow(t('dispRow'), `<label class="switch"><input type="checkbox" id="dispmode" ${isDisplay() ? 'checked' : ''}><span></span></label>`, { hint: t('dispHint'), keys: 'display echo show alexa tv fernseher tablet lautsprecher speaker visualizer' }) +
     devicesHtmlInner();
 }
@@ -11568,7 +11568,8 @@ function gPanelMode() {
   const v = prefs[panelKey()];
   const m = v === undefined ? 'np' : v;
   // other devices of the account have their button in Green's title bar only
-  if (m === 'friends' && curTheme() !== 'green') return 'np';
+  // and the devices panel too: outside Green the bar has no device button that could close it again
+  if ((m === 'friends' || m === 'devices') && curTheme() !== 'green') return 'np';
   return ['np', 'queue', 'devices', 'friends'].includes(m) ? m : null;
 }
 function gSync() {
@@ -12450,7 +12451,6 @@ function buildShell() {
         <div class="timeline"><span class="t-pos">0:00</span><input class="seek" type="range" min="0" max="1" step="0.1" value="0"><span class="t-dur">0:00</span></div>
       </div>
       <div class="extra desktop-only">
-        <button class="icon-btn" data-act="viz" title="${t('viz')}">${icon('viz')}</button>
         <button class="icon-btn ponly" data-gpanel="np" title="${t('gNpv')}">${icon('npv')}</button>
         <button class="icon-btn" data-act="lyrics" title="${t('lyrics')}">${icon('lyrics')}</button>
         <button class="icon-btn" data-act="queue" title="${t('queue')}">${icon('queue')}</button>
