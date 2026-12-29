@@ -209,6 +209,7 @@ body.playing .listen .ic-pause { display: block; }
 .foot { margin-top: 44px; display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; color: var(--driftwood); }
 .foot a:hover { color: var(--linen); }
 .foot .gh { font-size: 13.5px; }
+.foot .ver { font-size: 12px; font-variant-numeric: tabular-nums; color: rgba(173,159,141,.7); }
 .req { margin: 14px 0 0; font-size: 13px; color: var(--driftwood); line-height: 1.6; }
 .skip { position: fixed; left: 12px; top: -60px; z-index: 50; padding: 10px 14px; background: var(--linen); color: var(--walnut); border-radius: 4px; font-weight: 600; }
 .skip:focus { top: 12px; }
@@ -284,7 +285,6 @@ main:focus { outline: none; }
 <main id="main" tabindex="-1">
 <section class="stop" id="home" data-shot="room" data-scene="fire">
   <div class="pane">
-    <div class="k rv" id="ver" data-t="free"></div>
     <h1 class="rv" style="--i:1" data-h="h1"></h1>
     <p class="lead rv" style="--i:2" data-t="lead"></p>
     <div class="ctas rv" style="--i:3">
@@ -412,6 +412,7 @@ main:focus { outline: none; }
       <a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a>
       <a href="https://labtoso.de/datenschutz" target="_blank" rel="noopener">Datenschutz</a>
       <span>© LabtosoStudios</span>
+      <span class="ver" id="ver" hidden></span>
     </footer>
   </div>
 </section>
@@ -421,7 +422,7 @@ main:focus { outline: none; }
 const T = {
   en: {
     menu: 'Menu', r1: 'Turntable', r2: 'How it works', r3: 'The app', r4: 'The mix', r5: 'Get started', r6: 'Questions',
-    ghLink: 'Code on <b>GitHub</b>', free: 'Free · for every device',
+    ghLink: 'Code on <b>GitHub</b>',
     h1: 'Music that<br>lives at home.',
     lead: 'Streyn is your own music server, with apps for Android, iPhone, Windows, Linux and macOS. Search any song, play it anywhere and get mixes built from what you like.',
     getStarted: 'Get started', noSub: 'No subscription', noAds: 'No ads',
@@ -458,7 +459,7 @@ const T = {
   },
   de: {
     menu: 'Menü', r1: 'Plattenspieler', r2: 'So funktioniert’s', r3: 'Die App', r4: 'Der Mix', r5: 'Loslegen', r6: 'Fragen',
-    ghLink: 'Code auf <b>GitHub</b>', free: 'Kostenlos · für jedes Gerät',
+    ghLink: 'Code auf <b>GitHub</b>',
     h1: 'Musik, die<br>zuhause wohnt.',
     lead: 'Streyn ist dein eigener Musikserver, mit Apps für Android, iPhone, Windows, Linux und macOS. Jeden Song suchen, überall hören und Mixes nach deinem Geschmack bekommen.',
     getStarted: 'Loslegen', noSub: 'Kein Abo', noAds: 'Keine Werbung',
@@ -743,7 +744,7 @@ function render() {
   $$('.dls a[data-os]').forEach((a) => a.classList.toggle('yours', a.dataset.os === os));
   // the download buttons of the two app rows go straight to this device's file (no iPhone build runs its own server)
   $$('[data-wd]').forEach((a) => { const ok = os && !(os === 'ios' && a.dataset.wd === 'local'); a.href = ok ? DL + files[os] : '#dls'; });
-  if (release) $('#ver').textContent = `Streyn ${String(release.tag_name).replace(/^v/, '')} · ${d.free}`;
+  if (release) { const v = $('#ver'); v.textContent = 'v' + String(release.tag_name).replace(/^v/, ''); v.hidden = false; }
   drawList();
 }
 resetDemo(); render(); pick();
