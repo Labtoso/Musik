@@ -17,11 +17,16 @@
   if (qlang === 'de' || qlang === 'en') lang = qlang;
   const pages = () => $$(`template[data-l="${lang}"]`).map((t) => ({ id: t.dataset.p, group: t.dataset.g, tag: t.dataset.gt || '', title: t.dataset.t, tpl: t }));
   let cur = '', index = null;
+  // addresses from earlier docs
+  const OLD = { start: '', sources: 'spotify', listen: '', player: '', look: '', share: 'public', help: 'connection', config: 'settings', offline: '', local: 'device' };
 
+  const route0 = (h) => h.replace(/^#\/?/, '').split('/')[0];
   const route = () => {
     const [p, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
     const dec = (v) => { try { return decodeURIComponent(v); } catch { return ''; } };
-    return { p: dec(p || ''), a: dec(rest.join('/')) };
+    let id = dec(p || '');
+    if (Object.hasOwn(OLD, id) && !pages().some((x) => x.id === id)) id = OLD[id];
+    return { p: id, a: dec(rest.join('/')) };
   };
   const groups = (list) => {
     const out = [];
@@ -100,13 +105,15 @@
     $$('.tabs', doc).forEach((box) => {
       const tabs = $$('[role=tab]', box), panels = $$('[role=tabpanel]', box);
       const key = 'musik.docs.tab.' + (box.dataset.key || 'sys');
+      panels.forEach((p) => (p.tabIndex = 0));
+      $('[role=tablist]', box)?.setAttribute('aria-label', 'System');
       const pick = (i) => { tabs.forEach((t, j) => { t.setAttribute('aria-selected', i === j); t.tabIndex = i === j ? 0 : -1; }); panels.forEach((p, j) => (p.hidden = i !== j)); };
       tabs.forEach((t, i) => t.addEventListener('click', () => { pick(i); store(key, i); }));
       tabs.forEach((t, i) => t.addEventListener('keydown', (e) => {
         const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-        if (!d) return;
+        const k = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : d ? (i + d + tabs.length) % tabs.length : -1;
+        if (k < 0) return;
         e.preventDefault();
-        const k = (i + d + tabs.length) % tabs.length;
         pick(k); store(key, k); tabs[k].focus();
       }));
       pick(Math.min(+store(key) || 0, tabs.length - 1));
@@ -119,6 +126,7 @@
     : null;
   function reveal(doc) {
     if (!io) return;
+    io.disconnect();
     $$('.sec, .way, .pn', doc).forEach((el) => {
       if (el.getBoundingClientRect().top < innerHeight) return;
       el.classList.add('rv'); io.observe(el);
@@ -128,7 +136,9 @@
   function render(scroll = true) {
     const list = pages();
     const r = route();
-    const i = Math.max(0, list.findIndex((p) => p.id === r.p));
+    let i = list.findIndex((p) => p.id === r.p);
+    if (i < 0) { i = 0; if (location.hash.length > 2) history.replaceState(null, '', '#/'); r.a = ''; }
+    else if (r.p !== route0(location.hash)) history.replaceState(null, '', '#/' + r.p + (r.a ? '/' + encodeURIComponent(r.a) : ''));
     const page = list[i];
     cur = page.id;
     const doc = $('#doc');
@@ -196,6 +206,10 @@
       const push = () => { if (text.trim() || head) index.push({ p: p.id, page: p.title, head, id, text: text.replace(/\s+/g, ' ').trim() }); };
       const seen = {};
       [...div.children].forEach((el) => {
+        if (el.tagName === 'DETAILS' && el.id) {
+          index.push({ p: p.id, page: p.title, head: $('summary', el)?.textContent.trim() || '', id: el.id, text: el.textContent.replace(/\s+/g, ' ').trim() });
+          return;
+        }
         if (el.tagName === 'H2' || el.tagName === 'H3') {
           push(); head = el.textContent.trim();
           id = el.id || slug(head);
@@ -230,11 +244,13 @@
     };
     const snip = (t) => { const k = t.toLowerCase().indexOf(words[0]); const s = Math.max(0, k - 50); return (s ? '…' : '') + t.slice(s, s + 150); };
     box.innerHTML = hits.length
-      ? hits.map(({ e }, i) => `<a href="#/${e.p}${e.head ? '/' + e.id : ''}" class="${i === 0 ? 'sel' : ''}" role="option"><b>${hl(e.page)}${e.head ? ` <span>› ${hl(e.head)}</span>` : ''}</b><small>${hl(snip(e.text))}</small></a>`).join('')
+      ? hits.map(({ e }, i) => `<a href="#/${e.p}${e.head ? '/' + e.id : ''}" id="hit${i}" class="${i === 0 ? 'sel' : ''}" role="option" aria-selected="${i === 0}"><b>${hl(e.page)}${e.head ? ` <span>› ${hl(e.head)}</span>` : ''}</b><small>${hl(snip(e.text))}</small></a>`).join('')
       : `<div class="none">${T[lang].none} „${esc(q)}“</div>`;
+    $('#q').setAttribute('aria-expanded', hits.length > 0);
+    if (hits.length) $('#q').setAttribute('aria-activedescendant', 'hit0'); else $('#q').removeAttribute('aria-activedescendant');
   }
   let back = null;
-  const openSearch = () => { back = document.activeElement; $('#pal').classList.add('open'); $('#q').focus(); $('#q').select(); };
+  const openSearch = () => { if ($('#pal').classList.contains('open')) { $('#q').select(); return; } back = document.activeElement; $('#pal').classList.add('open'); $('#q').focus(); $('#q').select(); };
   const closeSearch = () => { $('#pal').classList.remove('open'); $('#q').value = ''; $('#results').innerHTML = ''; back?.focus?.(); };
   $('#q').addEventListener('input', search);
   $('#q').addEventListener('keydown', (e) => {
@@ -243,11 +259,12 @@
       e.preventDefault();
       if (!items.length) return;
       sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-      items.forEach((a, i) => a.classList.toggle('sel', i === sel));
+      items.forEach((a, i) => { a.classList.toggle('sel', i === sel); a.setAttribute('aria-selected', i === sel); });
+      $('#q').setAttribute('aria-activedescendant', items[sel].id);
       items[sel].scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter' && items[sel]) {
       e.preventDefault(); items[sel].click();
-    } else if (e.key === 'Tab') e.preventDefault();
+    }
   });
   $('#results').addEventListener('click', (e) => { if (e.target.closest('a')) { back = null; closeSearch(); } });
   $('#pal').addEventListener('click', (e) => { if (e.target.id === 'pal') closeSearch(); });
@@ -261,10 +278,16 @@
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $$('.kbd').forEach((k) => (k.textContent = '⌘ K'));
 
   // menu on small screens
+  const small = matchMedia('(max-width: 960px)');
   function nav(open) {
+    const was = document.body.classList.contains('nav');
     document.body.classList.toggle('nav', open);
     $('#burger').setAttribute('aria-expanded', open);
+    $('#side').inert = small.matches && !open;
+    if (open && !was) $('#side a.on, #side a')?.focus({ preventScroll: true });
+    else if (!open && was && $('#side').contains(document.activeElement)) $('#burger').focus();
   }
+  small.addEventListener('change', () => nav(false));
   $('#burger').addEventListener('click', () => nav(!document.body.classList.contains('nav')));
   $('#scrim').addEventListener('click', () => nav(false));
 
@@ -285,9 +308,8 @@
     store('musik.site.lang', b.dataset.l); setLang(b.dataset.l);
     const u = new URL(location.href), r = route();
     if (u.searchParams.has('lang')) u.searchParams.set('lang', b.dataset.l);
-    if (r.a) u.hash = '#/' + r.p;
     history.replaceState(history.state, '', u);
-    render(false);
+    render(!r.a);
   }));
 
   // Discord invite from links.json, the same file the website and the apps read
@@ -301,10 +323,6 @@
     if (/^https:\/\//.test(u)) { discordUrl = u; discordLinks(); }
   }).catch(() => {});
 
-  // addresses from earlier docs
-  const old = { start: '', sources: 'spotify', listen: '', player: '', look: '', share: 'public', help: 'connection', config: 'settings', offline: '', local: 'device' };
-  const r0 = route();
-  if (r0.p in old && !pages().some((p) => p.id === r0.p)) history.replaceState(null, '', '#/' + old[r0.p]);
 
   setLang(lang);
   render(!location.hash.includes('/', 2));

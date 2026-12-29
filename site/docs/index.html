@@ -17,7 +17,7 @@ try { const a = localStorage.getItem('musik.site.accent'); if (a === 'green' || 
 <style>
 :root {
   --bg: #0b0b0c; --bg2: #121214; --bg3: #19191c; --line: #1f1f22; --line2: #2b2b30;
-  --paper: #ededee; --muted: #a1a1a8; --dim: #74747c;
+  --paper: #ededee; --muted: #a1a1a8; --dim: #8a8a92;
   --accent: #5b84ff; --acc-rgb: 91,132,255; --ink: #060c22;
   --warn: #e2b45c; --ok: #3fbf7f;
   --serif: Fraunces, Georgia, serif; --sans: 'Schibsted Grotesk', system-ui, sans-serif; --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
@@ -241,7 +241,7 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
 .results { overflow-y: auto; padding: 6px; }
 .results:empty { display: none; }
 .results a { display: block; padding: 10px 12px; border-radius: 8px; }
-.results a.sel { background: var(--bg3); }
+.results a.sel { background: var(--bg3); box-shadow: inset 2px 0 0 var(--accent); }
 .results b { display: block; font-weight: 600; font-size: 15px; }
 .results b span { color: var(--muted); font-weight: 500; }
 .results small { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
@@ -251,7 +251,8 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
 /* reveals */
 .rv { opacity: 0; transform: translateY(10px); transition: opacity .6s ease, transform .6s cubic-bezier(.2,.7,.2,1); }
 .rv.in { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) { .rv { opacity: 1; transform: none; transition: none; } .lk i, .pn b, details.fix summary::after { transition: none; } }
+@media print { .rv { opacity: 1; transform: none; } .bar, .side, .pn { display: none; } .page { margin: 0; padding-top: 0; } }
+@media (prefers-reduced-motion: reduce) { .side { transition: none !important; } .rv { opacity: 1; transform: none; transition: none; } .lk i, .pn b, details.fix summary::after { transition: none; } }
 
 @media (max-width: 1180px) {
   .sec { grid-template-columns: 1fr; gap: 14px; padding: 36px 0 32px; }
@@ -281,6 +282,8 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
   .fig svg.wide { display: none; } .fig svg.tall { display: block; }
   .steps > li { grid-template-columns: 36px minmax(0, 1fr); }
   .foot { flex-direction: column; align-items: flex-start; }
+  .tabs [role=tablist] { flex-wrap: wrap; gap: 4px 22px; }
+  th { white-space: normal; }
 }
 .way .n .need { font: 500 13px/1 var(--sans); letter-spacing: 0; color: var(--muted); }
 </style>
@@ -299,7 +302,7 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
   </nav>
 </header>
 
-<aside class="side" id="side"></aside>
+<nav class="side" id="side" aria-label="Docs"></nav>
 <div class="scrim" id="scrim"></div>
 
 <main class="page">
@@ -308,7 +311,7 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
 
 <div class="pal" id="pal" role="dialog" aria-modal="true" aria-label="Search">
   <div class="pal-box">
-    <label><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></label>
+    <label><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" role="combobox" aria-controls="results" aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></label>
     <div class="results" id="results" role="listbox"></div>
   </div>
 </div>
@@ -334,7 +337,7 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
 <div class="tabs" data-key="sys"><div role="tablist"><button type="button" role="tab" id="sys-t0" aria-controls="sys-p0">Proxmox</button><button type="button" role="tab" id="sys-t1" aria-controls="sys-p1">Debian / Ubuntu</button><button type="button" role="tab" id="sys-t2" aria-controls="sys-p2">ZimaOS / CasaOS</button><button type="button" role="tab" id="sys-t3" aria-controls="sys-p3">Docker</button><button type="button" role="tab" id="sys-t4" aria-controls="sys-p4">Windows</button></div><div role="tabpanel" id="sys-p0" aria-labelledby="sys-t0"><p>On the Proxmox host: click the node, open <b>Shell</b> and paste:</p>
 <pre data-ctx="root@pve"><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</code></pre>
 <p>It creates a small Debian container, asks three things and prints the address at the end:</p>
-<ul><li>whether you want <b>Tailscale</b> for listening on the go (you can add it later),</li><li>a <b>music folder</b> on the host, or none and you upload songs in the app,</li><li>with Tailscale, whether <b>public links</b> should work for anyone.</li></ul>
+<ul><li>a <b>music folder</b> on the host, or none and you upload songs in the app,</li><li>whether you want <b>Tailscale</b> for listening on the go (you can add it later),</li><li>with Tailscale and HTTPS on, whether <b>public links</b> should work for anyone.</li></ul>
 <div class="note"><b>Recommended</b><div><p>Proxmox is the easiest way. Backups and updates of the whole container are one click. Every option: <a href="#/proxmox">Proxmox in detail</a>.</p></div></div></div><div role="tabpanel" id="sys-p1" aria-labelledby="sys-t1"><p>On the machine that should run Streyn:</p>
 <pre data-ctx="Terminal"><code>curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/install.sh | sudo bash</code></pre>
 <p>Installs the <code>streyn</code> service, the data goes to <code>/var/lib/streyn</code>, the music folder is <code>/srv/streyn</code>. Options go after <code>bash -s --</code>:</p>
@@ -348,11 +351,11 @@ figure.shot figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
 <pre data-ctx="PowerShell"><code>try { Invoke-WebRequest https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-windows-x64.exe -OutFile streyn-server.new.exe -ErrorAction Stop; Move-Item -Force streyn-server.new.exe streyn-server.exe -ErrorAction Stop; .\streyn-server.exe } catch { Remove-Item streyn-server.new.exe -ErrorAction Ignore; throw }</code></pre>
 <p>This always fetches the newest server, so running it again is the update. It plays your <b>Music</b> folder. For another folder put <code>MUSIC_DIRS=D:\Music</code> into a <code>.env</code> file next to the exe. The server runs as long as its window is open.</p></div></div>
 <h2 id="check">What you should see</h2>
-<p>At the end the installer prints the address of your server, for example:</p>
+<p>At the end the installer prints the address of your server. On Proxmox it looks like this:</p>
 <pre data-ctx="Output"><code>Streyn 2.13.0 installed in new container 105.
 Web app: http://192.168.1.50:8484
 Server address (app): http://192.168.1.50:8484</code></pre>
-<p>Open it in a browser. When the sign-up page appears, the server works. Write the address down, the apps need it once.</p>
+<p>Debian prints <code>Open: http://…</code>, ZimaOS <code>Streyn: http://…</code>. With Docker and Windows the address is the computer’s IP with port 8484. Open it in a browser. When the sign-up page appears, the server works. Write the address down, the apps need it once.</p>
 <div class="note warn"><b>No page?</b><div><p>The address does not open or no address was printed: see <a href="#/connection">Connection problems</a>.</p></div></div>
 </template>
 <template data-l="en" data-p="apps" data-g="Server" data-t="Get the apps" data-gt="Recommended"><p class="lead">Download Streyn for your devices and <b>enter the server address once</b>. The browser works without any download.</p>
@@ -361,7 +364,7 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 <table><thead><tr><th>Device</th><th>File</th><th>How</th></tr></thead><tbody><tr><td>Android</td><td><code>Streyn.apk</code></td><td>Open it and allow installs from this source. Plays in the background with lock screen controls, Android Auto and voice assistants.</td></tr><tr><td>Windows</td><td><code>Streyn.exe</code></td><td>Run the setup. It installs for your user, without admin rights, and starts Streyn.</td></tr><tr><td>Linux</td><td><code>Streyn.AppImage</code></td><td>Make it executable and start it, see below.</td></tr><tr><td>Mac</td><td><code>Streyn-macOS.dmg</code></td><td>For Macs with an M chip. Drag Streyn into Applications, see below.</td></tr><tr><td>iPhone, iPad</td><td><code>Streyn.ipa</code></td><td>Install it with AltStore, SideStore or Sideloadly, see below.</td></tr><tr><td>Browser</td><td>–</td><td>Open the server address, or <b>Web player</b> on the website.</td></tr></tbody></table>
 <p>Every file is on <a href="../#download">musik.labtoso.de</a> and in the <a href="https://github.com/Labtoso/Musik/releases/latest">latest release</a>. All apps carry the same version number.</p>
 <h2 id="connect">Connect the app</h2>
-<ol class="steps"><li><b>Enter the address</b><div>The app asks for it on the first start, for example <code>192.168.1.50:8484</code>. The <code>http://</code> is optional.</div></li><li><b>Sign in</b><div>With the account you create on the <a href="#/first">first start</a>, or create it right here.</div></li><li><b>Done</b><div>The address is saved. Change it later under <span class="path">Settings → Account → Server</span>.</div></li></ol>
+<ol class="steps"><li><b>Enter the address</b><div>The app asks for it on the first start, for example <code>192.168.1.50:8484</code>. The <code>http://</code> is optional.</div></li><li><b>Sign in</b><div>With the account you create on the <a href="#/first">first start</a>, or create it right here.</div></li><li><b>Done</b><div>The address is saved. Change it later in the apps under <span class="path">Settings → Account → Server</span>.</div></li></ol>
 <h2 id="linux">Linux</h2>
 <pre data-ctx="Terminal"><code>chmod +x Streyn.AppImage &amp;&amp; ./Streyn.AppImage</code></pre>
 <h2 id="apple">Mac</h2>
@@ -378,7 +381,7 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 <template data-l="en" data-p="first" data-g="Server" data-t="First start" data-gt="Recommended"><p class="lead">Create your account, go through the short setup and add your music. Then press play.</p>
 <ul class="facts"><li><span>Time</span>about 3 min</li><li><span>Works for</span>server and on this device</li></ul>
 <h2 id="steps">Four steps</h2>
-<ol class="steps"><li><b>Create the first account</b><div>Open the server address in a browser or an app. The first account is the <b>admin</b>: it can update the server and invite people.</div></li><li><b>Go through the setup</b><div>Language, look, the music and artists you like, sound, and on the computer whether Discord may show what you listen to. Every step can be skipped. Run it again any time under <span class="path">Settings → General → Setup</span>.</div></li><li><b>Add your music</b><div>Copy songs into the music folder, or use the <b>plus</b> button and <b>Add your own music</b>, or drag files into the window. The folder is read every 30 minutes, right away with <span class="path">Settings → Library → Rescan library</span>.</div></li><li><b>Play</b><div>Start <b>Your mix</b> on the home page. Streyn learns from what you play to the end, skip or like.</div></li></ol>
+<ol class="steps"><li><b>Create the first account</b><div>Open the server address in a browser or an app. The first account is the <b>admin</b>: it can update the server and invite people.</div></li><li><b>Go through the setup</b><div>Language, look, the music and artists you like, sound, and on the computer whether Discord may show what you listen to. Every step can be skipped. Run it again any time under <span class="path">Settings → General → Setup</span>.</div></li><li><b>Add your music</b><div>Copy songs into the music folder, or use the <b>plus</b> button and <b>Add your own music</b>, or drag files into the window. The folder is read every 30 minutes, right away with <span class="path">Settings → Library → Rescan library</span> (admin).</div></li><li><b>Play</b><div>Start <b>Your mix</b> on the home page. Streyn learns from what you play to the end, skip or like.</div></li></ol>
 <figure class="shot"><button type="button"><img src="../shots/v2/x-welcome.webp" alt="The first setup step" loading="lazy"></button><figcaption>The setup after the first sign-in</figcaption></figure>
 <h2 id="formats">Music it reads</h2>
 <p>MP3, FLAC, M4A, AAC, OGG, Opus, WAV and WebM. Title, artist and album come from the tags of the file, the cover from the file or from <code>cover.jpg</code> or <code>folder.jpg</code> next to it.</p>
@@ -407,21 +410,23 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 <template data-l="en" data-p="join" data-g="App only" data-t="Join a server"><p class="lead">Someone already runs Streyn, you or a friend. You only need the app, the <b>server address</b> and an account.</p>
 <ul class="facts"><li><span>Time</span>about 2 min</li><li><span>Devices</span>Android · iPhone · Windows · Linux · macOS · Browser</li></ul>
 <h2 id="steps">Three steps</h2>
-<ol class="steps"><li><b>Get an account</b><div>The admin of the server makes an <b>invite link</b>. Open it, pick a name and a password. The link works once and for 7 days.</div></li><li><b>Install the app</b><div>From the <a href="#/apps">downloads</a>. Or skip this and use the browser.</div></li><li><b>Enter the address and sign in</b><div>For example <code>192.168.1.50:8484</code>, or the Tailscale address the admin gives you. Change it later under <span class="path">Settings → Account → Server</span>.</div></li></ol>
+<ol class="steps"><li><b>Get an account</b><div>The admin of the server makes an <b>invite link</b>. Open it, pick a name and a password. The link works once and for 7 days.</div></li><li><b>Install the app</b><div>From the <a href="#/apps">downloads</a>. Or skip this and use the browser.</div></li><li><b>Enter the address and sign in</b><div>For example <code>192.168.1.50:8484</code>, or the Tailscale address the admin gives you. Change it later in the app under <span class="path">Settings → Account → Server</span>.</div></li></ol>
 <h2 id="admin">For the admin</h2>
 <table><thead><tr><th>To invite</th><th>Where</th></tr></thead><tbody><tr><td>A normal account</td><td><span class="path">Settings → Users → Invite link</span></td></tr><tr><td>Someone who edits one playlist</td><td>In the playlist: <b>Share → Invite as contributor</b></td></tr><tr><td>Someone who only listens along</td><td>In the playlist: <b>Share → Invite as listener</b></td></tr></tbody></table>
 <p>Friends outside your home reach the server over <a href="#/away">Tailscale</a>. For a single song or playlist they need no account at all: send a <a href="#/public">public link</a>.</p>
 </template>
 <template data-l="en" data-p="proxmox" data-g="Going further" data-t="Proxmox in detail"><p class="lead">The installer asks only what it needs. With options you set everything up front, for example a music folder on your NAS.</p>
 <h2 id="options">Options</h2>
-<p>Put them in front of the command:</p>
+<p>Put them in front of the command. Most of them only count when a <b>new</b> container is created. Running the installer again on an existing one updates it and can only raise RAM and swap.</p>
 <pre data-ctx="root@pve"><code>MUSIC_HOST_DIR=/mnt/pve/nas/music bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</code></pre>
 <table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>MUSIC_HOST_DIR</code></td><td>Host folder with your music, mounted read-only into the container</td></tr><tr><td><code>CTID</code></td><td>Container number, otherwise the next free one</td></tr><tr><td><code>CT_CORES</code> <code>CT_RAM</code> <code>CT_SWAP</code> <code>CT_DISK</code></td><td>Cores, RAM and swap in MB, disk in GB (2 · 2048 · 2048 · 8)</td></tr><tr><td><code>CT_BRIDGE</code> <code>CT_STORAGE</code></td><td>Network bridge (<code>vmbr0</code>) and storage</td></tr><tr><td><code>TAILSCALE=1</code> / <code>0</code></td><td>Tailscale on or off without asking</td></tr><tr><td><code>TS_AUTHKEY</code></td><td>Tailscale key, so you do not have to open a link</td></tr><tr><td><code>PUBLIC=1</code> / <code>0</code></td><td>Public links on or off</td></tr></tbody></table>
 <h2 id="commands">On the host</h2>
 <p>Replace <code>ID</code> with the container number the installer printed.</p>
 <table><thead><tr><th>What</th><th>Command</th></tr></thead><tbody><tr><td>Logs</td><td><code>pct exec ID -- journalctl -u streyn -f</code></td></tr><tr><td>Settings</td><td><code>pct exec ID -- nano /etc/streyn.env</code></td></tr><tr><td>Restart</td><td><code>pct exec ID -- systemctl restart streyn</code></td></tr><tr><td>Address and version</td><td>Container → <b>Summary → Notes</b> in the Proxmox web UI</td></tr></tbody></table>
 <h2 id="nas">Music from a NAS</h2>
-<p>Mount the share on the Proxmox host first, for example as storage under <code>/mnt/pve/…</code>, then pass that path as <code>MUSIC_HOST_DIR</code>. The container only reads it.</p>
+<p>Mount the share on the Proxmox host first, for example as storage under <code>/mnt/pve/…</code>. For a new container pass that path as <code>MUSIC_HOST_DIR</code>. Inside the container it shows up as <code>/srv/streyn/library</code>, read only. For a container that already exists, add it by hand and restart:</p>
+<pre data-ctx="root@pve"><code>pct set ID -mp0 /mnt/pve/nas/music,mp=/srv/streyn/library,ro=1
+pct reboot ID</code></pre>
 </template>
 <template data-l="en" data-p="spotify" data-g="Going further" data-t="Spotify and imports"><p class="lead">Search and the catalog work without any login. With Spotify connected you also get <b>your own Spotify playlists</b>. The sound always comes from the official upload on YouTube Music.</p>
 <figure class="fig"><svg class="wide" viewBox="0 0 720 90" role="img" aria-label="Diagram: Spotify (title, artist, cover); Your server (finds the official upload on YouTube Music); Your app (plays the whole song)"><defs><marker id="dg2-2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd" x="4.0" y="14.0" width="200.0" height="62" rx="10"/><text class="tx" x="104.0" y="42.0" text-anchor="middle" style="font-size:14px">Spotify</text><text class="sx" x="104.0" y="59.0" text-anchor="middle">title, artist, cover</text><rect class="nd acc" x="260.0" y="14.0" width="200.0" height="62" rx="10"/><text class="tx" x="360.0" y="34.0" text-anchor="middle" style="font-size:14px">Your server</text><text class="sx" x="360.0" y="51.0" text-anchor="middle">finds the official</text><text class="sx" x="360.0" y="66.0" text-anchor="middle">upload on YouTube Music</text><rect class="nd" x="516.0" y="14.0" width="200.0" height="62" rx="10"/><text class="tx" x="616.0" y="42.0" text-anchor="middle" style="font-size:14px">Your app</text><text class="sx" x="616.0" y="59.0" text-anchor="middle">plays the whole song</text><path class="ln" d="M204.0 45.0H232.0"/><path class="ln" d="M232.0 45.0H258.0" marker-end="url(#dg2-2)"/><text class="lb" x="232.0" y="37.0" text-anchor="middle">metadata</text><path class="ln" d="M460.0 45.0H488.0"/><path class="ln" d="M488.0 45.0H514.0" marker-end="url(#dg2-2)"/><text class="lb" x="488.0" y="37.0" text-anchor="middle">stream</text></svg><svg class="tall" viewBox="0 0 360 310" role="img" aria-label="Diagram: Spotify (title, artist, cover); Your server (finds the official upload on YouTube Music); Your app (plays the whole song)"><defs><marker id="dg2-2t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd" x="4.0" y="4" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="34.0" text-anchor="middle" style="font-size:13px">Spotify</text><text class="sx" x="180.0" y="51.0" text-anchor="middle">title, artist, cover</text><rect class="nd acc" x="4.0" y="114" width="352.0" height="80" rx="10"/><text class="tx" x="180.0" y="143.0" text-anchor="middle" style="font-size:13px">Your server</text><text class="sx" x="180.0" y="160.0" text-anchor="middle">finds the official</text><text class="sx" x="180.0" y="175.0" text-anchor="middle">upload on YouTube Music</text><rect class="nd" x="4.0" y="238" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="268.0" text-anchor="middle" style="font-size:13px">Your app</text><text class="sx" x="180.0" y="285.0" text-anchor="middle">plays the whole song</text><path class="ln" d="M180.0 70V92.0"/><path class="ln" d="M180.0 92.0V112" marker-end="url(#dg2-2t)"/><text class="lb" x="188.0" y="87.0">metadata</text><path class="ln" d="M180.0 194V216.0"/><path class="ln" d="M180.0 216.0V236" marker-end="url(#dg2-2t)"/><text class="lb" x="188.0" y="211.0">stream</text></svg></figure>
@@ -445,12 +450,12 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 TAILSCALE=1 TS_AUTHKEY="$key" bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"
 unset key</code></pre>
 <h2 id="built-in">Built into the apps</h2>
-<p>Streyn for Android, Windows, Linux and Mac carries its own Tailscale connection. No Tailscale app, no VPN profile, no admin rights, and other VPNs keep working. When neither the home address nor a Tailscale app reaches the server, the app connects by itself and reconnects when it stops answering.</p>
+<p>Streyn for Android, Windows, Linux and Mac carries its own Tailscale connection. The server needs Tailscale first, set up as above. No Tailscale app, no VPN profile, no admin rights, and other VPNs keep working. When neither the home address nor a Tailscale app reaches the server, the app connects by itself and reconnects when it stops answering.</p>
 <ol class="steps"><li><b>Create an OAuth client</b><div>In the Tailscale admin under <a href="https://login.tailscale.com/admin/settings/oauth">Settings → OAuth clients</a>: scope <b>Auth Keys</b> (write), tag <code>tag:streyn-client</code>. Add the tag to your policy first, see below.</div></li><li><b>Enter it in Streyn</b><div><span class="path">Settings → On the go → Tailscale for the apps</span>: client ID and secret. Streyn checks it right away. The secret stays on the server.</div></li><li><b>Open Streyn once at home</b><div>Each app gets its own one-time key and logs in. From then on it connects by itself when you are away.</div></li></ol>
 <p>Let the apps reach only Streyn, nothing else at home:</p>
 <pre data-ctx="Tailscale policy"><code>"tagOwners": { "tag:streyn": ["autogroup:admin"], "tag:streyn-client": ["autogroup:admin"] },
 "grants": [{ "src": ["tag:streyn-client"], "dst": ["tag:streyn"], "ip": ["tcp:8484", "tcp:443"] }]</code></pre>
-<p>Give the server the tag <code>tag:streyn</code> in the admin console. The limit only applies once the default allow-all rule is gone from the policy. A plain auth key also works in the same field, but it expires after 90 days.</p>
+<p>Give the server the tag <code>tag:streyn</code> in the admin console. The limit only applies once the default allow-all rule is gone from the policy. A plain auth key also works in the same field, but only for admin accounts and only for 90 days. Invited people need the OAuth client.</p>
 <h2 id="other">Docker and Windows</h2>
 <p>Install Tailscale on that computer from <a href="https://tailscale.com/download">tailscale.com/download</a>, then set the address and restart the server. Windows: in the <code>.env</code> next to the server. Docker: remove the <code>#</code> in front of <code>environment:</code> and <code>REMOTE_URL</code> in <code>docker-compose.yml</code>, then run <code>docker compose up -d</code>.</p>
 <pre data-ctx=".env"><code>REMOTE_URL=http://100.x.y.z:8484</code></pre>
@@ -461,7 +466,8 @@ unset key</code></pre>
 <h2 id="on">Switch it on</h2>
 <p>Run the Proxmox installer again and answer <code>y</code> to <b>Switch on public links?</b>, or directly:</p>
 <pre data-ctx="root@pve"><code>TAILSCALE=1 PUBLIC=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</code></pre>
-<p>See or change the address under <span class="path">Settings → On the go → Public links</span>. Switch it off with <code>PUBLIC=0</code> or by clearing that field. Without public links a shared link only works at home and in your tailnet.</p>
+<p>On Debian: <code>sudo bash -s -- --tailscale --public</code> after the install command.</p>
+<p>See or change the address under <span class="path">Settings → On the go → Public links</span>. Switch it off by running the installer again with <code>PUBLIC=0</code>, which also stops the funnel. Without public links a shared link only works at home and in your tailnet.</p>
 <h3 id="public-other">Docker and Windows</h3>
 <p>The server listens for public links on port 8485, on this computer only. On the computer with Tailscale:</p>
 <pre data-ctx="Terminal"><code>tailscale funnel --bg --https=8443 http://127.0.0.1:8485</code></pre>
@@ -479,16 +485,20 @@ unset key</code></pre>
 <h2 id="paths">Where things are</h2>
 <table><thead><tr><th>What</th><th>Container and Debian</th></tr></thead><tbody><tr><td>Settings</td><td><code>/etc/streyn.env</code></td></tr><tr><td>Program</td><td><code>/opt/streyn</code></td></tr><tr><td>Data</td><td><code>/var/lib/streyn</code></td></tr><tr><td>Backups</td><td><code>/var/lib/streyn/backups</code></td></tr><tr><td>Music</td><td><code>/srv/streyn</code></td></tr><tr><td>Logs</td><td><code>journalctl -u streyn -f</code></td></tr></tbody></table>
 </template>
-<template data-l="en" data-p="update" data-g="Going further" data-t="Updates and backups"><p class="lead">A bar at the top of the app tells you when a new version is out. <b>Update all</b> does the rest in the right order. Only an admin can update the server.</p>
+<template data-l="en" data-p="update" data-g="Going further" data-t="Updates and backups"><p class="lead">A note in the app tells you when a new version is out. <b>Update all</b> does the rest in the right order. Only an admin can update the server.</p>
 <figure class="fig"><svg class="wide" viewBox="0 0 720 90" role="img" aria-label="Diagram: Update all (in the app); 1 App (new version); 2 Backup (database copy); 3 Server (restarts)"><defs><marker id="dg5-5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd acc" x="4.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="78.0" y="42.0" text-anchor="middle" style="font-size:14px">Update all</text><text class="sx" x="78.0" y="59.0" text-anchor="middle">in the app</text><rect class="nd" x="192.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="266.0" y="42.0" text-anchor="middle" style="font-size:14px">1 App</text><text class="sx" x="266.0" y="59.0" text-anchor="middle">new version</text><rect class="nd" x="380.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="454.0" y="42.0" text-anchor="middle" style="font-size:14px">2 Backup</text><text class="sx" x="454.0" y="59.0" text-anchor="middle">database copy</text><rect class="nd" x="568.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="642.0" y="42.0" text-anchor="middle" style="font-size:14px">3 Server</text><text class="sx" x="642.0" y="59.0" text-anchor="middle">restarts</text><path class="ln" d="M152.0 45.0H172.0"/><path class="ln" d="M172.0 45.0H190.0" marker-end="url(#dg5-5)"/><path class="ln" d="M340.0 45.0H360.0"/><path class="ln" d="M360.0 45.0H378.0" marker-end="url(#dg5-5)"/><path class="ln" d="M528.0 45.0H548.0"/><path class="ln" d="M548.0 45.0H566.0" marker-end="url(#dg5-5)"/></svg><svg class="tall" viewBox="0 0 360 406" role="img" aria-label="Diagram: Update all (in the app); 1 App (new version); 2 Backup (database copy); 3 Server (restarts)"><defs><marker id="dg5-5t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd acc" x="4.0" y="4" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="34.0" text-anchor="middle" style="font-size:13px">Update all</text><text class="sx" x="180.0" y="51.0" text-anchor="middle">in the app</text><rect class="nd" x="4.0" y="114" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="144.0" text-anchor="middle" style="font-size:13px">1 App</text><text class="sx" x="180.0" y="161.0" text-anchor="middle">new version</text><rect class="nd" x="4.0" y="224" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="254.0" text-anchor="middle" style="font-size:13px">2 Backup</text><text class="sx" x="180.0" y="271.0" text-anchor="middle">database copy</text><rect class="nd" x="4.0" y="334" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="364.0" text-anchor="middle" style="font-size:13px">3 Server</text><text class="sx" x="180.0" y="381.0" text-anchor="middle">restarts</text><path class="ln" d="M180.0 70V92.0"/><path class="ln" d="M180.0 92.0V112" marker-end="url(#dg5-5t)"/><path class="ln" d="M180.0 180V202.0"/><path class="ln" d="M180.0 202.0V222" marker-end="url(#dg5-5t)"/><path class="ln" d="M180.0 290V312.0"/><path class="ln" d="M180.0 312.0V332" marker-end="url(#dg5-5t)"/></svg></figure>
-<p>Everything lives under <span class="path">Settings → Updates</span>. Before every server update the database is copied to <code>backups</code> in the data folder. The last five copies are kept.</p>
+<p>Everything lives under <span class="path">Settings → Updates</span>. Before an update from the app, and before every update with the installer on Proxmox and Debian, the database is copied to <code>backups</code> in the data folder. The last five copies are kept. Docker, ZimaOS and the Windows server make no copy: save the data folder first.</p>
 <h2 id="manual">Update by hand</h2>
 <table><thead><tr><th>System</th><th>How</th></tr></thead><tbody><tr><td>Proxmox</td><td>Run the installer again</td></tr><tr><td>Debian, Ubuntu</td><td><code>sudo streyn-update</code></td></tr><tr><td>ZimaOS, CasaOS</td><td>Restart the app, or run the install command again</td></tr><tr><td>Docker</td><td><code>git pull && docker compose up -d --build</code></td></tr><tr><td>Windows server</td><td>Run the PowerShell command again</td></tr><tr><td>On this device</td><td>Comes with the app update</td></tr><tr><td>Apps</td><td>In the app, or install the new version over the old one</td></tr></tbody></table>
 <h2 id="backup">Back up</h2>
-<p>The data folder is all you need: <code>/var/lib/streyn</code> or <code>data/</code>. It holds the database, covers and uploaded songs. On Proxmox the easiest is a backup of the whole container.</p>
+<p>The data folder is all you need: <code>/var/lib/streyn</code> on Proxmox and Debian, <code>/DATA/AppData/streyn/data</code> on ZimaOS, <code>data/</code> with Docker and next to the Windows server. It holds the database, covers and uploaded songs. On Proxmox the easiest is a backup of the whole container.</p>
 <p>Your taste profile alone, with plays, likes, playlists and history, goes into one readable JSON file under <span class="path">Settings → Taste &amp; mix → Export algorithm</span>. <b>Import algorithm</b> brings it into any account. Nothing is deleted and nothing is counted twice.</p>
 <h2 id="restore">Restore a copy</h2>
-<ol class="steps"><li><b>Stop the server</b><div><pre data-ctx="Terminal"><code>sudo systemctl stop streyn</code></pre></div></li><li><b>Pick a copy</b><div>Every file in <code>backups</code> is named after its time and the version before the update.<pre data-ctx="Terminal"><code>ls /var/lib/streyn/backups</code></pre></div></li><li><b>Copy it back and start</b><div><pre data-ctx="Terminal"><code>cd /var/lib/streyn
+<p>On Proxmox inside the container (<code>pct enter ID</code>) or on Debian. There are two kinds of copies in <code>/var/lib/streyn/backups</code>: a <b>folder</b> per installer update, named like <code>2026-12-28_201500_v2.12.9</code>, and a <b>file</b> per update from the app, named like <code>1798490100_v2.12.9.db</code> (the number is the time in seconds).</p>
+<ol class="steps"><li><b>Stop the server</b><div><pre data-ctx="Terminal"><code>sudo systemctl stop streyn</code></pre></div></li><li><b>Pick a copy</b><div><pre data-ctx="Terminal"><code>ls -l /var/lib/streyn/backups</code></pre></div></li><li><b>Put it back and start</b><div>From a folder:<pre data-ctx="Terminal"><code>cd /var/lib/streyn
+sudo rm -f streyn.db-wal streyn.db-shm
+sudo cp -p backups/FOLDER/streyn.db* .
+sudo systemctl start streyn</code></pre>From a file:<pre data-ctx="Terminal"><code>cd /var/lib/streyn
 sudo rm -f streyn.db-wal streyn.db-shm
 sudo cp -p backups/FILE.db streyn.db
 sudo systemctl start streyn</code></pre></div></li></ol>
@@ -506,7 +516,7 @@ sudo systemctl start streyn</code></pre></div></li></ol>
 </template>
 <template data-l="en" data-p="music" data-g="When something breaks" data-t="Music and Spotify"><p class="lead">Songs missing, Spotify not connecting or the wrong version playing.</p>
 <h2 id="own">Your own music</h2>
-<details class="fix" id="missing"><summary>New songs do not show up<span class="tag">common</span></summary><div><p>Press <span class="path">Settings → Library → Rescan library</span>. Check that the files are in the music folder and in a format Streyn reads: MP3, FLAC, M4A, AAC, OGG, Opus, WAV, WebM.</p><p>With a host folder on Proxmox, check that <code>MUSIC_HOST_DIR</code> was set and the folder is readable.</p></div></details>
+<details class="fix" id="missing"><summary>New songs do not show up<span class="tag">common</span></summary><div><p>Press <span class="path">Settings → Library → Rescan library</span> with an admin account. Check that the files are in the music folder and in a format Streyn reads: MP3, FLAC, M4A, AAC, OGG, Opus, WAV, WebM.</p><p>With a host folder on Proxmox, check that it is mounted at <code>/srv/streyn/library</code> (see <a href="#/proxmox/nas">Music from a NAS</a>) and readable.</p></div></details>
 <details class="fix" id="tags"><summary>Title, artist or cover are wrong</summary><div><p>Streyn reads them from the tags of the file. Fix the tags, for example with MusicBrainz Picard or Mp3tag, then rescan. A <code>cover.jpg</code> next to the songs works as the album cover.</p></div></details>
 <h2 id="spotify">Spotify</h2>
 <details class="fix" id="connect"><summary>Spotify does not connect<span class="tag">common</span></summary><div><p>The redirect URI in the Spotify dashboard must be exactly <code>https://musik.labtoso.de/spotify.html</code>, your Spotify account must be added under <b>User Management</b>, and the owner of the developer app needs Premium.</p></div></details>
@@ -520,7 +530,7 @@ sudo systemctl start streyn</code></pre></div></li></ol>
 <details class="fix" id="install"><summary>Android does not install the app<span class="tag">common</span></summary><div><p>Allow installs from the app you opened the file with, the browser or the file manager. Android asks the first time.</p></div></details>
 <details class="fix" id="signature"><summary>The update does not install</summary><div><p>Versions before 1.8.0 were signed with another key. Uninstall Streyn once and install the new <code>Streyn.apk</code>. Your music and settings stay on the server.</p></div></details>
 <details class="fix" id="background"><summary>Music stops in the background</summary><div><p>Exclude Streyn from battery optimisation in the Android settings.</p></div></details>
-<details class="fix" id="glyph"><summary>The Glyph lights stay dark (Nothing Phone)</summary><div><p>Switch them on under <span class="path">Settings → Nothing Glyph</span> and press <b>Test lights</b>. They only light up while music plays. Nothing unlocks the lights for apps from Nothing OS 4 (Android 16). If the settings say <b>not unlocked yet</b>, update the phone.</p></div></details>
+<details class="fix" id="glyph"><summary>The Glyph lights stay dark (Nothing Phone)</summary><div><p>Switch them on under <span class="path">Settings → Nothing Glyph</span> and press <b>Test lights</b>. They only light up while music plays and Streyn is open on screen, Nothing allows no more for apps. Nothing unlocks the lights for apps from Nothing OS 4 (Android 16). If the settings say <b>not unlocked yet</b>, update the phone.</p></div></details>
 <h2 id="desktop">Windows, Linux and Mac</h2>
 <details class="fix" id="blank"><summary>The app starts but shows nothing</summary><div><p>Check the server address under <span class="path">Settings → Account → Server</span>. Then see <a href="#/connection">Connection</a>.</p></div></details>
 <details class="fix" id="mac"><summary>Mac says the app is damaged or from an unknown developer</summary><div><p>Allow it once under <span class="path">System Settings → Privacy &amp; Security → Open Anyway</span>, or run <code>xattr -dr com.apple.quarantine /Applications/Streyn.app</code>.</p></div></details>
@@ -555,7 +565,7 @@ sudo systemctl start streyn</code></pre></div></li></ol>
 <div class="tabs" data-key="sys"><div role="tablist"><button type="button" role="tab" id="sys-t0" aria-controls="sys-p0">Proxmox</button><button type="button" role="tab" id="sys-t1" aria-controls="sys-p1">Debian / Ubuntu</button><button type="button" role="tab" id="sys-t2" aria-controls="sys-p2">ZimaOS / CasaOS</button><button type="button" role="tab" id="sys-t3" aria-controls="sys-p3">Docker</button><button type="button" role="tab" id="sys-t4" aria-controls="sys-p4">Windows</button></div><div role="tabpanel" id="sys-p0" aria-labelledby="sys-t0"><p>Auf dem Proxmox-Host: den Knoten anklicken, <b>Shell</b> öffnen und einfügen:</p>
 <pre data-ctx="root@pve"><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</code></pre>
 <p>Er legt einen kleinen Debian-Container an, fragt drei Dinge und zeigt am Ende die Adresse:</p>
-<ul><li>ob du <b>Tailscale</b> zum Hören unterwegs willst (geht auch später),</li><li>einen <b>Musikordner</b> auf dem Host, oder keinen und du lädst Songs in der App hoch,</li><li>mit Tailscale, ob <b>öffentliche Links</b> für alle gehen sollen.</li></ul>
+<ul><li>einen <b>Musikordner</b> auf dem Host, oder keinen und du lädst Songs in der App hoch,</li><li>ob du <b>Tailscale</b> zum Hören unterwegs willst (geht auch später),</li><li>mit Tailscale und eingeschaltetem HTTPS, ob <b>öffentliche Links</b> für alle gehen sollen.</li></ul>
 <div class="note"><b>Empfohlen</b><div><p>Proxmox ist der einfachste Weg. Sicherungen und Updates des ganzen Containers gehen mit einem Klick. Alle Optionen: <a href="#/proxmox">Proxmox im Detail</a>.</p></div></div></div><div role="tabpanel" id="sys-p1" aria-labelledby="sys-t1"><p>Auf dem Rechner, auf dem Streyn laufen soll:</p>
 <pre data-ctx="Terminal"><code>curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/install.sh | sudo bash</code></pre>
 <p>Installiert den Dienst <code>streyn</code>, die Daten liegen in <code>/var/lib/streyn</code>, der Musikordner ist <code>/srv/streyn</code>. Optionen kommen hinter <code>bash -s --</code>:</p>
@@ -569,11 +579,11 @@ sudo systemctl start streyn</code></pre></div></li></ol>
 <pre data-ctx="PowerShell"><code>try { Invoke-WebRequest https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-windows-x64.exe -OutFile streyn-server.new.exe -ErrorAction Stop; Move-Item -Force streyn-server.new.exe streyn-server.exe -ErrorAction Stop; .\streyn-server.exe } catch { Remove-Item streyn-server.new.exe -ErrorAction Ignore; throw }</code></pre>
 <p>Holt immer den neuesten Server, nochmal ausführen ist also das Update. Er spielt deinen Ordner <b>Musik</b>. Für einen anderen Ordner <code>MUSIC_DIRS=D:\Musik</code> in eine <code>.env</code> neben die exe schreiben. Der Server läuft, solange sein Fenster offen ist.</p></div></div>
 <h2 id="check">Was du sehen solltest</h2>
-<p>Am Ende zeigt der Installer die Adresse deines Servers, zum Beispiel:</p>
+<p>Am Ende zeigt der Installer die Adresse deines Servers. Unter Proxmox sieht das so aus:</p>
 <pre data-ctx="Ausgabe"><code>Streyn 2.13.0 installed in new container 105.
 Web app: http://192.168.1.50:8484
 Server address (app): http://192.168.1.50:8484</code></pre>
-<p>Öffne sie im Browser. Erscheint die Seite zum Registrieren, läuft der Server. Schreib dir die Adresse auf, die Apps brauchen sie einmal.</p>
+<p>Debian zeigt <code>Open: http://…</code>, ZimaOS <code>Streyn: http://…</code>. Bei Docker und Windows ist die Adresse die IP des Rechners mit Port 8484. Öffne sie im Browser. Erscheint die Seite zum Registrieren, läuft der Server. Schreib dir die Adresse auf, die Apps brauchen sie einmal.</p>
 <div class="note warn"><b>Keine Seite?</b><div><p>Die Adresse öffnet sich nicht oder es kam keine Adresse: siehe <a href="#/connection">Verbindung</a>.</p></div></div>
 </template>
 <template data-l="de" data-p="apps" data-g="Server" data-t="Apps holen" data-gt="Empfohlen"><p class="lead">Lade Streyn für deine Geräte und <b>gib einmal die Server-Adresse ein</b>. Im Browser geht es ganz ohne Download.</p>
@@ -582,7 +592,7 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 <table><thead><tr><th>Gerät</th><th>Datei</th><th>So geht’s</th></tr></thead><tbody><tr><td>Android</td><td><code>Streyn.apk</code></td><td>Öffnen und Installationen aus dieser Quelle erlauben. Spielt im Hintergrund mit Steuerung auf dem Sperrbildschirm, Android Auto und Sprachassistenten.</td></tr><tr><td>Windows</td><td><code>Streyn.exe</code></td><td>Setup starten. Es installiert für deinen Benutzer, ohne Admin-Rechte, und startet Streyn.</td></tr><tr><td>Linux</td><td><code>Streyn.AppImage</code></td><td>Ausführbar machen und starten, siehe unten.</td></tr><tr><td>Mac</td><td><code>Streyn-macOS.dmg</code></td><td>Für Macs mit M-Chip. Streyn in den Ordner Programme ziehen, siehe unten.</td></tr><tr><td>iPhone, iPad</td><td><code>Streyn.ipa</code></td><td>Mit AltStore, SideStore oder Sideloadly installieren, siehe unten.</td></tr><tr><td>Browser</td><td>–</td><td>Die Server-Adresse öffnen, oder <b>Webplayer</b> auf der Website.</td></tr></tbody></table>
 <p>Alle Dateien liegen auf <a href="../#download">musik.labtoso.de</a> und im <a href="https://github.com/Labtoso/Musik/releases/latest">neuesten Release</a>. Alle Apps haben dieselbe Versionsnummer.</p>
 <h2 id="connect">App verbinden</h2>
-<ol class="steps"><li><b>Adresse eingeben</b><div>Die App fragt beim ersten Start danach, zum Beispiel <code>192.168.1.50:8484</code>. Das <code>http://</code> kannst du weglassen.</div></li><li><b>Anmelden</b><div>Mit dem Konto, das du beim <a href="#/first">ersten Start</a> anlegst, oder leg es gleich hier an.</div></li><li><b>Fertig</b><div>Die Adresse ist gespeichert. Ändern kannst du sie unter <span class="path">Einstellungen → Konto → Server</span>.</div></li></ol>
+<ol class="steps"><li><b>Adresse eingeben</b><div>Die App fragt beim ersten Start danach, zum Beispiel <code>192.168.1.50:8484</code>. Das <code>http://</code> kannst du weglassen.</div></li><li><b>Anmelden</b><div>Mit dem Konto, das du beim <a href="#/first">ersten Start</a> anlegst, oder leg es gleich hier an.</div></li><li><b>Fertig</b><div>Die Adresse ist gespeichert. Ändern kannst du sie in den Apps unter <span class="path">Einstellungen → Konto → Server</span>.</div></li></ol>
 <h2 id="linux">Linux</h2>
 <pre data-ctx="Terminal"><code>chmod +x Streyn.AppImage &amp;&amp; ./Streyn.AppImage</code></pre>
 <h2 id="apple">Mac</h2>
@@ -592,14 +602,14 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 <h2 id="iphone">iPhone und iPad</h2>
 <p>Apps außerhalb des App Stores installiert ein Sideload-Tool. Es signiert Streyn mit deiner Apple-ID.</p>
 <ol class="steps"><li><b>Sideload-Tool holen</b><div><a href="https://altstore.io">AltStore</a> oder <a href="https://sidestore.io">SideStore</a> (aktualisieren von selbst), oder <a href="https://sideloadly.io">Sideloadly</a> am Computer.</div></li><li><b>Streyn-Quelle hinzufügen</b><div>In AltStore oder SideStore <code>https://musik.labtoso.de/altstore.json</code> als Quelle hinzufügen und Streyn installieren. Mit Sideloadly stattdessen <code>Streyn.ipa</code> öffnen.</div></li><li><b>App vertrauen</b><div>Beim ersten Mal: <span class="path">Einstellungen → Allgemein → VPN und Geräteverwaltung</span>, deine Apple-ID, <b>Vertrauen</b>. Ab iOS 16 zusätzlich <span class="path">Einstellungen → Datenschutz &amp; Sicherheit → Entwicklermodus</span> einschalten.</div></li></ol>
-<div class="note"><b>Kostenlose Apple-ID</b><div><p>Mit einer kostenlosen Apple-ID läuft eine gesideloadete App 7 Tage. AltStore und SideStore verlängern sie im Hintergrund.</p></div></div>
+<div class="note"><b>Kostenlose Apple-ID</b><div><p>Mit einer kostenlosen Apple-ID läuft eine per Sideload installierte App 7 Tage. AltStore und SideStore verlängern sie im Hintergrund.</p></div></div>
 <h2 id="windows-files">Wo Windows alles ablegt</h2>
 <p>Programm und Einstellungen liegen in <code>%APPDATA%\Streyn</code>, Offline-Songs, Anmeldung und Cache in <code>%LOCALAPPDATA%\Streyn</code>. Entfernen unter <span class="path">Einstellungen → Apps → Installierte Apps</span>.</p>
 </template>
 <template data-l="de" data-p="first" data-g="Server" data-t="Erster Start" data-gt="Empfohlen"><p class="lead">Konto anlegen, kurz einrichten und Musik dazugeben. Dann auf Play.</p>
 <ul class="facts"><li><span>Dauer</span>etwa 3 Min.</li><li><span>Gilt für</span>Server und auf diesem Gerät</li></ul>
 <h2 id="steps">Vier Schritte</h2>
-<ol class="steps"><li><b>Erstes Konto anlegen</b><div>Die Server-Adresse im Browser oder in einer App öffnen. Das erste Konto ist der <b>Admin</b>: Es kann den Server aktualisieren und Leute einladen.</div></li><li><b>Einrichtung durchgehen</b><div>Sprache, Aussehen, Musik und Künstler, die du magst, Klang, und am Computer, ob Discord zeigen darf, was du hörst. Jeder Schritt lässt sich überspringen. Jederzeit wieder unter <span class="path">Einstellungen → Allgemein → Einrichtung</span>.</div></li><li><b>Musik dazugeben</b><div>Songs in den Musikordner kopieren, über den <b>Plus</b>-Knopf und <b>Eigene Musik hinzufügen</b>, oder Dateien ins Fenster ziehen. Der Ordner wird alle 30 Minuten gelesen, sofort mit <span class="path">Einstellungen → Bibliothek → Bibliothek neu einlesen</span>.</div></li><li><b>Abspielen</b><div>Auf der Startseite <b>Mix für dich</b> starten. Streyn lernt daraus, was du zu Ende hörst, überspringst oder likest.</div></li></ol>
+<ol class="steps"><li><b>Erstes Konto anlegen</b><div>Die Server-Adresse im Browser oder in einer App öffnen. Das erste Konto ist der <b>Admin</b>: Es kann den Server aktualisieren und Leute einladen.</div></li><li><b>Einrichtung durchgehen</b><div>Sprache, Aussehen, Musik und Künstler, die du magst, Klang, und am Computer, ob Discord zeigen darf, was du hörst. Jeder Schritt lässt sich überspringen. Jederzeit wieder unter <span class="path">Einstellungen → Allgemein → Einrichtung</span>.</div></li><li><b>Musik dazugeben</b><div>Songs in den Musikordner kopieren, über den <b>Plus</b>-Knopf und <b>Eigene Musik hinzufügen</b>, oder Dateien ins Fenster ziehen. Der Ordner wird alle 30 Minuten gelesen, sofort mit <span class="path">Einstellungen → Bibliothek → Bibliothek neu einlesen</span> (Admin).</div></li><li><b>Abspielen</b><div>Auf der Startseite <b>Mix für dich</b> starten. Streyn lernt daraus, was du zu Ende hörst, überspringst oder likest.</div></li></ol>
 <figure class="shot"><button type="button"><img src="../shots/v2/x-welcome.webp" alt="Der erste Schritt der Einrichtung" loading="lazy"></button><figcaption>Die Einrichtung nach der ersten Anmeldung</figcaption></figure>
 <h2 id="formats">Welche Musik es liest</h2>
 <p>MP3, FLAC, M4A, AAC, OGG, Opus, WAV und WebM. Titel, Künstler und Album kommen aus den Tags der Datei, das Cover aus der Datei oder aus einer <code>cover.jpg</code> oder <code>folder.jpg</code> daneben.</p>
@@ -628,21 +638,23 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 <template data-l="de" data-p="join" data-g="Nur die App" data-t="Einem Server beitreten"><p class="lead">Jemand betreibt Streyn schon, du oder ein Freund. Du brauchst nur die App, die <b>Server-Adresse</b> und ein Konto.</p>
 <ul class="facts"><li><span>Dauer</span>etwa 2 Min.</li><li><span>Geräte</span>Android · iPhone · Windows · Linux · macOS · Browser</li></ul>
 <h2 id="steps">Drei Schritte</h2>
-<ol class="steps"><li><b>Konto bekommen</b><div>Der Admin des Servers erstellt einen <b>Einladungslink</b>. Öffnen, Namen und Passwort wählen. Der Link gilt einmal und 7 Tage.</div></li><li><b>App installieren</b><div>Aus den <a href="#/apps">Downloads</a>. Oder einfach den Browser nehmen.</div></li><li><b>Adresse eingeben und anmelden</b><div>Zum Beispiel <code>192.168.1.50:8484</code>, oder die Tailscale-Adresse vom Admin. Ändern später unter <span class="path">Einstellungen → Konto → Server</span>.</div></li></ol>
+<ol class="steps"><li><b>Konto bekommen</b><div>Der Admin des Servers erstellt einen <b>Einladungslink</b>. Öffnen, Namen und Passwort wählen. Der Link gilt einmal und 7 Tage.</div></li><li><b>App installieren</b><div>Aus den <a href="#/apps">Downloads</a>. Oder einfach den Browser nehmen.</div></li><li><b>Adresse eingeben und anmelden</b><div>Zum Beispiel <code>192.168.1.50:8484</code>, oder die Tailscale-Adresse vom Admin. Später änderst du sie in der App unter <span class="path">Einstellungen → Konto → Server</span>.</div></li></ol>
 <h2 id="admin">Für den Admin</h2>
 <table><thead><tr><th>Einladen</th><th>Wo</th></tr></thead><tbody><tr><td>Ein normales Konto</td><td><span class="path">Einstellungen → Nutzer → Einladungslink</span></td></tr><tr><td>Jemand, der eine Playlist bearbeitet</td><td>In der Playlist: <b>Teilen → Als Mitwirkenden einladen</b></td></tr><tr><td>Jemand, der nur mithört</td><td>In der Playlist: <b>Teilen → Als Zuhörer einladen</b></td></tr></tbody></table>
 <p>Freunde außerhalb deines Zuhauses erreichen den Server über <a href="#/away">Tailscale</a>. Für einen einzelnen Song oder eine Playlist brauchen sie gar kein Konto: schick einen <a href="#/public">öffentlichen Link</a>.</p>
 </template>
 <template data-l="de" data-p="proxmox" data-g="Weiter einrichten" data-t="Proxmox im Detail"><p class="lead">Der Installer fragt nur, was er braucht. Mit Optionen legst du alles vorher fest, zum Beispiel einen Musikordner auf deinem NAS.</p>
 <h2 id="options">Optionen</h2>
-<p>Vor den Befehl schreiben:</p>
+<p>Vor den Befehl schreiben. Die meisten zählen nur, wenn ein <b>neuer</b> Container angelegt wird. Läuft der Installer nochmal über einen bestehenden, aktualisiert er ihn und kann nur RAM und Swap erhöhen.</p>
 <pre data-ctx="root@pve"><code>MUSIC_HOST_DIR=/mnt/pve/nas/music bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</code></pre>
 <table><thead><tr><th>Option</th><th>Bedeutung</th></tr></thead><tbody><tr><td><code>MUSIC_HOST_DIR</code></td><td>Host-Ordner mit deiner Musik, nur lesend im Container</td></tr><tr><td><code>CTID</code></td><td>Container-Nummer, sonst die nächste freie</td></tr><tr><td><code>CT_CORES</code> <code>CT_RAM</code> <code>CT_SWAP</code> <code>CT_DISK</code></td><td>Kerne, RAM und Swap in MB, Platte in GB (2 · 2048 · 2048 · 8)</td></tr><tr><td><code>CT_BRIDGE</code> <code>CT_STORAGE</code></td><td>Netzwerk-Bridge (<code>vmbr0</code>) und Speicher</td></tr><tr><td><code>TAILSCALE=1</code> / <code>0</code></td><td>Tailscale an oder aus, ohne zu fragen</td></tr><tr><td><code>TS_AUTHKEY</code></td><td>Tailscale-Schlüssel, damit du keinen Link öffnen musst</td></tr><tr><td><code>PUBLIC=1</code> / <code>0</code></td><td>Öffentliche Links an oder aus</td></tr></tbody></table>
 <h2 id="commands">Auf dem Host</h2>
 <p>Ersetze <code>ID</code> durch die Container-Nummer, die der Installer gezeigt hat.</p>
 <table><thead><tr><th>Was</th><th>Befehl</th></tr></thead><tbody><tr><td>Protokoll</td><td><code>pct exec ID -- journalctl -u streyn -f</code></td></tr><tr><td>Einstellungen</td><td><code>pct exec ID -- nano /etc/streyn.env</code></td></tr><tr><td>Neustart</td><td><code>pct exec ID -- systemctl restart streyn</code></td></tr><tr><td>Adresse und Version</td><td>Container → <b>Übersicht → Notizen</b> in der Proxmox-Oberfläche</td></tr></tbody></table>
 <h2 id="nas">Musik von einem NAS</h2>
-<p>Die Freigabe zuerst auf dem Proxmox-Host einbinden, zum Beispiel als Speicher unter <code>/mnt/pve/…</code>, dann diesen Pfad als <code>MUSIC_HOST_DIR</code> angeben. Der Container liest ihn nur.</p>
+<p>Die Freigabe zuerst auf dem Proxmox-Host einbinden, zum Beispiel als Speicher unter <code>/mnt/pve/…</code>. Für einen neuen Container diesen Pfad als <code>MUSIC_HOST_DIR</code> angeben. Im Container erscheint er als <code>/srv/streyn/library</code>, nur lesend. Bei einem Container, den es schon gibt, von Hand einhängen und neu starten:</p>
+<pre data-ctx="root@pve"><code>pct set ID -mp0 /mnt/pve/nas/music,mp=/srv/streyn/library,ro=1
+pct reboot ID</code></pre>
 </template>
 <template data-l="de" data-p="spotify" data-g="Weiter einrichten" data-t="Spotify und Importe"><p class="lead">Suche und Katalog gehen ohne Anmeldung. Mit verbundenem Spotify kommen zusätzlich <b>deine eigenen Spotify-Playlists</b> dazu. Der Ton kommt immer vom offiziellen Upload auf YouTube Music.</p>
 <figure class="fig"><svg class="wide" viewBox="0 0 720 90" role="img" aria-label="Schaubild: Spotify (Titel, Künstler, Cover); Dein Server (findet den offiziellen Upload auf YouTube Music); Deine App (spielt den ganzen Song)"><defs><marker id="dg7-7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd" x="4.0" y="14.0" width="200.0" height="62" rx="10"/><text class="tx" x="104.0" y="42.0" text-anchor="middle" style="font-size:14px">Spotify</text><text class="sx" x="104.0" y="59.0" text-anchor="middle">Titel, Künstler, Cover</text><rect class="nd acc" x="260.0" y="14.0" width="200.0" height="62" rx="10"/><text class="tx" x="360.0" y="34.0" text-anchor="middle" style="font-size:14px">Dein Server</text><text class="sx" x="360.0" y="51.0" text-anchor="middle">findet den offiziellen</text><text class="sx" x="360.0" y="66.0" text-anchor="middle">Upload auf YouTube Music</text><rect class="nd" x="516.0" y="14.0" width="200.0" height="62" rx="10"/><text class="tx" x="616.0" y="42.0" text-anchor="middle" style="font-size:14px">Deine App</text><text class="sx" x="616.0" y="59.0" text-anchor="middle">spielt den ganzen Song</text><path class="ln" d="M204.0 45.0H232.0"/><path class="ln" d="M232.0 45.0H258.0" marker-end="url(#dg7-7)"/><text class="lb" x="232.0" y="37.0" text-anchor="middle">Metadaten</text><path class="ln" d="M460.0 45.0H488.0"/><path class="ln" d="M488.0 45.0H514.0" marker-end="url(#dg7-7)"/><text class="lb" x="488.0" y="37.0" text-anchor="middle">Stream</text></svg><svg class="tall" viewBox="0 0 360 310" role="img" aria-label="Schaubild: Spotify (Titel, Künstler, Cover); Dein Server (findet den offiziellen Upload auf YouTube Music); Deine App (spielt den ganzen Song)"><defs><marker id="dg7-7t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd" x="4.0" y="4" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="34.0" text-anchor="middle" style="font-size:13px">Spotify</text><text class="sx" x="180.0" y="51.0" text-anchor="middle">Titel, Künstler, Cover</text><rect class="nd acc" x="4.0" y="114" width="352.0" height="80" rx="10"/><text class="tx" x="180.0" y="143.0" text-anchor="middle" style="font-size:13px">Dein Server</text><text class="sx" x="180.0" y="160.0" text-anchor="middle">findet den offiziellen</text><text class="sx" x="180.0" y="175.0" text-anchor="middle">Upload auf YouTube Music</text><rect class="nd" x="4.0" y="238" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="268.0" text-anchor="middle" style="font-size:13px">Deine App</text><text class="sx" x="180.0" y="285.0" text-anchor="middle">spielt den ganzen Song</text><path class="ln" d="M180.0 70V92.0"/><path class="ln" d="M180.0 92.0V112" marker-end="url(#dg7-7t)"/><text class="lb" x="188.0" y="87.0">Metadaten</text><path class="ln" d="M180.0 194V216.0"/><path class="ln" d="M180.0 216.0V236" marker-end="url(#dg7-7t)"/><text class="lb" x="188.0" y="211.0">Stream</text></svg></figure>
@@ -666,12 +678,12 @@ Server address (app): http://192.168.1.50:8484</code></pre>
 TAILSCALE=1 TS_AUTHKEY="$key" bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"
 unset key</code></pre>
 <h2 id="built-in">In den Apps eingebaut</h2>
-<p>Streyn für Android, Windows, Linux und Mac hat eine eigene Tailscale-Verbindung. Keine Tailscale-App, kein VPN-Profil, keine Admin-Rechte, und andere VPNs laufen weiter. Erreichen weder die Heimadresse noch eine Tailscale-App den Server, verbindet sich die App von selbst und baut die Verbindung neu auf, wenn sie nicht mehr antwortet.</p>
+<p>Streyn für Android, Windows, Linux und Mac hat eine eigene Tailscale-Verbindung. Der Server braucht dafür zuerst Tailscale, eingerichtet wie oben. Keine Tailscale-App, kein VPN-Profil, keine Admin-Rechte, und andere VPNs laufen weiter. Erreichen weder die Heimadresse noch eine Tailscale-App den Server, verbindet sich die App von selbst und baut die Verbindung neu auf, wenn sie nicht mehr antwortet.</p>
 <ol class="steps"><li><b>OAuth-Client anlegen</b><div>In der Tailscale-Verwaltung unter <a href="https://login.tailscale.com/admin/settings/oauth">Settings → OAuth clients</a>: Scope <b>Auth Keys</b> (write), Tag <code>tag:streyn-client</code>. Den Tag vorher in der Richtlinie anlegen, siehe unten.</div></li><li><b>In Streyn eintragen</b><div><span class="path">Einstellungen → Unterwegs → Tailscale für die Apps</span>: Client-ID und Secret. Streyn prüft es sofort. Das Secret bleibt auf dem Server.</div></li><li><b>Streyn einmal zuhause öffnen</b><div>Jede App bekommt ihren eigenen Einmal-Schlüssel und meldet sich an. Ab dann verbindet sie sich unterwegs von selbst.</div></li></ol>
 <p>So erreichen die Apps nur Streyn und sonst nichts im Heimnetz:</p>
 <pre data-ctx="Tailscale-Richtlinie"><code>"tagOwners": { "tag:streyn": ["autogroup:admin"], "tag:streyn-client": ["autogroup:admin"] },
 "grants": [{ "src": ["tag:streyn-client"], "dst": ["tag:streyn"], "ip": ["tcp:8484", "tcp:443"] }]</code></pre>
-<p>Gib dem Server in der Verwaltung den Tag <code>tag:streyn</code>. Die Beschränkung greift erst, wenn die Standard-Regel „alle dürfen alles“ aus der Richtlinie raus ist. Ein normaler Auth-Key geht im selben Feld auch, läuft aber nach 90 Tagen ab.</p>
+<p>Gib dem Server in der Verwaltung den Tag <code>tag:streyn</code>. Die Beschränkung greift erst, wenn die Standard-Regel „alle dürfen alles“ aus der Richtlinie raus ist. Ein normaler Auth-Key geht im selben Feld auch, aber nur für Admin-Konten und nur 90 Tage. Eingeladene brauchen den OAuth-Client.</p>
 <h2 id="other">Docker und Windows</h2>
 <p>Tailscale auf diesem Rechner von <a href="https://tailscale.com/download">tailscale.com/download</a> installieren, dann die Adresse setzen und den Server neu starten. Windows: in der <code>.env</code> neben dem Server. Docker: in <code>docker-compose.yml</code> das <code>#</code> vor <code>environment:</code> und <code>REMOTE_URL</code> entfernen, dann <code>docker compose up -d</code>.</p>
 <pre data-ctx=".env"><code>REMOTE_URL=http://100.x.y.z:8484</code></pre>
@@ -682,7 +694,8 @@ unset key</code></pre>
 <h2 id="on">Einschalten</h2>
 <p>Den Proxmox-Installer nochmal ausführen und bei <b>Switch on public links?</b> mit <code>y</code> antworten, oder direkt:</p>
 <pre data-ctx="root@pve"><code>TAILSCALE=1 PUBLIC=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Labtoso/Musik/main/deploy/proxmox.sh)"</code></pre>
-<p>Die Adresse siehst und änderst du unter <span class="path">Einstellungen → Unterwegs → Öffentliche Links</span>. Ausschalten mit <code>PUBLIC=0</code> oder indem du das Feld leerst. Ohne öffentliche Links geht ein geteilter Link nur zuhause und in deinem Tailnet.</p>
+<p>Unter Debian: <code>sudo bash -s -- --tailscale --public</code> hinter dem Installationsbefehl.</p>
+<p>Die Adresse siehst und änderst du unter <span class="path">Einstellungen → Unterwegs → Öffentliche Links</span>. Ausschalten, indem du den Installer nochmal mit <code>PUBLIC=0</code> ausführst, das stoppt auch den Funnel. Ohne öffentliche Links geht ein geteilter Link nur zuhause und in deinem Tailnet.</p>
 <h3 id="public-other">Docker und Windows</h3>
 <p>Der Server hört für öffentliche Links auf Port 8485, nur auf diesem Rechner. Auf dem Rechner mit Tailscale:</p>
 <pre data-ctx="Terminal"><code>tailscale funnel --bg --https=8443 http://127.0.0.1:8485</code></pre>
@@ -702,14 +715,18 @@ unset key</code></pre>
 </template>
 <template data-l="de" data-p="update" data-g="Weiter einrichten" data-t="Updates und Sicherungen"><p class="lead">Ein Hinweis in der App sagt dir, wenn es eine neue Version gibt. <b>Alles updaten</b> erledigt den Rest in der richtigen Reihenfolge. Nur ein Admin kann den Server aktualisieren.</p>
 <figure class="fig"><svg class="wide" viewBox="0 0 720 90" role="img" aria-label="Schaubild: Alles updaten (in der App); 1 App (neue Version); 2 Sicherung (Datenbank-Kopie); 3 Server (startet neu)"><defs><marker id="dg10-10" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd acc" x="4.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="78.0" y="42.0" text-anchor="middle" style="font-size:14px">Alles updaten</text><text class="sx" x="78.0" y="59.0" text-anchor="middle">in der App</text><rect class="nd" x="192.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="266.0" y="42.0" text-anchor="middle" style="font-size:14px">1 App</text><text class="sx" x="266.0" y="59.0" text-anchor="middle">neue Version</text><rect class="nd" x="380.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="454.0" y="42.0" text-anchor="middle" style="font-size:14px">2 Sicherung</text><text class="sx" x="454.0" y="59.0" text-anchor="middle">Datenbank-Kopie</text><rect class="nd" x="568.0" y="14.0" width="148.0" height="62" rx="10"/><text class="tx" x="642.0" y="42.0" text-anchor="middle" style="font-size:14px">3 Server</text><text class="sx" x="642.0" y="59.0" text-anchor="middle">startet neu</text><path class="ln" d="M152.0 45.0H172.0"/><path class="ln" d="M172.0 45.0H190.0" marker-end="url(#dg10-10)"/><path class="ln" d="M340.0 45.0H360.0"/><path class="ln" d="M360.0 45.0H378.0" marker-end="url(#dg10-10)"/><path class="ln" d="M528.0 45.0H548.0"/><path class="ln" d="M548.0 45.0H566.0" marker-end="url(#dg10-10)"/></svg><svg class="tall" viewBox="0 0 360 406" role="img" aria-label="Schaubild: Alles updaten (in der App); 1 App (neue Version); 2 Sicherung (Datenbank-Kopie); 3 Server (startet neu)"><defs><marker id="dg10-10t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><rect class="nd acc" x="4.0" y="4" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="34.0" text-anchor="middle" style="font-size:13px">Alles updaten</text><text class="sx" x="180.0" y="51.0" text-anchor="middle">in der App</text><rect class="nd" x="4.0" y="114" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="144.0" text-anchor="middle" style="font-size:13px">1 App</text><text class="sx" x="180.0" y="161.0" text-anchor="middle">neue Version</text><rect class="nd" x="4.0" y="224" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="254.0" text-anchor="middle" style="font-size:13px">2 Sicherung</text><text class="sx" x="180.0" y="271.0" text-anchor="middle">Datenbank-Kopie</text><rect class="nd" x="4.0" y="334" width="352.0" height="66" rx="10"/><text class="tx" x="180.0" y="364.0" text-anchor="middle" style="font-size:13px">3 Server</text><text class="sx" x="180.0" y="381.0" text-anchor="middle">startet neu</text><path class="ln" d="M180.0 70V92.0"/><path class="ln" d="M180.0 92.0V112" marker-end="url(#dg10-10t)"/><path class="ln" d="M180.0 180V202.0"/><path class="ln" d="M180.0 202.0V222" marker-end="url(#dg10-10t)"/><path class="ln" d="M180.0 290V312.0"/><path class="ln" d="M180.0 312.0V332" marker-end="url(#dg10-10t)"/></svg></figure>
-<p>Alles liegt unter <span class="path">Einstellungen → Updates</span>. Vor jedem Server-Update wird die Datenbank nach <code>backups</code> im Datenordner kopiert. Die letzten fünf Kopien bleiben.</p>
+<p>Alles liegt unter <span class="path">Einstellungen → Updates</span>. Vor einem Update aus der App, und vor jedem Update per Installer unter Proxmox und Debian, wird die Datenbank nach <code>backups</code> im Datenordner kopiert. Die letzten fünf Kopien bleiben. Docker, ZimaOS und der Windows-Server machen keine Kopie: sichere vorher den Datenordner.</p>
 <h2 id="manual">Von Hand aktualisieren</h2>
 <table><thead><tr><th>System</th><th>So geht’s</th></tr></thead><tbody><tr><td>Proxmox</td><td>Den Installer nochmal ausführen</td></tr><tr><td>Debian, Ubuntu</td><td><code>sudo streyn-update</code></td></tr><tr><td>ZimaOS, CasaOS</td><td>Die App neu starten, oder den Installationsbefehl nochmal ausführen</td></tr><tr><td>Docker</td><td><code>git pull && docker compose up -d --build</code></td></tr><tr><td>Windows-Server</td><td>Den PowerShell-Befehl nochmal ausführen</td></tr><tr><td>Auf diesem Gerät</td><td>Kommt mit dem App-Update</td></tr><tr><td>Apps</td><td>In der App, oder die neue Version über die alte installieren</td></tr></tbody></table>
 <h2 id="backup">Sichern</h2>
-<p>Der Datenordner ist alles, was du brauchst: <code>/var/lib/streyn</code> oder <code>data/</code>. Er enthält Datenbank, Cover und hochgeladene Songs. Unter Proxmox ist eine Sicherung des ganzen Containers am einfachsten.</p>
+<p>Der Datenordner ist alles, was du brauchst: <code>/var/lib/streyn</code> unter Proxmox und Debian, <code>/DATA/AppData/streyn/data</code> unter ZimaOS, <code>data/</code> bei Docker und neben dem Windows-Server. Er enthält Datenbank, Cover und hochgeladene Songs. Unter Proxmox ist eine Sicherung des ganzen Containers am einfachsten.</p>
 <p>Nur dein Geschmacksprofil, mit Wiedergaben, Likes, Playlists und Verlauf, kommt unter <span class="path">Einstellungen → Geschmack &amp; Mix → Algorithmus exportieren</span> in eine lesbare JSON-Datei. <b>Algorithmus importieren</b> bringt sie in jedes Konto. Nichts wird gelöscht, nichts doppelt gezählt.</p>
 <h2 id="restore">Kopie zurückholen</h2>
-<ol class="steps"><li><b>Server stoppen</b><div><pre data-ctx="Terminal"><code>sudo systemctl stop streyn</code></pre></div></li><li><b>Kopie wählen</b><div>Jede Datei in <code>backups</code> heißt nach ihrer Zeit und der Version vor dem Update.<pre data-ctx="Terminal"><code>ls /var/lib/streyn/backups</code></pre></div></li><li><b>Zurückkopieren und starten</b><div><pre data-ctx="Terminal"><code>cd /var/lib/streyn
+<p>Unter Proxmox im Container (<code>pct enter ID</code>) oder unter Debian. In <code>/var/lib/streyn/backups</code> gibt es zwei Arten von Kopien: einen <b>Ordner</b> pro Update per Installer, benannt wie <code>2026-12-28_201500_v2.12.9</code>, und eine <b>Datei</b> pro Update aus der App, benannt wie <code>1798490100_v2.12.9.db</code> (die Zahl ist die Zeit in Sekunden).</p>
+<ol class="steps"><li><b>Server stoppen</b><div><pre data-ctx="Terminal"><code>sudo systemctl stop streyn</code></pre></div></li><li><b>Kopie wählen</b><div><pre data-ctx="Terminal"><code>ls -l /var/lib/streyn/backups</code></pre></div></li><li><b>Zurücklegen und starten</b><div>Aus einem Ordner:<pre data-ctx="Terminal"><code>cd /var/lib/streyn
+sudo rm -f streyn.db-wal streyn.db-shm
+sudo cp -p backups/ORDNER/streyn.db* .
+sudo systemctl start streyn</code></pre>Aus einer Datei:<pre data-ctx="Terminal"><code>cd /var/lib/streyn
 sudo rm -f streyn.db-wal streyn.db-shm
 sudo cp -p backups/DATEI.db streyn.db
 sudo systemctl start streyn</code></pre></div></li></ol>
@@ -727,7 +744,7 @@ sudo systemctl start streyn</code></pre></div></li></ol>
 </template>
 <template data-l="de" data-p="music" data-g="Wenn etwas hakt" data-t="Musik und Spotify"><p class="lead">Songs fehlen, Spotify verbindet nicht oder die falsche Version läuft.</p>
 <h2 id="own">Deine eigene Musik</h2>
-<details class="fix" id="missing"><summary>Neue Songs tauchen nicht auf<span class="tag">häufig</span></summary><div><p><span class="path">Einstellungen → Bibliothek → Bibliothek neu einlesen</span> drücken. Prüf, ob die Dateien im Musikordner liegen und in einem Format, das Streyn liest: MP3, FLAC, M4A, AAC, OGG, Opus, WAV, WebM.</p><p>Mit einem Host-Ordner unter Proxmox prüfen, ob <code>MUSIC_HOST_DIR</code> gesetzt war und der Ordner lesbar ist.</p></div></details>
+<details class="fix" id="missing"><summary>Neue Songs tauchen nicht auf<span class="tag">häufig</span></summary><div><p>Mit einem Admin-Konto <span class="path">Einstellungen → Bibliothek → Bibliothek neu einlesen</span> drücken. Prüf, ob die Dateien im Musikordner liegen und in einem Format, das Streyn liest: MP3, FLAC, M4A, AAC, OGG, Opus, WAV, WebM.</p><p>Mit einem Host-Ordner unter Proxmox prüfen, ob er unter <code>/srv/streyn/library</code> eingehängt ist (siehe <a href="#/proxmox/nas">Musik von einem NAS</a>) und lesbar ist.</p></div></details>
 <details class="fix" id="tags"><summary>Titel, Künstler oder Cover stimmen nicht</summary><div><p>Streyn liest sie aus den Tags der Datei. Korrigier die Tags, zum Beispiel mit MusicBrainz Picard oder Mp3tag, dann neu einlesen. Eine <code>cover.jpg</code> neben den Songs gilt als Album-Cover.</p></div></details>
 <h2 id="spotify">Spotify</h2>
 <details class="fix" id="connect"><summary>Spotify verbindet nicht<span class="tag">häufig</span></summary><div><p>Die Redirect-URI im Spotify-Dashboard muss genau <code>https://musik.labtoso.de/spotify.html</code> sein, dein Spotify-Konto muss unter <b>User Management</b> eingetragen sein, und der Besitzer der Entwickler-App braucht Premium.</p></div></details>
@@ -741,13 +758,13 @@ sudo systemctl start streyn</code></pre></div></li></ol>
 <details class="fix" id="install"><summary>Android installiert die App nicht<span class="tag">häufig</span></summary><div><p>Erlaube Installationen aus der App, mit der du die Datei geöffnet hast, also Browser oder Dateimanager. Android fragt beim ersten Mal.</p></div></details>
 <details class="fix" id="signature"><summary>Das Update installiert sich nicht</summary><div><p>Versionen vor 1.8.0 waren mit einem anderen Schlüssel signiert. Streyn einmal deinstallieren und die neue <code>Streyn.apk</code> installieren. Musik und Einstellungen bleiben auf dem Server.</p></div></details>
 <details class="fix" id="background"><summary>Musik stoppt im Hintergrund</summary><div><p>Nimm Streyn in den Android-Einstellungen von der Akku-Optimierung aus.</p></div></details>
-<details class="fix" id="glyph"><summary>Die Glyph-Lichter bleiben dunkel (Nothing Phone)</summary><div><p>Schalte sie unter <span class="path">Einstellungen → Nothing Glyph</span> ein und tipp auf <b>Lichter testen</b>. Sie leuchten nur, während Musik läuft. Nothing gibt die Lichter ab Nothing OS 4 (Android 16) für Apps frei. Steht in den Einstellungen <b>noch nicht freigegeben</b>, aktualisier das Handy.</p></div></details>
+<details class="fix" id="glyph"><summary>Die Glyph-Lichter bleiben dunkel (Nothing Phone)</summary><div><p>Schalte sie unter <span class="path">Einstellungen → Nothing Glyph</span> ein und tipp auf <b>Lichter testen</b>. Sie leuchten nur, während Musik läuft und Streyn offen auf dem Bildschirm ist, mehr erlaubt Nothing Apps nicht. Nothing gibt die Lichter ab Nothing OS 4 (Android 16) für Apps frei. Steht in den Einstellungen <b>noch nicht freigegeben</b>, aktualisier das Handy.</p></div></details>
 <h2 id="desktop">Windows, Linux und Mac</h2>
 <details class="fix" id="blank"><summary>Die App startet, zeigt aber nichts</summary><div><p>Prüf die Server-Adresse unter <span class="path">Einstellungen → Konto → Server</span>. Dann siehe <a href="#/connection">Verbindung</a>.</p></div></details>
 <details class="fix" id="mac"><summary>Der Mac sagt, die App sei beschädigt oder von einem unbekannten Entwickler</summary><div><p>Einmal erlauben unter <span class="path">Systemeinstellungen → Datenschutz &amp; Sicherheit → Trotzdem öffnen</span>, oder <code>xattr -dr com.apple.quarantine /Applications/Streyn.app</code> ausführen.</p></div></details>
 <details class="fix" id="fresh"><summary>Neu anfangen</summary><div><p>Windows: Streyn unter <span class="path">Einstellungen → Apps → Installierte Apps</span> entfernen, <code>%APPDATA%\Streyn</code> und <code>%LOCALAPPDATA%\Streyn</code> löschen, neu installieren. Musik und Konto bleiben auf dem Server. Mit <b>Auf diesem Gerät starten</b> gehen auch die Daten des lokalen Servers in <code>%LOCALAPPDATA%\Streyn\Server</code> mit, exportier vorher dein Geschmacksprofil.</p></div></details>
 <h2 id="iphone">iPhone</h2>
-<details class="fix" id="expired"><summary>Die App öffnet sich nach einer Woche nicht mehr</summary><div><p>Mit einer kostenlosen Apple-ID läuft eine gesideloadete App 7 Tage. Öffne AltStore oder SideStore einmal, damit sie Streyn verlängern, oder installier es mit Sideloadly neu.</p></div></details>
+<details class="fix" id="expired"><summary>Die App öffnet sich nach einer Woche nicht mehr</summary><div><p>Mit einer kostenlosen Apple-ID läuft eine per Sideload installierte App 7 Tage. Öffne AltStore oder SideStore einmal, damit sie Streyn verlängern, oder installier es mit Sideloadly neu.</p></div></details>
 </template>
 <template data-l="de" data-p="logs" data-g="Wenn etwas hakt" data-t="Protokolle und Fehlerberichte"><p class="lead">Einen Fehler gefunden? Das Protokoll des Servers zeigt meistens, was schiefging. Schick es uns mit ein paar Angaben.</p>
 <h2 id="read">Protokoll lesen</h2>
@@ -776,11 +793,16 @@ sudo systemctl start streyn</code></pre></div></li></ol>
   if (qlang === 'de' || qlang === 'en') lang = qlang;
   const pages = () => $$(`template[data-l="${lang}"]`).map((t) => ({ id: t.dataset.p, group: t.dataset.g, tag: t.dataset.gt || '', title: t.dataset.t, tpl: t }));
   let cur = '', index = null;
+  // addresses from earlier docs
+  const OLD = { start: '', sources: 'spotify', listen: '', player: '', look: '', share: 'public', help: 'connection', config: 'settings', offline: '', local: 'device' };
 
+  const route0 = (h) => h.replace(/^#\/?/, '').split('/')[0];
   const route = () => {
     const [p, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
     const dec = (v) => { try { return decodeURIComponent(v); } catch { return ''; } };
-    return { p: dec(p || ''), a: dec(rest.join('/')) };
+    let id = dec(p || '');
+    if (Object.hasOwn(OLD, id) && !pages().some((x) => x.id === id)) id = OLD[id];
+    return { p: id, a: dec(rest.join('/')) };
   };
   const groups = (list) => {
     const out = [];
@@ -859,13 +881,15 @@ sudo systemctl start streyn</code></pre></div></li></ol>
     $$('.tabs', doc).forEach((box) => {
       const tabs = $$('[role=tab]', box), panels = $$('[role=tabpanel]', box);
       const key = 'musik.docs.tab.' + (box.dataset.key || 'sys');
+      panels.forEach((p) => (p.tabIndex = 0));
+      $('[role=tablist]', box)?.setAttribute('aria-label', 'System');
       const pick = (i) => { tabs.forEach((t, j) => { t.setAttribute('aria-selected', i === j); t.tabIndex = i === j ? 0 : -1; }); panels.forEach((p, j) => (p.hidden = i !== j)); };
       tabs.forEach((t, i) => t.addEventListener('click', () => { pick(i); store(key, i); }));
       tabs.forEach((t, i) => t.addEventListener('keydown', (e) => {
         const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-        if (!d) return;
+        const k = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : d ? (i + d + tabs.length) % tabs.length : -1;
+        if (k < 0) return;
         e.preventDefault();
-        const k = (i + d + tabs.length) % tabs.length;
         pick(k); store(key, k); tabs[k].focus();
       }));
       pick(Math.min(+store(key) || 0, tabs.length - 1));
@@ -878,6 +902,7 @@ sudo systemctl start streyn</code></pre></div></li></ol>
     : null;
   function reveal(doc) {
     if (!io) return;
+    io.disconnect();
     $$('.sec, .way, .pn', doc).forEach((el) => {
       if (el.getBoundingClientRect().top < innerHeight) return;
       el.classList.add('rv'); io.observe(el);
@@ -887,7 +912,9 @@ sudo systemctl start streyn</code></pre></div></li></ol>
   function render(scroll = true) {
     const list = pages();
     const r = route();
-    const i = Math.max(0, list.findIndex((p) => p.id === r.p));
+    let i = list.findIndex((p) => p.id === r.p);
+    if (i < 0) { i = 0; if (location.hash.length > 2) history.replaceState(null, '', '#/'); r.a = ''; }
+    else if (r.p !== route0(location.hash)) history.replaceState(null, '', '#/' + r.p + (r.a ? '/' + encodeURIComponent(r.a) : ''));
     const page = list[i];
     cur = page.id;
     const doc = $('#doc');
@@ -955,6 +982,10 @@ sudo systemctl start streyn</code></pre></div></li></ol>
       const push = () => { if (text.trim() || head) index.push({ p: p.id, page: p.title, head, id, text: text.replace(/\s+/g, ' ').trim() }); };
       const seen = {};
       [...div.children].forEach((el) => {
+        if (el.tagName === 'DETAILS' && el.id) {
+          index.push({ p: p.id, page: p.title, head: $('summary', el)?.textContent.trim() || '', id: el.id, text: el.textContent.replace(/\s+/g, ' ').trim() });
+          return;
+        }
         if (el.tagName === 'H2' || el.tagName === 'H3') {
           push(); head = el.textContent.trim();
           id = el.id || slug(head);
@@ -989,11 +1020,13 @@ sudo systemctl start streyn</code></pre></div></li></ol>
     };
     const snip = (t) => { const k = t.toLowerCase().indexOf(words[0]); const s = Math.max(0, k - 50); return (s ? '…' : '') + t.slice(s, s + 150); };
     box.innerHTML = hits.length
-      ? hits.map(({ e }, i) => `<a href="#/${e.p}${e.head ? '/' + e.id : ''}" class="${i === 0 ? 'sel' : ''}" role="option"><b>${hl(e.page)}${e.head ? ` <span>› ${hl(e.head)}</span>` : ''}</b><small>${hl(snip(e.text))}</small></a>`).join('')
+      ? hits.map(({ e }, i) => `<a href="#/${e.p}${e.head ? '/' + e.id : ''}" id="hit${i}" class="${i === 0 ? 'sel' : ''}" role="option" aria-selected="${i === 0}"><b>${hl(e.page)}${e.head ? ` <span>› ${hl(e.head)}</span>` : ''}</b><small>${hl(snip(e.text))}</small></a>`).join('')
       : `<div class="none">${T[lang].none} „${esc(q)}“</div>`;
+    $('#q').setAttribute('aria-expanded', hits.length > 0);
+    if (hits.length) $('#q').setAttribute('aria-activedescendant', 'hit0'); else $('#q').removeAttribute('aria-activedescendant');
   }
   let back = null;
-  const openSearch = () => { back = document.activeElement; $('#pal').classList.add('open'); $('#q').focus(); $('#q').select(); };
+  const openSearch = () => { if ($('#pal').classList.contains('open')) { $('#q').select(); return; } back = document.activeElement; $('#pal').classList.add('open'); $('#q').focus(); $('#q').select(); };
   const closeSearch = () => { $('#pal').classList.remove('open'); $('#q').value = ''; $('#results').innerHTML = ''; back?.focus?.(); };
   $('#q').addEventListener('input', search);
   $('#q').addEventListener('keydown', (e) => {
@@ -1002,11 +1035,12 @@ sudo systemctl start streyn</code></pre></div></li></ol>
       e.preventDefault();
       if (!items.length) return;
       sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-      items.forEach((a, i) => a.classList.toggle('sel', i === sel));
+      items.forEach((a, i) => { a.classList.toggle('sel', i === sel); a.setAttribute('aria-selected', i === sel); });
+      $('#q').setAttribute('aria-activedescendant', items[sel].id);
       items[sel].scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter' && items[sel]) {
       e.preventDefault(); items[sel].click();
-    } else if (e.key === 'Tab') e.preventDefault();
+    }
   });
   $('#results').addEventListener('click', (e) => { if (e.target.closest('a')) { back = null; closeSearch(); } });
   $('#pal').addEventListener('click', (e) => { if (e.target.id === 'pal') closeSearch(); });
@@ -1020,10 +1054,16 @@ sudo systemctl start streyn</code></pre></div></li></ol>
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $$('.kbd').forEach((k) => (k.textContent = '⌘ K'));
 
   // menu on small screens
+  const small = matchMedia('(max-width: 960px)');
   function nav(open) {
+    const was = document.body.classList.contains('nav');
     document.body.classList.toggle('nav', open);
     $('#burger').setAttribute('aria-expanded', open);
+    $('#side').inert = small.matches && !open;
+    if (open && !was) $('#side a.on, #side a')?.focus({ preventScroll: true });
+    else if (!open && was && $('#side').contains(document.activeElement)) $('#burger').focus();
   }
+  small.addEventListener('change', () => nav(false));
   $('#burger').addEventListener('click', () => nav(!document.body.classList.contains('nav')));
   $('#scrim').addEventListener('click', () => nav(false));
 
@@ -1044,9 +1084,8 @@ sudo systemctl start streyn</code></pre></div></li></ol>
     store('musik.site.lang', b.dataset.l); setLang(b.dataset.l);
     const u = new URL(location.href), r = route();
     if (u.searchParams.has('lang')) u.searchParams.set('lang', b.dataset.l);
-    if (r.a) u.hash = '#/' + r.p;
     history.replaceState(history.state, '', u);
-    render(false);
+    render(!r.a);
   }));
 
   // Discord invite from links.json, the same file the website and the apps read
@@ -1060,10 +1099,6 @@ sudo systemctl start streyn</code></pre></div></li></ol>
     if (/^https:\/\//.test(u)) { discordUrl = u; discordLinks(); }
   }).catch(() => {});
 
-  // addresses from earlier docs
-  const old = { start: '', sources: 'spotify', listen: '', player: '', look: '', share: 'public', help: 'connection', config: 'settings', offline: '', local: 'device' };
-  const r0 = route();
-  if (r0.p in old && !pages().some((p) => p.id === r0.p)) history.replaceState(null, '', '#/' + old[r0.p]);
 
   setLang(lang);
   render(!location.hash.includes('/', 2));
