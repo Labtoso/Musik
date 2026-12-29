@@ -55,6 +55,10 @@ jobs:
         working-directory: server
         run: cargo build && node --test tests/api.test.mjs
 
+  layout:
+    name: Layout
+    uses: ./.github/workflows/layout.yml
+
   server:
     name: Server ${{ matrix.name }}
     needs: test
@@ -529,8 +533,8 @@ jobs:
   release:
     name: Release
     # the Apple files come along when their jobs worked; Windows, Linux and Android never wait on them
-    if: always() && needs.version.outputs.release == 'true' && needs.server.result == 'success' && needs.android.result == 'success' && needs.desktop.result == 'success'
-    needs: [version, server, android, desktop, macos, ios]
+    if: always() && needs.version.outputs.release == 'true' && needs.server.result == 'success' && needs.android.result == 'success' && needs.desktop.result == 'success' && needs.layout.result == 'success'
+    needs: [version, layout, server, android, desktop, macos, ios]
     runs-on: ubuntu-latest
     # creates the release, pushes site/version.json and starts the Pages workflow
     permissions:

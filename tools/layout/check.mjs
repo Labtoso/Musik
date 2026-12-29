@@ -63,7 +63,13 @@ try {
         for (const [name, hash] of Object.entries(ROUTES)) {
           const tag = `${size}-${theme}-${mode}-${name}`;
           await page.goto(s.base + '/' + hash);
-          await page.waitForTimeout(2500);
+          // the page is ready once its view has content and no skeleton is left; Pixel's start page also waits for its sky
+          await page.waitForFunction(() => {
+            const v = document.querySelector('#view');
+            const sky = document.documentElement.dataset.theme !== 'mc' || !document.documentElement.classList.contains('r-home') || document.documentElement.hasAttribute('data-pxsky');
+            return v && v.children.length > 0 && !v.querySelector('.home-sk, .skel, .sk') && sky;
+          }, null, { timeout: 15000 }).catch(() => fails.push(`${tag}: page did not finish loading in 15 s`));
+          await page.waitForTimeout(600);
           const measure = () =>
             page.evaluate(() => {
               const vw = document.documentElement.clientWidth;

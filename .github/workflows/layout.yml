@@ -4,9 +4,8 @@ name: Layout
 on:
   pull_request:
     paths: ['web/**', 'server/**', 'tools/layout/**', '.github/workflows/layout.yml']
-  push:
-    branches: [main]
-    paths: ['web/**', 'tools/layout/**']
+  # the release in build.yml waits for it
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -28,11 +27,11 @@ jobs:
           node-version: 22
       - name: Build server
         working-directory: server
-        run: cargo build
+        run: cargo build --locked
       - name: Browser
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1
+          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: Check
         run: NODE_PATH=/tmp/pw/node_modules node tools/layout/check.mjs layout-shots
