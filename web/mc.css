@@ -365,7 +365,9 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
 [data-theme='mc'].spanel .gp-card { clip-path: var(--px-clip, none); box-shadow: var(--px-up); }
 [data-theme='mc'].spanel .gp-about { box-shadow: none; }
 [data-theme='mc'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 30%, var(--surface)); }
-[data-theme='mc'].spanel .gp-nrow:hover, [data-theme='mc'].spanel .gpanel .ds-row:hover { background: var(--px-hover); }
+[data-theme='mc'].spanel .gp-nrow:hover, [data-theme='mc'].spanel .gpanel .ds-row:hover { background: var(--px-hover); clip-path: var(--px-clip-r, none); }
+[data-theme='mc'].spanel .gpanel .ds-cur { clip-path: var(--px-clip, none); }
+[data-theme='mc'].spanel .gp-tabs button { clip-path: none; }
 [data-theme='mc'].spanel .gp-tabs button.on::after { border-radius: 0; height: 2px; }
 [data-theme='mc'].spanel .gp-play { border-radius: 0; }
 [data-theme='mc'].spanel .gp-apic.has::after { background: linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0, rgba(0, 0, 0, 0.45) 48px, transparent 48px); }

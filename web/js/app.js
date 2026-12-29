@@ -712,7 +712,8 @@ const glassPanes = (() => {
     if (!w || !h) return;
     const sig = `${w}x${h}`;
     // the menu sheet changes height while it grows to full: its lens is drawn once it stands still, not on every frame
-    if (key === 'msheet' && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
+    // the side panel likewise while it slides open or is dragged wider
+    if ((key === 'msheet' || key === 'gpanel') && sizes.get(key) !== sig && seen.has(el) && !el._lensNow) {
       clearTimeout(el._lensT);
       // meanwhile plain frost, so the strip the sheet grew by is not cut off by the old lens size
       el.style.backdropFilter = `blur(${frost}px) saturate(1.15) brightness(1.03)`;
@@ -760,7 +761,7 @@ const glassPanes = (() => {
 (() => {
   // Only the glass panes carry the angle: set on <html> it made the engine restyle every element of the page on every
   // mouse move (WebKitGTK on Linux dropped to a few frames per second). Whole degrees, and nothing when it did not change.
-  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, .navblob';
+  const RIMS = '.player, .bottomnav, .navsearch, .menu, .modal, .toast, .side, #gpanel, .navblob';
   let raf = 0, ang = 135, shown = '';
   const apply = () => {
     raf = 0;
@@ -10176,7 +10177,7 @@ function prefChanged(k) {
   if (k === 'pxSky') applySky();
   if (k === 'sidePanel') {
     // switched on again: it opens with what is playing, not closed as it was left
-    if (prefs.sidePanel !== false && prefs.gPanel === 'off') prefs.gPanel = 'np';
+    if (prefs.sidePanel !== false && prefs.sPanel === 'off') prefs.sPanel = 'np';
     savePrefs();
     gSync();
   }
@@ -11152,9 +11153,23 @@ const gLibFolded = () => !!prefs.gLibMin || gAutoMin;
 function panelOn() {
   return !phoneLayout() && (curTheme() === 'green' || prefs.sidePanel !== false);
 }
+// below 1100 px the layout has no room for it (green.css, look.css): then nothing is drawn or fetched for it
+function panelFits() {
+  return matchMedia('(min-width: 1100px)').matches;
+}
+// Green keeps its own panel state and width, the other themes share theirs
+function panelKey() {
+  return curTheme() === 'green' ? 'gPanel' : 'sPanel';
+}
+function panelWKey() {
+  return curTheme() === 'green' ? 'gPanelW' : 'sPanelW';
+}
 function gPanelMode() {
-  if (!panelOn()) return null;
-  const m = prefs.gPanel === undefined ? 'np' : prefs.gPanel;
+  if (!panelOn() || !panelFits()) return null;
+  const v = prefs[panelKey()];
+  const m = v === undefined ? 'np' : v;
+  // other devices of the account have their button in Green's title bar only
+  if (m === 'friends' && curTheme() !== 'green') return 'np';
   return ['np', 'queue', 'devices', 'friends'].includes(m) ? m : null;
 }
 function gSync() {
@@ -11202,7 +11217,7 @@ let rszFrame = 0;
 addEventListener('resize', () => {
   gLayoutCheck();
   // saved side bar widths shrink with the window so the page keeps its room
-  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
+  if (!rszFrame && (prefs.sideW || prefs.gSideW || prefs.gPanelW || prefs.sPanelW)) rszFrame = requestAnimationFrame(() => { rszFrame = 0; if (typeof rszApply === 'function') rszApply(); });
 });
 // a convertible switching to tablet mode or a mouse plugged in changes the layout without a resize
 matchMedia(PHONE_MQ).addEventListener?.('change', () => {
@@ -11210,8 +11225,9 @@ matchMedia(PHONE_MQ).addEventListener?.('change', () => {
   if (typeof rszPlace === 'function') rszPlace();
   if (typeof paintBand === 'function') paintBand();
 });
+matchMedia('(min-width: 1100px)').addEventListener?.('change', () => gSync());
 function gSetPanel(mode) {
-  prefs.gPanel = gPanelMode() === mode ? 'off' : mode;
+  prefs[panelKey()] = gPanelMode() === mode ? 'off' : mode;
   savePrefs();
   gSync();
 }
@@ -11242,7 +11258,7 @@ function gRenderPanel() {
   box.innerHTML = `${gHead(t('gFriends'))}<div class="gp-scroll"><p class="gp-intro">${t('gFriendsText')}</p><div class="gp-friends">${accountDevicesHtml() || `<p class="muted small">${t('devNone')}</p>`}</div></div>`;
 }
 const gHead = (title, extra = '', big = false) =>
-  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>`}</div>`;
+  `<div class="gp-head"><div class="gp-ht">${title}</div>${extra}${big ? `<button class="icon-btn" data-act="open-fs" title="${t('gFull')}">${icon('gexpand')}</button>` : ''}${!big || !gOn() ? `<button class="icon-btn" data-gclose title="${t('close')}">${icon('close')}</button>` : ''}</div>`;
 
 // what is playing: the list or album the song came from, else the artist
 function gContext(tr) {
@@ -11457,7 +11473,7 @@ document.addEventListener('click', (e) => {
     return gSetPanel(gp.dataset.gpanel);
   }
   if (el.closest('[data-gclose]')) {
-    prefs.gPanel = 'off';
+    prefs[panelKey()] = 'off';
     savePrefs();
     return gSync();
   }
@@ -12239,7 +12255,7 @@ function rszApply() {
   set('--side', cap(prefs.sideW, RSZ.side[0], 0.3));
   // Green: the folded library keeps its 72 px strip
   set('--gside', gLibFolded() ? 0 : cap(prefs.gSideW, RSZ.gside[0], 0.4));
-  set('--gpw', cap(prefs.gPanelW, RSZ.gpanel[0], 0.4));
+  set('--gpw', cap(prefs[panelWKey()], RSZ.gpanel[0], 0.4));
   rszPlace();
 }
 function rszHandles() {
@@ -12313,7 +12329,7 @@ document.addEventListener('pointerdown', (e) => {
       } else prefs.sideW = Math.round(Math.min(Math.max(w, RSZ.side[0]), RSZ.side[1]));
     } else {
       const w = pan.right - ev.clientX;
-      prefs.gPanelW = Math.round(Math.min(Math.max(w, RSZ.gpanel[0]), Math.min(RSZ.gpanel[1], innerWidth * 0.4)));
+      prefs[panelWKey()] = Math.round(Math.min(Math.max(w, RSZ.gpanel[0]), Math.min(RSZ.gpanel[1], innerWidth * 0.4)));
     }
     rszApply();
   };
@@ -12341,7 +12357,7 @@ document.addEventListener('dblclick', (e) => {
       prefs.gLibMin = false;
       gSync();
     }
-  } else delete prefs.gPanelW;
+  } else delete prefs[panelWKey()];
   savePrefs();
   rszApply();
 });

@@ -1098,12 +1098,15 @@ html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navs
 .spanel:not(.gdesk) .gp-apic.has .gp-onpic b { color: #fff; }
 .spanel:not(.gdesk) .gp-apic.has::after { background: linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0, transparent 38%); }
 .spanel:not(.gdesk) .gpanel .tracks .row { border-radius: var(--r-ctl); }
+/* the queue tabs: room for the accent line under the open tab, the title box clips at its edge */
+.spanel:not(.gdesk) .gp-tabs { padding-bottom: 6px; }
+.spanel:not(.gdesk) .gp-tabs button.on::after { bottom: -4px; }
 
 /* Standard: a quiet column like the library on the left, a hairline towards the page */
 [data-theme='default'].spanel .gpanel { background: var(--bg2); box-shadow: inset 1px 0 0 var(--v-hair); }
 [data-theme='default'].spanel .gp-card { background: var(--v-card, var(--surface)); box-shadow: inset 0 0 0 1px var(--v-hair); }
 [data-theme='default'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 22%, var(--v-card, var(--surface))); }
-[data-theme='default'].spanel .gp-head .icon-btn { border-radius: 50%; }
+[data-theme='default'].spanel .gp-head .icon-btn { border-radius: calc(16px * var(--rk, 1)); }
 @media (hover: hover) {
   [data-theme='default'].spanel .gp-head .icon-btn:hover, [data-theme='default'].spanel .gp-meta .icon-btn:hover { background: var(--v-hover); }
   [data-theme='default'].spanel .gp-nrow:hover, [data-theme='default'].spanel .gpanel .ds-row:hover { background: var(--v-hover); }
@@ -1116,12 +1119,15 @@ html[data-theme='glass']:not(.lg-lens):not(.nogpu):not(#_) :is(.bottomnav, .navs
   [data-theme='glass'].spanel.frameless .gpanel { margin-top: 4px; }
 }
 [data-theme='glass'].spanel .gpanel { --g-highlight: rgba(255, 255, 255, 0.06); }
-[data-theme='glass'][data-mode='light'].spanel .gpanel { --g-highlight: rgba(255, 255, 255, 0.42); }
+[data-theme='glass'][data-mode='light'].spanel .gpanel { --g-highlight: rgba(24, 28, 48, 0.05); }
+[data-theme='glass'][data-mode='light'].spanel .gp-card { box-shadow: inset 0 0 0 0.5px rgba(24, 28, 48, 0.1), inset 0 1px 0.5px -0.5px rgba(255, 255, 255, 0.9); }
 [data-theme='glass'].spanel .gp-card { box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0.5px -0.5px rgba(255, 255, 255, 0.35); }
 [data-theme='glass'].spanel .gp-card, [data-theme='glass'].spanel .gp-cover .cover.xl { border-radius: calc(16px * var(--rk, 1)); }
 [data-theme='glass'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 34%, rgba(255, 255, 255, 0.05)); }
 [data-theme='glass'][data-mode='light'].spanel .gp-lyr { background: color-mix(in srgb, var(--dyn-bg, var(--accent)) 20%, rgba(255, 255, 255, 0.5)); }
 [data-theme='glass'].spanel .gp-scroll { padding: 0 14px 14px; }
-[data-theme='glass'].spanel .gp-head .icon-btn { border-radius: 50%; }
 [data-theme='glass'].spanel .gp-head .icon-btn:hover, [data-theme='glass'].spanel .gp-nrow:hover, [data-theme='glass'].spanel .gpanel .ds-row:hover { background: rgba(255, 255, 255, 0.1); }
 [data-theme='glass'][data-mode='light'].spanel .gp-head .icon-btn:hover, [data-theme='glass'][data-mode='light'].spanel .gp-nrow:hover, [data-theme='glass'][data-mode='light'].spanel .gpanel .ds-row:hover { background: rgba(255, 255, 255, 0.55); }
+/* Linux app drawing without a graphics card: no second full-height blurred pane, a plain tint instead */
+html.nogpu[data-theme='glass'].spanel .gpanel { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(20, 21, 30, 0.94); }
+html.nogpu[data-theme='glass'][data-mode='light'].spanel .gpanel { background: rgba(246, 246, 250, 0.95); }

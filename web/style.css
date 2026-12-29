@@ -1102,11 +1102,11 @@ html[data-theme='glass'] { background: #090a0e; }
 [data-theme='glass'] #content { grid-row: 1 / -1; z-index: 0; }
 [data-theme='glass'] .player { z-index: 5; }
 @media (min-width: 900px), (min-width: 600px) and (pointer: fine), (min-width: 600px) and (pointer: none) {
-  [data-theme='glass'] .side, [data-theme='glass'] .gpanel { margin: 10px 0 10px 10px; border-radius: var(--r-win); z-index: 5; grid-row: 1 / -1; margin-bottom: calc(var(--bar) + 20px); }
+  [data-theme='glass'] .side { margin: 10px 0 10px 10px; border-radius: var(--r-win); z-index: 5; grid-row: 1 / -1; margin-bottom: calc(var(--bar) + 20px); }
   [data-theme='glass'] .player { margin: 0 10px 10px; border-radius: var(--r-win); }
   [data-theme='glass'] #content { grid-column: 2; }
   [data-theme='glass'] #view { padding-bottom: calc(var(--bar) + 60px); }
-  [data-theme='glass'].frameless .side, [data-theme='glass'].frameless .gpanel { margin-top: 4px; }
+  [data-theme='glass'].frameless .side { margin-top: 4px; }
 }
 @media (max-width: 599px), (max-width: 899px) and (pointer: coarse) {
   [data-theme='glass'] .shell { grid-template-rows: 1fr; grid-template-areas: 'main'; }
@@ -2156,7 +2156,7 @@ html.has-wall body, html.has-wall .shell, html.has-wall #content, html.has-wall.
 html.has-wall[data-theme='glass'] body::before { display: none; }
 html.has-wall[data-oled] { background: #000; }
 @media (min-width: 900px), (min-width: 600px) and (pointer: fine), (min-width: 600px) and (pointer: none) {
-  html.has-wall:not(.live-wall):not([data-theme='glass']) .side, html.has-wall:not(.live-wall):not([data-theme='glass']) .player, html.has-wall:not(.live-wall):not([data-theme='glass']) .gpanel {
+  html.has-wall:not(.live-wall):not([data-theme='glass']) .side, html.has-wall:not(.live-wall):not([data-theme='glass']) .player, html.has-wall:not(.live-wall):not([data-theme='glass']):not([data-theme='green']) .gpanel {
     background: color-mix(in srgb, var(--bg2) 68%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.2); backdrop-filter: blur(22px) saturate(1.2);
   }
   html.has-wall:not(.live-wall).dyn:not([data-theme='glass']) .player { background: linear-gradient(90deg, color-mix(in srgb, var(--dyn-bg) 40%, transparent), color-mix(in srgb, var(--bg2) 68%, transparent) 60%); }
