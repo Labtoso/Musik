@@ -14,7 +14,22 @@ const MAX_FILE = 4 * 1024 * 1024;
 let B = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // texts written by others for the original: the catalog's name is not shown in Streyn
-const clean = (s) => String(s ?? '').replace(/\bspotify\b/gi, 'Streyn');
+// third-party texts never show the brand: "Spotify's" -> "the app's", "in Spotify" -> "in the app", a name part is dropped
+const cleanRaw = (s) => String(s ?? '')
+  // web addresses of the catalog: shown as a plain word, the link itself stays where there is one
+  .replace(/\b(?:https?:\/\/)?((?:[\w-]+\.)*)spotify\.com(?:\/[^\s)\]]*[^\s)\].,!?:;])?/gi, (m, sub) => (/developer/i.test(sub) ? 'the developer site' : 'the web player'))
+  .replace(/\bspotify['’]s\b/gi, "the app's")
+  .replace(/\bspotify:(?=[a-z])/gi, '')
+  .replace(/(^|[.!?:]\s+)(?:spotify|Spotify|SPOTIFY)(?=\s+[a-z])/gm, '$1The app')
+  .replace(/\b(in|on|from|to|of|into|for|with|inside|within|by|than|like|using|use|open|opens|restart|restarts) spotify\b/gi, '$1 the app')
+  .replace(/\bthe spotify\b/gi, 'the')
+  // the word inside names: "SpotifyPlus", "spotify_lyrics", "lyrics-spotify-plus" (a separator stays between two parts)
+  .replace(/([-_ ]?)spotify[™®]?([-_ ]?)/gi, (m, a, b, i, str) => (i > 0 && /\w/.test(str[i - 1]) && /\w/.test(str[i + m.length] || '') ? a || b || ' ' : ''))
+  .replace(/^[\s:–-]+/, '')
+  .replace(/ {2,}/g, ' ')
+  .replace(/\(\s*\)/g, '')
+  .trim();
+const clean = (s) => cleanRaw(s) || (String(s ?? '').trim() ? '—' : '');
 const T = (k, v) => B.t(k, v);
 
 // ---------- what is installed (this device) ----------
@@ -458,7 +473,7 @@ async function installFromUrl(raw) {
 function marketplace(box) {
   box.innerHTML = `<div class="mk">
     <header class="mk-top"><nav class="mk-tabs" role="tablist">${[['ext', T('spiceExts')], ['theme', T('spiceThemes')], ['snip', T('spiceSnips')], ['app', T('spiceApps')], ['installed', T('spiceInstalled')]].map(([k, l]) => `<button class="chip${st.tab === k ? ' on' : ''}" role="tab" data-mktab="${k}">${esc(l)}</button>`).join('')}</nav>
-      <div class="mk-tools"><label class="searchbar mk-q">${icon('search')}<input type="search" id="mkq" placeholder="${esc(T('spiceMkSearch'))}" value="${esc(st.q)}" autocomplete="off"></label><select id="mksort" class="mk-sort" aria-label="${esc(T('sort'))}"><option value="stars"${st.sort === 'stars' ? ' selected' : ''}>${esc(T('spiceSortStars'))}</option><option value="updated"${st.sort === 'updated' ? ' selected' : ''}>${esc(T('spiceSortNew'))}</option><option value="az"${st.sort === 'az' ? ' selected' : ''}>A–Z</option></select></div></header>
+      <div class="mk-tools"><label class="mk-q">${icon('search')}<input type="search" id="mkq" placeholder="${esc(T('spiceMkSearch'))}" value="${esc(st.q)}" autocomplete="off"></label><select id="mksort" class="mk-sort" aria-label="${esc(T('sort'))}"><option value="stars"${st.sort === 'stars' ? ' selected' : ''}>${esc(T('spiceSortStars'))}</option><option value="updated"${st.sort === 'updated' ? ' selected' : ''}>${esc(T('spiceSortNew'))}</option><option value="az"${st.sort === 'az' ? ' selected' : ''}>A–Z</option></select></div></header>
     <div class="mk-reload" ${needReload ? '' : 'hidden'}><span>${esc(T('spiceReload'))}</span><button class="btn sm primary" data-mkreload>${esc(T('spiceReloadNow'))}</button></div>
     <div class="mk-grid"></div><div class="mk-load">${icon('refresh')}</div><button class="btn mk-more" hidden>${esc(T('more'))}</button>
   </div>`;

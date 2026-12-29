@@ -7368,7 +7368,7 @@ function toggleFsQueue() {
 })();
 addEventListener('popstate', () => {
   // back from a layer above the big player (chillscreen) lands on its entry again: it stays open then
-  if ($('#fs').classList.contains('open') && !history.state?.fs) openFs(false, true);
+  if ($('#fs')?.classList.contains('open') && !history.state?.fs) openFs(false, true);
 });
 
 // Android back button
@@ -9013,7 +9013,7 @@ function applySpice() {
   if (userCss || us) {
     us ||= Object.assign(document.createElement('style'), { id: 'spice-user' });
     // own CSS comes last, so it wins like Spicetify's user.css; a closing tag inside it cannot break out of the style element
-    us.textContent = userCss.replace(/<\/style/gi, '<\\/style');
+    us.textContent = spiceIds(userCss.replace(/<\/style/gi, '<\\/style'));
     document.head.appendChild(us);
   }
   // Spicetify on (Green + switch): theme CSS and snippets from the Marketplace, kept as one text so they are there at start
@@ -9023,7 +9023,8 @@ function applySpice() {
   const mkCss = spOn ? (() => { try { return localStorage.getItem('streyn.spice.css') || ''; } catch { return ''; } })() : '';
   if (mkCss || mk) {
     mk ||= Object.assign(document.createElement('style'), { id: 'spice-mk' });
-    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style');
+    // ids of the original's boxes point at Green's (same list as spice.js)
+    mk.textContent = spiceIds(mkCss.replace(/<\/style/gi, '<\\/style'));
     document.head.appendChild(mk);
     if (us) document.head.appendChild(us);
   }
@@ -9106,9 +9107,13 @@ async function spicePlayUri(uri, { skipTo } = {}) {
   else if (Number.isInteger(skipTo?.index)) start = Math.min(tracks.length - 1, Math.max(0, skipTo.index));
   player.playList(tracks, start);
 }
+/** Ids of the original's boxes in theme CSS point at Green's (same list as spice.js). */
+function spiceIds(css) {
+  return css.replace(/#main(?![\w-])/g, '#app').replace(/#main-view(?![\w-])/g, '#content').replace(/#Desktop_PanelContainer_Id(?![\w-])/g, '#gpanel').replace(/#Desktop_LeftSidebar_Id(?![\w-])/g, 'aside.side').replace(/#global-nav-bar(?![\w-])/g, '.titlebar');
+}
 function spiceBridge() {
   return {
-    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt,
+    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt, lyrics: loadLyrics,
     lang: () => prefs.lang || 'en',
     user: () => conn.user,
     cover: (tr) => (tr ? coverUrl(tr.id) : '') || '',

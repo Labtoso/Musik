@@ -57,6 +57,8 @@ class Emitter {
   on(type, cb) { return this.addListener(type, cb); }
   off(type, cb) { return this.removeListener(type, cb); }
   emit(type, data) { for (const cb of [...(this._l.get(type) || [])]) { try { cb({ type, data }); } catch (e) { console.error(e); } } }
+  emitSync(type, data) { this.emit(type, data); }
+  subscribe(type, cb) { this.addListener(type, cb); return () => this.removeListener(type, cb); }
 }
 const safe = (fn, ...a) => { try { return fn?.(...a); } catch (e) { console.error('[Spicetify] extension error', e); } };
 
@@ -221,10 +223,22 @@ function fire(type, payload) {
   ev.data = payload;
   for (const cb of [...(listeners[type] || [])]) safe(cb, ev);
 }
+/** The state with the clock fields of this moment (extensions read it every frame to follow the song). */
+function liveState() {
+  const base = data || stateObj();
+  if (!base) return {};
+  const p = B.player, pos = Math.round((p.position || 0) * 1000);
+  // a fresh object each time: extensions compare an earlier state with a later one
+  const out = { ...base, isPaused: !p.playing, isBuffering: !!p.buffering, position: pos, positionAsOfTimestamp: pos, timestamp: Date.now(), speed: p.speed || 1 };
+  Object.defineProperty(out, 'track', { value: out.item, enumerable: false, configurable: true });
+  return out;
+}
 let syncT = 0;
 function sync() {
   if (!active()) return;
   data = stateObj();
+  // older extensions read data.track (the name before item)
+  if (data) Object.defineProperty(data, 'track', { value: data.item, enumerable: false, configurable: true });
   Player.data = data;
   PlayerAPI._events.emit('update', data);
   const uri = data?.item?.uri || '';
@@ -330,13 +344,16 @@ function locNow() {
   l.location = l; // history 4 hands the location over, history 5 an object holding it: both read the same
   return l;
 }
+// a page change an extension asks for keeps its own panels open
+let extNavUntil = 0;
+function noteExtNav() { if (fromExt()) extNavUntil = Date.now() + 1000; }
 const History = {
   get location() { return locNow(); },
   get length() { return history.length; },
   get action() { return 'PUSH'; },
   entries: [],
-  push(to, state) { const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) B.go(h); void state; },
-  replace(to) { const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) location.replace(h); },
+  push(to, state) { noteExtNav(); const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) B.go(h); void state; },
+  replace(to) { noteExtNav(); const path = typeof to === 'string' ? to : (to?.pathname || '/') + (to?.search || ''); const h = pathToHash(path); if (h) location.replace(h); },
   goBack: () => history.back(), back: () => history.back(), goForward: () => history.forward(), forward: () => history.forward(), go: (n) => history.go(n),
   canGo: () => true,
   listen(cb) { if (typeof cb !== 'function') return () => {}; listeners2.add(cb); return () => listeners2.delete(cb); },
@@ -345,13 +362,16 @@ const History = {
 };
 function routeChanged() {
   const l = locNow();
+  // what covered the page before the change goes; panels extensions open for the new page stay
+  const was = active() && Date.now() > extNavUntil ? coverers() : [];
   if (active()) for (const cb of [...listeners2]) safe(cb, l, 'PUSH');
+  if (was.length) setTimeout(() => closeOverlays(false, was), 60);
   if (l.pathname !== appPath) { appPath = l.pathname; fire('appchange', { path: l.pathname, container: document.getElementById('view'), isEmbeddedApp: false }); }
 }
 const PlayerAPI = {
   _events: new Emitter(),
-  get _state() { return data || stateObj() || {}; },
-  getState: () => data || stateObj() || {},
+  get _state() { return liveState(); },
+  getState: () => liveState(),
   play: (ctx, origins, opts) => playUri(ctx?.uri || ctx, ctx, opts),
   pause: async () => B.player.pause(), resume: async () => B.player.play(),
   skipToNext: async () => B.player.next(), skipToPrevious: async () => B.player.prev(),
@@ -411,7 +431,7 @@ const RootlistAPI = {
   async getContents() { const pls = await B.playlists().catch(() => []); return { items: pls.map(plItem), totalLength: pls.length, offset: 0, limit: pls.length, type: 'folder', name: '' }; },
   add: () => refuse('RootlistAPI.add'), remove: () => refuse('RootlistAPI.remove'), createFolder: () => refuse('RootlistAPI.createFolder')
 };
-const UserAPI = { getUser: async () => { const u = B.user() || {}; const name = u.name || 'streyn'; return { type: 'user', username: name, displayName: name, uri: 'spotify:user:' + encodeURIComponent(name), images: [] }; }, _product_state_service: { getValues: async () => ({ type: 'premium', catalogue: 'premium' }) } };
+const UserAPI = { getUser: async () => { const u = B.user() || {}; const name = u.name || 'streyn'; return { type: 'user', username: name, displayName: name, uri: 'spotify:user:' + encodeURIComponent(name), images: [] }; }, _product_state_service: { getValues: async () => ({ type: 'premium', catalogue: 'premium', ads: '0' }), putOverridesValues: async () => {}, putValues: async () => {}, delOverridesValues: async () => {}, subValues: () => ({ cancel() {} }) } };
 const LocalStorageAPI = {
   namespace: 'streyn',
   items: new Proxy({}, { get: (_, k) => { try { return JSON.parse(localStorage.getItem('streyn:' + String(k))); } catch { return undefined; } } }),
@@ -423,18 +443,45 @@ const LocalStorageAPI = {
 const ClipboardAPI = { copy: async (s) => { try { await navigator.clipboard.writeText(typeof s === 'string' ? s : JSON.stringify(s)); } catch { const ta = Object.assign(document.createElement('textarea'), { value: String(s) }); document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); } }, paste: async () => navigator.clipboard.readText() };
 const PlaybackAPI = { _events: new Emitter(), getVolume: async () => B.player.volume ?? 1, setVolume: async (v) => Player.setVolume(v), lowerVolume: async () => Player.decreaseVolume(), raiseVolume: async () => Player.increaseVolume() };
 const osName = /Mac/.test(navigator.platform) ? 'osx' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
+/** An object whose every method resolves and does nothing (ad managers, product-state overrides …). */
+const AD_KEYS = ['audio', 'billboard', 'leaderboard', 'sponsoredPlaylist', 'inStreamApi', 'vto', 'embeddedAd', 'hpto'];
+function quiet(name = '', keys = null) {
+  const kids = new Map();
+  const kid = (k) => (kids.has(k) ? kids.get(k) : kids.set(k, quiet(String(k))).get(k));
+  const target = () => {}; // an arrow: no own keys the proxy has to keep listing
+  return new Proxy(target, {
+    get: (f, k) => {
+      if (k === 'then' || typeof k === 'symbol') return undefined;
+      if (k === 'toString') return () => '';
+      // state reads ("is there an ad?") are empty; the same names called as methods still work
+      if (/^(inStreamAd|ad|slot|current)$/.test(k)) return undefined;
+      return kid(k);
+    },
+    has: (f, k) => (keys ? keys.includes(k) : true),
+    ownKeys: () => [...(keys || [])],
+    getOwnPropertyDescriptor: (f, k) => (keys?.includes(k) ? { value: kid(k), enumerable: true, configurable: true, writable: true } : undefined),
+    // subscriptions hand back their unsubscribe function, getters a further service, flags "no", the rest resolves
+    apply: () => (/^(subscribe|on|add\w*Listener|listen)/.test(name) ? () => {} : /^(get|create)/.test(name) && !/^get\w*(State|Value|Slot)s?$/.test(name) ? quiet(name.replace(/^(get|create)/, '')) : /^(is|has|can)[A-Z]|^(enabled|active)$/.test(name) ? false : Promise.resolve())
+  });
+}
 const PlatformBase = {
   History, PlayerAPI, LibraryAPI, PlaylistAPI, RootlistAPI, UserAPI, LocalStorageAPI, ClipboardAPI, PlaybackAPI,
   Translations: {}, Registry: { resolve: () => null }, RemoteConfiguration: { getValue: () => undefined, values: new Map() },
   PlatformData: { os_name: osName, app_platform: osName === 'osx' ? 'OSX' : osName === 'windows' ? 'Win32' : 'Linux', client_version_triple: '1.2.60', client_version_quadruple: '1.2.60.0', event_sender_context_information: {} },
   Session: { accessToken: '', accessTokenExpirationTimestampMs: 0, get locale() { return B?.lang() || 'en'; } },
   ConnectAPI: { state: { connectionStatus: 'not_connected', devices: [], activeDevice: null }, getDevices: async () => [], events: new Emitter() },
-  ProductStateAPI: { productStateApi: UserAPI._product_state_service },
+  ProductStateAPI: { productStateApi: UserAPI._product_state_service, ...UserAPI._product_state_service },
   ShuffleAPI: { getShuffle: async () => Player.getShuffle(), setShuffle: async (s) => Player.setShuffle(s) },
   EqualizerAPI: { isSupported: () => false },
-  AdManagers: { audio: { disable: async () => {}, inStreamApi: { inStreamAd: null } } },
+  // Streyn plays no ads: every ad manager exists and does nothing
+  AdManagers: quiet('AdManagers', AD_KEYS),
+  version: '1.2.60.0',
   getAdManagers: () => PlatformBase.AdManagers
 };
+// every service of the original hands out its event emitter
+for (const api of [History, PlayerAPI, LibraryAPI, PlaylistAPI, RootlistAPI, UserAPI, LocalStorageAPI, PlaybackAPI, PlatformBase.ConnectAPI]) {
+  if (api && typeof api.getEvents !== 'function') { const ev = api._events instanceof Emitter ? api._events : new Emitter(); if (!api._events) api._events = ev; api.getEvents = () => ev; }
+}
 // what is not here answers like the original would without a connection: the service exists, its calls fail
 const missed = new Set();
 function stub(path) {
@@ -454,23 +501,76 @@ function stub(path) {
 }
 const Platform = new Proxy(PlatformBase, { get: (o, k) => (k in o || typeof k === 'symbol' ? o[k] : stub('Platform.' + String(k))) });
 
+// ---------- lyrics: the original's lyrics endpoint answered with Streyn's own lyrics (files, LRCLIB) ----------
+function trackByIdPart(id) {
+  try { id = decodeURIComponent(String(id || '')); } catch { return null; }
+  const part = (u) => { try { return decodeURIComponent(u.split(':')[2] || ''); } catch { return ''; } };
+  const cur = B.player.current;
+  if (cur && part(uriOf(cur)) === id) return cur;
+  for (const [u, tr] of [...seen].reverse()) if (part(u) === id || u === id) return tr;
+  return null;
+}
+const LYR_RE = /^https:\/\/spclient\.wg\.spotify\.com\/color-lyrics\/v2\/track\/([^/?#]+)/;
+async function colorLyrics(id) {
+  const tr = trackByIdPart(id);
+  if (!tr || !B.lyrics) return null;
+  const r = await B.lyrics(tr).catch(() => null);
+  if (!r || !r.lines.some((l) => l.text)) return null;
+  const lines = r.lines.map((l, i) => ({ startTimeMs: String(r.synced ? Math.round(l.t * 1000) : 0), words: l.text || '♪', syllables: [], endTimeMs: String(r.synced && r.lines[i + 1] ? Math.round(r.lines[i + 1].t * 1000) : 0) }));
+  return {
+    lyrics: { syncType: r.synced ? 'LINE_SYNCED' : 'UNSYNCED', lines, provider: 'Streyn', providerLyricsId: String(tr.id ?? ''), providerDisplayName: r.source === 'file' ? B.t('src_files') : 'LRCLIB', syncLyricsUri: '', isDenseTypeface: false, alternatives: [], language: '', isRtlLanguage: false, capStatus: 'NONE', previewLines: lines.slice(0, 5) },
+    colors: { background: -15132391, text: -16777216, highlightText: -1 }, hasVocalRemoval: false
+  };
+}
+let fetchPatched = false;
+/** Extensions ask the original's servers for lyrics with plain fetch: those few requests are answered here. */
+function patchFetch() {
+  if (fetchPatched) return;
+  fetchPatched = true;
+  const orig = window.fetch;
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : input?.url || String(input || '');
+    const m = wasActive && LYR_RE.exec(url);
+    if (!m) return orig.call(this, input, init);
+    return colorLyrics(m[1]).then((body) => (body ? new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }) : new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })));
+  };
+}
+
 // ---------- Cosmos: the few local endpoints Streyn can answer ----------
-async function cosmos(method, url, body) {
+async function cosmos(method, url, body, headers) {
   url = String(url || '');
   const m = String(method || 'GET').toUpperCase();
   if (m === 'GET' && /^sp:\/\/player\/v2\/main/.test(url)) return data || {};
+  if (m === 'GET' && /^sp:\/\/oauth\/v2\/token/.test(url)) return { accessToken: '', accessTokenExpirationTimestampMs: 0, isAnonymous: true };
+  const ly = m === 'GET' && LYR_RE.exec(url);
+  if (ly) { const b = await colorLyrics(ly[1]); if (b) return b; const e = new Error('lyrics not found'); e.status = 404; e.code = 404; throw e; }
   if (m === 'GET' && /^sp:\/\/core-playlist\/v1\/rootlist/.test(url)) { const pls = await B.playlists().catch(() => []); return { rows: pls.map((p) => ({ type: 'playlist', link: plUri(p.id), name: p.name, ownedBySelf: p.canEdit !== false, totalLength: p.count || 0 })), totalLength: pls.length }; }
   const pr = /^sp:\/\/core-playlist\/v1\/playlist\/([^/?]+)\/rows/.exec(url);
   if (m === 'GET' && pr) { const id = plIdOf(decodeURIComponent(pr[1])); if (id) { const l = await B.playlistTracks(id); return { rows: l.map((x) => ({ ...trackObj(x), link: uriOf(x) })) }; } }
   if (m === 'GET' && /^sp:\/\/core-collection\/unstable\/@\/list\/tracks\/all/.test(url)) { const l = await likedList(); return { items: l.map((x) => ({ ...trackObj(x), link: uriOf(x) })) }; }
   if (m === 'POST' && /^sp:\/\/player\/v2\/main\/(skip_next|skip_prev|pause|resume)/.test(url)) { const a = /(skip_next|skip_prev|pause|resume)/.exec(url)[1]; ({ skip_next: Player.next, skip_prev: Player.back, pause: Player.pause, resume: Player.play })[a](); return {}; }
-  void body;
+  // any other web address: the original fetches it for the extension (here the site has to allow it, CORS)
+  if (/^https:\/\//i.test(url) && !/^https:\/\/([\w-]+\.)*(spotify\.com|spotify\.net|scdn\.co|spotifycdn\.com)(\/|:|$)/i.test(url)) {
+    let hd = {};
+    try { hd = headers ? Object.fromEntries(new Headers(headers)) : {}; } catch {}
+    const init = { method: m, headers: hd };
+    if (body != null && m !== 'GET' && m !== 'HEAD') {
+      if (typeof body === 'string' || body instanceof Blob || body instanceof FormData || body instanceof URLSearchParams) init.body = body;
+      else { init.body = JSON.stringify(body); init.headers['Content-Type'] ||= 'application/json'; }
+    }
+    const r = await fetch(url, init);
+    const txt = await r.text();
+    let out = txt;
+    try { out = txt ? JSON.parse(txt) : null; } catch {}
+    if (!r.ok) { const e = new Error(`${r.status} ${url.split('?')[0]}`); e.status = r.status; e.body = out; throw e; }
+    return out;
+  }
   throw NA(`CosmosAsync ${m} ${url.split('?')[0]}`);
 }
 const CosmosAsync = {
   get: (u, b, h) => cosmos('GET', u, b, h), post: (u, b, h) => cosmos('POST', u, b, h), put: (u, b, h) => cosmos('PUT', u, b, h), del: (u, b, h) => cosmos('DELETE', u, b, h),
   patch: (u, b, h) => cosmos('PATCH', u, b, h), head: () => refuse('CosmosAsync.head'),
-  request: async (m, u, b) => ({ body: await cosmos(m, u, b), status: 200, headers: {}, uri: u }), resolve: async (m, u, b) => ({ body: await cosmos(m, u, b), status: 200, headers: {}, uri: u }),
+  request: async (m, u, b, h) => ({ body: await cosmos(m, u, b, h), status: 200, headers: {}, uri: u }), resolve: async (m, u, b, h) => ({ body: await cosmos(m, u, b, h), status: 200, headers: {}, uri: u }),
   sub: () => ({ cancel() {} }), postSub: () => ({ cancel() {} })
 };
 
@@ -583,6 +683,8 @@ class TopbarButton {
   set onClick(f) { this._onClick = f; this.button.onclick = () => safe(this._onClick, this); }
   get disabled() { return this._disabled; }
   set disabled(b) { this._disabled = !!b; this.button.disabled = !!b; this.button.classList.toggle('disabled', !!b); }
+  // the original's buttons carry a Tippy instance; here the tooltip is the button's own title
+  get tippy() { const me = this; return (this._tip ||= { props: {}, setProps(p) { Object.assign(this.props, p); if (p && p.content != null) me.label = p.content; }, setContent(c) { me.label = c; }, show() {}, hide() {}, enable() {}, disable() {}, destroy() {}, reference: this.button, popper: null }); }
   register() { topBtns.add(this); placeTop(this); }
   deregister() { topBtns.delete(this); this.element.remove(); }
 }
@@ -610,6 +712,8 @@ class PlaybarButton {
   set disabled(b) { this._disabled = !!b; this.element.disabled = !!b; this.element.classList.toggle('disabled', !!b); }
   get active() { return this._active; }
   set active(b) { this._active = !!b; this.element.classList.toggle('on', !!b); this.element.classList.toggle('main-genericButton-buttonActive', !!b); }
+  // the original's buttons carry a Tippy instance; here the tooltip is the button's own title
+  get tippy() { const me = this; return (this._tip ||= { props: {}, setProps(p) { Object.assign(this.props, p); if (p && p.content != null) me.label = p.content; }, setContent(c) { me.label = c; }, show() {}, hide() {}, enable() {}, disable() {}, destroy() {}, reference: this.element, popper: null }); }
   register() { barBtns.add(this); document.querySelector('#player .extra')?.prepend(this.element); }
   deregister() { barBtns.delete(this); this.element.remove(); }
 }
@@ -626,6 +730,7 @@ export function reattach() {
   for (const b of barBtns) document.querySelector('#player .extra')?.prepend(b.element);
   for (const w of widgets) w.register();
   if (active()) aliasAll(document.getElementById('app'));
+  if (ovlObs) { ovlOff(); ovlOn(); }
   navLinks();
 }
 
@@ -892,14 +997,14 @@ function makeSpicetify() {
     Config: { version: '2.40.0', current_theme: B.themeName() || 'Green', color_scheme: B.schemeName() || '', extensions: [], custom_apps: [] },
     AppTitle: { set: async (s) => { document.title = String(s); return { cancel: () => (document.title = 'Streyn') }; }, reset: async () => { document.title = 'Streyn'; }, get: async () => document.title, sub: (cb) => { const o = new MutationObserver(() => cb(document.title)); const t = document.querySelector('title'); if (t) o.observe(t, { childList: true }); return { clear: () => o.disconnect() }; } },
     GraphQL: { Definitions: new Proxy({}, { get: (_, k) => (typeof k === 'string' ? { name: k, operation: 'query', sha256Hash: '' } : undefined) }), Request: (def) => refuse('GraphQL ' + (def?.name || 'request')), Handler: () => () => refuse('GraphQL'), Context: {} },
-    Events: { webpackLoaded: { on: (cb) => safe(cb) }, platformLoaded: { on: (cb) => safe(cb) } },
+    Events: { webpackLoaded: { on: (cb) => setTimeout(() => safe(cb)) }, platformLoaded: { on: (cb) => setTimeout(() => safe(cb)) } },
     React: R, ReactDOM: window.ReactDOM, ReactDOMServer: window.ReactDOMServer,
     ReactJSX: R ? { jsx: (t, p, k) => R.createElement(t, k === undefined ? p : { ...p, key: k }), jsxs: (t, p, k) => R.createElement(t, k === undefined ? p : { ...p, key: k }), Fragment: R.Fragment } : undefined,
     ReactComponent: RC,
     ReactQuery: R ? reactQuery(R) : undefined,
     ReactHook: { useExtractedColor: (u, fb) => fb, DragHandler: () => () => {}, useContextMenuState: () => [false, () => {}], usePanelState: () => [null, () => {}] },
     ReactFlipToolkit: { Flipper: RC.ScrollableContainer, Flipped: ({ children }) => children, spring: () => {} },
-    Tippy: (el, props) => { if (el && props?.content) el.title = textOf(props.content); return { setContent: (c) => el && (el.title = textOf(c)), destroy() {}, show() {}, hide() {} }; },
+    Tippy: (el, props) => tippy(el, props),
     TippyProps: { delay: [200, 0], animation: true },
     classnames: (...a) => a.flatMap((x) => (typeof x === 'object' && x && !Array.isArray(x) ? Object.entries(x).filter(([, v]) => v).map(([k]) => k) : [x])).flat().filter(Boolean).join(' '),
     extractColorPreset: async (img) => { const hex = await B.colorOf([].concat(img)[0]).catch(() => '#535353'); return [{ colorRaw: Color.fromCSS(hex), colorLight: Color.fromCSS(hex), colorDark: Color.fromCSS(hex), isFallback: false }]; },
@@ -911,15 +1016,92 @@ function makeSpicetify() {
   return S;
 }
 
+// ---------- Tippy: small popovers extensions hang on buttons (with the original's inner box to put things in) ----------
+function tippy(target, props) {
+  // like the real one: a selector, a list or one element; the caller's props object is never changed
+  if (typeof target === 'string') target = document.querySelectorAll(target);
+  if (target && typeof target.length === 'number' && !(target instanceof Element)) return [...target].map((el) => tippy(el, props));
+  return tippyOne(target, { ...(props || {}) });
+}
+function tippyOne(el, props) {
+  const popper = document.createElement('div');
+  popper.className = 'spice-tippy';
+  popper.setAttribute('role', 'tooltip');
+  const box = document.createElement('div');
+  box.className = 'main-contextMenu-tippy';
+  popper.append(box);
+  const setContent = (c) => {
+    if (typeof c === 'function') c = c(el);
+    if (c == null) box.textContent = '';
+    else if (c instanceof Node) box.replaceChildren(c);
+    else if (props.allowHTML) box.innerHTML = String(c);
+    else box.textContent = textOf(c);
+  };
+  setContent(props.content);
+  let shown = false, hideT = 0, showT = 0, watch = 0;
+  const place = () => {
+    const r = el.getBoundingClientRect(), p = popper.getBoundingClientRect();
+    const pl = String(props.placement || 'top');
+    let x, y;
+    if (pl.startsWith('left') || pl.startsWith('right')) {
+      x = pl.startsWith('left') ? r.left - p.width - 8 : r.right + 8;
+      y = r.top + r.height / 2 - p.height / 2;
+    } else {
+      const below = pl.startsWith('bottom') || r.top < p.height + 12;
+      x = r.left + r.width / 2 - p.width / 2;
+      y = below ? r.bottom + 8 : r.top - p.height - 8;
+    }
+    popper.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, x)) + 'px';
+    popper.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, y)) + 'px';
+  };
+  // a shown popover follows its button and goes when the button goes (re-rendered, removed)
+  const follow = () => { if (!el.isConnected) inst.hide(); else place(); };
+  const inst = {
+    popper, reference: el, props, state: { isShown: false, isEnabled: true },
+    setContent, setProps: (p) => { Object.assign(props, p); if (p && 'content' in p) setContent(p.content); },
+    show() {
+      clearTimeout(hideT);
+      if (shown || !el?.isConnected || !inst.state.isEnabled || props.onShow?.(inst) === false) return;
+      shown = inst.state.isShown = true; document.body.append(popper); place();
+      watch = setInterval(follow, 250); addEventListener('scroll', follow, true); addEventListener('resize', follow);
+      if (trig.includes('click')) document.addEventListener('mousedown', outside);
+    },
+    hide() {
+      clearTimeout(showT); if (!shown) return; shown = inst.state.isShown = false;
+      clearInterval(watch); removeEventListener('scroll', follow, true); removeEventListener('resize', follow); document.removeEventListener('mousedown', outside);
+      popper.remove(); props.onHide?.(inst);
+    },
+    destroy() { inst.hide(); off(); if (el) delete el._tippy; },
+    enable() { inst.state.isEnabled = true; }, disable() { inst.hide(); inst.state.isEnabled = false; }
+  };
+  const delay = [].concat(props.delay ?? [200, 0]);
+  const enter = () => { clearTimeout(hideT); clearTimeout(showT); showT = setTimeout(inst.show, delay[0] || 0); };
+  const leave = () => { clearTimeout(showT); hideT = setTimeout(inst.hide, props.interactive ? 150 : delay[1] || 0); };
+  const click = () => (shown ? inst.hide() : inst.show());
+  const outside = (e) => { if (shown && !popper.contains(e.target) && !el.contains(e.target)) inst.hide(); };
+  const trig = String(props.trigger || 'mouseenter focus');
+  const on = [];
+  const add = (t, ev, fn) => { t.addEventListener(ev, fn); on.push([t, ev, fn]); };
+  const off = () => { for (const [t, ev, fn] of on.splice(0)) t.removeEventListener(ev, fn); };
+  if (el && trig !== 'manual') {
+    if (trig.includes('click')) add(el, 'click', click);
+    if (trig.includes('mouseenter')) { add(el, 'mouseenter', enter); add(el, 'mouseleave', leave); }
+    if (trig.includes('focus')) { add(el, 'focus', enter); add(el, 'blur', leave); }
+    if (props.interactive && !trig.includes('click')) { add(popper, 'mouseenter', enter); add(popper, 'mouseleave', leave); }
+  }
+  if (el) el._tippy = inst;
+  return inst;
+}
+
 // ---------- Spotify-like class names on Green's own elements: CSS snippets, themes and extensions find what they look for ----------
 const ALIAS = [
-  ['.shell', 'Root__top-container'], ['.titlebar', 'Root__globalNav main-globalNav-container main-topBar-container'], ['.tb-left', 'main-globalNav-historyButtonsContainer main-topBar-historyButtons'],
+  ['.shell', 'Root Root__top-container'], ['.titlebar', 'Root__globalNav main-globalNav-container main-topBar-container'], ['.tb-left', 'main-globalNav-historyButtonsContainer main-topBar-historyButtons'],
   ['[data-hist="-1"]', 'main-topBar-back', 'top-bar-back-button'], ['[data-hist="1"]', 'main-topBar-forward', 'top-bar-forward-button'], ['.tb-mid', 'main-globalNav-searchSection'],
   ['.tb-search', 'main-globalNav-searchInputContainer'], ['#tbq', 'main-globalNav-searchInput'], ['.tb-right', 'main-topBar-topbarContentRight main-actionButtons'],
   ['.tb-avatar', 'main-userWidget-box', 'user-widget-link'], ['aside.side', 'Root__nav-bar main-yourLibraryX-library'], ['#side-playlists', 'main-yourLibraryX-libraryRootlist'],
   ['#content', 'Root__main-view main-view-container__scroll-node'], ['#view', 'main-view-container'], ['#gpanel', 'Root__right-sidebar'],
   ['#player', 'Root__now-playing-bar main-nowPlayingBar-container', 'now-playing-bar'], ['#mini', 'main-nowPlayingBar-left main-nowPlayingWidget-nowPlaying', 'now-playing-widget'],
-  ['#np-cover', 'main-nowPlayingWidget-coverArt main-coverSlotCollapsed-container cover-art'], ['.np-text', 'main-trackInfo-container'], ['#np-title', 'main-trackInfo-name', 'context-item-info-title'],
+  ['#np-cover', 'main-nowPlayingWidget-coverArt main-coverSlotCollapsed-container cover-art'], ['.np-text', 'main-nowPlayingWidget-trackInfo main-trackInfo-container'], ['#np-title', 'main-trackInfo-name', 'context-item-info-title'],
   ['#np-artist', 'main-trackInfo-artists', 'context-item-info-subtitles'], ['#mini .like', 'control-button-heart main-addButton-button', 'add-button'],
   ['#player .controls', 'main-nowPlayingBar-center player-controls'], ['#player .buttons', 'player-controls__buttons'], ['#player .playpause', 'main-playPauseButton-button', 'control-button-playpause'],
   ['#player [data-act="shuffle"]', '', 'control-button-shuffle'], ['#player [data-act="prev"]', '', 'control-button-skip-back'], ['#player [data-act="next"]', '', 'control-button-skip-forward'],
@@ -990,6 +1172,155 @@ function aliasOff() {
   if (w) { const sk = w.querySelector('.seek'); if (sk) w.before(sk); w.remove(); }
   document.querySelectorAll('#content > .spice-size, #content > .spice-topwrap').forEach((n) => n.remove());
 }
+// ---------- ids of the original that Green's elements stand in for (#main-view …): selectors are rewritten while Spicetify is on ----------
+const IDS = [[/#main(?![\w\\-])/g, '#app'], [/#main-view(?![\w\\-])/g, '#content'], [/#Desktop_PanelContainer_Id(?![\w\\-])/g, '#gpanel'], [/#Desktop_LeftSidebar_Id(?![\w\\-])/g, 'aside.side'], [/#global-nav-bar(?![\w\\-])/g, '.titlebar']];
+const ID_EL = { main: '#app', 'main-view': '#content', Desktop_PanelContainer_Id: '#gpanel', Desktop_LeftSidebar_Id: 'aside.side', 'global-nav-bar': '.titlebar' };
+export function rewriteSel(sel) {
+  if (typeof sel !== 'string' || sel.indexOf('#') < 0) return sel;
+  // only #id tokens outside quotes and [attr…]; backslash escapes are kept as they are
+  let out = '', plain = '', q = '', br = 0;
+  const flush = () => { for (const [re, to] of IDS) { re.lastIndex = 0; plain = plain.replace(re, to); } out += plain; plain = ''; };
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (ch === '\\') { (q || br ? (out += ch + (sel[i + 1] || '')) : (plain += ch + (sel[i + 1] || ''))); i++; continue; }
+    if (q) { out += ch; if (ch === q) q = ''; continue; }
+    if (br) { out += ch; if (ch === '"' || ch === "'") q = ch; else if (ch === ']') br = 0; continue; }
+    if (ch === '[') { flush(); br = 1; out += ch; continue; }
+    if (ch === '"' || ch === "'") { flush(); q = ch; out += ch; continue; }
+    plain += ch;
+  }
+  flush();
+  return out;
+}
+let idsPatched = false;
+function patchIds() {
+  if (idsPatched) return;
+  idsPatched = true;
+  const wrap = (proto, name) => {
+    const orig = proto[name];
+    proto[name] = function (sel, ...a) { return orig.call(this, wasActive ? rewriteSel(sel) : sel, ...a); };
+  };
+  for (const proto of [Document.prototype, Element.prototype, DocumentFragment.prototype]) { wrap(proto, 'querySelector'); wrap(proto, 'querySelectorAll'); }
+  for (const name of ['appendChild', 'insertBefore']) { const o = Node.prototype[name]; Node.prototype[name] = function (n, ...a) { markIns(this, [n]); return o.call(this, n, ...a); }; }
+  for (const name of ['append', 'prepend']) { const o = Element.prototype[name]; Element.prototype[name] = function (...n) { markIns(this, n); return o.apply(this, n); }; }
+  wrap(Element.prototype, 'closest');
+  wrap(Element.prototype, 'matches');
+  const gid = Document.prototype.getElementById;
+  Document.prototype.getElementById = function (id) { return gid.call(this, id) || (wasActive && Object.prototype.hasOwnProperty.call(ID_EL, id) ? this.querySelector(ID_EL[id]) : null); };
+}
+
+// ---------- big panels extensions put into the main view (lyrics pages, stats …): they fill the page box, never the window ----------
+// an element counts as an extension's when an extension's own code put it there (its script name is in the call stack)
+const OWN = (n) => n.dataset?.spiceExt == null;
+const fromExt = () => {
+  if (!realS || (!realS.Config.extensions.length && !apps.size)) return false;
+  const lim = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  try { return /spicetify-(?:ext|app)\/|blob:/.test(new Error().stack || ''); } finally { Error.stackTraceLimit = lim; }
+};
+function markIns(parent, nodes) {
+  if (!wasActive || (parent !== document.body && parent.id !== 'content') || !fromExt()) return;
+  for (const n of nodes) if (n && n.nodeType === 1) { n.dataset.spiceExt = '1'; if (n.classList.contains('spice-closed')) openClosed(n); }
+}
+let ovlObs = null, ovlT = 0, ovlPoll = 0;
+function ovlShown(n) { if (!n.isConnected) return false; const cs = getComputedStyle(n); return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.01; }
+const OVL_ATTR = { attributes: true, attributeFilter: ['class', 'style', 'hidden'] };
+/** Is this extension box a page-sized panel (and not a small button or banner)? Measured without our layout. */
+function bigPanel(n, c) {
+  const had = n.classList.contains('spice-ovl');
+  if (had) n.classList.remove('spice-ovl');
+  const r = n.getBoundingClientRect(), cr = c.getBoundingClientRect();
+  if (had) n.classList.add('spice-ovl');
+  return r.width * r.height > cr.width * cr.height * 0.35;
+}
+function ovlCheck() {
+  ovlT = 0;
+  const c = document.getElementById('content');
+  if (!c) return;
+  let any = false;
+  for (const n of c.children) {
+    if (OWN(n)) continue;
+    ovlObs?.observe(n, OVL_ATTR);
+    const shown = ovlShown(n);
+    // decided once, the first time it is on screen
+    // measured while on screen until it is page-sized once (panels often start empty and grow)
+    if (shown && n.dataset.spiceBig !== '1' && bigPanel(n, c)) n.dataset.spiceBig = '1';
+    n.classList.toggle('spice-ovl', n.dataset.spiceBig === '1');
+    if (shown && n.dataset.spiceBig === '1') any = true;
+  }
+  if (any && !c.classList.contains('spice-ovl-on')) { c.style.setProperty('--spice-st', c.scrollTop + 'px'); c.classList.add('spice-ovl-on'); }
+  else if (!any && c.classList.contains('spice-ovl-on')) { c.classList.remove('spice-ovl-on'); c.style.removeProperty('--spice-st'); }
+}
+const ovlQueue = () => { if (!ovlT) ovlT = requestAnimationFrame(ovlCheck); };
+function ovlOn() {
+  if (ovlObs) return;
+  ovlObs = new MutationObserver(ovlQueue);
+  const c = document.getElementById('content');
+  if (c) ovlObs.observe(c, { childList: true });
+  // visibility can also come from body classes, variables or animations: a light re-check covers those
+  ovlPoll = setInterval(() => { const cc = document.getElementById('content'); if (cc && (cc.classList.contains('spice-ovl-on') || [...cc.children].some((n) => !OWN(n)))) ovlQueue(); }, 500);
+  ovlQueue();
+}
+function ovlOff() {
+  ovlObs?.disconnect(); ovlObs = null;
+  clearInterval(ovlPoll);
+  const c = document.getElementById('content');
+  c?.classList.remove('spice-ovl-on'); c?.style.removeProperty('--spice-st');
+}
+/** Panels of extensions that hide the page: what is on top and covers most of the window or the page box. */
+function coverers() {
+  const out = [];
+  const vw = innerWidth, vh = innerHeight;
+  const big = (n) => { const r = n.getBoundingClientRect(); return r.width * r.height > vw * vh * 0.35; };
+  const c = document.getElementById('content');
+  for (const n of c ? c.children : []) if (!OWN(n) && n.classList.contains('spice-ovl') && ovlShown(n)) out.push(n);
+  for (const n of document.body.children) {
+    if (OWN(n) || !ovlShown(n)) continue;
+    const cs = getComputedStyle(n);
+    if ((cs.position === 'fixed' || cs.position === 'absolute' || n === document.fullscreenElement) && big(n)) out.push(n);
+  }
+  return out;
+}
+/** Streyn's way out: Escape or a page change closes what an extension laid over the app, and gives the page back. */
+// what Streyn closed stays closed only until the extension shows it again its own way: a class or hidden change, or putting it back in
+const showKey = (n) => [...n.classList].filter((c) => !c.startsWith('spice-')).sort().join(' ') + '|' + n.hidden;
+const closedObs = new MutationObserver((ms) => {
+  for (const m of ms) { const n = m.target; if (n.classList?.contains('spice-closed') && showKey(n) !== n._spiceKey) openClosed(n); }
+});
+function openClosed(n) { n.classList.remove('spice-closed'); delete n.dataset.spiceClosed; }
+function hideClosed(n) { n.classList.add('spice-closed'); n.dataset.spiceClosed = '1'; n._spiceKey = showKey(n); closedObs.observe(n, { attributes: true, attributeFilter: ['class', 'hidden'] }); }
+export function closeOverlays(onlyTop = false, only = null, force = false) {
+  if (!wasActive && !force) return false;
+  let list = coverers();
+  if (only) list = list.filter((n) => only.includes(n));
+  if (!list.length) return false;
+  if (onlyTop) list = list.slice(-1);
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  for (const n of list) {
+    // most panels toggle on a class; take them away the way they came, then make sure they are gone
+    n.classList.remove('visible', 'open', 'active', 'show', 'shown', 'is-open', 'll-fullscreen-mode', 'll-native-fullscreen');
+    if (ovlShown(n) && coverers().includes(n)) hideClosed(n);
+  }
+  // the page an extension faded out comes back once nothing covers it any more
+  if (!coverers().length) {
+    const v = document.getElementById('view');
+    if (v) for (const k of ['opacity', 'pointer-events', 'content-visibility', 'visibility']) v.style.removeProperty(k);
+  }
+  ovlQueue();
+  return true;
+}
+const STREYN_LAYERS = '.modal-wrap, .menu, .spice-modal, .msheet-wrap, .profile-wrap, #fs.open, #settings.open, .gpop.open, .chill.open';
+function onEsc(e) {
+  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(STREYN_LAYERS)) return;
+  const top = coverers().pop();
+  if (!top) return;
+  // typing outside the panel, or clearing a filled field inside it, is not "leave"
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && (!top.contains(t) || t.value)) return;
+  // the extension gets the first go (its own Escape handling); if it changed its panel, that was its answer
+  const before = showKey(top);
+  setTimeout(() => { if (coverers().pop() === top && showKey(top) === before) closeOverlays(true, [top]); });
+}
 let wasActive = false;
 /** Spicetify switched on or off (theme, switch): page changes, styles and timers follow; extensions sleep while off. */
 export function refreshActive() {
@@ -1000,11 +1331,22 @@ export function refreshActive() {
   document.querySelectorAll('style.spice-app-css').forEach((n) => (n.disabled = !on));
   clearInterval(progT);
   if (on) {
+    document.querySelectorAll('.spice-closed').forEach(openClosed);
+    patchIds();
+    patchFetch();
+    // the original has Mousetrap as a page global too
+    if (!window.Mousetrap) window.Mousetrap = Mousetrap;
     aliasOn();
+    ovlOn();
+    document.addEventListener('keydown', onEsc);
     progT = setInterval(() => { const p = B.player; if (p.playing && listeners.onprogress?.length) fire('onprogress', Math.round((p.position || 0) * 1000)); }, 100);
     sync();
     routeChanged();
   } else {
+    closeOverlays(false, null, true);
+    ovlOff();
+    if (window.Mousetrap === Mousetrap) delete window.Mousetrap;
+    document.removeEventListener('keydown', onEsc);
     aliasOff();
     unmountApp();
     if (/^#\/spice\//.test(location.hash)) B.go('#/home');
@@ -1096,8 +1438,12 @@ export function runExtension(name, code) {
   return job;
 }
 async function runOne(name, code) {
-  const mod = /\.mjs$/i.test(name);
-  const url = URL.createObjectURL(new Blob([code + `\n//# sourceURL=spicetify-ext/${encodeURIComponent(name)}`], { type: 'text/javascript' }));
+  // module files (import/export, top-level await) are not always named .mjs: a classic parse tells
+  let mod = /\.mjs$/i.test(name);
+  if (!mod && /\b(?:import|export|await)\b/.test(code)) { try { new Function(code); } catch (e) { mod = e instanceof SyntaxError; } }
+  // the first pass ends with the script's last line: promise callbacks right after it already see the full object
+  const end = mod ? '' : '\n;window.__spiceFirstEnd&&window.__spiceFirstEnd();';
+  const url = URL.createObjectURL(new Blob([code + end + `\n//# sourceURL=spicetify-ext/${encodeURIComponent(name)}`], { type: 'text/javascript' }));
   realS.Config.extensions.push(name);
   // In the original an extension's first lines run while Spicetify is still starting: only the player object and a few
   // empty namespaces exist, so extensions wait (setTimeout) and declare their classes first. Only this script, and only
@@ -1115,14 +1461,17 @@ async function runOne(name, code) {
 }
 let firstPass = null;
 function exposeSpicetify() {
+  Object.defineProperty(window, '__spiceFirstEnd', { configurable: true, value: () => { if (firstPass) firstPass.done = true; } });
   Object.defineProperty(window, 'Spicetify', {
     configurable: true,
-    get: () => (firstPass && document.currentScript === firstPass.el ? firstPass.shell : realS),
+    get: () => (firstPass && !firstPass.done && document.currentScript === firstPass.el ? firstPass.shell : realS),
     set: () => {}
   });
 }
 function early(r) {
-  return { React: r.React, ReactDOM: r.ReactDOM, ReactDOMServer: r.ReactDOMServer, ReactJSX: r.ReactJSX, Player: r.Player, Events: r.Events, Config: r.Config, GraphQL: { Definitions: {} }, ReactComponent: {}, ReactHook: {}, ReactFlipToolkit: {}, Snackbar: {}, Platform: {}, Topbar: r.Topbar, Playbar: r.Playbar, Menu: r.Menu, ContextMenu: r.ContextMenu, ContextMenuV2: r.ContextMenuV2, PopupModal: r.PopupModal, SVGIcons: r.SVGIcons, showNotification: r.showNotification, test: () => {} };
+  // In the original the extensions load once React and the platform are up, but Cosmos comes a moment later:
+  // extensions that wait for it ("if (!Spicetify.CosmosAsync) retry") declare their classes first, everything else runs at once
+  return new Proxy(r, { get: (o, k) => (k === 'CosmosAsync' ? undefined : o[k]), has: (o, k) => k !== 'CosmosAsync' && k in o });
 }
 const S = () => window.Spicetify;
 
