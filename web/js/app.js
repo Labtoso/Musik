@@ -12450,7 +12450,6 @@ function buildShell() {
         <div class="timeline"><span class="t-pos">0:00</span><input class="seek" type="range" min="0" max="1" step="0.1" value="0"><span class="t-dur">0:00</span></div>
       </div>
       <div class="extra desktop-only">
-        <button class="icon-btn" data-act="viz" title="${t('viz')}">${icon('viz')}</button>
         <button class="icon-btn ponly" data-gpanel="np" title="${t('gNpv')}">${icon('npv')}</button>
         <button class="icon-btn" data-act="lyrics" title="${t('lyrics')}">${icon('lyrics')}</button>
         <button class="icon-btn" data-act="queue" title="${t('queue')}">${icon('queue')}</button>
