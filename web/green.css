@@ -1138,20 +1138,14 @@
 .tb-mid .spice-navlink.on { color: var(--g-text, #fff); }
 .tb-mid .spice-navlink svg { width: 24px; height: 24px; }
 .spice-app { min-height: 60vh; }
-.mk { padding: 16px 0 48px; }
-.mk-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 3; padding: 8px 0 12px; background: var(--g-base, var(--bg)); }
-.mk-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-.mk-tools { display: flex; gap: 8px; align-items: center; flex: 1; justify-content: flex-end; min-width: 240px; }
-.mk-q { flex: 1; max-width: 340px; margin: 0; }
-.mk-sort { height: 36px; padding: 0 12px; border-radius: calc(4px * var(--rk, 1)); border: 0; background: var(--g-elevated, var(--surface)); color: var(--g-text, var(--text)); font: inherit; font-size: 14px; }
+.mk { padding: 0 0 48px; }
 .mk-reload { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 12px; padding: 10px 14px; border-radius: calc(8px * var(--rk, 1)); background: var(--g-elevated, var(--surface)); font-size: 14px; }
 .mk-reload[hidden] { display: none; }
 .mk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 24px; }
 .mk-card { position: relative; display: flex; flex-direction: column; padding: 16px; border-radius: calc(8px * var(--rk, 1)); background: var(--g-highlight-0, #181818); cursor: pointer; transition: background-color 0.3s ease; min-width: 0; }
 :root[data-spice] .mk-card { background: color-mix(in srgb, var(--g-text) 5%, var(--g-base)); }
 .mk-card:hover, .mk-card:focus-visible { background: var(--g-elevated, #282828); outline: none; }
-.mk-img { position: relative; aspect-ratio: 1 / 1; margin-bottom: 16px; border-radius: calc(6px * var(--rk, 1)); overflow: hidden; background: var(--g-elevated, #282828); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); display: grid; place-items: center; }
-.mk-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.mk-img { position: relative; aspect-ratio: 16 / 10; margin-bottom: 16px; border-radius: calc(6px * var(--rk, 1)); overflow: hidden; background: var(--g-elevated, #282828); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); display: grid; place-items: center; }
 .mk-ph svg { width: 40%; height: 40%; color: var(--g-sub, var(--muted)); opacity: 0.6; }
 .mk-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .mk-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--g-text, var(--text)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1238,3 +1232,26 @@ generic-modal.spice-modal .spicetify-popup-content { overflow-y: auto; padding: 
 
 /* Green keeps the original glyph size of the window buttons */
 [data-theme='green'] .tb-win svg { width: 10px; height: 10px; stroke-width: 1; }
+/* panels extensions put into the main view fill the page box (like the original's #main-view), never the window */
+html[data-spice-on] #content { position: relative; }
+html[data-spice-on] #content.spice-ovl-on { overflow: hidden; }
+html[data-spice-on] #content > .spice-ovl { position: absolute; left: 0; right: 0; top: var(--spice-st, 0px); width: 100%; height: 100%; max-height: none; z-index: 4; box-sizing: border-box; }
+
+/* Marketplace head: tabs on their own line, sort + search below (never on top of each other) */
+.mk-top { display: grid; gap: 12px; position: sticky; top: 0; z-index: 3; padding: 12px 0 16px; margin-top: -12px; background: var(--g-base, var(--bg)); }
+.mk-tabs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.mk-tabs::-webkit-scrollbar { display: none; }
+.mk-tabs .chip { flex: none; }
+.mk-tools { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.mk-q { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; max-width: 360px; height: 36px; margin: 0; padding: 0 12px; border-radius: calc(4px * var(--rk, 1)); background: var(--g-elevated, var(--surface)); color: var(--g-sub, var(--muted)); box-sizing: border-box; cursor: text; transition: box-shadow 0.2s ease; }
+.mk-q:focus-within { box-shadow: inset 0 0 0 1px var(--g-text, #fff); }
+.mk-q svg { width: 16px; height: 16px; flex: none; }
+.mk-q input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--g-text, var(--text)); font: inherit; font-size: 14px; padding: 0; }
+.mk-q input::-webkit-search-cancel-button { filter: invert(1) opacity(0.6); }
+.mk-sort { flex: none; height: 36px; margin-left: auto; padding: 0 12px; border-radius: calc(4px * var(--rk, 1)); border: 0; background: var(--g-elevated, var(--surface)); color: var(--g-text, var(--text)); font: inherit; font-size: 14px; cursor: pointer; }
+/* previews are screenshots in any shape: shown whole, centred on the card colour */
+.mk-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .mk-q { transition: none; } }
+.spice-tippy { position: fixed; z-index: 9000; max-width: 320px; pointer-events: auto; }
+.spice-tippy > .main-contextMenu-tippy { padding: 4px 8px; border-radius: calc(4px * var(--rk, 1)); background: var(--g-elevated-hi, #3e3e3e); color: var(--g-text, #fff); font-size: 14px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+#content > .spice-topwrap:empty { min-height: 0; padding: 0; }

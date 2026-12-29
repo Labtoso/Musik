@@ -7363,7 +7363,7 @@ function toggleFsQueue() {
 })();
 addEventListener('popstate', () => {
   // back from a layer above the big player (chillscreen) lands on its entry again: it stays open then
-  if ($('#fs').classList.contains('open') && !history.state?.fs) openFs(false, true);
+  if ($('#fs')?.classList.contains('open') && !history.state?.fs) openFs(false, true);
 });
 
 // Android back button
@@ -8624,7 +8624,9 @@ function applySpice() {
   const mkCss = spOn ? (() => { try { return localStorage.getItem('streyn.spice.css') || ''; } catch { return ''; } })() : '';
   if (mkCss || mk) {
     mk ||= Object.assign(document.createElement('style'), { id: 'spice-mk' });
-    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style');
+    // ids of the original's boxes point at Green's (same list as spice.js)
+    mk.textContent = mkCss.replace(/<\/style/gi, '<\\/style')
+      .replace(/#main(?![\w-])/g, '#app').replace(/#main-view(?![\w-])/g, '#content').replace(/#Desktop_PanelContainer_Id(?![\w-])/g, '#gpanel').replace(/#Desktop_LeftSidebar_Id(?![\w-])/g, 'aside.side').replace(/#global-nav-bar(?![\w-])/g, '.titlebar');
     document.head.appendChild(mk);
     if (us) document.head.appendChild(us);
   }
@@ -8709,7 +8711,7 @@ async function spicePlayUri(uri, { skipTo } = {}) {
 }
 function spiceBridge() {
   return {
-    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt,
+    player, t, toast, menu, go, isLiked, toggleLike, applySpice, openExt, lyrics: loadLyrics,
     lang: () => prefs.lang || 'en',
     user: () => conn.user,
     cover: (tr) => (tr ? coverUrl(tr.id) : '') || '',
