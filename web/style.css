@@ -327,8 +327,6 @@ html .menu.msheet .msh-list button.danger, html .menu.msheet .msh-list button.da
 }
 .settings.open { opacity: 1; transform: none; pointer-events: auto; }
 .set-top { width: 100%; max-width: 860px; margin: 0 auto; padding: 14px 24px 0; display: grid; gap: 12px; }
-/* the divider under the categories sits on the box around them, so the fading chip row does not fade it too */
-#settings > .set-top { background: linear-gradient(var(--line), var(--line)) bottom / 100% 1px no-repeat content-box; }
 .set-head { display: flex; align-items: center; gap: 10px; }
 .set-head h2 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
 .set-search { margin: 0; max-width: none; }
