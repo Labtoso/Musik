@@ -1,0 +1,44 @@
+name: Layout
+
+# Opens the app in every theme, light and dark, on a phone and on a PC and fails when a page is wider than the screen
+on:
+  pull_request:
+    paths: ['web/**', 'server/**', 'tools/layout/**', '.github/workflows/layout.yml']
+  # the release in build.yml waits for it
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    name: Layout check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Build server
+        working-directory: server
+        run: cargo build --locked
+      - name: Browser
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Check
+        run: NODE_PATH=/tmp/pw/node_modules node tools/layout/check.mjs layout-shots
+      - name: Screens
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: layout-shots
+          path: layout-shots
+          retention-days: 7

@@ -329,7 +329,8 @@ html:not(.kbd)[data-theme='mc'] :is(.field input, .field textarea, .textin, .imp
    It lies behind the page head and the first cards, the art below the status bar, and runs out into the page colour.
    Still on purpose: no animation, so the start page costs nothing while it is open. Wider than #view, which stops
    at 1400 px; #content clips it sideways. */
-[data-theme='mc'][data-pxsky].r-home #content { overflow-x: clip; }
+/* clip is not a scroll axis: without min-width: 0 a long card row would set #content's width and stretch the whole app (2.14.3) */
+[data-theme='mc'][data-pxsky].r-home #content { overflow-x: clip; min-width: 0; }
 [data-theme='mc'][data-pxsky].r-home #view::before {
   content: ''; position: absolute; left: 0; top: 0; width: max(100%, 100vw); height: calc(140px + var(--safe-t, 0px)); z-index: -1; pointer-events: none;
   /* the art starts below the status bar, the bar area above it takes the sky's top colour so there is no seam */

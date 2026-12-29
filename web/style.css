@@ -122,7 +122,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .side-pl { display: block; padding: 6px 10px; border-radius: var(--r-ctl); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-pl:hover { color: var(--text); background: var(--surface); }
 .topbar, .bottomnav, .mobile-only { display: none; }
-#content { grid-area: main; overflow-y: auto; min-height: 0; }
+#content { grid-area: main; overflow-y: auto; min-height: 0; min-width: 0; }
 #view { padding: 28px 32px 48px; max-width: 1400px; }
 
 /* ---------- player bar ---------- */
