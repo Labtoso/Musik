@@ -95,7 +95,12 @@ fn clean_song(v: &Value) -> Option<Value> {
     if !source.chars().all(|c| c.is_ascii_lowercase()) {
         return None;
     }
-    let player = if source == "spotify" || source == "deezer" { "ytfind".to_string() } else if source == "ytmusic" { "youtube".to_string() } else { source.clone() };
+    let player = match source.as_str() {
+        "spotify" | "deezer" => "ytfind",
+        "ytmusic" | "youtube" => "youtube",
+        "soundcloud" => "soundcloud",
+        _ => return None,
+    };
     Some(json!({
         "id": format!("{source}:{id}"), "title": title, "artist": artist, "album": s(v, "album", 300),
         "duration": v["duration"].as_f64().filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400.0).round(),
@@ -189,10 +194,20 @@ pub fn import(db: &Connection, uid: i64, part: &Value, now: i64) -> rusqlite::Re
         let mut seen = std::collections::HashSet::new();
         inc_t.into_iter().filter(|(k, _)| seen.insert(k.clone())).map(|(_, v)| v).take(MAX_TRACKS).collect()
     };
-    let changed = list.iter().chain(tracks.iter()).filter(|v| !before.contains(&v.to_string())).count();
-    // a file exported earlier keeps its age (capped at now), so the picture does not look new again
-    // and nothing new keeps the old age
-    let updated = if changed == 0 && old_updated > 0 { old_updated } else { part["updated"].as_i64().filter(|u| *u > 0).map_or(now, |u| u.min(now)) };
+    let after: std::collections::HashSet<String> = list.iter().chain(tracks.iter()).map(|v| v.to_string()).collect();
+    // new or changed entries, and the ones that dropped out
+    let keys = |a: &[Value], t: &[Value]| -> std::collections::HashSet<String> {
+        a.iter().map(|v| format!("a:{}", main_artist(v["name"].as_str().unwrap_or("")))).chain(t.iter().map(|v| format!("t:{}", song_key(v["song"]["artist"].as_str().unwrap_or(""), v["song"]["title"].as_str().unwrap_or(""))))).collect()
+    };
+    let old_keys = keys(old["artists"].as_array().map(Vec::as_slice).unwrap_or(&[]), old["tracks"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+    let new_keys = keys(&list, &tracks);
+    let changed = after.difference(&before).count() + old_keys.difference(&new_keys).count();
+    // straight from Spotify: confirmed now, changed or not. From an exported file: never older than
+    // what was here, never in the future
+    let updated = match part["updated"].as_i64().filter(|u| *u > 0) {
+        None => now,
+        Some(u) => u.min(now).max(old_updated),
+    };
     let data = json!({ "artists": list, "tracks": tracks }).to_string();
     db.execute(
         "INSERT INTO sp_taste (user_id, data, updated) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated = excluded.updated",
@@ -266,7 +281,8 @@ pub fn apply(db: &Connection, uid: i64, now: i64, left_out: &std::collections::H
     let have: f64 = t.lib_genres.values().sum();
     let total: f64 = genres.values().sum();
     if total > 0.0 {
-        let scale = have.max(20.0) / total;
+        // fade is already inside the weights: scaled against the unfaded sum it still fades
+        let scale = have.max(20.0).min(total / fade.max(1e-9)) / (total / fade.max(1e-9));
         for (id, w) in genres {
             *t.lib_genres.entry(id).or_insert(0.0) += w * scale;
         }
@@ -310,7 +326,7 @@ mod tests {
             { "name": "Band", "id": "abc123", "top": { "short": 0, "long": 4 }, "genres": ["indie rock"] },
             { "name": "Old Top", "top": { "medium": 9 } },
             { "name": "", "top": { "short": 1 } },
-        ], "tracks": [{ "song": { "title": "Song", "artist": "Band", "ext_id": "abc123" }, "top": { "short": 0 } }] });
+        ], "tracks": [{ "song": { "title": "Song", "artist": "Band", "ext_id": "abc123", "source": "spotify" }, "top": { "short": 0 } }] });
         assert_eq!(import(&db, 1, &first, 1000).unwrap(), 3);
         // the data download brings segments only: the top ranks stay
         let second = json!({ "artists": [{ "name": "Band", "segment": "Super Listeners" }, { "name": "Quiet", "segment": "Light listeners" }] });
@@ -318,7 +334,7 @@ mod tests {
         assert_eq!(import(&db, 1, &second, 2500).unwrap(), 0, "the same again changes nothing");
         // a new top list: "Old Top" loses its rank and, carrying nothing else, falls out
         let third = json!({ "artists": [{ "name": "Band", "top": { "short": 2 } }] });
-        assert_eq!(import(&db, 1, &third, 3000).unwrap(), 1);
+        assert_eq!(import(&db, 1, &third, 3000).unwrap(), 2, "Band changed, Old Top dropped out");
         let out = export(&db, 1).unwrap().unwrap();
         let band = &out["artists"][0];
         assert_eq!(band["top"], json!({ "short": 2 }));
@@ -338,7 +354,7 @@ mod tests {
     #[test]
     fn left_out_songs_stay_out() {
         let db = db();
-        import(&db, 1, &json!({ "tracks": [{ "song": { "title": "Song", "artist": "Band", "ext_id": "abc123" }, "top": { "short": 0 } }] }), 1000).unwrap();
+        import(&db, 1, &json!({ "tracks": [{ "song": { "title": "Song", "artist": "Band", "ext_id": "abc123", "source": "spotify" }, "top": { "short": 0 } }] }), 1000).unwrap();
         let mut t = Taste::default();
         let out: std::collections::HashSet<String> = [song_key("Band", "Song")].into_iter().collect();
         apply(&db, 1, 1000, &out, &mut t);

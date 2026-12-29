@@ -91,7 +91,7 @@ pub fn top_songs(db: &Connection, user_id: i64, tz: i64) -> rusqlite::Result<Vec
         let rows: Vec<(String, i64, String)> =
             s.query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(Result::ok).collect();
         for (key, ts, data) in rows {
-            if left_out.contains(&key) {
+            if left_out.contains(&key) || !data.starts_with('{') {
                 continue;
             }
             // read only for the first play of a song in a year: long imported histories hold the same songs many times

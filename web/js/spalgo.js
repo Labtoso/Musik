@@ -193,7 +193,7 @@ function historyPlays(kind, list, ids, res) {
         id,
         done: x.reason_end === 'trackdone',
         skipped: x.skipped === true,
-        reason: x.reason_end || ''
+        reason: x.reason_end || null
       });
       if (p) out.push(p);
     } else {
@@ -382,7 +382,8 @@ export async function fromAccount(sp, want, { onStep, playlistOf, skipUrls = new
       const song = fromApiTrack(x.track);
       const ts = Date.parse(x.played_at);
       // Spotify lists a song here once it played 30 seconds, how long after that it does not say
-      if (song && Number.isFinite(ts)) res.plays.push({ ts, kind: 'partial', played: Math.min(song.duration, 30), length: 0, song });
+      // played_at is when it ended; plays are kept at their start, like the ones of the download
+      if (song && Number.isFinite(ts)) res.plays.push({ ts: Math.round(ts - song.duration * 1000), kind: 'partial', played: Math.min(song.duration, 30), length: 0, song });
     }
   });
   await section('likes', async () => {

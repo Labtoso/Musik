@@ -10311,74 +10311,84 @@ function importAlgo() {
   inp.type = 'file';
   inp.accept = '.json,application/json';
   inp.onchange = async () => {
-    const f = inp.files?.[0];
-    if (!f) return;
-    let file;
+    if (spBusy || !inp.files?.[0]) return;
+    setSpBusy(true);
     try {
-      file = JSON.parse(await f.text());
-    } catch {
-      file = null;
+      await importAlgoFile(inp.files[0]);
+    } finally {
+      setSpBusy(false);
     }
-    if (!file || file.format !== 'streyn-algo') return toast(t('algo_bad_file'), 'err');
-    if ((file.version || 0) > 1) return toast(t('algo_newer_file'), 'err');
-    const have = ALGO_PARTS.filter((p) => file[p] && algoCount(file, p) > 0);
-    if (!have.length) return toast(t('algoEmpty'), 'err');
-    const when = Date.parse(file.exported);
-    const from = t('algoFrom', { name: file.account || '?', date: Number.isFinite(when) ? new Date(when).toLocaleDateString(getLang()) : '?' });
-    const fields = have.map((p) => ({ name: p, type: 'checkbox', label: algoLabel(p, algoCount(file, p)), value: true }));
-    const pick = await dialog({ title: t('algoImportQ'), text: `${from} ${t('algoImportText')}`, fields, ok: t('algoImportBtn') });
-    if (!pick) return;
-    const parts = have.filter((p) => pick[p]);
-    if (!parts.length) return toast(t('algoNone'), 'err');
-    toast(t('algoWorking'));
-    let r = {};
-    const srv = parts.filter((p) => p !== 'recent');
-    if (srv.length) {
-      try {
-        // only the picked parts go to the server; long play lists in pieces, so no request gets too big
-        const head = { format: file.format, version: file.version };
-        const rest = srv.filter((p) => p !== 'history' && p !== 'wrapped');
-        const add = (o) => {
-          for (const [k, v] of Object.entries(o || {})) r[k] = typeof v === 'number' ? (r[k] || 0) + v : v;
-        };
-        if (rest.length) {
-          const send = { ...head };
-          for (const p of rest) send[p] = file[p];
-          add(await algoSend(rest, send));
-        }
-        for (const p of srv.filter((x) => x === 'history' || x === 'wrapped')) {
-          const plays = Array.isArray(file[p].plays) ? file[p].plays : [];
-          for (let i = 0; i < plays.length; i += 5000) {
-            toast(t('spStep_send', { i: Math.min(i + 5000, plays.length).toLocaleString(getLang()), n: plays.length.toLocaleString(getLang()) }), 'info');
-            add(await algoSend([p], { ...head, [p]: { plays: plays.slice(i, i + 5000) } }));
-          }
-        }
-      } catch (err) {
-        return toast(errorText(err), 'err');
-      }
-    }
-    let recent = 0;
-    if (parts.includes('recent') && Array.isArray(file.recent?.songs)) {
-      const mine = extHistory();
-      const ids = new Set(mine.map((x) => x.id));
-      const add = file.recent.songs.filter((x) => x && x.id && x.title && x.ext && !ids.has(x.id));
-      recent = add.length;
-      const all = [...mine, ...add].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
-      try {
-        localStorage.setItem(histKey(), JSON.stringify(all));
-      } catch {}
-    }
-    await algoRefresh(srv);
-    const n = (r.plays || 0) + (r.wrappedPlays || 0);
-    const lists = (r.playlists || 0) + (r.imported || 0);
-    const any = n + (r.likes || 0) + lists + (r.follows || 0) + (r.podcasts || 0) + (r.spotify || 0) + recent > 0 || r.settings;
-    let msg = any ? t('algoImported', { plays: n.toLocaleString(getLang()), likes: r.likes || 0, lists, recent }) : t('algoNothingNew');
-    if (r.missing) msg += ' ' + t('algoMissing', { n: r.missing });
-    toast(msg);
-    render();
-    renderSidebarPlaylists();
   };
   inp.click();
+}
+async function importAlgoFile(f) {
+  let file;
+  try {
+    file = JSON.parse(await f.text());
+  } catch {
+    file = null;
+  }
+  if (!file || file.format !== 'streyn-algo') return toast(t('algo_bad_file'), 'err');
+  if ((file.version || 0) > 1) return toast(t('algo_newer_file'), 'err');
+  const have = ALGO_PARTS.filter((p) => file[p] && algoCount(file, p) > 0);
+  if (!have.length) return toast(t('algoEmpty'), 'err');
+  const when = Date.parse(file.exported);
+  const from = t('algoFrom', { name: file.account || '?', date: Number.isFinite(when) ? new Date(when).toLocaleDateString(getLang()) : '?' });
+  const fields = have.map((p) => ({ name: p, type: 'checkbox', label: algoLabel(p, algoCount(file, p)), value: true }));
+  const pick = await dialog({ title: t('algoImportQ'), text: `${from} ${t('algoImportText')}`, fields, ok: t('algoImportBtn') });
+  if (!pick) return;
+  const parts = have.filter((p) => pick[p]);
+  if (!parts.length) return toast(t('algoNone'), 'err');
+  toast(t('algoWorking'));
+  let r = {};
+  const srv = parts.filter((p) => p !== 'recent');
+  if (srv.length) {
+    try {
+      // only the picked parts go to the server; long play lists in pieces, so no request gets too big
+      const head = { format: file.format, version: file.version };
+      const rest = srv.filter((p) => p !== 'history' && p !== 'wrapped');
+      const add = (o) => {
+        for (const [k, v] of Object.entries(o || {})) r[k] = typeof v === 'number' ? (r[k] || 0) + v : v;
+      };
+      if (rest.length) {
+        const send = { ...head };
+        for (const p of rest) send[p] = file[p];
+        add(await algoSend(rest, send));
+      }
+      for (const p of srv.filter((x) => x === 'history' || x === 'wrapped')) {
+        const plays = Array.isArray(file[p].plays) ? file[p].plays : [];
+        for (let i = 0; i < plays.length; i += 5000) {
+          toast(t('spStep_send', { i: Math.min(i + 5000, plays.length).toLocaleString(getLang()), n: plays.length.toLocaleString(getLang()) }), 'info');
+          add(await algoSend([p], { ...head, [p]: { plays: plays.slice(i, i + 5000) } }));
+        }
+      }
+    } catch (err) {
+      // what came in before the failing piece stays and shows
+      await algoRefresh(srv);
+      render();
+      return toast(errorText(err), 'err');
+    }
+  }
+  let recent = 0;
+  if (parts.includes('recent') && Array.isArray(file.recent?.songs)) {
+    const mine = extHistory();
+    const ids = new Set(mine.map((x) => x.id));
+    const add = file.recent.songs.filter((x) => x && x.id && x.title && x.ext && !ids.has(x.id));
+    recent = add.length;
+    const all = [...mine, ...add].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
+    try {
+      localStorage.setItem(histKey(), JSON.stringify(all));
+    } catch {}
+  }
+  await algoRefresh(srv);
+  const n = (r.plays || 0) + (r.wrappedPlays || 0);
+  const lists = (r.playlists || 0) + (r.imported || 0);
+  const any = n + (r.likes || 0) + lists + (r.follows || 0) + (r.podcasts || 0) + (r.spotify || 0) + recent > 0 || r.settings;
+  let msg = any ? t('algoImported', { plays: n.toLocaleString(getLang()), likes: r.likes || 0, lists, recent }) : t('algoNothingNew');
+  if (r.missing) msg += ' ' + t('algoMissing', { n: r.missing });
+  toast(msg);
+  render();
+  renderSidebarPlaylists();
 }
 /** Everything built from the old state is made again after an import. */
 async function algoRefresh(srv) {
@@ -10489,7 +10499,8 @@ function importSpotifyDownload() {
       const entries = await downloadFiles(files);
       if (!entries.length) return toast(t('spNoData'), 'err');
       // liked songs from the download go below the ones liked here
-      const likedBefore = Math.min(Date.now(), ...[...extLikes.values()].map((x) => x.liked_at || Infinity));
+      let likedBefore = Date.now();
+      for (const x of extLikes.values()) if (x.liked_at && x.liked_at < likedBefore) likedBefore = x.liked_at;
       const r = await fromDownload(entries, { onStep: spStep, likedBefore });
       const have = await get('/api/imports').catch(() => []);
       const names = new Set((have || []).filter((im) => im.source === 'spotify').map((im) => im.name));

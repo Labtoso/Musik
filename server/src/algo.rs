@@ -380,7 +380,7 @@ pub fn import(db: &mut Connection, uid: i64, file: &Value, parts: &HashSet<&str>
         }
         // a song liked already (under its id or, from older files, under its name) is not liked twice
         let mut liked: HashSet<String> = HashSet::new();
-        {
+        if !arr(&file["likes"], "catalog").is_empty() {
             let mut s = tx.prepare("SELECT key, data FROM ext_likes WHERE user_id = ?")?;
             for r in s.query_map([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
                 let (k, d) = r?;
@@ -573,28 +573,34 @@ fn like_key(song: &Value) -> Option<String> {
 /// Adds the plays that are not there yet (same song at the same moment = the same play).
 fn import_plays(tx: &Transaction, uid: i64, plays: &[Value], live: bool, tracks: &Tracks, now: i64) -> rusqlite::Result<(usize, usize)> {
     let (own_t, ext_t) = if live { ("plays", "ext_plays") } else { ("plays_archive", "ext_plays_archive") };
+    // only the moments this piece covers are read (an import comes in pieces, and a long history
+    // holds hundreds of thousands of plays); nonsense moments are skipped below and do not count here
+    let span = plays
+        .iter()
+        .take(MAX_PLAYS)
+        .filter_map(|p| p["ts"].as_i64().filter(|t| *t > 0 && *t < now + 86_400_000))
+        .fold(None, |m: Option<(i64, i64)>, t| Some(m.map_or((t, t), |(a, b)| (a.min(t), b.max(t)))));
+    let Some((lo, hi)) = span else { return Ok((0, 0)) };
     // plays already there, in both the live list and the archive, so a reset in between does not double them
     let mut own_seen: HashSet<(i64, i64)> = HashSet::new();
     for t in ["plays", "plays_archive"] {
-        let mut s = tx.prepare(&format!("SELECT track_id, ts FROM {t} WHERE user_id = ?"))?;
-        for r in s.query_map([uid], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let mut s = tx.prepare(&format!("SELECT track_id, ts FROM {t} WHERE user_id = ? AND ts BETWEEN ? AND ?"))?;
+        for r in s.query_map(params![uid, lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))? {
             own_seen.insert(r?);
         }
     }
-    // songs from other platforms: only the plays around the moments of this file are read (an import
-    // comes in pieces, and a long history holds hundreds of thousands); a play of the same song less
-    // than SAME_PLAY away is the same play, timed by another source (minutes, seconds, milliseconds)
-    let span = plays.iter().take(MAX_PLAYS).filter_map(|p| p["ts"].as_i64()).fold(None, |m: Option<(i64, i64)>, t| Some(m.map_or((t, t), |(a, b)| (a.min(t), b.max(t)))));
+    // songs from other platforms: a play already here of the same song less than SAME_PLAY away is
+    // the same play, timed by another source (minutes, seconds, milliseconds); inside the piece only
+    // the exact same moment is, so real repeats of a short song stay
     let mut ext_seen: HashMap<String, Vec<i64>> = HashMap::new();
-    if let Some((lo, hi)) = span {
-        for t in ["ext_plays", "ext_plays_archive"] {
-            let mut s = tx.prepare(&format!("SELECT key, ts FROM {t} WHERE user_id = ? AND ts BETWEEN ? AND ?"))?;
-            for r in s.query_map(params![uid, lo - SAME_PLAY, hi + SAME_PLAY], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
-                let (k, ts) = r?;
-                ext_seen.entry(k).or_default().push(ts);
-            }
+    for t in ["ext_plays", "ext_plays_archive"] {
+        let mut s = tx.prepare(&format!("SELECT key, ts FROM {t} WHERE user_id = ? AND ts BETWEEN ? AND ?"))?;
+        for r in s.query_map(params![uid, lo - SAME_PLAY, hi + SAME_PLAY], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (k, ts) = r?;
+            ext_seen.entry(k).or_default().push(ts);
         }
     }
+    let mut ext_new: HashSet<(String, i64)> = HashSet::new();
     let (mut added, mut missing) = (0, 0);
     let mut own_ins = tx.prepare(&format!("INSERT INTO {own_t} (user_id, track_id, ts, played, duration, kind) VALUES (?,?,?,?,?,?)"))?;
     let mut ext_ins = tx.prepare(&format!("INSERT INTO {ext_t} (user_id, key, artist, ts, played, duration, kind, data) VALUES (?,?,?,?,?,?,?,?)"))?;
@@ -623,9 +629,8 @@ fn import_plays(tx: &Transaction, uid: i64, plays: &[Value], live: bool, tracks:
                 continue;
             }
             let key = crate::taste::song_key(artist, title);
-            let seen = ext_seen.entry(key.clone()).or_default();
-            if !seen.iter().any(|t| (t - ts).abs() < SAME_PLAY) {
-                seen.push(ts);
+            let near = ext_seen.get(&key).is_some_and(|l| l.iter().any(|t| (t - ts).abs() < SAME_PLAY));
+            if !near && ext_new.insert((key.clone(), ts)) {
                 ext_ins.execute(params![uid, key, artist, ts, played, length, kind, data])?;
                 added += 1;
             }
