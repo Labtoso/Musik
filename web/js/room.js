@@ -1967,6 +1967,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
   }
 
   let shotE = 9, shot = 'intro', shotS = 0, from = null, switchT = 0, lastP = null, glideT = 3.6;
+  // a page can steer the camera (drive): it glides to the named move and stays there until the next one
+  let driveShot = null, driveReq, driveT0 = 0, driveGlide = 2.6;
   const _up = V(0, 1, 0), _m = new Matrix();
   function aim(P) {
     const f = P.l.subtract(P.p).normalize(), rt = Vector3.Cross(f, _up).normalize();
@@ -2293,11 +2295,12 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     deckFrame(t, up, eS, listen(t));
 
     // camera
-    const cur3 = testShot ? [testShot, 0, 1] : scrollT > 0.05 ? ['wide', t, t + 1] : shotAt(t);
+    if (driveReq !== undefined) { driveShot = driveReq; driveT0 = t; driveReq = undefined; }
+    const cur3 = testShot ? [testShot, 0, 1] : driveShot ? [driveShot, driveT0, driveT0 + 45] : scrollT > 0.05 ? ['wide', t, t + 1] : shotAt(t);
     if (cur3[0] !== shot || (cur3[1] !== shotS && shot !== 'wide')) {
-      const m = cur3[0] === 'wide' || shot === 'wide' || !lastP ? 0 : pickTransition(beatMode !== 'off' && beatNow);
+      const m = cur3[0] === 'wide' || shot === 'wide' || !lastP || driveShot ? 0 : pickTransition(beatMode !== 'off' && beatNow);
       const mode = TRN[m][3];
-      if (mode === 0) { from = lastP; switchT = t; glideT = shot === 'wide' || cur3[0] === 'wide' ? 5 : TRN[0][1]; trn = null; }
+      if (mode === 0) { from = lastP; switchT = t; glideT = driveShot ? (reduced ? 0.01 : driveGlide) : shot === 'wide' || cur3[0] === 'wide' ? 5 : TRN[0][1]; trn = null; }
       else if (mode === 1) { from = null; trn = null; }
       else { from = null; trn = { m: mode, t0: t, d: beatMode !== 'off' && beatNow ? 0.12 : TRN[m][1], name: shot, s: shotS, e: shotE }; }
       shot = cur3[0]; shotS = cur3[1]; shotE = cur3[2];
@@ -2389,6 +2392,8 @@ export async function createTurntable(canvas, { accent = '#4c8dff', reduced = fa
     // the light scene: one of ROOM_SCENES, or '' to follow the clock. Fades over into it
     setScene(name) { const f = MOODS[name] ? name : ''; if (f === sceneFix) return; sceneFix = f; moodCheck = -1e9; dirty = true; },
     get scene() { return moodKey; },
+    // the camera follows the page: drive('window') glides there (seconds), drive(null) hands it back to the room
+    drive(name, glide) { const n = name && MV[name] ? name : null; if (n === driveShot && driveReq === undefined) return; driveReq = n; if (glide > 0) driveGlide = glide; dirty = true; },
     // the newest record: the one on the platter, or the one on its way there during a change
     get track() { return tracks.length - 1; },
     // swap the record (label and sleeve) for another cover; without an index the newest record
