@@ -18,10 +18,12 @@
   --walnut: #0d0a08; --walnut2: #16110d; --walnut3: #211a14;
   --linen: #f1e9de; --linen2: #dcd1c2; --driftwood: #ad9f8d;
   --ember: #f0a35e; --ember-ink: #1e1006;
-  --rule: rgba(241, 233, 222, .14);
+  --rule: rgba(241, 233, 222, .14); --rule2: rgba(241, 233, 222, .26);
   --serif: 'Gloock', Georgia, serif; --sans: 'Rethink Sans', system-ui, sans-serif;
   --gut: clamp(20px, 3.2vw, 48px);
   --bar: 76px;
+  --railw: 110px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -47,93 +49,129 @@ body.has3d .stage canvas { opacity: 1; }
 .poster.on { opacity: 1; }
 body.has3d .poster { opacity: 0 !important; transition-duration: 1.4s; }
 .scrim { position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, rgba(13,10,8,.9) 0, rgba(13,10,8,.7) 30%, rgba(13,10,8,.12) 58%, rgba(13,10,8,0) 72%),
+  background: linear-gradient(90deg, rgba(13,10,8,.9) 0, rgba(13,10,8,.72) 30%, rgba(13,10,8,.14) 58%, rgba(13,10,8,0) 72%),
               linear-gradient(180deg, rgba(13,10,8,.55) 0, rgba(13,10,8,0) 16%); }
+.scrim::after { content: ''; position: absolute; inset: 0; background: rgba(13,10,8,.5); opacity: 0; transition: opacity 1s ease; }
+.stage.dim .scrim::after { opacity: 1; }
+.stage.dim-soft .scrim::after { opacity: .55; }
+@media (max-width: 1060px) and (min-width: 900px) { .stage.dim-mid .scrim::after { opacity: .6; } }
 @media (max-width: 899px) {
-  .scrim { background: linear-gradient(180deg, rgba(13,10,8,.6) 0, rgba(13,10,8,0) 18%, rgba(13,10,8,0) 34%, rgba(13,10,8,.8) 62%, rgba(13,10,8,.94) 100%); }
+  .stage.dim .scrim::after, .stage.dim-soft .scrim::after, .stage.dim-mid .scrim::after { opacity: 0; }
+  .scrim { background: linear-gradient(180deg, rgba(13,10,8,.55) 0, rgba(13,10,8,0) 16%, rgba(13,10,8,0) 40%, rgba(13,10,8,.78) 70%, rgba(13,10,8,.94) 100%); }
 }
 
 /* ── header ── */
 .top { position: fixed; top: 0; left: 0; right: 0; z-index: 20; height: var(--bar); display: flex; align-items: center; gap: 26px; padding: 0 var(--gut); }
-.top::before { content: ''; position: absolute; inset: 0; background: rgba(13,10,8,.82); border-bottom: 1px solid var(--rule); opacity: 0; transition: opacity .3s; z-index: -1; }
+.top::before { content: ''; position: absolute; inset: 0; background: rgba(13,10,8,.9); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-bottom: 1px solid var(--rule); opacity: 0; transition: opacity .3s; z-index: -1; }
 .top.solid::before { opacity: 1; }
-.word { display: flex; align-items: center; gap: 10px; flex: none; }
+.word { display: flex; align-items: center; gap: 10px; flex: none; min-height: 44px; }
 .word .disc { width: 26px; height: 26px; background: var(--linen); -webkit-mask: url(logo.svg) center/contain no-repeat; mask: url(logo.svg) center/contain no-repeat; }
 .word .wm { width: 80px; height: 29px; background: var(--linen); -webkit-mask: url(wordmark.svg) left center/contain no-repeat; mask: url(wordmark.svg) left center/contain no-repeat; }
-.links { margin-left: auto; display: flex; align-items: center; gap: 24px; font-size: 14.5px; color: var(--linen2); }
+.links { margin-left: auto; display: flex; align-items: center; gap: 26px; font-size: 14.5px; color: var(--linen2); }
+.links > a { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
 .links a:hover, .links button:hover { color: var(--linen); }
-.gh { display: inline-flex; align-items: center; gap: 8px; color: var(--linen); border-bottom: 1px solid var(--ember); padding-bottom: 1px; }
+.dc svg { width: 17px; height: 17px; flex: none; }
+.gh { display: inline-flex; align-items: center; gap: 8px; color: var(--linen); }
+.gh > span { border-bottom: 1px solid var(--ember); padding-bottom: 1px; }
 .gh svg { width: 15px; height: 15px; flex: none; }
 .gh b { color: var(--ember); font-weight: 600; }
 .lang { display: flex; gap: 2px; font-size: 12.5px; letter-spacing: .04em; }
-.lang button { padding: 4px 6px; color: var(--driftwood); border-radius: 3px; }
+.lang button { min-width: 44px; height: 44px; color: var(--driftwood); border-radius: 3px; }
 .lang button.on { color: var(--linen); background: var(--walnut3); }
-.wpb { height: 38px; padding: 0 15px; border: 1px solid rgba(241,233,222,.28); border-radius: 4px; font-weight: 600; font-size: 14px; color: var(--linen) !important; display: inline-flex; align-items: center; gap: 8px; }
+.wpb { height: 40px; padding: 0 16px; border: 1px solid var(--rule2); border-radius: 4px; font-weight: 600; font-size: 14px; color: var(--linen) !important; display: inline-flex; align-items: center; gap: 8px; transition: border-color .2s; }
+.wpb:hover { border-color: rgba(241,233,222,.55); }
 .wpb svg { width: 12px; height: 12px; }
-.menu { display: none; width: 40px; height: 40px; margin-left: auto; place-items: center; border: 1px solid var(--rule); border-radius: 4px; }
+.menu { display: none; width: 44px; height: 44px; margin-left: auto; place-items: center; border: 1px solid var(--rule); border-radius: 4px; }
 .menu svg { width: 20px; height: 20px; }
 @media (max-width: 899px) {
   :root { --bar: 64px; }
   .top { --bar: 64px; height: 64px; }
   .links { position: fixed; top: 64px; left: 0; right: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 6px var(--gut) 18px; background: var(--walnut); border-bottom: 1px solid var(--rule); font-size: 17px;
     transform: translateY(-8px); opacity: 0; visibility: hidden; transition: opacity .2s, transform .2s, visibility .2s; }
-  .links > * { padding: 13px 0; border-bottom: 1px solid var(--rule); }
-  .links .gh { border-bottom-color: var(--rule); align-self: auto; }
-  .links .wpb { margin-top: 14px; justify-content: center; height: 46px; }
+  .links > * { min-height: 52px; border-bottom: 1px solid var(--rule); }
+  .links .lang { align-items: center; gap: 6px; }
+  .lang button { min-width: 48px; height: 44px; font-size: 14px; }
+  .links .wpb { margin-top: 14px; justify-content: center; height: 48px; min-height: 48px; }
   .top.open .links { opacity: 1; visibility: visible; transform: none; }
   .top.open::before { opacity: 1; }
   .menu { display: grid; }
 }
 
 /* web player address box */
-.wpop { position: fixed; z-index: 30; top: calc(var(--bar) + 6px); right: var(--gut); width: min(360px, calc(100vw - 2 * var(--gut))); background: var(--walnut2); border: 1px solid var(--rule); border-radius: 6px; padding: 20px;
+.wpop { position: fixed; z-index: 30; top: calc(var(--bar) + 6px); right: var(--gut); width: min(360px, calc(100vw - 2 * var(--gut))); background: var(--walnut2); border: 1px solid var(--rule); border-radius: 6px; padding: 22px;
   opacity: 0; transform: translateY(-6px); visibility: hidden; transition: opacity .2s, transform .2s, visibility .2s; }
 .wpop.open { opacity: 1; transform: none; visibility: visible; }
-.wpop h4 { margin: 0 0 6px; font: 400 22px/1.2 var(--serif); }
+.wpop h4 { margin: 0 0 6px; font: 400 24px/1.2 var(--serif); }
 .wpop p, .wpop small { color: var(--driftwood); font-size: 14px; margin: 0 0 14px; display: block; }
 .wpop small a { color: var(--linen); border-bottom: 1px solid var(--ember); }
 .wpop label { font-size: 13px; color: var(--linen2); }
-.wpop input { width: 100%; height: 44px; margin: 6px 0 12px; padding: 0 12px; background: var(--walnut); color: var(--linen); border: 1px solid rgba(241,233,222,.24); border-radius: 4px; font: 15px var(--sans); }
-.wpop .go { width: 100%; height: 44px; background: var(--linen); color: var(--walnut); border-radius: 4px; font-weight: 600; margin-bottom: 12px; }
+.wpop input { width: 100%; height: 46px; margin: 6px 0 12px; padding: 0 12px; background: var(--walnut); color: var(--linen); border: 1px solid rgba(241,233,222,.24); border-radius: 4px; font: 15px var(--sans); }
+.wpop .go { width: 100%; height: 46px; background: var(--linen); color: var(--walnut); border-radius: 4px; font-weight: 600; margin-bottom: 12px; }
 
-/* ── the stops ── */
-.rail { position: fixed; right: var(--gut); top: 50%; transform: translateY(-50%); z-index: 10; display: flex; flex-direction: column; gap: 18px; }
-.rail button { display: flex; align-items: center; justify-content: flex-end; gap: 12px; font-size: 12.5px; color: var(--driftwood); transition: color .3s; }
-.rail button::after { content: ''; width: 16px; height: 1px; background: currentColor; opacity: .55; transition: width .5s cubic-bezier(.2,.7,.2,1), background .3s, opacity .3s; }
-.rail button.on { color: var(--linen); }
-.rail button.on::after { width: 40px; background: var(--ember); opacity: 1; }
-.rail button:hover { color: var(--linen); }
+/* ── the rail: ticks for every stop, the name of the one you are at (all names on hover) ── */
+.rail { position: fixed; right: calc(var(--gut) - 10px); top: 50%; transform: translateY(-50%); z-index: 10; display: flex; flex-direction: column; padding: 10px; border-radius: 6px; transition: background .3s; }
+.rail button { position: relative; height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; font-size: 13px; color: var(--linen2); white-space: nowrap; }
+.rail button span { padding: 3px 8px; border-radius: 3px; opacity: 0; transform: translateX(6px); transition: opacity .3s, transform .4s var(--ease), color .3s; }
+.rail button::after { content: ''; width: 14px; height: 1px; background: var(--linen); opacity: .45; transition: width .5s var(--ease), background .3s, opacity .3s; }
+.rail button.on span { opacity: 1; transform: none; color: var(--linen); background: rgba(13,10,8,.62); }
+.rail button.on::after { width: 36px; background: var(--ember); opacity: 1; }
+.rail:hover, .rail:focus-within { background: rgba(13,10,8,.74); }
+.rail:hover button span, .rail:focus-within button span { opacity: 1; transform: none; background: none; }
+.rail button:hover span { color: var(--linen); }
+.rail button:hover::after { opacity: .9; }
+.rail.quiet button.on span { opacity: 0; }
+.rail.quiet:hover button.on span, .rail.quiet:focus-within button.on span { opacity: 1; }
 @media (max-width: 899px) { .rail { display: none; } }
 
 main { position: relative; z-index: 1; }
-.stop { min-height: 100vh; min-height: 100svh; display: flex; align-items: center; padding: calc(var(--bar) + 40px) var(--gut) 72px; }
-.pane { width: 100%; max-width: 540px; }
-.stop.wide .pane { max-width: none; display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: clamp(30px, 5vw, 80px); align-items: center; padding-right: 150px; }
-.k { font-size: 12.5px; letter-spacing: .08em; color: var(--ember); margin-bottom: 16px; }
+.stop { min-height: 100vh; min-height: 100svh; display: flex; align-items: center; padding: calc(var(--bar) + 48px) var(--gut) 80px; }
+.pane { width: 100%; max-width: 560px; }
+.k { font-size: 13px; letter-spacing: .06em; color: var(--ember); margin-bottom: 18px; display: flex; align-items: center; gap: 12px; }
+.k::before { content: ''; width: 22px; height: 1px; background: currentColor; opacity: .7; }
 h1, h2 { font-family: var(--serif); font-weight: 400; margin: 0; }
-h1 { font-size: clamp(50px, 6.2vw, 92px); line-height: .98; letter-spacing: -.012em; margin-bottom: 24px; }
-h2 { font-size: clamp(38px, 4.2vw, 60px); line-height: 1.03; margin-bottom: 18px; }
-.lead { font-size: 18px; color: var(--linen2); margin: 0; max-width: 32em; }
+h1 { font-size: clamp(56px, 8vw, 132px); line-height: .93; letter-spacing: -.02em; margin-bottom: 30px; }
+h2 { font-size: clamp(40px, 4.6vw, 68px); line-height: 1; letter-spacing: -.01em; margin-bottom: 20px; }
+.lead { font-size: clamp(18px, 1.45vw, 21px); line-height: 1.55; color: var(--linen2); margin: 0; max-width: 29em; }
 .pane p { color: var(--linen2); }
-.ctas { display: flex; flex-wrap: wrap; gap: 12px; margin: 32px 0 22px; }
-.btn { height: 48px; padding: 0 20px; display: inline-flex; align-items: center; gap: 10px; border: 1px solid rgba(241,233,222,.3); border-radius: 4px; font-weight: 600; font-size: 15px; white-space: nowrap; transition: background .2s, border-color .2s; }
-.btn:hover { border-color: rgba(241,233,222,.6); }
-.btn svg { width: 16px; height: 16px; flex: none; }
+.pane > p { font-size: 17.5px; max-width: 30em; margin: 0; }
+.btn { height: 48px; padding: 0 20px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid var(--rule2); background: rgba(13,10,8,.45); border-radius: 4px; font-weight: 600; font-size: 15px; white-space: nowrap; transition: background .2s, border-color .2s, color .2s; }
+.btn:hover { border-color: rgba(241,233,222,.6); background: rgba(13,10,8,.7); }
+.btn svg { width: 17px; height: 17px; flex: none; }
 .btn.solid { background: var(--linen); color: var(--walnut); border-color: var(--linen); }
-.btn.solid:hover { background: #fff; }
-.btn.ember { background: var(--ember); color: var(--ember-ink); border-color: var(--ember); }
-.btn.ember:hover { background: #f5b479; }
-.btn.sm { height: 40px; padding: 0 15px; font-size: 14px; }
-.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13.5px; color: var(--driftwood); }
+.btn.solid:hover { background: #fff; border-color: #fff; }
+.btn.lg { height: 56px; padding: 0 26px; font-size: 16px; }
+
+/* hero */
+.hero { align-items: flex-end; padding-bottom: clamp(72px, 12vh, 132px); }
+.hero .pane { max-width: 880px; }
+.ctas { display: flex; flex-wrap: wrap; gap: 12px; margin: 38px 0 26px; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; font-size: 14px; color: var(--driftwood); }
+.meta > span { display: inline-flex; align-items: center; gap: 22px; }
+.meta > span + span::before, .meta .gh::before { content: ''; width: 3px; height: 3px; border-radius: 50%; background: var(--driftwood); opacity: .6; margin-right: 0; }
+.meta .gh { min-height: 44px; gap: 8px; }
+.meta .gh::before { margin-right: 14px; }
 .meta a b { color: var(--linen); font-weight: 600; }
-.listen { display: inline-flex; align-items: center; gap: 9px; font-size: 14px; color: var(--linen2); margin-top: 6px; }
-.listen svg { width: 12px; height: 12px; }
-.listen .ic-pause, body.playing .listen .ic-play { display: none; }
-body.playing .listen .ic-pause { display: block; }
+/* the demo loop: a small player of its own */
+.loop { margin-top: 34px; display: inline-grid; grid-template-columns: 48px auto 28px; align-items: center; gap: 16px; padding: 10px 22px 10px 10px; border: 1px solid var(--rule); border-radius: 6px; background: rgba(13,10,8,.5); }
+.lp-btn { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--linen); color: var(--walnut); transition: background .2s; }
+.lp-btn:hover { background: #fff; }
+.lp-btn svg { width: 18px; height: 18px; }
+.lp-btn .ic-pause, body.playing .lp-btn .ic-play { display: none; }
+body.playing .lp-btn .ic-pause { display: block; }
+.lp-txt { display: grid; line-height: 1.35; }
+.lp-txt b { font-weight: 600; font-size: 15px; }
+.lp-txt span { font-size: 13.5px; color: var(--driftwood); }
+.lp-lv { display: flex; align-items: flex-end; gap: 3px; height: 16px; }
+.lp-lv i { width: 3px; height: 4px; background: var(--driftwood); border-radius: 1px; opacity: .6; transform-origin: bottom; }
+body.playing .lp-lv i { background: var(--ember); opacity: 1; animation: lv 1.3s ease-in-out infinite; }
+body.playing .lp-lv i:nth-child(2) { animation-delay: -.4s; }
+body.playing .lp-lv i:nth-child(3) { animation-delay: -.8s; }
+body.playing .lp-lv i:nth-child(4) { animation-delay: -.2s; }
+@keyframes lv { 0%, 100% { height: 4px; } 50% { height: 16px; } }
 
 /* now playing in the room */
-.np { position: fixed; right: var(--gut); bottom: 28px; z-index: 10; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--driftwood); max-width: 300px; transition: opacity .45s, transform .45s; }
-.np img { width: 42px; height: 42px; border-radius: 3px; background: var(--walnut3); flex: none; }
+.np { position: fixed; right: var(--gut); bottom: 32px; z-index: 10; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--driftwood); max-width: 300px; transition: opacity .45s, transform .45s; }
+.np img { width: 44px; height: 44px; border-radius: 3px; background: var(--walnut3); flex: none; }
 .np b { display: block; color: var(--linen); font-weight: 600; }
 .np.swap { opacity: 0; transform: translateY(6px); }
 .np.away { opacity: 0; pointer-events: none; }
@@ -141,96 +179,172 @@ body.playing .listen .ic-pause { display: block; }
 @media (max-width: 899px) { .np { display: none; } }
 
 /* how it works */
-.steps { margin: 30px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
-.steps li { display: grid; grid-template-columns: 36px 1fr; gap: 14px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
-.steps li > span { font: 400 22px/1.2 var(--serif); color: var(--ember); }
-.steps b { display: block; font-weight: 600; font-size: 17px; margin-bottom: 2px; }
-.steps p { margin: 0; font-size: 15px; color: var(--driftwood) !important; }
+.steps { margin: 34px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.steps li { display: grid; grid-template-columns: 44px 1fr; gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.steps li > span { font: 400 24px/1.1 var(--serif); color: var(--ember); }
+.steps b { display: block; font-weight: 600; font-size: 17.5px; margin-bottom: 3px; }
+.steps p { margin: 0; font-size: 15.5px; color: var(--driftwood) !important; }
 
-/* the app */
-.looks { display: flex; gap: 4px; margin-top: 26px; }
-.looks button { padding: 8px 13px; border: 1px solid var(--rule); border-radius: 4px; font-size: 14px; color: var(--linen2); }
-.looks button.on { border-color: var(--ember); color: var(--linen); }
-.shots { position: relative; padding-right: 13%; padding-bottom: 7%; }
-.shots .desk { position: relative; border-radius: 8px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.55); aspect-ratio: 16 / 10; background: var(--walnut2); }
-.shots .phone { position: absolute; right: 0; bottom: 0; width: 25%; aspect-ratio: 390 / 844; border-radius: 22px; overflow: hidden; border: 5px solid #000; box-shadow: 0 30px 70px rgba(0,0,0,.65); background: var(--walnut2); }
+/* the app: one large desktop picture, the phone in front, four looks */
+.stop.wide .pane { max-width: none; display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: clamp(36px, 4.2vw, 64px); align-items: center; padding-right: var(--railw); }
+.stop.wide h2 { font-size: clamp(40px, 4vw, 58px); }
+.looks { display: flex; gap: 22px; margin-top: 30px; border-bottom: 1px solid var(--rule); }
+.looks button { min-height: 46px; min-width: 44px; padding: 0 1px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-size: 15px; color: var(--driftwood); white-space: nowrap; transition: color .2s, border-color .2s; }
+.looks button:hover { color: var(--linen); }
+.looks button.on { border-bottom-color: var(--ember); color: var(--linen); }
+.look-note { margin: 14px 0 0 !important; font-size: 14.5px; color: var(--driftwood) !important; min-height: 3.2em; }
+.shots { position: relative; margin-right: 4%; }
+.shots .desk { position: relative; border-radius: 10px; overflow: hidden; aspect-ratio: 1440 / 900; background: var(--walnut2); outline: 1px solid rgba(241,233,222,.12); outline-offset: -1px; box-shadow: 0 50px 110px -20px rgba(0,0,0,.7); }
+.shots .phone { position: absolute; right: -5%; bottom: -11%; width: 23%; aspect-ratio: 390 / 844; border-radius: 26px; overflow: hidden; border: 6px solid #070504; outline: 1px solid rgba(241,233,222,.16); background: var(--walnut2); box-shadow: 0 40px 80px -10px rgba(0,0,0,.75); }
 .shots img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .6s; }
 .shots img.on { opacity: 1; }
-.feat { margin: 24px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 15px; color: var(--linen2); }
-.feat li { display: flex; gap: 10px; }
-.feat li::before { content: ''; width: 6px; height: 6px; margin-top: 9px; border-radius: 50%; background: var(--ember); flex: none; }
+
+/* inside the app: a shelf of screens */
+.inside .pane { max-width: none; padding-right: var(--railw); }
+.in-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px 48px; align-items: end; margin-bottom: 30px; }
+.in-head h2 { margin: 0; }
+.in-side p { margin: 0 0 16px; font-size: 16.5px; }
+.in-nav { display: flex; gap: 8px; }
+.arw { width: 46px; height: 46px; display: grid; place-items: center; border: 1px solid var(--rule2); border-radius: 50%; color: var(--linen); transition: border-color .2s, opacity .2s; }
+.arw:hover { border-color: rgba(241,233,222,.6); }
+.arw:disabled { opacity: .3; cursor: default; }
+.arw svg { width: 18px; height: 18px; }
+.shelf { --ch: clamp(380px, calc(100svh - 400px), 560px); list-style: none; margin: 0; padding: 0 0 6px; display: grid; grid-auto-flow: column; grid-auto-columns: calc(var(--ch) * 390 / 844); gap: 26px;
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; cursor: grab;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 70px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 70px), transparent); }
+.shelf.end { -webkit-mask-image: none; mask-image: none; }
+.shelf::-webkit-scrollbar { display: none; }
+.shelf.drag { cursor: grabbing; scroll-snap-type: none; }
+.shelf.drag img { pointer-events: none; }
+.shelf li { scroll-snap-align: start; }
+.shelf figure { margin: 0; }
+.shelf .fr { height: var(--ch); border-radius: 22px; overflow: hidden; background: var(--walnut2); outline: 1px solid rgba(241,233,222,.14); outline-offset: -1px; }
+.shelf img { width: 100%; height: 100%; object-fit: cover; object-position: top; -webkit-user-drag: none; user-select: none; }
+.shelf figcaption { padding: 14px 2px 0; display: grid; gap: 2px; line-height: 1.4; }
+.shelf figcaption b { font-weight: 600; font-size: 15px; }
+.shelf figcaption span { font-size: 13.5px; color: var(--driftwood); }
 
 /* the mix */
-.demo { margin-top: 26px; border-top: 1px solid var(--rule); }
-.demo .dh { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; font-size: 13.5px; color: var(--driftwood); }
-.demo .dh button { color: var(--linen2); border-bottom: 1px solid var(--rule); }
+.demo { margin-top: 30px; border-top: 1px solid var(--rule); }
+.demo .dh { display: flex; justify-content: space-between; align-items: center; min-height: 46px; font-size: 13.5px; color: var(--driftwood); }
+.demo .dh button { min-height: 44px; min-width: 44px; color: var(--linen2); }
+.demo .dh button span, .demo .dh button { text-decoration: underline; text-decoration-color: var(--rule2); text-underline-offset: 4px; }
 .list { position: relative; }
-.song { position: absolute; left: 0; right: 0; top: 0; height: 58px; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 12px; align-items: center; border-bottom: 1px solid var(--rule); transition: transform .6s cubic-bezier(.2,.7,.2,1); }
-.song .i { font-size: 12px; color: var(--driftwood); }
-.song .t { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.song .t small { font-weight: 400; color: var(--driftwood); margin-left: 6px; }
+.song { position: absolute; left: 0; right: 0; top: 0; height: 60px; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; border-bottom: 1px solid var(--rule); transition: transform .6s var(--ease); }
+.song .i { font-size: 12px; color: var(--driftwood); font-variant-numeric: tabular-nums; }
+.song .t { font-weight: 600; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song .t small { font-weight: 400; color: var(--driftwood); margin-left: 8px; }
 .song .why { font-size: 12.5px; color: var(--driftwood); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .song .why.up { color: var(--ember); }
-.song .acts { display: flex; gap: 2px; }
-.song .acts button { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 4px; color: var(--linen2); }
+.song .acts { display: flex; gap: 0; }
+.song .acts button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 4px; color: var(--linen2); }
 .song .acts button:hover { background: var(--walnut3); color: var(--linen); }
-.song .acts svg { width: 16px; height: 16px; }
+.song .acts svg { width: 17px; height: 17px; }
 .song.flash { animation: flash .9s ease; }
-@keyframes flash { 0% { background: rgba(240,163,94,.16); } 100% { background: transparent; } }
-.weights { margin: 18px 0 0; font-size: 13.5px; color: var(--driftwood); }
+@keyframes flash { 0% { background: rgba(240,163,94,.14); } 100% { background: transparent; } }
+.weights { margin: 20px 0 0 !important; font-size: 13.5px !important; color: var(--driftwood) !important; }
 .weights b { color: var(--linen); font-weight: 600; }
 
-/* get started */
-#download { scroll-margin-top: calc(var(--bar) + 24px); }
-.ways { margin-top: 26px; border-top: 1px solid var(--rule); }
-.way { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 22px; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--rule); }
-.way h3 { margin: 0; font: 400 28px/1.15 var(--serif); }
-.way h3 em { font: italic 500 14px var(--sans); color: var(--ember); margin-left: 8px; vertical-align: 3px; }
-.way p { margin: 4px 0 0; font-size: 14.5px; color: var(--driftwood) !important; }
-.way small { display: block; font-size: 12.5px; color: var(--driftwood); margin-top: 4px; opacity: .85; }
-.way .acts { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.way .guide { font-size: 13px; color: var(--linen2); border-bottom: 1px solid var(--rule); }
-.dls { margin-top: 22px; display: grid; gap: 10px; font-size: 13.5px; color: var(--driftwood); }
-.dls div { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.dls span { color: var(--linen2); }
-.dls a { color: var(--linen); border-bottom: 1px solid var(--rule); }
-.dls a:hover { border-color: var(--ember); }
-.dls a.yours { border-color: var(--ember); }
+/* get started: three ways with the same build, then every file */
+#download, #dls { scroll-margin-top: calc(var(--bar) + 24px); }
+.start .pane { max-width: 780px; }
+.ways { margin-top: 34px; border-top: 1px solid var(--rule); }
+.way { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 36px; align-items: center; padding: 24px 0; border-bottom: 1px solid var(--rule); }
+.way h3 { margin: 0; font: 400 30px/1.15 var(--serif); display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.way h3 em { font: 500 13px var(--sans); font-style: normal; letter-spacing: .04em; color: var(--ember); }
+.way p { margin: 6px 0 0; font-size: 15px; color: var(--linen2) !important; max-width: 34em; }
+.way small { display: block; font-size: 13px; color: var(--driftwood); margin-top: 8px; }
+.way .acts { display: grid; grid-template-columns: repeat(2, 148px); gap: 10px; }
+.dls { margin-top: 44px; }
+.dls-h { margin: 0 0 14px; font: 400 24px/1.2 var(--serif); }
+.dl-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 36px; }
+.dl-col { display: flex; flex-direction: column; }
+.dl-col h4 { margin: 0; padding: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--driftwood); border-bottom: 1px solid var(--rule2); }
+.dl-col a { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--rule); font-size: 15px; color: var(--linen); transition: color .2s, border-color .2s; }
+.dl-col a i { font-style: normal; font-size: 13px; color: var(--driftwood); }
+.dl-col a:hover { border-bottom-color: var(--ember); }
+.dl-col a.yours { border-bottom-color: var(--ember); }
+.dl-col a.yours i { color: var(--ember); }
+.req { margin: 18px 0 0 !important; font-size: 13px !important; color: var(--driftwood) !important; line-height: 1.65; max-width: 52em; }
 
 /* questions + foot */
-.qa { margin-top: 22px; border-top: 1px solid var(--rule); }
+.qa { margin-top: 26px; border-top: 1px solid var(--rule); }
 .qa details { border-bottom: 1px solid var(--rule); }
-.qa summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; gap: 16px; padding: 15px 0; font-weight: 600; font-size: 16px; }
+.qa summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 54px; padding: 8px 0; font-weight: 600; font-size: 16.5px; }
 .qa summary::-webkit-details-marker { display: none; }
-.qa summary::after { content: '+'; color: var(--ember); font-weight: 400; font-size: 20px; line-height: 1; transition: transform .25s; }
+.qa summary::after { content: '+'; color: var(--ember); font-weight: 400; font-size: 22px; line-height: 1; transition: transform .25s; }
 .qa details[open] summary::after { transform: rotate(45deg); }
-.qa p { margin: 0 0 16px; font-size: 15px; }
+.qa p { margin: 0 0 18px; font-size: 15.5px; max-width: 34em; }
 .qa p a, .pane p a { color: var(--linen); border-bottom: 1px solid var(--ember); }
-.foot { margin-top: 44px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; color: var(--driftwood); }
+.foot { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--rule2); display: grid; gap: 6px; font-size: 14px; color: var(--driftwood); }
+.f-links, .f-legal { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; }
+.foot a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: color .2s; }
+.f-links a { color: var(--linen2); font-size: 15px; }
 .foot a:hover { color: var(--linen); }
-.foot .gh { font-size: 13.5px; }
-.foot .ver { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--driftwood); }
-.req { margin: 14px 0 0; font-size: 13px; color: var(--driftwood); line-height: 1.6; }
+.f-legal { font-size: 13.5px; }
+.foot .ver { font-variant-numeric: tabular-nums; }
 .skip { position: fixed; left: 12px; top: -60px; z-index: 50; padding: 10px 14px; background: var(--linen); color: var(--walnut); border-radius: 4px; font-weight: 600; }
 .skip:focus { top: 12px; }
 main:focus { outline: none; }
 
 /* reveals: each stop's text comes in once when the camera arrives */
-.js .rv { opacity: 0; transform: translateY(16px); transition: opacity .8s ease, transform .8s cubic-bezier(.2,.7,.2,1); transition-delay: calc(var(--i, 0) * 90ms); }
+.js .rv { opacity: 0; transform: translateY(16px); transition: opacity .8s ease, transform .8s var(--ease); transition-delay: calc(var(--i, 0) * 90ms); }
 .js .stop.seen .rv { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; transform: none; transition: none; } .poster, .stage canvas, .shots img, .song, .np, .rail, .rail *, .wpop, .links { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .js .rv { opacity: 1; transform: none; transition: none; }
+  .poster, .stage canvas, .shots img, .song, .np, .rail, .rail *, .wpop, .links, .looks button { transition: none !important; }
+  body.playing .lp-lv i { animation: none; height: 10px; }
+  .shelf { scroll-behavior: auto; }
+}
 
-@media (max-width: 1180px) and (min-width: 900px) { .stop.wide .pane { grid-template-columns: 1fr; padding-right: 210px; } .shots { max-width: 640px; } }
+@media (max-width: 1240px) and (min-width: 900px) {
+  :root { --railw: 96px; }
+  .stop.wide .pane { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); }
+}
+@media (max-width: 1060px) and (min-width: 900px) {
+  .stop.wide .pane { grid-template-columns: 1fr; }
+  .shots { max-width: 680px; margin-bottom: 8%; }
+}
 @media (max-width: 899px) {
-  .stop { align-items: flex-end; padding: 96px var(--gut) 48px; }
-  .stop:first-child { min-height: 100svh; }
-  .pane { max-width: none; }
-  .stop.wide .pane { grid-template-columns: 1fr; padding-right: 0; }
-  .stop:not(:first-child) .pane { background: rgba(13,10,8,.84); width: calc(100% + 2 * var(--gut)); margin: 0 calc(-1 * var(--gut)); padding: 28px var(--gut) 30px; border-top: 1px solid var(--rule); }
-  h1 { font-size: clamp(44px, 12vw, 60px); }
-  .way { grid-template-columns: 1fr; }
-  .way .acts { flex-direction: row; align-items: center; gap: 16px; }
+  body { font-size: 16px; }
+  .stop { align-items: flex-end; padding: 96px var(--gut) 0; }
+  .hero { padding-bottom: 44px; }
+  .stop:not(.hero) { padding-top: 34svh; }
+  .pane { max-width: none !important; }
+  .stop.wide .pane, .inside .pane { grid-template-columns: 1fr; padding-right: 0; }
+  .stop:not(.hero) .pane { width: calc(100% + 2 * var(--gut)); margin: 0 calc(-1 * var(--gut)); padding: 56px var(--gut) 52px;
+    background: linear-gradient(180deg, rgba(13,10,8,0) 0, rgba(13,10,8,.9) 56px, rgba(13,10,8,.95) 100%); }
+  h1 { font-size: clamp(48px, 13.4vw, 64px); margin-bottom: 22px; }
+  h2 { font-size: clamp(38px, 10.6vw, 48px); }
+  .lead { font-size: 17px; }
+  .pane > p { font-size: 16.5px; }
+  .ctas { margin: 28px 0 18px; }
+  .ctas .btn { flex: 1 1 auto; }
+  .btn.lg { height: 52px; padding: 0 18px; font-size: 15.5px; }
+  .meta { font-size: 13.5px; gap: 0 16px; }
+  .meta > span { gap: 16px; }
+  .meta .gh::before { margin-right: 8px; }
+  .loop { margin-top: 18px; display: grid; grid-template-columns: 48px minmax(0, 1fr) 28px; width: 100%; }
+  .looks { gap: 0; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+  .looks button { font-size: 14.5px; padding: 0 2px; }
+  .look-note { min-height: 0; }
+  .shots { margin: 30px 0 0; padding-bottom: 46%; }
+  .shots .desk { border-radius: 7px; }
+  .shots .phone { right: 2px; bottom: 0; top: auto; width: 38%; border-width: 4px; border-radius: 20px; }
+  .in-head { grid-template-columns: 1fr; gap: 0; margin-bottom: 24px; }
+  .in-head h2 { margin-bottom: 14px; }
+  .in-side p { margin: 0; }
+  .in-nav { display: none; }
+  .shelf { --ch: min(520px, calc(64vw * 844 / 390)); grid-auto-columns: 64vw; gap: 16px; width: calc(100% + 2 * var(--gut)); margin: 0 calc(-1 * var(--gut)); padding: 0 var(--gut) 4px; scroll-padding: 0 var(--gut); cursor: auto; -webkit-mask-image: none; mask-image: none; }
+  .shelf .fr { height: auto; aspect-ratio: 390 / 844; border-radius: 18px; }
+  .way { grid-template-columns: 1fr; padding: 22px 0; }
+  .way h3 { font-size: 27px; }
+  .way .acts { grid-template-columns: 1fr 1fr; }
+  .dl-cols { grid-template-columns: 1fr; gap: 26px; }
+  .dl-col a { min-height: 48px; }
   .song .why { display: none; }
+  .foot { margin-top: 44px; }
+  .f-links, .f-legal { gap: 0 22px; }
 }
 @media print { .stage, .top, .rail, .np { display: none; } .js .rv { opacity: 1; transform: none; } }
 </style>
@@ -242,6 +356,7 @@ main:focus { outline: none; }
   <img class="poster on" data-p="home" src="shots/room/home.webp" alt="" fetchpriority="high">
   <img class="poster" data-p="how" data-src="shots/room/how.webp" alt="">
   <img class="poster" data-p="app" data-src="shots/room/app.webp" alt="">
+  <img class="poster" data-p="inside" data-src="shots/room/inside.webp" alt="">
   <img class="poster" data-p="mix" data-src="shots/room/mix.webp" alt="">
   <img class="poster" data-p="start" data-src="shots/room/start.webp" alt="">
   <img class="poster" data-p="faq" data-src="shots/room/faq.webp" alt="">
@@ -253,7 +368,7 @@ main:focus { outline: none; }
   <a class="word" href="#home" aria-label="Streyn"><span class="disc"></span><span class="wm"></span></a>
   <nav class="links" id="links" data-ta="navMain">
     <a href="docs/">Docs</a>
-    <a data-discord href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener">Discord</a>
+    <a class="dc" data-discord href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>Discord</a>
     <a class="gh" href="https://github.com/Labtoso/Musik" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg><span data-h="ghLink"></span></a>
     <div class="lang" role="group" data-ta="navLang"><button type="button" data-l="en">EN</button><button type="button" data-l="de">DE</button></div>
     <button type="button" class="wpb" id="wp" aria-haspopup="dialog" aria-expanded="false" aria-controls="wpop"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15L19.5 12z"/></svg><span data-t="wp"></span></button>
@@ -269,12 +384,13 @@ main:focus { outline: none; }
 </div>
 
 <nav class="rail" data-ta="navRooms" id="rail">
-  <button type="button" data-go="home" data-t="r1"></button>
-  <button type="button" data-go="how" data-t="r2"></button>
-  <button type="button" data-go="app" data-t="r3"></button>
-  <button type="button" data-go="mix" data-t="r4"></button>
-  <button type="button" data-go="start" data-t="r5"></button>
-  <button type="button" data-go="faq" data-t="r6"></button>
+  <button type="button" data-go="home"><span data-t="r1"></span></button>
+  <button type="button" data-go="how"><span data-t="r2"></span></button>
+  <button type="button" data-go="app"><span data-t="r3"></span></button>
+  <button type="button" data-go="inside"><span data-t="r7"></span></button>
+  <button type="button" data-go="mix"><span data-t="r4"></span></button>
+  <button type="button" data-go="start"><span data-t="r5"></span></button>
+  <button type="button" data-go="faq"><span data-t="r6"></span></button>
 </nav>
 
 <div class="np" id="np">
@@ -283,19 +399,23 @@ main:focus { outline: none; }
 </div>
 
 <main id="main" tabindex="-1">
-<section class="stop" id="home" data-shot="room" data-scene="fire">
+<section class="stop hero" id="home" data-shot="room" data-scene="fire">
   <div class="pane">
     <h1 class="rv" data-h="h1"></h1>
     <p class="lead rv" style="--i:1" data-t="lead"></p>
     <div class="ctas rv" style="--i:2">
-      <a class="btn solid" id="main-dl" href="#start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a>
-      <a class="btn" href="#start" data-t="getStarted"></a>
+      <a class="btn solid lg" id="main-dl" href="#start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><span></span></a>
+      <a class="btn lg" href="docs/#/install" data-t="getStarted"></a>
     </div>
     <div class="meta rv" style="--i:3">
       <span data-t="noSub"></span><span data-t="noAds"></span>
       <a class="gh" href="https://github.com/Labtoso/Musik" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg><span data-h="ghLink"></span></a>
     </div>
-    <button type="button" class="listen rv" style="--i:4" id="listen"><svg class="ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15L19.5 12z"/></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z"/></svg><span></span></button>
+    <div class="loop rv" style="--i:4">
+      <button type="button" class="lp-btn" id="listen" aria-pressed="false"><svg class="ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
+      <div class="lp-txt"><b id="lpT"></b><span id="lpS"></span></div>
+      <span class="lp-lv" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    </div>
   </div>
 </section>
 
@@ -312,9 +432,9 @@ main:focus { outline: none; }
   </div>
 </section>
 
-<section class="stop wide" id="app" data-shot="crate" data-scene="golden">
+<section class="stop wide" id="app" data-shot="crate" data-scene="golden" data-dim="mid">
   <div class="pane">
-    <div>
+    <div class="app-txt">
       <div class="k rv" data-t="r3"></div>
       <h2 class="rv" style="--i:1" data-h="appH"></h2>
       <p class="rv" style="--i:2" data-t="appP"></p>
@@ -322,13 +442,37 @@ main:focus { outline: none; }
         <button type="button" role="tab" data-look="0" class="on" aria-selected="true">Standard</button>
         <button type="button" role="tab" data-look="1" aria-selected="false" tabindex="-1">Liquid Glass</button>
         <button type="button" role="tab" data-look="2" aria-selected="false" tabindex="-1">Green</button>
+        <button type="button" role="tab" data-look="3" aria-selected="false" tabindex="-1">Pixel</button>
       </div>
-      <ul class="feat rv" style="--i:4"><li data-t="f1"></li><li data-t="f2"></li><li data-t="f3"></li></ul>
+      <p class="look-note rv" style="--i:4" id="lookNote"></p>
     </div>
     <div class="shots rv" style="--i:2">
-      <div class="desk"><img class="on" src="shots/v3/d-standard.webp" alt="" loading="lazy" decoding="async" data-ta="lookStd"><img src="shots/v3/d-glass.webp" alt="" loading="lazy" decoding="async" data-ta="lookGlass"><img src="shots/v3/d-green.webp" alt="" loading="lazy" decoding="async" data-ta="lookGreen"></div>
-      <div class="phone"><img class="on" src="shots/v3/m-standard.webp" alt="" loading="lazy" decoding="async" data-ta="lookStdM"><img src="shots/v3/m-glass.webp" alt="" loading="lazy" decoding="async" data-ta="lookGlassM"><img src="shots/v3/m-green.webp" alt="" loading="lazy" decoding="async" data-ta="lookGreenM"></div>
+      <div class="desk"><img class="on" src="shots/v4/d-standard.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" data-ta="lookStd"><img src="shots/v4/d-glass.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" data-ta="lookGlass"><img src="shots/v4/d-green.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" data-ta="lookGreen"><img src="shots/v4/d-pixel.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" data-ta="lookPixel"></div>
+      <div class="phone"><img class="on" src="shots/v4/m-standard.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="lookStdM"><img src="shots/v4/m-glass.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="lookGlassM"><img src="shots/v4/m-green.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="lookGreenM"><img src="shots/v4/m-pixel.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="lookPixelM"></div>
     </div>
+  </div>
+</section>
+
+<section class="stop inside" id="inside" data-shot="ledge" data-scene="rain" data-dim="dim">
+  <div class="pane">
+    <div class="in-head">
+      <div>
+        <div class="k rv" data-t="r7"></div>
+        <h2 class="rv" style="--i:1" data-h="inH"></h2>
+      </div>
+      <div class="in-side rv" style="--i:2">
+        <p data-t="inP"></p>
+        <div class="in-nav"><button type="button" class="arw" id="shPrev" data-ta="prev" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button type="button" class="arw" id="shNext" data-ta="next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+      </div>
+    </div>
+    <ol class="shelf rv" style="--i:3" id="shelf" tabindex="0" data-ta="inH2">
+      <li><figure><div class="fr"><img src="shots/v4/s-player.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="c1a"></div><figcaption><b data-t="c1"></b><span data-t="c1p"></span></figcaption></figure></li>
+      <li><figure><div class="fr"><img src="shots/v4/s-artist.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="c2a"></div><figcaption><b data-t="c2"></b><span data-t="c2p"></span></figcaption></figure></li>
+      <li><figure><div class="fr"><img src="shots/v4/s-devices.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="c4a"></div><figcaption><b data-t="c4"></b><span data-t="c4p"></span></figcaption></figure></li>
+      <li><figure><div class="fr"><img src="shots/v4/s-looks.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="c5a"></div><figcaption><b data-t="c5"></b><span data-t="c5p"></span></figcaption></figure></li>
+      <li><figure><div class="fr"><img src="shots/v4/s-library.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="c6a"></div><figcaption><b data-t="c6"></b><span data-t="c6p"></span></figcaption></figure></li>
+      <li><figure><div class="fr"><img src="shots/v4/s-room.webp" alt="" width="390" height="844" loading="lazy" decoding="async" data-ta="c7a"></div><figcaption><b data-t="c7"></b><span data-t="c7p"></span></figcaption></figure></li>
+    </ol>
   </div>
 </section>
 
@@ -345,51 +489,54 @@ main:focus { outline: none; }
   </div>
 </section>
 
-<section class="stop" id="start" data-shot="window" data-scene="snow">
+<section class="stop start" id="start" data-shot="window" data-scene="snow" data-dim="dim-soft">
   <div class="pane">
     <div class="k rv" data-t="r5"></div>
     <h2 class="rv" style="--i:1" data-h="startH"></h2>
     <p class="rv" style="--i:2" data-t="startP"></p>
     <div class="ways rv" style="--i:3" id="download">
       <div class="way">
-        <div><h3><span data-t="wServer"></span><em data-t="wRec"></em></h3><p data-t="wSd"></p><small>Proxmox · Debian · ZimaOS · Docker · Windows</small></div>
-        <div class="acts"><a class="btn ember sm gs" href="docs/#/install" data-t="getStarted"></a></div>
+        <div class="w-txt"><h3><span data-t="wServer"></span><em data-t="wRec"></em></h3><p data-t="wSd"></p><small>Proxmox · Debian · ZimaOS · Docker · Windows</small></div>
+        <div class="acts"><a class="btn solid gs" href="docs/#/install" data-t="getStarted"></a><a class="btn" href="#dls" data-t="wFiles"></a></div>
       </div>
       <div class="way">
-        <div><h3 data-t="wLocal"></h3><p data-t="wLd"></p><small>Android · Windows · Linux · macOS</small></div>
-        <div class="acts"><a class="btn sm" data-wd="local" href="#dls" data-t="wDl"></a><a class="guide" href="docs/#/device" data-t="guide"></a></div>
+        <div class="w-txt"><h3 data-t="wLocal"></h3><p data-t="wLd"></p><small>Android · Windows · Linux · macOS</small></div>
+        <div class="acts"><a class="btn solid" data-wd="local" href="#dls" data-t="wDl"></a><a class="btn" href="docs/#/device" data-t="guide"></a></div>
       </div>
       <div class="way">
-        <div><h3 data-t="wApp"></h3><p data-t="wAd"></p><small>Android · iPhone · Windows · Linux · macOS</small></div>
-        <div class="acts"><a class="btn sm" data-wd="app" href="#dls" data-t="wDl"></a><a class="guide" href="docs/#/join" data-t="guide"></a></div>
+        <div class="w-txt"><h3 data-t="wApp"></h3><p data-t="wAd"></p><small>Android · iPhone · Windows · Linux · macOS</small></div>
+        <div class="acts"><a class="btn solid" data-wd="app" href="#dls" data-t="wDl"></a><a class="btn" href="docs/#/join" data-t="guide"></a></div>
       </div>
     </div>
     <div class="dls rv" style="--i:4" id="dls">
-      <div><span data-t="apps"></span>
-        <a data-os="android" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.apk">Android</a>
-        <a data-os="windows" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.exe">Windows</a>
-        <a data-os="linux" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.AppImage">Linux</a>
-        <a data-os="macos" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn-macOS.dmg">macOS</a>
-        <a data-os="ios" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.ipa">iPhone</a>
-      </div>
-      <div><span data-t="bins"></span>
-        <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-x64">linux-x64</a>
-        <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-arm64">linux-arm64</a>
-        <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-windows-x64.exe">windows-x64</a>
-        <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-macos-arm64">macos-arm64</a>
-        <a href="https://github.com/Labtoso/Musik/releases" data-t="all"></a>
-      </div>
-      <div><span data-t="altsrc"></span>
-        <a href="altstore://source?url=https://musik.labtoso.de/altstore.json">AltStore</a>
-        <a href="sidestore://source?url=https://musik.labtoso.de/altstore.json">SideStore</a>
-        <a href="docs/#/apps" data-t="howApple"></a>
+      <h3 class="dls-h" data-t="allDl"></h3>
+      <div class="dl-cols">
+        <div class="dl-col"><h4 data-t="apps"></h4>
+          <a data-os="android" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.apk">Android<i>.apk</i></a>
+          <a data-os="windows" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.exe">Windows<i>.exe</i></a>
+          <a data-os="linux" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.AppImage">Linux<i>.AppImage</i></a>
+          <a data-os="macos" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn-macOS.dmg">macOS<i>.dmg</i></a>
+          <a data-os="ios" href="https://github.com/Labtoso/Musik/releases/latest/download/Streyn.ipa">iPhone<i>.ipa</i></a>
+        </div>
+        <div class="dl-col"><h4 data-t="bins"></h4>
+          <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-x64">Linux<i>x64</i></a>
+          <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-linux-arm64">Linux<i>arm64</i></a>
+          <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-windows-x64.exe">Windows<i>x64</i></a>
+          <a href="https://github.com/Labtoso/Musik/releases/latest/download/streyn-server-macos-arm64">macOS<i>arm64</i></a>
+          <a href="https://github.com/Labtoso/Musik/releases" data-t="all"></a>
+        </div>
+        <div class="dl-col"><h4 data-t="altsrc"></h4>
+          <a href="altstore://source?url=https://musik.labtoso.de/altstore.json">AltStore<i data-t="srcAdd"></i></a>
+          <a href="sidestore://source?url=https://musik.labtoso.de/altstore.json">SideStore<i data-t="srcAdd"></i></a>
+          <a href="docs/#/apps" data-t="howApple"></a>
+        </div>
       </div>
       <p class="req" data-t="req"></p>
     </div>
   </div>
 </section>
 
-<section class="stop" id="faq" data-shot="fire" data-scene="fire">
+<section class="stop" id="faq" data-shot="fire" data-scene="fire" data-dim="dim-soft">
   <div class="pane">
     <div class="k rv" data-t="r6"></div>
     <h2 class="rv" style="--i:1" data-h="faqH"></h2>
@@ -405,14 +552,18 @@ main:focus { outline: none; }
       <details><summary data-t="q8"></summary><p data-h="a8"></p></details>
     </div>
     <footer class="foot rv" style="--i:4">
-      <a class="gh" href="https://github.com/Labtoso/Musik" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg><span data-h="ghLink"></span></a>
-      <a href="docs/">Docs</a>
-      <a data-discord href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener">Discord</a>
-      <a href="https://github.com/Labtoso/Musik/releases" data-t="all"></a>
-      <a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a>
-      <a href="https://labtoso.de/datenschutz" target="_blank" rel="noopener">Datenschutz</a>
-      <span>© LabtosoStudios</span>
-      <span class="ver" id="ver" hidden></span>
+      <div class="f-links">
+        <a class="gh" href="https://github.com/Labtoso/Musik" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg><span data-h="ghLink"></span></a>
+        <a href="docs/">Docs</a>
+        <a class="dc" data-discord href="https://discord.gg/bN2MTKwVaN" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>Discord</a>
+        <a href="https://github.com/Labtoso/Musik/releases" data-t="all"></a>
+      </div>
+      <div class="f-legal">
+        <a href="https://labtoso.de/impressum" target="_blank" rel="noopener">Impressum</a>
+        <a href="https://labtoso.de/datenschutz" target="_blank" rel="noopener">Datenschutz</a>
+        <span>© LabtosoStudios</span>
+        <span class="ver" id="ver" hidden></span>
+      </div>
     </footer>
   </div>
 </section>
@@ -421,78 +572,272 @@ main:focus { outline: none; }
 <script>
 const T = {
   en: {
-    menu: 'Menu', r1: 'Turntable', r2: 'How it works', r3: 'The app', r4: 'The mix', r5: 'Get started', r6: 'Questions',
+    faqH: 'Questions.',
+    faqP: 'The full guide is in the <a href="docs/">docs</a>. Anything else, ask on Discord.',
+    q1: 'Where is my music stored?',
+    a1: 'Your files stay on your server and the apps stream straight from it. Other sources only join in when you switch them on.',
+    q2: 'Does it work away from home?',
+    a2: 'Yes, over Tailscale. The installer asks whether you want it and explains what it does. No port forwarding needed. Away from home the app switches to the Tailscale address by itself.',
+    q3: 'How many people can use it?',
+    a3: 'As many as you like. The first account is the admin and adds others. Everyone gets their own playlists, likes and mix.',
+    q4: 'How do new songs get in?',
+    a4: 'Drop files into the folder or upload them in the app. The server checks every 30 minutes, or right away with “Rescan library”.',
+    q5: 'What does the server need?',
+    a5: 'Not much. Two cores and 1 to 2 GB of RAM are plenty. It runs on x64 and ARM, so a Raspberry Pi works too.',
+    q6: 'How do updates work?',
+    a6: 'The apps and the server update themselves, or you run the install command again. Your data, playlists and likes stay.',
+    q7: 'Can I play songs I don’t own?',
+    a7: 'If you want to. On first start you choose where songs may come from: your own files, YouTube, YouTube Music or SoundCloud. Playlists come in by link or file, Deezer and CSV work too. Songs you own always play from your server.',
+    q8: 'Sharing, podcasts, lyrics?',
+    a8: 'All included. Share songs, albums and playlists by link, even with people without an account. Follow podcasts and new episodes arrive on their own. There is also a 10-band equalizer and lyrics that follow along.',
+    wp: 'Web player',
+    wpH: 'Open the web player',
+    wpP: 'The web player runs on your own server. Enter its address once, next time it is one click.',
+    wpL: 'Your server address',
+    wpGo: 'Open',
+    wpS: 'No server yet? <a href="docs/#/install">Here is how to set one up</a>.',
+    wpBad: 'That address does not work.',
+    nowPlaying: 'Playing in the room',
+    weights: '<b>Like +3</b> · played to the end +1 · halfway +0.5 · skipped late −0.3 · skipped early −1. Old signals fade after 30 days. From this come daily mixes, a top songs playlist for every year and an autoplay that stays in the mood.',
+    req: 'Android 8 or newer · Windows 10 and 11 · macOS 11 or newer on Apple silicon (M1 and later) · iPhone with iOS 16 or newer, installed by sideloading',
+    mixH: 'It learns while<br>you listen.',
+    mixP: 'Every play is a small vote for the song, the artist and the genre. Try it: the list re-sorts the way the server would.',
+    hint: 'Like, play or skip',
+    reset: 'Reset',
+    aLike: 'Like',
+    aPlayed: 'Played to the end',
+    aSkip: 'Skip',
+    whyStart: 'Popular on the server',
+    whyLike: 'You like this song',
+    whyArtist: 'You like {a}',
+    whyGenre: 'Because you play {g}',
+    whySkip: 'Often skipped',
+    whyFull: 'Fits your taste',
+    howH: 'Your songs stay home.<br>They play everywhere.',
     ghLink: 'Code on <b>GitHub</b>',
     h1: 'Music that<br>lives at home.',
-    lead: 'Streyn is your own music server, with apps for Android, iPhone, Windows, Linux and macOS. Search any song, play it anywhere and get mixes built from what you like.',
-    getStarted: 'Get started', noSub: 'No subscription', noAds: 'No ads',
-    dlFor: 'Download for {os}', dlAll: 'Download the apps', listen: 'Play a short demo loop', listenStop: 'Stop the demo loop',
-    howH: 'Your songs stay home.<br>They play everywhere.', howP: 'One small server holds your library, remembers what you play and streams to every app you sign in to.',
-    s1: 'Your music', s1p: 'A folder on your server, or songs you upload in the app. Covers and tags are read on their own.',
-    s2: 'The server', s2p: 'A small program written in Rust. It runs in a container or on any PC and needs little memory.',
-    s3: 'Your apps', s3p: 'Enter the address once and sign in. Playlists, likes and the mix are the same on every device, at home and away.',
-    appH: 'Every record,<br>every device.', appP: 'Pictures from the current app with a demo library. Phone and desktop play from the same server, so a song started on one carries on on the other.',
-    f1: 'Artist pages, albums, playlists and podcasts', f2: 'A full-screen player with lyrics and a visualizer', f3: 'This room as a screen to listen to',
-    lookStd: 'Standard look on the desktop', lookGlass: 'Liquid Glass look on the desktop', lookGreen: 'Green look on the desktop',
-    lookStdM: 'Standard look on the phone', lookGlassM: 'Liquid Glass look on the phone', lookGreenM: 'Green look on the phone',
-    mixH: 'It learns while<br>you listen.', mixP: 'Every play is a small vote for the song, the artist and the genre. Try it: the list re-sorts the way the server would.',
-    hint: 'Like, play or skip', reset: 'Reset', aLike: 'Like', aPlayed: 'Played to the end', aSkip: 'Skip',
-    whyStart: 'Popular on the server', whyLike: 'You like this song', whyArtist: 'You like {a}', whyGenre: 'Because you play {g}', whySkip: 'Often skipped', whyFull: 'Fits your taste',
-    weights: '<b>Like +3</b> · played to the end +1 · halfway +0.5 · skipped late −0.3 · skipped early −1. Old signals fade after 30 days. From this come daily mixes, a top songs playlist for every year and an autoplay that stays in the mood.',
-    startH: 'Three ways in.', startP: 'Same app, same look. What changes is where your songs live.',
-    wServer: 'Server', wRec: 'recommended', wLocal: 'On this device', wApp: 'App only',
-    wSd: 'Runs on a home server, NAS or always-on PC. Every device shares one library, one taste and remote control.',
-    wLd: 'No server to set up. The app starts its own in the background and stops it when you close the app.',
+    navMain: 'Main',
+    navLang: 'Language',
+    navRooms: 'Stops',
+    navLooks: 'Looks',
+    skip: 'Skip to content',
+    menu: 'Menu',
+    lookStd: 'Standard look on the desktop',
+    lookGlass: 'Liquid Glass look on the desktop',
+    lookGreen: 'Green look on the desktop',
+    lookStdM: 'Standard look on the phone',
+    lookGlassM: 'Liquid Glass look on the phone',
+    lookGreenM: 'Green look on the phone',
+    getStarted: 'Get started',
+    noSub: 'No subscription',
+    noAds: 'No ads',
+    dlFor: 'Download for {os}',
+    dlAll: 'Download the apps',
+    all: 'All versions',
+    wServer: 'Server',
+    wLocal: 'On this device',
+    wApp: 'App only',
+    wDl: 'Download',
+    guide: 'Guide',
+    appH: 'Every record,<br>every device.',
+    r1: 'Turntable',
+    r2: 'How it works',
+    r3: 'The app',
+    r4: 'The mix',
+    r5: 'Get started',
+    r6: 'Questions',
+    r7: 'Inside',
+    lead: 'Streyn is your own music server, with apps for Android, iPhone, Windows, Linux and macOS. Play any song anywhere and get mixes built from what you like.',
+    listen: 'Play the demo loop',
+    listenStop: 'Stop the demo loop',
+    lpT: 'Hear the room',
+    lpS: 'A short loop, made in your browser',
+    lpOnT: 'Playing in the room',
+    lpOnS: 'Stop it any time',
+    howP: 'One small server keeps your library, learns what you play and streams to every app you sign in to.',
+    s1: 'Your music',
+    s1p: 'A folder on the server, or songs you upload in the app. Covers and tags are read automatically.',
+    s2: 'The server',
+    s2p: 'A small program written in Rust. Runs in a container or on any PC, on very little memory.',
+    s3: 'Your apps',
+    s3p: 'Enter the address once and sign in. Playlists, likes and the mix follow you to every device, at home and away.',
+    appP: 'Desktop and phone play from the same server. Start a song on one and carry on on the other.',
+    ln0: 'Standard. Warm and dark, in your own accent colour, with live backgrounds if you like.',
+    ln1: 'Liquid Glass. Real glass that bends the light behind it, with soft, rounded corners.',
+    ln2: 'Green. Black with a green accent and round buttons, kept plain on purpose.',
+    ln3: 'Pixel. A pixel font, flat shapes and a small pixel sky on the start page.',
+    lookPixel: 'Pixel look on the desktop',
+    lookPixelM: 'Pixel look on the phone',
+    inH: 'A closer look.',
+    inP: 'Screens from the current app with a demo library. Drag, scroll or swipe through them.',
+    inH2: 'App screens',
+    prev: 'Previous',
+    next: 'Next',
+    c1: 'Full-screen player',
+    c1p: 'Big cover, lyrics that follow along and a visualizer.',
+    c1a: 'Full-screen player with a visualizer',
+    c2: 'Artist pages',
+    c2p: 'Popular songs, albums and singles. Follow or start a radio.',
+    c2a: 'Artist page',
+    c4: 'Play on another device',
+    c4p: 'Move the music between your devices, or control one from the other.',
+    c4a: 'Device picker for remote control',
+    c5: 'Four looks',
+    c5p: 'Standard, Liquid Glass, Green and Pixel, each with your accent colour.',
+    c5a: 'Theme settings',
+    c6: 'Your library',
+    c6p: 'Songs, albums, artists, playlists and podcasts, sorted your way.',
+    c6a: 'Library overview',
+    c7: 'Chill room',
+    c7p: 'This cabin as a screen to leave on while the music plays.',
+    c7a: 'Chill room with the turntable',
+    startH: 'Three ways in.',
+    startP: 'Same app, same look. Only where your songs live changes.',
+    wRec: 'Recommended',
+    wSd: 'On a home server, NAS or always-on PC. Every device shares one library, one taste and remote control.',
+    wLd: 'No server to set up. The app runs its own in the background and stops it when you close the app.',
     wAd: 'Someone already runs a Streyn server, you or a friend. Install the app and enter its address once.',
-    wDl: 'Download', guide: 'Guide', apps: 'Apps:', bins: 'Server only:', all: 'All versions', altsrc: 'iPhone updates:', req: 'Android 8 or newer · Windows 10 and 11 · macOS 11 or newer on Apple silicon (M1 and later) · iPhone with iOS 16 or newer, installed by sideloading', navMain: 'Main', navLang: 'Language', navRooms: 'Stops', navLooks: 'Looks', skip: 'Skip to content', howApple: 'How to install on Mac and iPhone',
-    faqH: 'Questions.', faqP: 'The full guide is in the <a href="docs/">docs</a>. Anything else, ask on Discord.',
-    q1: 'Where is my music stored?', a1: 'Your files stay on your server and the apps stream straight from it. Other sources only join in when you switch them on.',
-    q2: 'Does it work away from home?', a2: 'Yes, over Tailscale. The installer asks whether you want it and explains what it does. No port forwarding needed. Away from home the app switches to the Tailscale address by itself.',
-    q3: 'How many people can use it?', a3: 'As many as you like. The first account is the admin and adds others. Everyone gets their own playlists, likes and mix.',
-    q4: 'How do new songs get in?', a4: 'Drop files into the folder or upload them in the app. The server checks every 30 minutes, or right away with “Rescan library”.',
-    q5: 'What does the server need?', a5: 'Not much. Two cores and 1 to 2 GB of RAM are plenty. It runs on x64 and ARM, so a Raspberry Pi works too.',
-    q6: 'How do updates work?', a6: 'The apps and the server update themselves, or you run the install command again. Your data, playlists and likes stay.',
-    q7: 'Can I play songs I don’t own?', a7: 'If you want to. On first start you choose where songs may come from: your own files, YouTube, YouTube Music or SoundCloud. Playlists come in by link or file, Deezer and CSV work too. Songs you own always play from your server.',
-    q8: 'Sharing, podcasts, lyrics?', a8: 'All included. Share songs, albums and playlists by link, even with people without an account. Follow podcasts and new episodes arrive on their own. There is also a 10-band equalizer and lyrics that follow along.',
-    wp: 'Web player', wpH: 'Open the web player', wpP: 'The web player runs on your own server. Enter its address once, next time it is one click.', wpL: 'Your server address', wpGo: 'Open', wpS: 'No server yet? <a href="docs/#/install">Here is how to set one up</a>.', wpBad: 'That address does not work.',
-    nowPlaying: 'Playing in the room'
+    wFiles: 'Server files',
+    allDl: 'All downloads',
+    apps: 'Apps',
+    bins: 'Server only',
+    altsrc: 'iPhone updates',
+    srcAdd: 'Add source',
+    howApple: 'Install on Mac and iPhone'
   },
   de: {
-    menu: 'Menü', r1: 'Plattenspieler', r2: 'So funktioniert’s', r3: 'Die App', r4: 'Der Mix', r5: 'Loslegen', r6: 'Fragen',
+    faqH: 'Fragen.',
+    faqP: 'Die ganze Anleitung steht in den <a href="docs/">Docs</a>. Alles andere gern auf Discord.',
+    q1: 'Wo liegt meine Musik?',
+    a1: 'Deine Dateien liegen auf deinem Server, die Apps streamen direkt von dort. Andere Quellen kommen nur dazu, wenn du sie einschaltest.',
+    q2: 'Geht das auch unterwegs?',
+    a2: 'Ja, über Tailscale. Der Installer fragt, ob du das willst, und erklärt kurz, was es macht. Keine Portfreigabe nötig. Unterwegs wechselt die App von selbst auf die Tailscale-Adresse.',
+    q3: 'Wie viele Leute können es nutzen?',
+    a3: 'So viele du willst. Der erste Account ist Admin und legt weitere an. Jeder hat eigene Playlists, Likes und einen eigenen Mix.',
+    q4: 'Wie kommen neue Songs rein?',
+    a4: 'Datei in den Ordner legen oder in der App hochladen. Der Server schaut alle 30 Minuten nach, oder sofort mit „Bibliothek neu einlesen“.',
+    q5: 'Was braucht der Server?',
+    a5: 'Wenig. Zwei Kerne und 1 bis 2 GB RAM reichen gut. Läuft auf x64 und ARM, also auch auf einem Raspberry Pi.',
+    q6: 'Wie laufen Updates?',
+    a6: 'Apps und Server aktualisieren sich selbst, oder du führst den Installationsbefehl erneut aus. Daten, Playlists und Likes bleiben.',
+    q7: 'Kann ich Songs hören, die ich nicht habe?',
+    a7: 'Wenn du willst. Beim ersten Start wählst du, woher Songs kommen dürfen: eigene Dateien, YouTube, YouTube Music oder SoundCloud. Playlists holst du per Link oder Datei, Deezer und CSV gehen auch. Was du selbst hast, spielt immer von deinem Server.',
+    q8: 'Teilen, Podcasts, Songtexte?',
+    a8: 'Alles drin. Songs, Alben und Playlists teilst du per Link, auch mit Leuten ohne Konto. Podcasts folgst du, neue Folgen kommen von selbst. Dazu ein 10-Band-Equalizer und Songtexte, die mitlaufen.',
+    wp: 'Webplayer',
+    wpH: 'Webplayer öffnen',
+    wpP: 'Der Webplayer läuft auf deinem eigenen Server. Gib einmal seine Adresse ein, beim nächsten Mal geht es mit einem Klick.',
+    wpL: 'Adresse deines Servers',
+    wpGo: 'Öffnen',
+    wpS: 'Noch kein Server? <a href="docs/#/install">So richtest du ihn ein</a>.',
+    wpBad: 'Diese Adresse passt nicht.',
+    nowPlaying: 'Läuft im Raum',
+    weights: '<b>Like +3</b> · bis zum Ende +1 · zur Hälfte +0,5 · spät übersprungen −0,3 · früh übersprungen −1. Alte Signale verblassen nach 30 Tagen. Daraus entstehen tägliche Mixes, eine Top-Songs-Playlist für jedes Jahr und ein Autoplay, das in der Stimmung bleibt.',
+    req: 'Android 8 oder neuer · Windows 10 und 11 · macOS 11 oder neuer mit Apple-Chip (ab M1) · iPhone mit iOS 16 oder neuer, per Sideloading installiert',
+    mixH: 'Er lernt, während<br>du hörst.',
+    mixP: 'Jedes Abspielen ist eine kleine Stimme für den Song, den Künstler und das Genre. Probier es aus: Die Liste sortiert sich so, wie der Server es tun würde.',
+    hint: 'Liken, hören oder überspringen',
+    reset: 'Zurücksetzen',
+    aLike: 'Gefällt mir',
+    aPlayed: 'Bis zum Ende gehört',
+    aSkip: 'Überspringen',
+    whyStart: 'Beliebt auf dem Server',
+    whyLike: 'Du magst diesen Song',
+    whyArtist: 'Du hörst gern {a}',
+    whyGenre: 'Weil du {g} hörst',
+    whySkip: 'Oft übersprungen',
+    whyFull: 'Passt zu dir',
+    howH: 'Deine Songs bleiben zuhause.<br>Hören kannst du überall.',
     ghLink: 'Code auf <b>GitHub</b>',
     h1: 'Musik, die<br>zuhause wohnt.',
-    lead: 'Streyn ist dein eigener Musikserver, mit Apps für Android, iPhone, Windows, Linux und macOS. Jeden Song suchen, überall hören und Mixes nach deinem Geschmack bekommen.',
-    getStarted: 'Loslegen', noSub: 'Kein Abo', noAds: 'Keine Werbung',
-    dlFor: 'Für {os} herunterladen', dlAll: 'Apps herunterladen', listen: 'Kurze Demo-Schleife abspielen', listenStop: 'Demo-Schleife stoppen',
-    howH: 'Deine Songs bleiben zuhause.<br>Hören kannst du überall.', howP: 'Ein kleiner Server hält deine Bibliothek, merkt sich, was du hörst, und streamt an jede App, in der du dich anmeldest.',
-    s1: 'Deine Musik', s1p: 'Ein Ordner auf deinem Server oder Songs, die du in der App hochlädst. Cover und Tags liest er selbst aus.',
-    s2: 'Der Server', s2p: 'Ein kleines Programm in Rust. Läuft in einem Container oder auf jedem PC und braucht wenig Speicher.',
-    s3: 'Deine Apps', s3p: 'Einmal die Adresse eintragen und anmelden. Playlists, Likes und der Mix sind auf jedem Gerät gleich, zuhause und unterwegs.',
-    appH: 'Jede Platte,<br>jedes Gerät.', appP: 'Bilder aus der aktuellen App mit einer Demo-Bibliothek. Handy und PC spielen vom selben Server, ein Song läuft auf dem anderen Gerät einfach weiter.',
-    f1: 'Künstlerseiten, Alben, Playlists und Podcasts', f2: 'Player im Vollbild mit Songtext und Visualizer', f3: 'Dieser Raum als Bildschirm zum Zuhören',
-    lookStd: 'Standard-Look am PC', lookGlass: 'Liquid-Glass-Look am PC', lookGreen: 'Green-Look am PC',
-    lookStdM: 'Standard-Look am Handy', lookGlassM: 'Liquid-Glass-Look am Handy', lookGreenM: 'Green-Look am Handy',
-    mixH: 'Er lernt, während<br>du hörst.', mixP: 'Jedes Abspielen ist eine kleine Stimme für den Song, den Künstler und das Genre. Probier es aus: Die Liste sortiert sich so, wie der Server es tun würde.',
-    hint: 'Liken, hören oder überspringen', reset: 'Zurücksetzen', aLike: 'Gefällt mir', aPlayed: 'Bis zum Ende gehört', aSkip: 'Überspringen',
-    whyStart: 'Beliebt auf dem Server', whyLike: 'Du magst diesen Song', whyArtist: 'Du hörst gern {a}', whyGenre: 'Weil du {g} hörst', whySkip: 'Oft übersprungen', whyFull: 'Passt zu dir',
-    weights: '<b>Like +3</b> · bis zum Ende +1 · zur Hälfte +0,5 · spät übersprungen −0,3 · früh übersprungen −1. Alte Signale verblassen nach 30 Tagen. Daraus entstehen tägliche Mixes, eine Top-Songs-Playlist für jedes Jahr und ein Autoplay, das in der Stimmung bleibt.',
-    startH: 'Drei Wege hinein.', startP: 'Gleiche App, gleicher Look. Anders ist nur, wo deine Songs liegen.',
-    wServer: 'Server', wRec: 'empfohlen', wLocal: 'Auf diesem Gerät', wApp: 'Nur die App',
-    wSd: 'Läuft auf einem Homeserver, NAS oder PC, der immer an ist. Alle Geräte teilen eine Bibliothek, einen Geschmack und die Fernsteuerung.',
+    navMain: 'Hauptmenü',
+    navLang: 'Sprache',
+    navRooms: 'Stationen',
+    navLooks: 'Looks',
+    skip: 'Zum Inhalt springen',
+    menu: 'Menü',
+    lookStd: 'Standard-Look am PC',
+    lookGlass: 'Liquid-Glass-Look am PC',
+    lookGreen: 'Green-Look am PC',
+    lookStdM: 'Standard-Look am Handy',
+    lookGlassM: 'Liquid-Glass-Look am Handy',
+    lookGreenM: 'Green-Look am Handy',
+    getStarted: 'Loslegen',
+    noSub: 'Kein Abo',
+    noAds: 'Keine Werbung',
+    dlFor: 'Für {os} herunterladen',
+    dlAll: 'Apps herunterladen',
+    all: 'Alle Versionen',
+    wServer: 'Server',
+    wLocal: 'Auf diesem Gerät',
+    wApp: 'Nur die App',
+    wDl: 'Herunterladen',
+    guide: 'Anleitung',
+    appH: 'Jede Platte,<br>jedes Gerät.',
+    r1: 'Plattenspieler',
+    r2: 'So funktioniert’s',
+    r3: 'Die App',
+    r4: 'Der Mix',
+    r5: 'Loslegen',
+    r6: 'Fragen',
+    r7: 'Einblick',
+    lead: 'Streyn ist dein eigener Musikserver, mit Apps für Android, iPhone, Windows, Linux und macOS. Jeden Song überall hören und Mixes nach deinem Geschmack bekommen.',
+    listen: 'Demo-Schleife abspielen',
+    listenStop: 'Demo-Schleife stoppen',
+    lpT: 'Den Raum hören',
+    lpS: 'Eine kurze Schleife, im Browser erzeugt',
+    lpOnT: 'Läuft im Raum',
+    lpOnS: 'Jederzeit stoppbar',
+    howP: 'Ein kleiner Server hält deine Bibliothek, lernt, was du hörst, und streamt an jede App, in der du dich anmeldest.',
+    s1: 'Deine Musik',
+    s1p: 'Ein Ordner auf dem Server oder Songs, die du in der App hochlädst. Cover und Tags liest er selbst aus.',
+    s2: 'Der Server',
+    s2p: 'Ein kleines Programm in Rust. Läuft in einem Container oder auf jedem PC und braucht sehr wenig Speicher.',
+    s3: 'Deine Apps',
+    s3p: 'Einmal die Adresse eintragen und anmelden. Playlists, Likes und der Mix sind auf jedem Gerät gleich, zuhause und unterwegs.',
+    appP: 'PC und Handy spielen vom selben Server. Ein Song, den du auf dem einen startest, läuft auf dem anderen weiter.',
+    ln0: 'Standard. Warm und dunkel, in deiner Akzentfarbe, auf Wunsch mit animiertem Hintergrund.',
+    ln1: 'Liquid Glass. Echtes Glas, das das Licht dahinter bricht, mit weichen, runden Ecken.',
+    ln2: 'Green. Schwarz mit grünem Akzent und runden Knöpfen, bewusst schlicht.',
+    ln3: 'Pixel. Pixel-Schrift, flache Formen und ein kleiner Pixel-Himmel auf der Startseite.',
+    lookPixel: 'Pixel-Look am PC',
+    lookPixelM: 'Pixel-Look am Handy',
+    inH: 'Genauer hingeschaut.',
+    inP: 'Bilder aus der aktuellen App mit einer Demo-Bibliothek. Ziehen, scrollen oder wischen.',
+    inH2: 'Bilder aus der App',
+    prev: 'Zurück',
+    next: 'Weiter',
+    c1: 'Player im Vollbild',
+    c1p: 'Großes Cover, mitlaufende Songtexte und ein Visualizer.',
+    c1a: 'Player im Vollbild mit Visualizer',
+    c2: 'Künstlerseiten',
+    c2p: 'Beliebte Songs, Alben und Singles. Folgen oder ein Radio starten.',
+    c2a: 'Künstlerseite',
+    c4: 'Auf anderem Gerät abspielen',
+    c4p: 'Musik zwischen deinen Geräten wechseln oder eines vom anderen aus steuern.',
+    c4a: 'Geräteauswahl für die Fernsteuerung',
+    c5: 'Vier Looks',
+    c5p: 'Standard, Liquid Glass, Green und Pixel, jeweils in deiner Akzentfarbe.',
+    c5a: 'Design-Einstellungen',
+    c6: 'Deine Bibliothek',
+    c6p: 'Songs, Alben, Künstler, Playlists und Podcasts, so sortiert, wie du willst.',
+    c6a: 'Übersicht der Bibliothek',
+    c7: 'Chillraum',
+    c7p: 'Diese Hütte als Bildschirm, der beim Hören einfach anbleibt.',
+    c7a: 'Chillraum mit dem Plattenspieler',
+    startH: 'Drei Wege hinein.',
+    startP: 'Gleiche App, gleicher Look. Anders ist nur, wo deine Songs liegen.',
+    wRec: 'Empfohlen',
+    wSd: 'Auf einem Homeserver, NAS oder PC, der immer an ist. Alle Geräte teilen eine Bibliothek, einen Geschmack und die Fernsteuerung.',
     wLd: 'Kein Server einzurichten. Die App startet ihren eigenen im Hintergrund und beendet ihn, wenn du sie schließt.',
     wAd: 'Jemand betreibt schon einen Streyn-Server, du oder ein Freund. App installieren und einmal die Adresse eintragen.',
-    wDl: 'Herunterladen', guide: 'Anleitung', apps: 'Apps:', bins: 'Nur der Server:', all: 'Alle Versionen', altsrc: 'iPhone-Updates:', req: 'Android 8 oder neuer · Windows 10 und 11 · macOS 11 oder neuer mit Apple-Chip (ab M1) · iPhone mit iOS 16 oder neuer, per Sideloading installiert', navMain: 'Hauptmenü', navLang: 'Sprache', navRooms: 'Stationen', navLooks: 'Looks', skip: 'Zum Inhalt springen', howApple: 'So installierst du auf Mac und iPhone',
-    faqH: 'Fragen.', faqP: 'Die ganze Anleitung steht in den <a href="docs/">Docs</a>. Alles andere gern auf Discord.',
-    q1: 'Wo liegt meine Musik?', a1: 'Deine Dateien liegen auf deinem Server, die Apps streamen direkt von dort. Andere Quellen kommen nur dazu, wenn du sie einschaltest.',
-    q2: 'Geht das auch unterwegs?', a2: 'Ja, über Tailscale. Der Installer fragt, ob du das willst, und erklärt kurz, was es macht. Keine Portfreigabe nötig. Unterwegs wechselt die App von selbst auf die Tailscale-Adresse.',
-    q3: 'Wie viele Leute können es nutzen?', a3: 'So viele du willst. Der erste Account ist Admin und legt weitere an. Jeder hat eigene Playlists, Likes und einen eigenen Mix.',
-    q4: 'Wie kommen neue Songs rein?', a4: 'Datei in den Ordner legen oder in der App hochladen. Der Server schaut alle 30 Minuten nach, oder sofort mit „Bibliothek neu einlesen“.',
-    q5: 'Was braucht der Server?', a5: 'Wenig. Zwei Kerne und 1 bis 2 GB RAM reichen gut. Läuft auf x64 und ARM, also auch auf einem Raspberry Pi.',
-    q6: 'Wie laufen Updates?', a6: 'Apps und Server aktualisieren sich selbst, oder du führst den Installationsbefehl erneut aus. Daten, Playlists und Likes bleiben.',
-    q7: 'Kann ich Songs hören, die ich nicht habe?', a7: 'Wenn du willst. Beim ersten Start wählst du, woher Songs kommen dürfen: eigene Dateien, YouTube, YouTube Music oder SoundCloud. Playlists holst du per Link oder Datei, Deezer und CSV gehen auch. Was du selbst hast, spielt immer von deinem Server.',
-    q8: 'Teilen, Podcasts, Songtexte?', a8: 'Alles drin. Songs, Alben und Playlists teilst du per Link, auch mit Leuten ohne Konto. Podcasts folgst du, neue Folgen kommen von selbst. Dazu ein 10-Band-Equalizer und Songtexte, die mitlaufen.',
-    wp: 'Webplayer', wpH: 'Webplayer öffnen', wpP: 'Der Webplayer läuft auf deinem eigenen Server. Gib einmal seine Adresse ein, beim nächsten Mal geht es mit einem Klick.', wpL: 'Adresse deines Servers', wpGo: 'Öffnen', wpS: 'Noch kein Server? <a href="docs/#/install">So richtest du ihn ein</a>.', wpBad: 'Diese Adresse passt nicht.',
-    nowPlaying: 'Läuft im Raum'
+    wFiles: 'Server-Dateien',
+    allDl: 'Alle Downloads',
+    apps: 'Apps',
+    bins: 'Nur der Server',
+    altsrc: 'iPhone-Updates',
+    srcAdd: 'Quelle hinzufügen',
+    howApple: 'Auf Mac und iPhone installieren'
   }
 };
 
@@ -556,7 +901,7 @@ function toggleSound() {
   }
   playing = !playing;
   document.body.classList.toggle('playing', playing);
-  $('#listen span').textContent = playing ? T[lang].listenStop : T[lang].listen;
+  loopLabel();
   if (playing) {
     ctx.resume(); master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setTargetAtTime(.5, ctx.currentTime, .05);
     nextT = ctx.currentTime + .3; timer = setInterval(tick, 25); feed();
@@ -565,6 +910,12 @@ function toggleSound() {
   }
 }
 $('#listen').addEventListener('click', toggleSound);
+function loopLabel() {
+  const d = T[lang];
+  $('#lpT').textContent = playing ? d.lpOnT : d.lpT;
+  $('#lpS').textContent = playing ? d.lpOnS : d.lpS;
+  const b = $('#listen'); b.setAttribute('aria-label', playing ? d.listenStop : d.listen); b.setAttribute('aria-pressed', String(playing));
+}
 // the room follows the loop's loudness, only while it plays
 const bins = new Uint8Array(128);
 function feed() {
@@ -583,7 +934,7 @@ const SONGS = [
   { id: 5, t: 'Glass City', a: 'Oktav', g: 'Electronic', pop: .8 },
   { id: 6, t: 'Slow Burn', a: 'Juno Park', g: 'Indie', pop: .4 }
 ];
-const ROW = 58;
+const ROW = 60;
 let aff, last;
 const score = (s) => s.pop * .35 + (aff.track[s.id] || 0) + (aff.artist[s.a] || 0) * .6 + (aff.genre[s.g] || 0) * .3;
 function resetDemo() { aff = { track: {}, artist: {}, genre: {} }; last = {}; drawList(); }
@@ -633,9 +984,11 @@ function drawList() {
 }
 $('#reset').addEventListener('click', resetDemo);
 
-/* ── looks: three screenshots per device, switched by the tabs ── */
+/* ── looks: four screenshots per device, switched by the tabs ── */
 const lookTabs = $$('[data-look]');
+let look = 0;
 function showLook(i) {
+  look = i; const ln = $('#lookNote'); ln.setAttribute('aria-live', 'polite'); ln.textContent = T[lang]['ln' + i];
   lookTabs.forEach((t, k) => { t.classList.toggle('on', k === i); t.setAttribute('aria-selected', String(k === i)); t.tabIndex = k === i ? 0 : -1; });
   $$('.shots .desk img').forEach((im, k) => im.classList.toggle('on', k === i));
   $$('.shots .phone img').forEach((im, k) => im.classList.toggle('on', k === i));
@@ -646,6 +999,53 @@ lookTabs[0].parentElement.addEventListener('keydown', (e) => {
   const from = lookTabs.indexOf(e.target); if (from < 0) return;
   e.preventDefault(); const n = (from + d + lookTabs.length) % lookTabs.length; lookTabs[n].focus(); showLook(n);
 });
+
+/* ── the shelf: wheel, drag, buttons and swipe ── */
+const shelf = $('#shelf'), shPrev = $('#shPrev'), shNext = $('#shNext');
+const shStep = () => { const li = shelf.children[1] || shelf.children[0]; return li ? li.offsetLeft - shelf.children[0].offsetLeft : 300; };
+const shEdge = () => {
+  const max = shelf.scrollWidth - shelf.clientWidth - 2;
+  shPrev.disabled = shelf.scrollLeft <= 2; shNext.disabled = shelf.scrollLeft >= max;
+  shelf.classList.toggle('end', shelf.scrollLeft >= max);
+};
+const shGo = (d) => shelf.scrollBy({ left: d * shStep(), behavior: reduce ? 'auto' : 'smooth' });
+shPrev.addEventListener('click', () => shGo(-1));
+shNext.addEventListener('click', () => shGo(1));
+shelf.addEventListener('scroll', shEdge, { passive: true });
+addEventListener('resize', shEdge);
+shelf.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); shGo(d); } });
+// a mouse wheel turned up or down moves the shelf sideways while it still can, then the page goes on
+let wheelAt = 0;
+shelf.addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.ctrlKey || !e.deltaY) return;
+  const max = shelf.scrollWidth - shelf.clientWidth;
+  const d = e.deltaY > 0 ? 1 : -1;
+  if ((d > 0 && shelf.scrollLeft >= max - 2) || (d < 0 && shelf.scrollLeft <= 2)) return; // at an end: the page goes on
+  e.preventDefault();
+  const now = performance.now();
+  if (now - wheelAt < 350) return;
+  wheelAt = now;
+  shGo(d);
+}, { passive: false });
+// drag with the mouse (touch scrolls natively)
+let drag = null;
+shelf.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' || e.button) return; drag = { x: e.clientX, l: shelf.scrollLeft, moved: false }; });
+addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) > 4) { drag.moved = true; shelf.classList.add('drag'); }
+  if (drag.moved) shelf.scrollLeft = drag.l - dx;
+});
+addEventListener('pointerup', () => {
+  if (!drag) return;
+  const was = drag.moved; drag = null;
+  if (!was) return;
+  // settle on the nearest screen
+  const l = shelf.scrollLeft; shelf.classList.toggle('drag', false); shelf.scrollLeft = l;
+  const st = shStep(); shelf.scrollTo({ left: Math.round(l / st) * st, behavior: reduce ? 'auto' : 'smooth' });
+});
+shelf.addEventListener('dragstart', (e) => e.preventDefault());
+shEdge();
 
 /* ── header, menu, web player ── */
 const bar = $('#top'), menu = $('#menu');
@@ -662,8 +1062,9 @@ wpop.inert = true;
 function wpOpen(on) {
   const was = wpop.classList.contains('open');
   wpop.classList.toggle('open', on); wpop.inert = !on; wpb.setAttribute('aria-expanded', String(on));
-  if (on) setTimeout(() => wpi.focus(), 60);
-  else if (was && wpop.contains(document.activeElement)) (wpb.offsetParent && getComputedStyle(wpb).visibility !== 'hidden' ? wpb : $('#menu') || wpb).focus({ preventScroll: true });
+  // the phone menu closes at the same time; focus again once it has gone, so the field keeps it
+  if (on) [60, 260].forEach((ms) => setTimeout(() => { if (wpop.classList.contains('open') && document.activeElement !== wpi) wpi.focus(); }, ms));
+  else if (was && (wpop.contains(document.activeElement) || document.activeElement === document.body)) (wpb.offsetParent && getComputedStyle(wpb).visibility !== 'hidden' ? wpb : $('#menu') || wpb).focus({ preventScroll: true });
 }
 function wpUrl(v) {
   v = v.trim().replace(/\/+$/, '');
@@ -672,7 +1073,7 @@ function wpUrl(v) {
   const typedPort = /^[a-z]+:\/\/[^/?#]*:\d+([/?#]|$)/i.test(v);
   try {
     const u = new URL(v);
-    if (u.protocol === 'http:' && !u.port && !typedPort && /^(\d+\.){3}\d+$|^localhost$/.test(u.hostname)) u.port = '8484';
+    if (u.protocol === 'http:' && !u.port && !typedPort && /^(\d+\.){3}\d+$|^localhost$|^[^.]+$|\.(local|lan|home|internal)$/i.test(u.hostname)) u.port = '8484';
     return u.origin + '/';
   } catch { return null; }
 }
@@ -698,7 +1099,7 @@ addEventListener('keydown', (e) => {
 $$('[data-l]').forEach((b) => b.addEventListener('click', () => { lang = b.dataset.l; store('musik.site.lang', lang); render(); }));
 
 /* ── the walk: the stop in the middle of the window steers the camera, the light and the rail ── */
-const stops = $$('.stop'), railBtns = $$('#rail button'), posters = $$('.poster'), np = $('#np');
+const stage = $('.stage'), rail = $('#rail'), stops = $$('.stop'), railBtns = $$('#rail button'), posters = $$('.poster'), np = $('#np');
 let here = '';
 // the still pictures are only fetched while the live room is not running
 const still = (p) => { if (p.dataset.src && !document.body.classList.contains('has3d')) { p.src = p.dataset.src; delete p.dataset.src; } };
@@ -710,6 +1111,8 @@ function arrive(st) {
   railBtns.forEach((b) => { const on = b.dataset.go === here; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
   posters.forEach((p) => { const on = p.dataset.p === here; p.classList.toggle('on', on); if (on) still(p); });
   np.classList.toggle('away', here !== 'home');
+  stage.classList.toggle('dim', st.dataset.dim === 'dim'); stage.classList.toggle('dim-soft', st.dataset.dim === 'dim-soft'); stage.classList.toggle('dim-mid', st.dataset.dim === 'mid');
+  rail.classList.toggle('quiet', st.classList.contains('wide') || st.classList.contains('inside'));
   const tt = window.__tt;
   if (tt) { tt.drive(st.dataset.shot); tt.setScene(st.dataset.scene); }
 }
@@ -737,7 +1140,7 @@ function render() {
   $$('[data-h]').forEach((el) => (el.innerHTML = d[el.dataset.h] ?? ''));
   $$('[data-ta]').forEach((el) => el.setAttribute(el.tagName === 'IMG' ? 'alt' : 'aria-label', d[el.dataset.ta] ?? ''));
   $$('[data-l]').forEach((b) => { b.classList.toggle('on', b.dataset.l === lang); b.setAttribute('aria-pressed', String(b.dataset.l === lang)); });
-  $('#listen span').textContent = playing ? d.listenStop : d.listen;
+  loopLabel();
   const main = $('#main-dl');
   if (os) { $('span', main).textContent = d.dlFor.replace('{os}', names[os]); main.href = DL + files[os]; }
   else { $('span', main).textContent = d.dlAll; main.href = '#dls'; }
@@ -745,6 +1148,7 @@ function render() {
   // the download buttons of the two app rows go straight to this device's file (no iPhone build runs its own server)
   $$('[data-wd]').forEach((a) => { const ok = os && !(os === 'ios' && a.dataset.wd === 'local'); a.href = ok ? DL + files[os] : '#dls'; });
   if (release) { const v = $('#ver'); const n = String(release.tag_name).replace(/^v/, ''); v.textContent = 'v' + n; v.setAttribute('aria-label', 'Version ' + n); v.hidden = false; }
+  const ln = $('#lookNote'); ln.removeAttribute('aria-live'); ln.textContent = d['ln' + look];
   drawList();
 }
 resetDemo(); render(); pick();
